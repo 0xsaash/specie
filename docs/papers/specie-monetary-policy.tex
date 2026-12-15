@@ -1,0 +1,885 @@
+% Build: latexmk -pdf specie-monetary-policy.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,booktabs,tabularx,array}
+\newcommand{\papertitle}{Specie Monetary Policy}
+\newcommand{\papersubtitle}{Issuance, fee market, security budget and bridge economics}
+  \usepackage[hmargin=21mm,vmargin=22mm,footskip=11mm]{geometry}
+  \usepackage{newtxtext,newtxmath}
+  \usepackage{microtype,multicol,titling,titlesec,enumitem}
+  \setlength{\columnsep}{7mm}
+  \raggedcolumns
+  \setlength{\parindent}{1em}
+  \setlength{\parskip}{0pt}
+  \setlength{\droptitle}{-2em}
+  \pretitle{\centering\LARGE\bfseries}
+  \posttitle{\par\smallskip{\large\mdseries\itshape\papersubtitle\par}\medskip}
+  \preauthor{}\postauthor{}
+  \predate{}\postdate{}
+  \titleformat{\section}{\normalfont\large\bfseries}{\thesection}{.6em}{}
+  \titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{.55em}{}
+  \titlespacing*{\section}{0pt}{1.6ex plus .6ex minus .2ex}{.7ex}
+  \titlespacing*{\subsection}{0pt}{1.2ex plus .4ex minus .2ex}{.5ex}
+  \setlist[enumerate]{leftmargin=1.55em,topsep=.4\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+  \setlist[itemize]{leftmargin=1.4em,topsep=.35\baselineskip,itemsep=.2\baselineskip,parsep=0pt}
+  \emergencystretch=1em
+  \clubpenalty=10000
+  \widowpenalty=10000
+  \displaywidowpenalty=10000
+  \brokenpenalty=10000
+\title{\papertitle}
+\author{}
+\date{}
+\usepackage{hyperref}
+\hypersetup{hidelinks,
+  pdftitle={\papertitle},
+  pdfsubject={Issuance schedule, fee market, security budget and bridge economics of the Specie settlement ledger},
+  pdfauthor={},bookmarksnumbered=true}
+\urlstyle{tt}
+\newcommand{\fld}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\tabtitle}[2]{\par\refstepcounter{table}\label{#1}\noindent\textbf{Table~\thetable.} #2\par\smallskip}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+
+\begin{document}
+  \maketitle
+
+\begin{abstract}
+\noindent
+Specie is a proof-of-work settlement ledger with a hard-capped,
+Bitcoin-shaped issuance schedule, post-quantum hash-based signatures,
+succinct validity proofs and reserve-backed bridges to external spend
+layers. Coins enter circulation solely through block mining at
+50~coins per block, halving every 210,000~blocks on a 10-minute target
+interval with ASERT difficulty adjustment, zero premine and no
+treasury allocation; integer floor halving produces an exact ceiling
+of 20,999,947.48~coins. Two protocol constraints reshape the fee
+market relative to Bitcoin: one-time hash-based signatures prohibit
+replace-by-fee, and every block must fit a fixed zero-knowledge
+proving class. Specie therefore splits fees into a burned congestion
+fee steered by proving load and payload bytes, paired with a floating
+change output and expiry height, and an ad-valorem security fee paid
+to miners (4~bps rising to 20~bps in later eras) that funds
+proof-of-work security as the block subsidy declines. This paper
+specifies every consensus monetary rule, states the exact state-space
+and bridge constraints, and works through concrete economic scenarios
+covering UTXO sizing, congestion spikes, post-subsidy miner revenue,
+deflation crossovers and batched bridge releases.
+\end{abstract}
+
+\begin{multicols}{2}
+
+\section{Monetary design and Bitcoin comparison}\label{sec:overview}
+A monetary base succeeds when holders can verify its supply cap from
+first principles and miners can rely on a predictable security budget
+after the block subsidy shrinks. Specie keeps Bitcoin's issuance
+shape---a 50-coin initial subsidy, 210,000-block halvings and a
+10-minute block target---with no premine, no genesis coin allocation
+and no foundation or protocol cut. Every coin enters circulation
+through a valid coinbase output mined under proof of work.
+
+Three technical requirements force specific departures from Bitcoin's
+fee and UTXO mechanics:
+\begin{enumerate}
+\item \emph{One-time post-quantum signatures.} Owners authorize spends
+  with XMSS over one-time WOTS+ leaves. Re-signing the same one-time
+  leaf over a different fee reveals key material, so replace-by-fee
+  (RBF) is prohibited by protocol.
+\item \emph{Succinct block proving.} Every block is bounded by fixed
+  zero-knowledge proving classes keyed on signature-equivalent load,
+  not raw serialized bytes alone.
+\item \emph{Fixed-depth state tree.} Live unspent coins occupy slots
+  in a depth-30 sparse Merkle tree holding at most $2^{30}$ coins,
+  making state-slot conservation an explicit consensus constraint.
+\end{enumerate}
+
+Every monetary rule described here is defined in the Specie protocol
+specification, exported in the consensus parameter tables, enforced
+natively by validating nodes and mirrored by the independent
+reference state-transition model.
+
+\subsection{Denominations and arithmetic domain}
+One Specie coin equals $10^6$ base units
+(\fld{units_per_coin}). A single coin amount is an unsigned 32-bit
+integer bounded by
+$A_{\max}=2^{32}-1=4{,}294{,}967{,}295$~units (about 4,294.97~coins),
+so every amount decomposes into two 16-bit limbs inside the block
+circuit. Using six decimals rather than Bitcoin's eight keeps the
+50-coin initial subsidy ($50{,}000{,}000$~units) well inside 32~bits.
+Transactions carry up to 32~inputs and 32~outputs, and coinbase
+transactions may split rewards across up to $\mathrm{MAXCB}=2$ outputs
+(each in $[0,A_{\max}]$).
+
+\subsection{Difficulty adjustment and maturity}
+Block difficulty adjusts on every block under ASERT (absolutely
+scheduled exponentially rising targets) anchored at block~1, with a
+600-second target interval and a 172,800-second (2-day) half-life.
+Unlike Bitcoin's 2,016-block epoch retarget, ASERT responds smoothly
+to hashrate swings and prevents multi-week stalls after sudden
+hashrate drops.
+
+Coinbase outputs do not enter the live state tree~$S$ immediately.
+They are committed into a 128-slot binary Merkle ring~$Q$ (about
+21.3~hours at 10-minute blocks). A coinbase mined at height~$h$ pops
+from slot $h\bmod 128$ into~$S$ at height $h+128$ and is first
+spendable at height $h+129$, because coins inserted during a block
+cannot be spent in the same block.
+
+\end{multicols}
+
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.14}
+\tabtitle{tab:consts}{Core consensus monetary parameters.}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.19\textwidth}L{.26\textwidth}L{.19\textwidth}Y@{}}
+\toprule
+\textbf{Parameter} & \textbf{Constant} & \textbf{Value} & \textbf{Consensus role}\\
+\midrule
+Base unit & \fld{units_per_coin} & $1{,}000{,}000$ ($10^6$) & Six decimal places ($1\text{ coin}=10^6\text{ units}$)\\
+Max single coin & \fld{a_max} & $4{,}294{,}967{,}295$ & $2^{32}-1$ ($\approx 4{,}294.97$~coins); 2$\times$16-bit circuit limbs\\
+Initial subsidy & \fld{emission_initial_units} & $50{,}000{,}000$ & 50~coins per block starting at height~1\\
+Halving interval & \fld{halving_interval_blocks} & $210{,}000$~blocks & $\approx 4$~years at 600~s target interval\\
+Total emitted cap & \fld{emission} sum ($h\ge 1$) & $20{,}999{,}947.48$~coins & Exact integer sum; subsidy reaches 0 at Era~26\\
+Difficulty adjustment & \fld{asert_halflife_seconds} & $172{,}800$~s (2~days) & Per-block ASERT, 600~s block interval\\
+Coinbase maturity & \fld{coinbase_maturity_blocks} & $128$~blocks & Held in ring $Q$ ($\approx 21.3$~h); spendable at $h+129$\\
+Output dust floor & \fld{floor_units} & $21{,}000$ ($0.021$~coin) & Min output on $\ge 2$-out txs, lock change and releases\\
+Minimum lock amount & \fld{min_lock_amount_units} & $21{,}084$ ($0.021084$~coin) & Smallest gross lock yielding $\ge\text{FLOOR}$ at 40~bps\\
+Base-fee floor & \fld{f_fee_units} & $2$ ($0.000002$~coin) & Lower bound on \fld{baseFee} and per-release miner fee\\
+Base-fee ceiling & \fld{base_fee_max} & $4{,}294{,}967{,}295$ & $2^{32}-1$; matches circuit 32-bit \fld{baseFee} domain\\
+Registration burn & \fld{registration_fee_units} & $210{,}000$ ($0.21$~coin) & Fixed burn per bridge chain registration ($10\times\text{FLOOR}$)\\
+Release gross cap & \fld{max_release_amount_units} & $1{,}000{,}000{,}000$ & 1,000~coins max reserve debit per release\\
+Bridge op ceiling & \fld{max_bridge_proofs} & $32$~ops/block & Shared cap across locks, registers and releases ($\le 4$ batches)\\
+Proving classes & \fld{sig_classes} & $\{128,256,512\}$ & Signature-equivalent block capacity classes ($\tau_L=256$)\\
+State-tree capacity & \fld{capacity} & $2^{30}=1{,}073{,}741{,}824$ & Fixed depth-30 live coin commitment tree $S$\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.10}
+\tabtitle{tab:btc}{Monetary and fee-market comparison between Bitcoin and Specie.}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.21\textwidth}L{.37\textwidth}Y@{}}
+\toprule
+\textbf{Mechanism} & \textbf{Bitcoin} & \textbf{Specie}\\
+\midrule
+Issuance schedule & 50~BTC, halves every 210,000~blocks; $\approx 21$M~BTC cap (8~decimals). & 50~coins, halves every 210,000~blocks; exact 20,999,947.48~coin cap (6~decimals).\\
+Difficulty retarget & 2,016-block step retarget ($\approx 2$~weeks). & Per-block ASERT, 2-day half-life, 10-minute target.\\
+Coinbase maturity & 100~blocks; spendable at $h+100$. & 128-slot ring~$Q$; pops at $h+128$, spendable at $h+129$.\\
+Congestion pricing & First-price auction; all fees paid to miner. & Protocol-steered \fld{baseFee} ($\pm 12.5\%$/block); \fld{realized_fee} burned.\\
+Fee bumping & Replace-by-fee (RBF) and CPFP. & No RBF or CPFP; floating change output absorbs fee up to \fld{fee_max}, bounded by \fld{expiry_height}.\\
+Miner fee revenue & Voluntary auction tips; zero floor in empty blocks. & Mandatory ad-valorem \fld{sec_fee} (4$\to$20~bps on $\sum a_{\mathrm{in}}$) plus $2\times$ rate on bridge releases (8$\to$40~bps).\\
+Block capacity bound & 4M weight units (serialized witness/base bytes). & Dual bound: 33.49~MB payload and 512~sig-equiv proving class (load binds first).\\
+Dust and state bound & Relay policy dust limit; unbounded UTXO set. & Consensus \fld{FLOOR} $=21{,}000$~units protecting $2^{30}$ state slots.\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begin{multicols}{2}
+
+\section{Supply accounting and issuance}\label{sec:supply}
+
+\subsection{Global supply identity}
+At every height $h\ge 0$, Specie maintains exact integer conservation
+across three value buckets: live unspent coins in the state tree~$S$,
+unmatured coinbase outputs in the ring~$Q$, and locked balances across
+all registered bridge reserves:
+\begin{multline}\label{eq:supply}
+  \sum_{c\in S} a_c \;+\; \sum_{c\in Q} a_c \;+\; \sum_{r\in\mathrm{Reg}} \mathrm{bal}[r] \\
+  \;=\; \sum_{t=1}^{h} \mathrm{emission}(t) \;-\; \sum_{t=1}^{h} \mathrm{burned}(t).
+\end{multline}
+The formal ledger model proves preservation of this identity per block
+and from genesis (the supply conservation theorems \fld{block_supply}
+and \fld{run_from_genesis}), conditional on commitment collision
+exclusion for spent coins. Neither transactions
+nor bridge operations can mint coins outside \fld{emission}. A bridge
+lock shifts value from~$S$ into a chain's reserve; a bridge release
+shifts gross value out of that reserve back into~$S$ (as the minted
+coin) and into the block's coinbase (as \fld{release_fee}).
+
+\subsection{Halving schedule}
+Genesis ($h=0$) carries no coinbase. For every height $h\ge 1$, the
+block subsidy is computed by integer right shift:
+\begin{equation}\label{eq:emission}
+  \mathrm{emission}(h) \;=\; 50{,}000{,}000 \;\gg\; \lfloor h / 210{,}000 \rfloor.
+\end{equation}
+Era~0 spans heights $1$ through $209{,}999$ (209,999~blocks), emitting
+$10{,}499{,}950.00$~coins. Each subsequent era $k\ge 1$ spans exactly
+$210{,}000$~blocks. Subsidies remain exact integers through Era~7
+($390{,}625$~units, the first odd subsidy); integer floor truncation
+begins at the Era~8 halving ($390{,}625\gg 1=195{,}312$~units) and
+continues until Era~25 emits $1$~unit ($0.000001$~coin) per block.
+From Era~26 (height $5{,}460{,}000$, about year~104) onward,
+$\mathrm{emission}(h)=0$.
+
+Summing \eqref{eq:emission} over all $h\ge 1$ gives exactly
+$20{,}999{,}947{,}480{,}000$~units ($20{,}999{,}947.48$~coins). The
+$52.52$-coin difference from a $21{,}000{,}000$-coin geometric series
+splits into exactly $50.00$~coins from the absent genesis coinbase
+and $2.52$~coins ($2{,}520{,}000$~units) from integer right-shift
+truncation across Eras~8--25.
+
+\subsection{Permanent deflationary sinks}
+Two fee streams leave the supply permanently rather than entering the
+coinbase:
+\begin{enumerate}
+\item Every transaction's congestion fee \fld{realized_fee} across
+  ordinary spends (version~1), bridge locks (version~2) and bridge
+  registrations (version~3).
+\item Every bridge registration's fixed burn
+  $\mathrm{REGISTRATION\_FEE}=210{,}000$~units ($0.21$~coins).
+\end{enumerate}
+Because cumulative issuance is strictly capped while burns persist on
+every transaction, total circulating plus reserved supply is bounded
+strictly below $20{,}999{,}947.48$~coins. A block is net deflationary
+whenever $\mathrm{burned}(h) > \mathrm{emission}(h)$; from Era~26
+onward, every non-empty block reduces total supply.
+
+\end{multicols}
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.10}
+\tabtitle{tab:issuance}{Exact integer issuance schedule and security-fee rate ramp by halving era.}
+\noindent\begin{tabularx}{\textwidth}{@{}r L{.18\textwidth} R{.18\textwidth} R{.13\textwidth} R{.14\textwidth} L{.08\textwidth} Y@{}}
+\toprule
+\textbf{Era} & \textbf{Heights} & \textbf{Subsidy / blk} & \textbf{Era issuance} & \textbf{Cumulative} & \textbf{Years} & \textbf{$r_{\mathrm{bps}}[k]$}\\
+\midrule
+0 & 1--209,999 & 50.000000 & 10,499,950.00 & 10,499,950.00 & 0--4 & 4~bps\\
+1 & 210,000--419,999 & 25.000000 & 5,250,000.00 & 15,749,950.00 & 4--8 & 4~bps\\
+2 & 420,000--629,999 & 12.500000 & 2,625,000.00 & 18,374,950.00 & 8--12 & 4~bps\\
+3 & 630,000--839,999 & 6.250000 & 1,312,500.00 & 19,687,450.00 & 12--16 & 4~bps\\
+4 & 840,000--1,049,999 & 3.125000 & 656,250.00 & 20,343,700.00 & 16--20 & 4~bps\\
+5 & 1,050,000--1,259,999 & 1.562500 & 328,125.00 & 20,671,825.00 & 20--24 & 4~bps\\
+6 & 1,260,000--1,469,999 & 0.781250 & 164,062.50 & 20,835,887.50 & 24--28 & 4~bps\\
+7 & 1,470,000--1,679,999 & 0.390625 & 82,031.25 & 20,917,918.75 & 28--32 & 12~bps\\
+8 & 1,680,000--1,889,999 & 0.195312 & 41,015.52 & 20,958,934.27 & 32--36 & 16~bps\\
+9 & 1,890,000--2,099,999 & 0.097656 & 20,507.76 & 20,979,442.03 & 36--40 & 18~bps\\
+10 & 2,100,000--2,309,999 & 0.048828 & 10,253.88 & 20,989,695.91 & 40--44 & 19~bps\\
+11 & 2,310,000--2,519,999 & 0.024414 & 5,126.94 & 20,994,822.85 & 44--48 & 20~bps\\
+12--25 & 2,520,000--5,459,999 & 0.012207$\to$0.000001 & 5,124.63 & 20,999,947.48 & 48--104 & 20~bps\\
+26+ & $\ge 5{,}460{,}000$ & 0.000000 & 0.00 & \textbf{20,999,947.48} & 104+ & 20~bps\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begin{multicols}{2}
+
+\section{Dual-component fee market}\label{sec:fees}
+In Bitcoin, a single user-selected fee both allocates scarce block
+space and pays the miner; users adjust stalled bids via RBF or
+child-pays-for-parent (CPFP). Neither tool works in Specie: WOTS+
+one-time signatures forbid re-signing an input over a new transaction
+digest, and fixed-parent block independence forbids spending an
+unconfirmed output in the same block. Specie resolves this by
+separating congestion pricing from miner compensation and replacing
+RBF with floating change and bounded expiry.
+
+\subsection{Transaction conservation, floating change and expiry}
+Every signed transaction satisfies exact integer conservation at the
+including block's height~$h$ and header base fee~$b$:
+\begin{multline}\label{eq:txcons}
+  \sum a_{\mathrm{in}} - \sum a_{\mathrm{out}} - a_{\mathrm{lock}} - f_{\mathrm{reg}} \\
+  \;=\; \mathrm{realized\_fee} + \mathrm{sec\_fee},
+\end{multline}
+where $a_{\mathrm{lock}}=0$ outside version~2 and
+$f_{\mathrm{reg}}=210{,}000$ for version~3 ($0$ otherwise). The total
+fee must not exceed the signed ceiling:
+\begin{equation}\label{eq:feemax}
+  \mathrm{realized\_fee} + \mathrm{sec\_fee} \;\le\; \mathrm{fee\_max}.
+\end{equation}
+
+To let transactions confirm across base-fee movements without
+re-signing, the last output's amount is omitted from the signed
+transaction digest (\fld{dig(tx)}). At block assembly, the producer
+recomputes the exact last-output amount from \eqref{eq:txcons} so that
+the floating change output absorbs any change in \fld{baseFee} up to
+\fld{fee_max}. Every signed transaction also carries an
+\fld{expiry_height}; once the chain passes that height, the
+transaction is permanently unconfirmable and the wallet can safely
+spend the input with a fresh XMSS leaf without risking one-time-key
+reuse.
+
+\subsection{Burned congestion fee and dual-metric steering}
+The canonical serialized byte size of a transaction (excluding
+placement indices) is a fixed function of its version and input/output
+counts:
+\begin{equation}\label{eq:vsize}
+  \mathrm{vsize}(v,n_{\mathrm{in}},n_{\mathrm{out}})
+  = 19 + \Delta_v + 7{,}300\,n_{\mathrm{in}} + 104\,n_{\mathrm{out}},
+\end{equation}
+where $\Delta_1=0$, $\Delta_2=156$ (lock payload) and $\Delta_3=200$
+(registration record), and each input carries a 7,192-byte XMSS
+signature. Relative to the 1-input/2-output reference size
+$\mathrm{VSIZE\_REF}=7{,}527$~bytes, the burned congestion fee is
+\begin{equation}\label{eq:realized}
+  \mathrm{realized\_fee}(b,\mathit{tx})
+  \;=\; \left\lfloor \frac{b \cdot \mathrm{vsize}(\mathit{tx})}{7{,}527} \right\rfloor.
+\end{equation}
+Because a 1-in/1-out consolidation has $\mathrm{vsize}=7{,}423<7{,}527$,
+setting $b=1$ would yield $\lfloor 7{,}423/7{,}527\rfloor=0$ (free
+spends). The consensus floor $\mathrm{F\_FEE}=2$ ensures every valid
+transaction burns at least 1~unit while keeping the floor negligible
+in nominal terms.
+
+Each block updates \fld{baseFee} deterministically from its parent's
+two occupancy metrics:
+\begin{itemize}
+\item \emph{Payload bytes} $B = 13 + 56\,n_{\mathrm{cb}} + \sum
+  \mathrm{vsize}(\mathit{tx}) + 152\,n_{\mathrm{rel}}$ against
+  target $\tau_B = \mathrm{MAX\_PAYLOAD}/2 = 16{,}744{,}448$~bytes
+  (excluding placement indices and prunable release witnesses).
+\item \emph{Proving load} $L = \max(N_{\mathrm{sig}}, \lceil
+  S_{\mathrm{fee}}/8\rceil)$ against target $\tau_L = 256$
+  signature-equivalents, where $N_{\mathrm{sig}}=\sum n_{\mathrm{in}}$
+  and $S_{\mathrm{fee}} = n_{\mathrm{cb}} + n_{\mathrm{in}} +
+  n_{\mathrm{out}} + n_{\mathrm{v2}} + n_{\mathrm{v3}} +
+  n_{\mathrm{rel}}$. One WOTS+ signature occupies 8~state segments in
+  circuit trace rows.
+\end{itemize}
+Class selection uses $L_{\mathrm{cap}}=\max(N_{\mathrm{sig}}, \lfloor
+(S_{\mathrm{fee}}+n_{\mathrm{matured}})/8\rfloor + 1)$ against the
+three proving classes $\{128,256,512\}$, admitting at most $512$
+signatures and $4{,}095$ total real segments per block.
+
+Let $(U,\tau)$ be whichever pair $(B,\tau_B)$ or $(L,\tau_L)$ has the
+higher occupancy ratio $U/\tau$ (compared by integer
+cross-multiplication). With denominator $D=8$ (maximum $\pm 12.5\%$
+step per block), the next block's base fee is
+\begin{equation}\label{eq:basefee}
+  b(h+1) = \mathrm{clamp}_{[2,\,2^{32}-1]}(c),
+\end{equation}
+where the unclamped step $c$ is
+\[
+  c = \begin{cases}
+    b(h) + \max\!\bigl(1,\lfloor \frac{b(h)(U-\tau)}{8\tau}\rfloor\bigr), & U>\tau,\\
+    b(h) - \max\!\bigl(1,\lfloor \frac{b(h)(\tau-U)}{8\tau}\rfloor\bigr), & U<\tau,\\
+    b(h), & U=\tau.
+  \end{cases}
+\]
+The $\pm 1$ step floor ensures that full blocks always increase~$b$
+and empty blocks always descend through $7,6,5,4,3$ back to $2$ rather
+than stalling when $b<8$. In practice, proving load~$L$ binds well
+before payload bytes: 512~reference transactions saturate $L=512$
+($2\tau_L$) while using only $3.85$~MB---$4.34\times$ below
+$\tau_B=16.74$~MB. Thus \eqref{eq:basefee} dynamically prices
+zero-knowledge proving capacity.
+
+\subsection{Security fee and mempool ordering}
+Burning \fld{realized_fee} removes miner incentives to stuff blocks to
+manipulate congestion pricing, but leaves miners needing a durable
+post-subsidy revenue stream. Specie supplies this through a mandatory
+ad-valorem security fee paid to the coinbase:
+\begin{equation}\label{eq:secfee}
+  \mathrm{sec\_fee}(h,\mathit{tx})
+  \;=\; \left\lfloor \frac{r_{\mathrm{bps}}[k] \cdot \sum a_{\mathrm{in}}}{10{,}000} \right\rfloor,
+\end{equation}
+with era index $k=\lfloor h/210{,}000\rfloor$.
+The rate starts at 4~bps (0.04\%) from genesis across Eras~0--6 (first
+$\approx 28$~years), steps up across Eras~7--10 (12, 16, 18, 19~bps)
+as block subsidies drop below 0.4~coins, and stabilizes at 20~bps
+(0.20\%) from Era~11 ($\approx$year~44) onward (Table~\ref{tab:issuance}).
+
+Taxing gross input value $\sum a_{\mathrm{in}}$ rather than a single
+payment output is forced by UTXO privacy and structure: at consensus,
+change is indistinguishable from payment, so any net-payment tax would
+be trivially evaded by self-transfer splitting. Integer floor division
+means inputs below $\lceil 10^4 / r_{\mathrm{bps}}\rceil$ units
+($2{,}500$~units at 4~bps; $500$~units at 20~bps) round to
+$\mathrm{sec\_fee}=0$; they still pay \fld{realized_fee}.
+
+Because transactions carry no discretionary miner tip and no RBF, the
+mempool enforces a strict first-seen conflict rule and ranks ordinary
+transactions by miner revenue per unit of proving load:
+\begin{equation}\label{eq:txload}
+  \mathrm{density}(\mathit{tx}) = \frac{\mathrm{sec\_fee}}{\mathrm{TxLoad}(\mathit{tx})},
+\end{equation}
+where $\mathrm{TxLoad}(\mathit{tx}) = \max(1, n_{\mathrm{in}}, \lceil
+(n_{\mathrm{in}}+n_{\mathrm{out}}+\mathbf{1}_{\mathrm{bridge}})/8\rceil)$,
+breaking ties FIFO. Block template assembly filters out transactions
+whose \fld{fee_max} is below the candidate block's fees, then packs in
+descending density order subject to the proving-class ceiling,
+bridge-operation ceiling and payload byte cap.
+
+\subsection{Coinbase reward}
+A block's coinbase outputs must sum to the exact required total
+(neither over- nor under-claiming is valid):
+\begin{multline}\label{eq:coinbase}
+  \mathrm{value}(\mathrm{cb})
+  = \mathrm{emission}(h)
+  + \sum_{\mathit{tx}} \mathrm{sec\_fee}(h,\mathit{tx}) \\
+  + \sum_{\mathit{rel}} \mathrm{release\_fee}(h,a_{\mathrm{rel}}),
+\end{multline}
+split across $1\le n_{\mathrm{cb}}\le 2$ outputs each in $[0,A_{\max}]$.
+Coinbase outputs are exempt from \fld{FLOOR} so mining remains live
+even in zero-subsidy, empty-block regimes.
+
+\end{multicols}
+
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.10}
+\tabtitle{tab:shapes}{Canonical transaction shapes, virtual sizes, proving loads, burned fees and per-block ceilings (assuming 1~coinbase output and 2~matured coinbase inserts in the top proving class 512).}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.28\textwidth} R{.10\textwidth} R{.08\textwidth} R{.10\textwidth} R{.12\textwidth} R{.12\textwidth} Y@{}}
+\toprule
+\textbf{Transaction shape} & \textbf{vsize (B)} & \textbf{TxLoad} & \textbf{Fee @ $b{=}2$} & \textbf{Fee @ $b{=}10^4$} & \textbf{Max / blk} & \textbf{Max payload (binding cap)}\\
+\midrule
+v1 1-in / 1-out (consolidation) & 7,423 & 1 & 1~u & 9,861~u & 512 & 3.80~MB (512 signatures)\\
+v1 1-in / 2-out (reference) & 7,527 & 1 & 2~u & 10,000~u & 512 & 3.85~MB (512 signatures)\\
+v1 2-in / 2-out & 14,827 & 2 & 3~u & 19,698~u & 256 & 3.80~MB (512 signatures)\\
+v1 1-in / 32-out (fan-out) & 10,647 & 5 & 2~u & 14,145~u & 124 & 1.32~MB (4,095 segments)\\
+v1 32-in / 1-out (sweep) & 233,723 & 32 & 62~u & 310,512~u & 16 & 3.74~MB (512 signatures)\\
+v2 1-in / 1-out (bridge lock) & 7,579 & 1 & 2~u & 10,069~u & 32 & 0.24~MB (32 bridge ops)\\
+v3 1-in / 1-out (bridge register) & 7,623 & 1 & 2~u & 10,127~u & 32 & 0.24~MB (32 bridge ops)\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begin{multicols}{2}
+
+\section{State-space economics and dust controls}\label{sec:state}
+Unlike Bitcoin's unbounded UTXO set, Specie commits every live coin to
+a fixed depth-30 sparse Merkle tree~$S$ with
+$\mathrm{CAPACITY}=2^{30}=1{,}073{,}741{,}824$ slots. An insertion
+with no empty slot is invalid, so consensus must bound live coin
+fragmentation.
+
+\subsection{Two floors with opposite roles}
+Specie pairs two deliberately opposite floors:
+\begin{itemize}
+\item \emph{Dust floor} $\mathrm{FLOOR}=21{,}000$~units ($0.021$~coin).
+  Enforced on every output of any transaction with $n_{\mathrm{out}}\ge 2$,
+  on the single floating change output of every version-2 bridge lock,
+  and on every bridge release's net minted coin. Denomination-linked
+  by design: if coin value rises, creating permanent state slots
+  becomes costlier in fiat terms, pushing small retail balances onto
+  bridged spend layers.
+\item \emph{Base-fee floor} $\mathrm{F\_FEE}=2$~units ($0.000002$~coin).
+  Kept minimal so uncongested settlement stays inexpensive even at
+  high coin valuations.
+\end{itemize}
+
+\subsection{Capacity arithmetic and the consolidation boundary}
+Multiplying the dust floor by tree capacity yields
+\begin{align*}
+  \mathrm{FLOOR}\times 2^{30} &= 22{,}548{,}578.30\text{ coins} \\
+  &>\; 20{,}999{,}947.48\text{ coins}.
+\end{align*}
+Under ordinary activity where non-coinbase coins carry at least
+\fld{FLOOR}, total live non-coinbase coins cannot exceed
+$\lfloor 20{,}999{,}947{,}480{,}000 / 21{,}000\rfloor = 999{,}997{,}499$.
+Coinbase outputs are \fld{FLOOR}-exempt and add at most
+$\mathrm{MAXCB}=2$ slots per block; across the full 24-peak history
+accumulator horizon of $16{,}777{,}214$~blocks ($\approx 319$~years),
+that adds at most $33{,}554{,}428$~slots, giving a combined ceiling of
+$1{,}033{,}551{,}927$ slots---leaving $40{,}189{,}897$ slots ($3.74\%$)
+of headroom below $2^{30}$.
+
+Single-output version-1 consolidations and version-3 registrations
+($n_{\mathrm{out}}=1$) are exempt from \fld{FLOOR} so sub-floor
+coinbase outputs remain spendable and consolidatable. Because a
+single-output spend consumes $n_{\mathrm{in}}\ge 1$ slots to write
+1~slot ($\Delta\text{slots}\le 0$), it never increases live slot count
+directly. An adversary could still shrink an existing
+\fld{FLOOR}-sized coin below \fld{FLOOR} via hundreds of sequential
+1-in/1-out self-spends, bleeding most of its value into miners'
+coinbases via \fld{sec_fee} while keeping the slot occupied by a
+sub-floor remainder; doing so consumes block space, burns
+\fld{realized_fee} on every step and stops recycling value to coinbase
+once the coin drops below the integer \fld{sec_fee} threshold
+($2{,}500$~units in Eras~0--6; $500$~units from Era~11).
+
+\section{Bridge economics and relayers}\label{sec:bridge}
+Specie acts as a reserve ledger for permissionlessly registered
+external payment systems (any chain, network or spend layer capable of
+registering a verifier key). Each registered payment system~$c$ owns
+an isolated reserve balance $\mathrm{bal}[c]$ initialized to zero and
+a fixed verifier key commitment bound at registration. No registered
+system can ever release more than its own reserve balance, so a
+compromised payment system or faulty external verifier cannot inflate
+Specie's supply or touch any other system's reserve.
+
+\subsection{Registration, lock and release rules}
+All bridge operations share a single per-block ceiling of
+$\mathrm{MAX\_BRIDGE\_PROOFS}=32$:
+\[
+  n_{\mathrm{v2}} + n_{\mathrm{v3}} + n_{\mathrm{rel}} \;\le\; 32.
+\]
+Signed bridge transactions (version-2 locks and version-3
+registrations) must appear as a contiguous suffix of the block's
+transaction list and apply in order before releases. Releases are
+invalid at heights $h\le \mathrm{AGG\_LAG}=6$.
+
+\begin{itemize}
+\item \emph{Registration (version~3).} Burns $210{,}000$~units
+  ($0.21$~coins, $10\times\mathrm{FLOOR}$) permanently, pays normal
+  \fld{realized_fee} ($\Delta_3=200$~B) and \fld{sec_fee}, and opens
+  an empty reserve.
+\item \emph{Lock (version~2).} Pays normal \fld{realized_fee}
+  ($\Delta_2=156$~B) and \fld{sec_fee}, requires
+  $21{,}084\le a_{\mathrm{lock}}\le A_{\max}$ and floating change
+  $\ge\mathrm{FLOOR}$, and credits $\mathrm{bal}[c]\mathrel{+}=a_{\mathrm{lock}}$.
+  The lower bound $\mathrm{MIN\_LOCK\_AMOUNT}=21{,}084$~units is tight
+  at the terminal 40~bps release-fee rate:
+  $21{,}084 - \lfloor 40\cdot 21{,}084/10^4\rfloor = 21{,}084 - 84 = 21{,}000 = \mathrm{FLOOR}$,
+  whereas $21{,}083 - 84 = 20{,}999 < \mathrm{FLOOR}$.
+\item \emph{Release (batch proof $\Pi_{\mathrm{meta}}$).} Debits
+  gross amount $a\le \mathrm{MAX\_RELEASE\_AMOUNT}=1{,}000$~coins from
+  $\mathrm{bal}[c]$, pays no burned congestion fee, pays the miner
+  twice the security-fee rate,
+  \begin{equation}\label{eq:relfee}
+    \mathrm{release\_fee}(h,a)
+    = \max\!\left(2,\;\left\lfloor \frac{2\,r_{\mathrm{bps}}[k]\, a}{10{,}000} \right\rfloor\right),
+  \end{equation}
+  and mints $\mathrm{net}=a-\mathrm{release\_fee}(h,a)\ge\mathrm{FLOOR}$
+  into~$S$.
+\end{itemize}
+
+\subsection{Why releases pay $2\times$ to miners and skip \fld{baseFee}}
+Up to $\mathrm{MAX\_RELEASE\_BATCHES}=4$ independent prunable batch
+proofs ($\Pi_{\mathrm{meta}}$) may appear per block, covering up to
+32~releases in total. Each batch is atomic: all $b_{\mathrm{cnt}}$
+burns committed in a batch proof must be included together in order
+within one block. Releases count toward both the proving-class load
+$L_{\mathrm{cap}}$ and the EIP-1559 fee load~$L$, while carrying
+roughly 280--400~KB of prunable witness bytes per batch. Paying miners
+$2\times r_{\mathrm{bps}}$ (8~bps in Eras~0--6 rising to 40~bps in
+Era~11+) compensates miners for extra witness propagation and proving
+work without exposing already-confirmed spend-layer burns to sudden
+reserve \fld{baseFee} spikes.
+
+Permissionless relayers collect spend-layer burns, produce
+$\Pi_{\mathrm{meta}}$ proofs off-chain (recovering proving costs on
+the spend layer) and submit batches to nodes' volatile release
+mempools. The release mempool holds up
+to 64~pairwise nullifier-disjoint batches, enforces a default
+100-unit minimum total fee on mainnet and testnet (blocking
+single-burn dust batches that would pay only 16~units in Era~0 for a
+$\sim$400~KB proof), allows strict fee-increasing replacement on
+nullifier conflicts, and ranks batches for block assembly by total
+miner payout.
+
+\end{multicols}
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:bridge}{Fee and reserve mechanics for the three bridge operations.}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.20\textwidth} L{.16\textwidth} L{.17\textwidth} L{.20\textwidth} Y@{}}
+\toprule
+\textbf{Operation} & \textbf{Wire form} & \textbf{Burned fee} & \textbf{Miner fee (coinbase)} & \textbf{Reserve and bounds}\\
+\midrule
+\fld{BRIDGE_REGISTER} & Signed v3 tx & \fld{realized_fee} + 0.21~coin & \fld{sec_fee} (4--20~bps of $\sum a_{\mathrm{in}}$) & Opens empty pool ($\mathrm{bal}=0$).\\
+\fld{BRIDGE_LOCK} & Signed v2 tx & \fld{realized_fee} & \fld{sec_fee} (4--20~bps of $\sum a_{\mathrm{in}}$) & $\mathrm{bal}\mathrel{+}=a_{\mathrm{lock}}$; $a_{\mathrm{lock}}\ge 21{,}084$; change $\ge 21{,}000$.\\
+\fld{BRIDGE_RELEASE} & Prunable $\Pi_{\mathrm{meta}}$ & None & $2\times r_{\mathrm{bps}}$ (8--40~bps, floor 2~u) & $\mathrm{bal}\mathrel{-}=a$; $a\le 1{,}000$~c; $\mathrm{net}\ge 21{,}000$; $h>6$.\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begin{multicols}{2}
+
+\section{Worked economic scenarios}\label{sec:scenarios}
+Every figure in this section is computed directly from the exact
+consensus integer formulas defined in Sections~\ref{sec:supply}--\ref{sec:bridge}.
+
+\subsection{Scenario 1: Ordinary transfer and UTXO hygiene}
+Consider a reference 1-in/2-out transaction
+($\mathrm{vsize}=7{,}527$~B) spending a single UTXO at floor
+congestion ($b=2$, burning $0.000002$~coin) and during heavy
+congestion ($b=50{,}000$, burning $0.05$~coin). Table~\ref{tab:scen1}
+shows total cost across UTXO sizes in Era~0 (4~bps) and Era~11+
+(20~bps).
+
+Two practical consequences stand out for wallet design. First, when
+congestion is low, \fld{sec_fee} dominates every coin above
+$0.05$~coin, so total cost tracks gross input size at 0.04\% (Era~0)
+to 0.20\% (Era~11+). Second, spending a 1,000-coin UTXO to make a
+1-coin payment pays \fld{sec_fee} on the full 1,000-coin input
+($0.40$~coin in Era~0; $2.00$~coins in Era~11+), whereas spending a
+10-coin UTXO pays $100\times$ less ($0.004$ or $0.02$~coin). Wallets
+therefore benefit from maintaining right-sized reserve UTXOs and routing
+frequent small payments through bridged spend layers.
+
+\subsection{Scenario 2: Congestion spike and recovery}
+Suppose the mempool fills to the top proving class ($L=512$,
+$2\times\tau_L$) starting from $b=2$. Under \eqref{eq:basefee},
+$b(h+1)=b(h)+\max(1,\lfloor b(h)/8\rfloor)$ rises by $+12.5\%$ per
+full block:
+\begin{itemize}
+\item Block~8: $b=10$ (512~ref txs burn $0.0051$~coin/block).
+\item Block~31: $b=102$ ($0.0522$~coin/block).
+\item Block~51: $b=1{,}045$ ($0.5350$~coin/block).
+\item Block~71: $b=10{,}983$ ($5.6233$~coins/block).
+\item Block~90: $b=102{,}908$ ($52.6889$~coins/block; $421.65$~coins
+  burned cumulatively across the 90~blocks, surpassing Era~0's
+  50-coin subsidy per block).
+\item Block~181: $b$ saturates at $\mathrm{BASE\_FEE\_MAX}=2^{32}-1$.
+\end{itemize}
+When demand drops and blocks become empty ($L=1$, $B=69$~B), $b$
+decays by $\approx -12.5\%$ per block: returning from $100{,}000$ to
+$2$ takes exactly 82~empty blocks ($\approx 13.7$~hours), and
+returning from $2^{32}-1$ to $2$ takes 162~empty blocks
+($\approx 27$~hours), stepping down $8\to 7\to 6\to 5\to 4\to 3\to 2$
+on the final six blocks via the $-1$ step floor. Transactions whose
+\fld{fee_max} was outpaced during the spike remain pooled (if
+unexpired) and automatically become includable again as~$b$ falls.
+
+\subsection{Scenario 3: Post-subsidy PoW security budget}
+Bitcoin's long-term security debate centers on whether transaction
+fees alone can sustain proof-of-work security once the block subsidy
+approaches zero. In Specie, miner revenue per block equals
+$\mathrm{emission}(h)$ plus \fld{sec_fee} on reserve settlement flow (plus
+$2\times$ fees on bridge releases). Table~\ref{tab:scen3} evaluates
+total miner revenue and annualized security spend (as a percentage of
+the 21M~coin cap, assuming 144~blocks/day and 52,560~blocks/year)
+across four daily gross turnover rates---0.1\%, 0.5\%, 1.0\% and
+2.0\% of supply settled per day on the reserve chain (roughly 146 to 2,917~coins per
+block).
+
+At 1.0\% daily reserve turnover ($\approx 1{,}458$~coins/block), Era~6
+yields $1.365$~coins/block ($0.34\%$/yr security budget) before the
+Era~7 rate step lifts miner revenue to $2.141$~coins/block
+($0.54\%$/yr) even as the subsidy halves from $0.781$ to $0.391$~coin.
+By Era~26+ (zero subsidy), the terminal 20~bps rate sustains
+$2.917$~coins/block ($0.73\%$/yr of supply) at 1.0\% daily turnover
+and $5.833$~coins/block ($1.46\%$/yr) at 2.0\% daily turnover, without
+relying on persistent mempool congestion. Any bridge release flow
+adds miner revenue at twice the ordinary rate.
+
+\subsection{Scenario 4: Net deflation crossover}
+At the target proving load ($L=256$, equivalent to 256~reference
+1-in/2-out transactions per block), a block burns $256\cdot b$~units
+of congestion fees. Net supply contracts whenever $256\cdot b >
+\mathrm{emission}(h)$:
+\begin{itemize}
+\item Era~0 (50~coins): crossover at $b=195{,}313$~units
+  ($0.195313$~coin per reference tx).
+\item Era~4 (3.125~coins): crossover at $b=12{,}208$~units
+  ($0.012208$~coin/tx).
+\item Era~7 (0.390625~coin): crossover at $b=1{,}526$~units
+  ($0.001526$~coin/tx).
+\item Era~11 (0.024414~coin): crossover at $b=96$~units
+  ($0.000096$~coin/tx).
+\item Era~26+ (0~subsidy): every non-empty block is net deflationary,
+  even at $b=\mathrm{F\_FEE}=2$.
+\end{itemize}
+
+\subsection{Scenario 5: Bridge round-trip and batch release}
+Opening a new spend layer burns $0.21$~coin (plus \fld{realized_fee}
+and \fld{sec_fee} on the funding input). Locking 100~coins from a
+101-coin UTXO in Era~0 at $b=2$ burns $2$~units, pays $40{,}400$~units
+($0.0404$~coin) in \fld{sec_fee}, credits 100~coins to the reserve and
+leaves $0.959598$~coin of floating change ($\ge\mathrm{FLOOR}$).
+
+On return, releasing 100~coins gross pays the miner $0.08$~coin in
+Era~0 (8~bps; $99.92$~coins minted) or $0.40$~coin in Era~11+ (40~bps;
+$99.60$~coins minted). At the minimum lock size of $21{,}084$~units,
+Era~0 takes $16$~units ($21{,}068$~net) and Era~11+ takes exactly
+$84$~units ($21{,}000=\mathrm{FLOOR}$ net). At the full block ceiling
+of 32~releases (packed into $\le 4$ $\Pi_{\mathrm{meta}}$ batches):
+\begin{itemize}
+\item 32~releases of 100~coins each move 3,200~coins and pay miners
+  $2.56$~coins in Era~0 or $12.80$~coins in Era~11+.
+\item 32~maximum-size releases (1,000~coins gross each) move
+  32,000~coins and pay miners $25.60$~coins in Era~0 or
+  $128.00$~coins in Era~11+.
+\end{itemize}
+
+\end{multicols}
+
+\begingroup
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.10}
+\tabtitle{tab:scen1}{Scenario 1: total fees on a reference 1-in/2-out transfer ($\mathrm{vsize}=7{,}527$~B) by UTXO size, era and congestion level.}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.16\textwidth} R{.10\textwidth} R{.11\textwidth} R{.13\textwidth} R{.13\textwidth} R{.14\textwidth} Y@{}}
+\toprule
+\textbf{Era ($r_{\mathrm{bps}}$)} & \textbf{UTXO} & \textbf{\fld{baseFee}} & \textbf{Burned (c)} & \textbf{Miner (c)} & \textbf{Total (c)} & \textbf{Effective rate on input}\\
+\midrule
+Era~0 (4~bps) & 1~c & 2 & 0.000002 & 0.000400 & 0.000402 & 0.0402\%\\
+Era~0 (4~bps) & 10~c & 2 & 0.000002 & 0.004000 & 0.004002 & 0.0400\%\\
+Era~0 (4~bps) & 100~c & 2 & 0.000002 & 0.040000 & 0.040002 & 0.0400\%\\
+Era~0 (4~bps) & 1,000~c & 2 & 0.000002 & 0.400000 & 0.400002 & 0.0400\%\\
+Era~0 (4~bps) & 10~c & 50,000 & 0.050000 & 0.004000 & 0.054000 & 0.5400\%\\
+Era~0 (4~bps) & 1,000~c & 50,000 & 0.050000 & 0.400000 & 0.450000 & 0.0450\%\\
+\midrule
+Era~11+ (20~bps) & 1~c & 2 & 0.000002 & 0.002000 & 0.002002 & 0.2002\%\\
+Era~11+ (20~bps) & 10~c & 2 & 0.000002 & 0.020000 & 0.020002 & 0.2000\%\\
+Era~11+ (20~bps) & 100~c & 2 & 0.000002 & 0.200000 & 0.200002 & 0.2000\%\\
+Era~11+ (20~bps) & 1,000~c & 2 & 0.000002 & 2.000000 & 2.000002 & 0.2000\%\\
+Era~11+ (20~bps) & 10~c & 50,000 & 0.050000 & 0.020000 & 0.070000 & 0.7000\%\\
+Era~11+ (20~bps) & 1,000~c & 50,000 & 0.050000 & 2.000000 & 2.050000 & 0.2050\%\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.14}
+\tabtitle{tab:scen3}{Scenario 3: total miner revenue per block (subsidy + \fld{sec_fee}, in coins) and annualized security budget (\% of 20,999,947.48-coin supply at 52,560~blocks/yr) across four daily reserve gross settlement turnover rates. Bridge releases add $2\times r_{\mathrm{bps}}$ on top.}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.17\textwidth} R{.08\textwidth} R{.07\textwidth} R{.16\textwidth} R{.16\textwidth} R{.16\textwidth} Y@{}}
+\toprule
+\textbf{Era (years)} & \textbf{Subsidy} & \textbf{Rate} & \textbf{0.1\%/day} & \textbf{0.5\%/day} & \textbf{1.0\%/day} & \textbf{2.0\%/day}\\
+\midrule
+Era~0 (0--4) & 50.000 & 4~bps & 50.058 (12.53\%) & 50.292 (12.59\%) & 50.583 (12.66\%) & 51.167 (12.81\%)\\
+Era~6 (24--28) & 0.781 & 4~bps & 0.840 (0.21\%) & 1.073 (0.27\%) & 1.365 (0.34\%) & 1.948 (0.49\%)\\
+Era~7 (28--32) & 0.391 & 12~bps & 0.566 (0.14\%) & 1.266 (0.32\%) & 2.141 (0.54\%) & 3.891 (0.97\%)\\
+Era~11 (44--48) & 0.024 & 20~bps & 0.316 (0.08\%) & 1.483 (0.37\%) & 2.941 (0.74\%) & 5.858 (1.47\%)\\
+Era~26+ (104+) & 0.000 & 20~bps & 0.292 (0.07\%) & 1.458 (0.37\%) & 2.917 (0.73\%) & 5.833 (1.46\%)\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+
+\begin{multicols}{2}
+
+\section{Reserve-chain dynamics and trade-offs}\label{sec:tradeoffs}
+Specie's fee and state-space rules are calibrated for a reserve and
+store-of-value base layer, not a retail spend chain. Small, urgent
+payments belong on registered payment systems backed by Specie reserves.
+Evaluated against that role, several design choices and economic
+tensions govern long-term equilibrium:
+
+\subsection{Reserve-layer selection and custody}
+\begin{itemize}
+\item \emph{No miner priority tip.} Because \fld{realized_fee} is
+  burned and miners rank transactions by $\mathrm{sec\_fee}/\mathrm{TxLoad}$,
+  a small urgent transfer cannot outbid a large reserve movement by
+  attaching an extra miner tip. On a reserve chain this ordering is
+  intentional: high-value settlement and reserve rebalancing take
+  precedence during congestion without a first-price bidding war,
+  while bridge releases compete through their own 4-batch, 32-release
+  channel at $2\times r_{\mathrm{bps}}$.
+\item \emph{Denomination-linked dust floor.} At high coin valuations,
+  $\mathrm{FLOOR}=0.021$~coin prices small retail balances off the
+  reserve chain (for example, about \$1,000 at a \$1~trillion market
+  cap), matching its role as a vault layer bounded by $2^{30}$ state
+  slots.
+\item \emph{Vault custody rotation.} Because \fld{sec_fee} taxes gross
+  input $\sum a_{\mathrm{in}}$, self-transfers, UTXO consolidation and
+  cold-storage key rotations pay 4~bps in Eras~0--6 and 20~bps from
+  Era~11 onward. For long-term store-of-value vaults rotated once
+  every 5--10~years, a one-time 20~bps move amortizes to 2--4~bps per
+  year, below typical physical bullion custody costs, while
+  discouraging frequent on-chain churn.
+\end{itemize}
+
+\subsection{Exchange listing and off-chain netting elasticity}
+Two countervailing market forces determine the long-term reserve
+turnover base that funds proof-of-work security under Table~\ref{tab:scen3}:
+\begin{enumerate}
+\item \emph{Exchange listing of the reserve coin.} Listing Specie
+  directly on exchanges anchors it as a liquid store of value that
+  holders can acquire and self-custody on the reserve chain without
+  touching a bridge, or convert into any registered payment system
+  when needed. Exchange deposits, withdrawals, cold-wallet sweeps and
+  inter-exchange arbitrage generate persistent reserve settlement flow
+  paying \fld{sec_fee} independently of bridge exit volume. At 4~bps
+  (Eras~0--6), reserve settlement sits inside typical exchange
+  spreads; at 20~bps (Era~11+), the fee widens inter-exchange
+  arbitrage bands modestly and discourages frequent small withdrawals,
+  while institutional custody flows and long-term self-custody
+  withdrawals continue to anchor reserve turnover.
+\item \emph{Off-chain netting between registered payment systems.}
+  Moving reserves from one registered payment system to another across
+  the reserve chain incurs $\mathrm{release\_fee}+\mathrm{sec\_fee}$:
+  12~bps in Eras~0--6, rising to 60~bps ($40+20$~bps) from Era~11
+  onward. At 12~bps, settling directly through Specie is cheaper than
+  holding idle cross-system liquidity inventory. At 60~bps, liquidity
+  providers and clearinghouses can profitably net bilateral user flows
+  off-chain for a narrower spread and touch the reserve only for net
+  imbalances. Higher terminal rates therefore trade off against lower
+  bridge-release velocity (a Laffer-curve elasticity); the
+  post-subsidy security budget depends on the combined reserve
+  settlement base of exchange and custody flows plus net inter-system
+  rebalancing.
+\end{enumerate}
+
+\subsection{Lump-sum payout: reward variance and pool rebates}
+Paying 100\% of \fld{sec_fee} directly to the including block's coinbase
+creates two late-era tensions once block subsidies shrink:
+\begin{itemize}
+\item \emph{Single-block fee spikes.} Ad-valorem fees address average
+  uncongested revenue, not per-block reward variance (Carlsten et al.~[5]).
+  In late eras, a single large transfer (for example, 100,000~coins paying
+  40~coins late in Era~6 or 200~coins in Era~11+) exceeds the block
+  subsidy by orders of magnitude, creating an incentive to re-mine the
+  tip. Splitting large vault moves across UTXOs and blocks mitigates this
+  at the wallet layer; Bitcoin anchoring bounds deep reorganizations but
+  not one-block tip races.
+\item \emph{Private pool rebates.} Because the including miner receives
+  the full fee, large senders have an incentive in late eras to route
+  transfers privately to large pools for off-chain kickbacks, and miners
+  moving their own coins pay themselves. Both erode effective security
+  spend and favor large pools over small miners.
+\end{itemize}
+Both effects are negligible during the first two decades while subsidies
+dominate (4~bps holds for $\approx 28$~years before Era~7). If late-era
+variance or rebating materializes, a future consensus upgrade can route
+most of \fld{sec_fee} into a rolling fee-smoothing reservoir distributed
+over subsequent blocks while leaving a small direct share to cover
+marginal proving cost.
+
+\subsection{Rate-schedule step and encoding trade-offs}
+\begin{itemize}
+\item \emph{Era~7 rate step.} The security-fee schedule holds at 4~bps
+  through Era~6 and jumps $3\times$ to 12~bps at height $1{,}470{,}000$
+  before stepping more gradually ($16,18,19,20$~bps). That single-block
+  discontinuity creates a predictable incentive to consolidate UTXOs,
+  rotate cold vaults and settle pending bridge exits ahead of the
+  Era~7 boundary.
+\item \emph{Output-heavy proving discount ($\approx 3.53\times$).}
+  Because each input carries a 7,192-byte XMSS signature while each
+  output is 104~bytes, \fld{vsize} weights inputs to outputs at
+  $70{:}1$ whereas proving load weights them at $8{:}1$. A
+  1-in/32-out fan-out ($\mathrm{vsize}=10{,}647$~B $\approx
+  1.41\times\mathrm{VSIZE\_REF}$, $\mathrm{TxLoad}=5$) therefore
+  burns $3.53\times$ less \fld{realized_fee} per unit of proving load
+  during congestion than a 1-in/2-out payment. Mempool selection still
+  prices it accurately against miners because \eqref{eq:txload}
+  divides \fld{sec_fee} by $\mathrm{TxLoad}=5$.
+\end{itemize}
+
+All monetary constants in Table~\ref{tab:consts} are consensus-fixed;
+only the genesis timestamp and initial difficulty ceiling
+(\fld{MAX_TARGET}) are chosen at network genesis.
+
+\section*{References}
+\begin{enumerate}[label={[\arabic*]},leftmargin=1.8em,itemsep=.25\baselineskip]
+\item Specie Protocol Data Structures and Consensus Specification.
+\item Specie Consensus Parameter Export, Fee-Model Known-Answer Test
+  Vectors and ASERT Difficulty Known-Answer Test Vectors.
+\item Specie Bridge-In Relay and Batch Release Specification.
+\item Specie Formal Supply Conservation Proof (Lean ledger model:
+  per-block and from-genesis conservation theorems \fld{block_supply}
+  and \fld{run_from_genesis}).
+\item M.~Carlsten, H.~Kalodner, S.~M.~Weinberg, and A.~Narayanan.
+  \emph{On the Instability of Bitcoin Without the Block Reward}.
+  ACM CCS, 2016.
+\end{enumerate}
+
+\end{multicols}
+\end{document}

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" font-family="'Times New Roman', 'Nimbus Roman', 'Liberation Serif', serif">
+  <defs>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="7.5" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8" fill="none" stroke="#000" stroke-width="1.2"/>
+    </marker>
+    <marker id="ars" markerWidth="9" markerHeight="9" refX="1" refY="4" orient="auto-start-reverse">
+      <path d="M8,0 L0,4 L8,8" fill="none" stroke="#000" stroke-width="1.2"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1000" height="700" fill="#fff"/>
+
+  <!-- parties -->
+  <circle cx="150" cy="62" r="30" fill="none" stroke="#000" stroke-width="1.5"/>
+  <text x="150" y="71" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">A</text>
+  <rect x="90" y="104" width="120" height="40" rx="7" fill="none" stroke="#000" stroke-width="1.2"/>
+  <text x="150" y="130" text-anchor="middle" font-size="17" fill="#000">token &#945;</text>
+
+  <circle cx="850" cy="62" r="30" fill="none" stroke="#000" stroke-width="1.5"/>
+  <text x="850" y="71" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">B</text>
+  <rect x="790" y="104" width="120" height="40" rx="7" fill="none" stroke="#000" stroke-width="1.2"/>
+  <text x="850" y="130" text-anchor="middle" font-size="17" fill="#000">token &#946;</text>
+
+  <!-- phase 1: prepare -->
+  <text x="20" y="196" font-size="15" fill="#777" letter-spacing="2">PREPARE</text>
+  <rect x="105" y="170" width="215" height="42" rx="7" fill="none" stroke="#000" stroke-width="1.1"/>
+  <text x="212" y="197" text-anchor="middle" font-size="16" fill="#000">&#945; &#8594; preparation state</text>
+  <rect x="680" y="170" width="215" height="42" rx="7" fill="none" stroke="#000" stroke-width="1.1"/>
+  <text x="788" y="197" text-anchor="middle" font-size="16" fill="#000">&#946; &#8594; preparation state</text>
+  <line x1="330" y1="191" x2="670" y2="191" stroke="#000" stroke-width="1.1" marker-end="url(#ar)" marker-start="url(#ars)"/>
+  <text x="500" y="178" text-anchor="middle" font-size="16" font-style="italic" fill="#555">exchange histories, agree deadline &#964;</text>
+
+  <!-- phase 2: commit -->
+  <text x="20" y="358" font-size="15" fill="#777" letter-spacing="2">COMMIT</text>
+  <rect x="240" y="298" width="520" height="112" rx="10" fill="none" stroke="#000" stroke-width="1.8"/>
+  <text x="500" y="330" text-anchor="middle" font-size="20" font-weight="bold" fill="#000">uniqueness oracle</text>
+  <rect x="260" y="346" width="235" height="48" rx="6" fill="none" stroke="#000" stroke-width="0.9"/>
+  <text x="377" y="376" text-anchor="middle" font-size="16" fill="#000">record: &#945; &#8594; swap(A, B, &#964;)</text>
+  <rect x="505" y="346" width="235" height="48" rx="6" fill="none" stroke="#000" stroke-width="0.9"/>
+  <text x="622" y="376" text-anchor="middle" font-size="16" fill="#000">record: &#946; &#8594; swap(B, A, &#964;)</text>
+
+  <line x1="200" y1="216" x2="350" y2="342" stroke="#000" stroke-width="1.3" marker-end="url(#ar)"/>
+  <text x="252" y="282" text-anchor="end" font-size="18" fill="#000">commit</text>
+  <line x1="800" y1="216" x2="650" y2="342" stroke="#000" stroke-width="1.3" marker-end="url(#ar)"/>
+  <text x="748" y="282" text-anchor="start" font-size="18" fill="#000">commit</text>
+
+  <text x="500" y="436" text-anchor="middle" font-size="16" font-style="italic" fill="#555">each record&#8217;s value is computable from the agreed terms &#8212;</text>
+  <text x="500" y="457" text-anchor="middle" font-size="16" font-style="italic" fill="#555">each party simply queries for the other&#8217;s</text>
+
+  <!-- phase 3: decide -->
+  <text x="20" y="528" font-size="15" fill="#777" letter-spacing="2">DECIDE</text>
+  <line x1="280" y1="412" x2="228" y2="466" stroke="#000" stroke-width="1.2" marker-end="url(#ar)"/>
+  <line x1="720" y1="412" x2="772" y2="466" stroke="#000" stroke-width="1.2" marker-end="url(#ar)"/>
+
+  <rect x="105" y="474" width="380" height="126" rx="9" fill="none" stroke="#000" stroke-width="1.2"/>
+  <text x="295" y="505" text-anchor="middle" font-size="18" font-weight="bold" fill="#000">both records present before &#964;</text>
+  <text x="295" y="533" text-anchor="middle" font-size="16" fill="#000">the counterparty&#8217;s record, with its proof,</text>
+  <text x="295" y="555" text-anchor="middle" font-size="16" fill="#000">satisfies the swap condition:</text>
+  <text x="295" y="580" text-anchor="middle" font-size="16" font-weight="bold" fill="#000">the tokens change owners</text>
+
+  <rect x="515" y="474" width="380" height="126" rx="9" fill="none" stroke="#000" stroke-width="1.2"/>
+  <text x="705" y="505" text-anchor="middle" font-size="18" font-weight="bold" fill="#000">a record absent at deadline &#964;</text>
+  <text x="705" y="533" text-anchor="middle" font-size="16" fill="#000">the swap condition returns</text>
+  <text x="705" y="555" text-anchor="middle" font-size="16" fill="#000">each token to its owner:</text>
+  <text x="705" y="580" text-anchor="middle" font-size="16" font-weight="bold" fill="#000">nothing is lost</text>
+
+  <!-- footnote -->
+  <line x1="60" y1="632" x2="940" y2="632" stroke="#000" stroke-width="0.7"/>
+  <text x="60" y="660" font-size="18" font-style="italic" fill="#000">Either both tokens change hands or neither does. No escrow, no funds held by a third party, no communication</text>
+  <text x="60" y="684" font-size="18" font-style="italic" fill="#000">needed after committing &#8212; the oracle&#8217;s record is the referee, and it does not know it is refereeing.</text>
+</svg>

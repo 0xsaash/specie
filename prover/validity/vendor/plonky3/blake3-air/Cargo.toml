@@ -1,0 +1,22 @@
+[package]
+name = "p3-blake3-air"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+# Deps are declared as the cf7bd91 GIT refs (the p3-uni-stark idiom), NOT workspace=true: the prover
+# workspace's [patch] redirects them to vendor/plonky3/* paths, while an OUTER workspace that path-deps
+# the prover (the GoldiBear recursion clone) resolves them to the same git rev its own p3-* deps use —
+# one crate instance either way. workspace=true would pin the vendored paths unconditionally and split
+# the crate graph in the outer workspace.
+[dependencies]
+itertools = { version = "0.13", default-features = false, features = ["use_alloc"] }
+p3-air         = { path = "../air" }
+p3-field       = { path = "../field" }
+p3-matrix      = { path = "../matrix" }
+p3-maybe-rayon = { path = "../maybe-rayon" }
+rand = { version = "0.8.5", default-features = false }
+tracing = { version = "0.1", default-features = false }
+
+[features]
+parallel = ["p3-maybe-rayon/parallel"]

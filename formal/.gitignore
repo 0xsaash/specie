@@ -1,0 +1,4 @@
+# Lean build artifacts: the lake build directory and the generated lake manifest.
+
+/.lake/
+/lake-manifest.json

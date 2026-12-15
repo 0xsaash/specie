@@ -1,0 +1,10 @@
+# word_cmp_lex gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [745,1117]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 6 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(l[1117] * (l[1117] - 1))
+(l[1117] - (l[1116] + ((1 - l[744]) * ((1 - l[370]) * l[742]))))
+(l[1118] - (l[1117] + ((1 - l[745]) * ((1 - l[369]) * l[741]))))
+(l[745] * (l[745] - 1))
+(l[745] - (l[744] + ((1 - l[744]) * ((l[370] - l[742]) * (l[370] - l[742])))))
+(l[746] - (l[745] + ((1 - l[745]) * ((l[369] - l[741]) * (l[369] - l[741])))))

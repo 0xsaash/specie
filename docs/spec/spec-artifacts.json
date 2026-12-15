@@ -1,0 +1,333 @@
+{
+  "bundle_version": 5,
+  "spec_version": "1.7",
+  "rules_version": 1,
+  "export_version": 119,
+  "network_designation": {
+    "parameters": "docs/spec/network-parameters.json",
+    "max_target_hex": "0000010000000000000000000000000000000000000000000000000000000000",
+    "max_target_compact": "0x1e010000",
+    "signing_network_ids": {
+      "mainnet": 1,
+      "testnet": 2,
+      "regtest": 3
+    },
+    "launch_fork_schedule": [
+      [
+        0,
+        0
+      ]
+    ],
+    "publication_genesis": {
+      "identifier_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "role": "dummy publication value; not an operational network pin"
+    },
+    "verifier_profile": "docs/spec/verifier-profile.json",
+    "genesis_rule": "the selected network definition fixes the exact header and identifier subject to the specification genesis-validity requirements"
+  },
+  "files": [
+    {
+      "path": "conformance/bridge_release_kats.json",
+      "sha256": "a7eec8349d753d0ee872a5e562a7efa9aab4700f87b355d802dd2d74f1f74b66",
+      "bytes": 5300,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/coinbase_kats.json",
+      "sha256": "c0b60315e40a47f55a0e43e2d48d5c55c03243b4c5f0d9cef8b5a1ae93562b7f",
+      "bytes": 787,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/consensus_constants.json",
+      "sha256": "1114e50682a42da654ca0a9edbede9ea1bf8c4d668238622c678c62a011d244d",
+      "bytes": 6213,
+      "normative_scope": "consensus numeric values; genesis_constants and registration.envelope_conformance.min_* are informative export metadata; exact network and verifier pins are specified separately"
+    },
+    {
+      "path": "conformance/difficulty_kats.json",
+      "sha256": "ff21cb83d2cfa6b7b85960d80b3de32ff3144aa0551a9a81fb002e7689e816a4",
+      "bytes": 4935,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/execution_kats.json",
+      "sha256": "6c7baf3556ca22ac6d0991680df78d78465dcf1919e39808ba3c66bcf192fb6d",
+      "bytes": 6123,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/fee_model_kats.json",
+      "sha256": "a1601630f4df3d003b5512c2f5986a24fbbbf4d2881370b223f1c2556ca49c8d",
+      "bytes": 3824,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/history_accumulator_kats.json",
+      "sha256": "c9c531c91b7ec8f8f83dc585c4e2b7da67bbbaf86f8213a8b45450038be7b86c",
+      "bytes": 110469,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/mainnet/fold_vk.bin",
+      "sha256": "9582f9fbbe396463a057af81f8cd5ba73fdee5867eaea37ac7074093879998bc",
+      "bytes": 1525,
+      "normative_scope": "depth-7 chain-aggregate verifier data; network bindings as recorded in the verifier profile"
+    },
+    {
+      "path": "conformance/nullifier_kats.json",
+      "sha256": "7f8d57f09dfea1222a6302baafc77d3a0efe57a57356528bfb4df4d35189bee4",
+      "bytes": 21361,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/parse_boundary_kats.json",
+      "sha256": "d1e8a385893768e3e5711c7e174f1a3f28f3ba8f2a97de747cfff6c60f4696eb",
+      "bytes": 239807,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/payload_kats.json",
+      "sha256": "bb3fa7d89ed9224c196e0d49ba5552c2e1411a8c80ecb540cb08302ee7c43047",
+      "bytes": 92269,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/placement_kats.json",
+      "sha256": "8e1eb478e52a7f1dd48519138531795228779aca37a9eb83969dd0882b3192de",
+      "bytes": 6095,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": [
+          {
+            "case": "/negatives/0",
+            "name": "range_output",
+            "check": "slot range",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/1",
+            "name": "range_input",
+            "check": "slot range",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/2",
+            "name": "input_wrong_slot",
+            "check": "slot check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/3",
+            "name": "input_empty_slot",
+            "check": "slot check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/4",
+            "name": "input_same_slot_twice_in_tx",
+            "check": "slot check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/5",
+            "name": "input_same_slot_twice_across_txs",
+            "check": "slot check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/6",
+            "name": "input_created_this_block",
+            "check": "slot check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/7",
+            "name": "output_occupied_in_parent",
+            "check": "insertion check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/8",
+            "name": "output_freed_this_block",
+            "check": "insertion check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          },
+          {
+            "case": "/negatives/9",
+            "name": "output_written_twice",
+            "check": "insertion check",
+            "reason_field": "reject",
+            "reason_scope": "normative"
+          }
+        ]
+      }
+    },
+    {
+      "path": "conformance/producer_body_kats.json",
+      "sha256": "010eb0ba21a2d9dc96a95c7fcf36cd4fe4f91a5a02e4638ea16c29fd6d66516a",
+      "bytes": 268866,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/registration_kats.json",
+      "sha256": "3bbeacd22c489c115abc3db9424426e66fd57d214a5604b652c403f4d415a8cf",
+      "bytes": 2818,
+      "normative_scope": "supported_envelope_versions, release_trace_width and release_num_pis normative; envelope_conformance.min_* describe the standalone prover configuration and do not select the recursive release envelope; vectors constrain their stated cases only",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/registry_kats.json",
+      "sha256": "7eba87b7897e7dff40cf08b269bc81d4f1fbff6e04579cf915289a2e9b20c665",
+      "bytes": 14006,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "conformance/regtest/fold_vk.bin",
+      "sha256": "73f3a44a8b760bb1d32896fa77a490ea14ce8f811e863146c2659e58239090ef",
+      "bytes": 1525,
+      "normative_scope": "depth-3 chain-aggregate verifier data; network bindings as recorded in the verifier profile"
+    },
+    {
+      "path": "conformance/tx_kats.json",
+      "sha256": "a5eabede2b5fc6f92c65836f845db84266b9f8164bd9d9d12fa6ab3290faf729",
+      "bytes": 679765,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
+      "path": "docs/spec/bitcoin-anchor-profile.json",
+      "sha256": "6028fa568f7127d959b8541721d1e71c93187c9a43d46ab388313bbe835a9341",
+      "bytes": 462,
+      "normative_scope": "Bitcoin mainnet binding, anchor wire format and confirmation floor"
+    },
+    {
+      "path": "docs/spec/generated/consts.tex",
+      "sha256": "a1d870fc2f1aeb0a6ecd7cf4e676e84ba4f840c92a14c47edd3cebfce2cb9d0f",
+      "bytes": 4422,
+      "normative_scope": "generated rendering of consensus constants"
+    },
+    {
+      "path": "docs/spec/generated/profile-consts.tex",
+      "sha256": "8d8e05c2e99d155b49febb43b5ce640e2a95206cc0820c574d212b71816e65bd",
+      "bytes": 1359,
+      "normative_scope": "source-derived limits and envelope pins"
+    },
+    {
+      "path": "docs/spec/network-parameters.json",
+      "sha256": "a4664ee25fcd47ad97c4219d2eb5de7ed9198b76fcc6e71a4e966d02a5306dc2",
+      "bytes": 491,
+      "normative_scope": "maximum target and signing domains normative; publication_genesis is an illustrative dummy, not an operational network pin"
+    },
+    {
+      "path": "docs/spec/poseidon2-w24-profile.json",
+      "sha256": "28dbbbfd714c641001a7873a6699aa097f47df534808e810f2cb2b295635414e",
+      "bytes": 10909,
+      "normative_scope": "complete width-24 permutation profile"
+    },
+    {
+      "path": "docs/spec/verifier-profile.json",
+      "sha256": "ce684ffedec03166a6554be9b42e7b12a4481fa8febcf7481e9cb6111104215b",
+      "bytes": 5338,
+      "normative_scope": "proof verifier source, build, runtime settings, formats and artifact digests"
+    },
+    {
+      "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
+      "sha256": "d2081eddc8bbb5c2c6ee6d6e7e81b8f37f7b8bebaf5bfa424032dafdaf2a0837",
+      "bytes": 2638171,
+      "normative_scope": "designated proof-verifier binary at the profile entry points"
+    },
+    {
+      "path": "docs/spec/verifier-profile/release-common.bin",
+      "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073",
+      "bytes": 765,
+      "normative_scope": "trusted release-envelope common circuit data"
+    },
+    {
+      "path": "node/test/fixtures/release_accept.json",
+      "sha256": "684b53372b8130151bd3680640130c9b3d19a237ddcf89a9f1ca72c0efafbd3c",
+      "bytes": 6246760,
+      "normative_scope": "production release-envelope D_release and release acceptance cases"
+    },
+    {
+      "path": "prover/validity/src/signing_domain.rs",
+      "sha256": "ff2fbef3c93e561e1df1f5fb9716b64e2700c291c6898c64f6cbb79082c27059",
+      "bytes": 8081,
+      "normative_scope": "Network::fork_schedule launch entries only"
+    }
+  ]
+}

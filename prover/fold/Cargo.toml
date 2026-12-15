@@ -1,0 +1,12 @@
+# Cargo workspace for the specie-fold crates, the fold machinery behind aggregate proofs.
+# The fold uses the vendored GoldiBear workspace and shares the validity prover's
+# Plonky3 crates, including its preprocessed-trace implementation of p3-uni-stark.
+# Tests build at opt-level 3 because the consensus-gate tests are unusably slow unoptimized.
+[workspace]
+members = ["specie-fold"]
+resolver = "2"
+exclude = ["vendor"]
+
+[profile.test]
+opt-level = 3
+

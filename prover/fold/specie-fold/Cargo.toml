@@ -1,0 +1,60 @@
+# Cargo manifest for specie-fold: the IVC fold machinery (wrap verifier, canonicity circuits,
+# consensus-gate testkit) and the C ABI the node links.
+# Builds as cdylib (private dependencies, only the C ABI exported), rlib (Rust tests) and
+# staticlib. Features: history (default), timing, fault-injection, test-seams (test-only forge
+# seams) and gpu (CUDA Merkle). All p3-* crates are the single vendored copy used by the prover.
+
+[package]
+name = "specie-fold"
+description = "Specie IVC fold machinery: the wrap verifier, canonicity circuits, and consensus-gate testkit"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib", "staticlib"]
+
+[features]
+default = ["history"]
+timing = ["plonky2/timing"]
+fault-injection = []
+# Forge seams are off in production builds; cargo test enables them via the self dev-dependency.
+test-seams = ["p3-fri/test-forge", "specie-prover/test-fixtures"]
+history = []
+gpu = ["dep:cuda-dft", "dep:rayon", "specie-prover/gpu"]
+simd-avx512 = ["specie-prover/simd-avx512"]
+
+[dependencies]
+plonky2 = { path = "../vendor/plonky2_goldibear/plonky2", features = ["std", "koalabear-ext8"] }
+log = { version = "0.4.14", default-features = false }
+p3-uni-stark = { path = "../../validity/vendor/p3-uni-stark" }
+specie-prover = { path = "../../validity" }
+cuda-dft = { path = "../../cuda-dft", optional = true }
+rayon    = { version = "1", optional = true }
+
+p3-air = { path = "../../validity/vendor/plonky3/air" }
+p3-challenger = { path = "../../validity/vendor/plonky3/challenger" }
+p3-commit = { path = "../../validity/vendor/plonky3/commit" }
+p3-dft = { path = "../../validity/vendor/plonky3/dft" }
+p3-field = { path = "../../validity/vendor/plonky3/field" }
+p3-fri = { path = "../../validity/vendor/plonky3/fri" }
+p3-koala-bear = { path = "../../validity/vendor/plonky3/koala-bear" }
+p3-matrix = { path = "../../validity/vendor/plonky3/matrix" }
+p3-merkle-tree = { path = "../../validity/vendor/plonky3/merkle-tree" }
+p3-symmetric = { path = "../../validity/vendor/plonky3/symmetric" }
+
+serde_cbor = { version = "0.11.2" }
+sha2 = { version = "0.10" }
+
+# The portable Rust backend avoids exporting C blake3 symbols that collide with the node's own
+# blake3 at link time; output is byte-identical.
+blake3 = { version = "1", features = ["pure"] }
+
+[dev-dependencies]
+env_logger = { version = "0.9.0", default-features = false }
+log = { version = "0.4.14", default-features = false }
+serde_json = { version = "1.0" }
+specie-prover = { path = "../../validity", features = ["test-fixtures"] }
+specie-fold = { path = ".", features = ["test-seams"] }
+
+[build-dependencies]
+sha2 = "0.10"

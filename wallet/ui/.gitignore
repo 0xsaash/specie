@@ -1,0 +1,8 @@
+# Git ignore rules for the wallet UI: dependencies, build output, Tauri target dir,
+# machine-local overrides and macOS metadata.
+
+node_modules/
+dist/
+src-tauri/target/
+*.local
+.DS_Store

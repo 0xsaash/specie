@@ -1,0 +1,94 @@
+// Small shared UI building blocks for the wallet: panel, field, QR code, stat row, copy button,
+// error text, spinner and signing overlay.
+
+import { QRCodeSVG } from "qrcode.react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+export function Panel({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="panel">
+      {title && <div className="panel-h">{title}</div>}
+      {children}
+    </div>
+  );
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span className="lbl">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function DevBadge({ label }: { label: string }) {
+  return (
+    <span className="devbadge" title="All data is fabricated by the in-process fixture walletd">
+      <span className="dot" /> {label}
+    </span>
+  );
+}
+
+export function Qr({ value, size = 168 }: { value: string; size?: number }) {
+  return (
+    <div className="qr">
+      <QRCodeSVG value={value} size={size} bgColor="#f4ecdd" fgColor="#0b0a08" level="M" />
+    </div>
+  );
+}
+
+export function Stat({ k, v }: { k: string; v: ReactNode }) {
+  return (
+    <div className="row" style={{ padding: "7px 0" }}>
+      <span className="k">{k}</span>
+      <span className="v">{v}</span>
+    </div>
+  );
+}
+
+/** Copy-to-clipboard button; with `secret` the clipboard is wiped after clearAfterMs. */
+export function Copy({ text, secret = false, clearAfterMs = 45_000 }: { text: string; secret?: boolean; clearAfterMs?: number }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (timer.current !== undefined) window.clearTimeout(timer.current); }, []);
+  async function onCopy() {
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      return;
+    }
+    setCopied(true);
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      setCopied(false);
+      if (secret) navigator.clipboard?.writeText("").catch(() => {});
+    }, secret ? clearAfterMs : 1200);
+  }
+  return (
+    <button className="btn ghost" style={{ padding: "8px 12px" }} onClick={onCopy}>
+      {copied ? (secret ? "Copied — auto-clears" : "Copied") : "Copy"}
+    </button>
+  );
+}
+
+export function ErrText({ msg }: { msg?: string }) {
+  if (!msg) return null;
+  return <div className="err">⚠ {msg}</div>;
+}
+
+/** Spinning ring that inherits the surrounding text color. */
+export function Spinner({ size = 16 }: { size?: number }) {
+  return <span className="spinner" style={{ width: size, height: size }} role="status" aria-label="working" />;
+}
+
+/** Centered busy block with spinner and label for a heavy step such as signing a transaction. */
+export function Signing({ label, sub }: { label: string; sub?: string }) {
+  return (
+    <div className="signing">
+      <Spinner size={34} />
+      <div className="signing-label">{label}</div>
+      {sub && <div className="signing-sub">{sub}</div>}
+    </div>
+  );
+}

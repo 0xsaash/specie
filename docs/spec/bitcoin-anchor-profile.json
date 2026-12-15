@@ -1,0 +1,13 @@
+{
+  "profile_version": 1,
+  "bitcoin_network": "mainnet",
+  "bitcoin_genesis_hash_display": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  "bitcoin_core_consensus_reference": "27472a542c605df547b957dd947fa301f6efa63a",
+  "anchor_magic_ascii": "SPCA",
+  "anchor_version": 1,
+  "script_prefix_hex": "6a2d",
+  "anchor_payload_bytes": 45,
+  "minimum_confirmations": 6,
+  "minimum_specie_depth": 6,
+  "commitment": "specie_header_identifier"
+}

@@ -1,0 +1,804 @@
+% Build: latexmk -pdf specie-soundness-analysis.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,booktabs,tabularx,array}
+\newcommand{\papertitle}{Classical and Post-Quantum Soundness of the Specie Proof System}
+\newcommand{\paperdate}{13 December 2026}
+  \usepackage[hmargin=21mm,vmargin=18.5mm,footskip=11mm]{geometry}
+  \usepackage{newtxtext,newtxmath}
+  \usepackage{microtype,multicol,titling,titlesec,enumitem,needspace}
+  \setlength{\parindent}{1em}
+  \setlength{\parskip}{0pt}
+  \setlength{\droptitle}{-2em}
+  \pretitle{\centering\LARGE\bfseries}
+  \posttitle{\par\medskip}
+  \preauthor{}\postauthor{}
+  \predate{\centering\small}\postdate{\par}
+  \titleformat{\section}{\normalfont\large\bfseries}{\thesection}{.6em}{}
+  \titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{.55em}{}
+  \titlespacing*{\section}{0pt}{1.6ex plus .6ex minus .2ex}{.7ex}
+  \titlespacing*{\subsection}{0pt}{1.2ex plus .4ex minus .2ex}{.5ex}
+  \setlist[enumerate]{leftmargin=1.55em,topsep=.4\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+  \setlist[itemize]{leftmargin=1.3em,topsep=.4\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+  \setlength{\columnsep}{7mm}
+  \raggedcolumns
+  \emergencystretch=1em
+  \clubpenalty=10000
+  \widowpenalty=10000
+  \displaywidowpenalty=10000
+  \brokenpenalty=10000
+\title{\papertitle}
+\author{}
+\date{\paperdate}
+\usepackage{hyperref}
+\hypersetup{hidelinks,
+  pdftitle={\papertitle},pdfsubject={Concrete classical and post-quantum soundness of the Specie verifier},
+  pdfauthor={},bookmarksnumbered=true}
+\urlstyle{tt}
+\newcommand{\src}[2]{\href{../../#1}{#2}}
+\newcommand{\fld}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\tabtitle}[2]{\par\relax\refstepcounter{table}\label{#1}\noindent\textbf{Table~\thetable.} #2\par\smallskip}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+\newcounter{theorem}
+
+\begin{document}
+  \maketitle
+
+\begin{abstract}
+A client of the Specie ledger can verify a single recursive proof in
+place of replaying the chain. We analyze the concrete soundness of this
+proof system against classical and quantum adversaries. The analysis
+follows the verifier from its checks on an individual block to its
+verification of the preceding proof. We bound the probability that
+inconsistent wire values pass the verifier's permutation check. For
+Specie's concrete parameters, we estimate the cost of finding a hash
+collision and the probability that the low-degree test accepts an invalid
+encoding. We evaluate these component bounds for parameter sets targeting
+64, 96 and 128 bits in the quantum query model. All three target parameter sets are implemented and timed on a single
+CPU server, each averaging under five minutes of proving time per block.
+\end{abstract}
+
+\begin{multicols}{2}
+
+\section{Introduction}
+Specie is a proof-of-work reserve ledger whose blocks carry proofs of
+execution. An \emph{aggregate proof} is a recursive proof for the chain
+from genesis through a given block. The prover initializes the aggregate
+with the first block. For each subsequent block, the aggregate circuit
+verifies the preceding aggregate proof and the component proofs for the
+new block. A client checks the resulting proof with a verification key
+of fixed size.
+
+We analyze three verifier parameter sets targeting 64, 96 and 128 bits
+of security in the quantum query model. All three use the same ledger
+relation, which holds when a sequence of state transitions satisfying the
+circuit constraints leads from genesis to the claimed state.
+Each set specifies the commitment digest width, the fields from which
+the verifier draws its challenges, the number of permutation challenge
+pairs and the parameters of the low-degree test. Each set requires its own verification key. A protocol upgrade can thus select a stronger verifier
+while preserving the statement a client checks.
+
+The prover uses Merkle trees to commit to
+tables of polynomial evaluations. The width of the hash output at each
+tree node limits resistance to generic collision search. The verifier tests whether connected wire positions carry
+the same value by checking a product identity with several independent
+pairs of field elements. An inconsistent assignment must satisfy the
+identity for every pair. For a fixed circuit, a larger challenge field
+or more pairs gives a smaller error bound. For the low-degree test, the verifier uses the Fast
+Reed--Solomon Interactive Oracle Proof of Proximity (FRI)~\cite{fri}.
+FRI tests whether the committed evaluations agree, at sufficiently many
+positions, with a polynomial of the prescribed degree. In each round a
+random challenge combines several entries into one, reducing the size
+of the table. The challenge field governs the chance that this fold
+conceals an inconsistency. The query count governs the chance that the
+verifier misses disagreements when it samples positions.
+
+Table~\ref{tab:ladder} gives the three parameter sets for the block
+wrapper, the recursive circuit that verifies a single block proof.
+Its row count measures circuit size after padding to a power of two.
+The permutation check enforces equality between wire positions that the
+circuit connects. With \(w\) routed wire columns and \(n\) rows, the
+check covers \(wn\) positions.
+The extension degree specifies how many base-field coordinates represent
+one FRI challenge.
+We use NIST categories 1, 3 and 5 as reference points~\cite{nistpqc}
+and express our security estimates in oracle queries.
+Section~\ref{sec:timing} reports proving times
+for the implemented configurations.
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\tabtitle{tab:ladder}{Implemented target parameter sets for the three security targets. The last four rows give component query exponents under the models of Sections~\ref{sec:cost} and~\ref{sec:ni}, before reduction losses. An exponent \(b\) denotes a scale of \(2^b\) oracle queries. Collision estimates assume an ideal hash of the stated digest width.}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+Rung & 1 & 2 & 3\\
+NIST category benchmark & 1 & 3 & 5\\
+Quantum target (bits) & 64 & 96 & 128\\
+\midrule
+FRI challenge-field degree & 8 & 8 & 16\\
+Routed wire columns & 64 & 160 & 160\\
+Permutation challenges & 23 base & 44 base & 1 ext (\(\mathbb F_{p^{16}}\))\\
+Recursive FRI queries & 59 & 102 & 128\\
+Inner FRI queries & 62 & 112 & 131\\
+Merkle digest (base-field elements) & 8 & 12 & 12\\
+Measured wrapper rows & \(2^{18}\) & \(2^{18}\) & \(2^{19}\)\\
+\midrule
+Ideal-hash collision (classical) & 123.95 & 185.93 & 185.93\\
+Ideal-hash collision (quantum) & 82.64 & 123.95 & 123.95\\
+Permutation (quantum) & 80.37 & 124.67 & 234.75\\
+Wrapper FRI (quantum) & 69.91 & 103.42 & 134.13\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\end{minipage}\par\medskip
+
+We evaluate each rung at its measured block-wrapper row count
+(\(2^{18}\) rows for rungs 1 and 2, and \(2^{19}\) rows for rung 3) and
+verify that permutation bounds clear their thresholds across every
+observed circuit (up to \(2^{19}\) rows) and that FRI clears its
+threshold up to the maximum wrapper size supported at rate \(1/16\),
+namely \(2^{20}\) rows. At code
+rate \(1/16\), each trace column is encoded by evaluating its polynomial
+at sixteen times as many points as there are rows, so a \(2^{20}\)-row
+trace uses the full \(2^{24}\)-point domain supported by the base field.
+
+\section{Proof relations and verifier configurations}\label{sec:config}
+Let \(p=2^{31}-2^{24}+1=2{,}130{,}706{,}433\), let \(F=\mathbb F_p\),
+and let \(K=\mathbb F_{p^D}\) be the FRI challenge field.
+The first two rungs use extension degree \(D=8\), giving
+\(\log_2|K|=247.91\). The third uses \(D=16\). An
+evaluation domain of size \(2^a\) in \(F^\times\) requires \(a\leq24\).
+We use \(n\) for the number of trace rows and \(N\) for the size of the
+extended evaluation domain. At code rate \(1/16\), \(N=16n\).
+
+For a verification key \(v\), let \(L_v\) contain the public inputs \(x\)
+for which the encoded relation admits a witness. Soundness is defined
+relative to \(L_v\). Applying it to the ledger's native validity rules
+requires a separate argument that every statement in \(L_v\) satisfies
+those rules.
+
+An adversary \(A\) with
+access to a random oracle \(\mathcal H\) outputs a statement \(x\) and
+a proof \(\pi\). Write \(V^{\mathcal H}(v,x,\pi)=1\) when the verifier
+accepts. The adversary's success probability is
+\[
+ \Pr_{\mathcal H,A}\bigl[x\notin L_v \ \land\
+             V^{\mathcal H}(v,x,\pi)=1\bigr].
+\]
+We consider adversaries making at most \(t_0\) oracle queries and permit
+superposition queries in the quantum setting. We say that the verifier
+meets an \(s\)-bit quantum query target if every adversary making at most
+\(2^s\) quantum oracle queries has probability less than \(1/2\) of producing
+an accepted proof for a false statement. We use this target to evaluate
+individual components. Establishing it for the aggregate verifier requires
+a bound on the full false-acceptance probability.
+
+A classical or quantum
+exponent in Table~\ref{tab:ladder} denotes the base-two logarithm of a
+query scale for a component of this experiment.
+
+Table~\ref{tab:params} distinguishes four proof layers. The inner proof
+checks block execution, the block wrapper verifies that proof, the
+aggregate circuit extends the aggregate proof by one block, and the release
+wrapper verifies a bridge release proof. FRI arity counts the entries
+combined into one per fold. Grinding requires the prover to find a nonce
+whose hash meets a prescribed bit condition before deriving query
+positions. The multiplicity \(m\) is an integer used to choose the
+distance from the code at which we evaluate the FRI bound.
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\tabtitle{tab:params}{FRI parameters for all four proof layers at the 64-bit quantum target and code rate \(1/16\). Table~\ref{tab:ladder} compares the block wrapper across all three targets. The search selects multiplicity \(m\) separately for each layer (Section~\ref{sec:fri}). Grinding difficulty is in bits.}
+\begin{center}\small
+\setlength{\tabcolsep}{2pt}\begin{tabularx}{\linewidth}{@{}Yrrrrr@{}}
+\toprule
+Layer & Rows & Arity & Queries & Grind & \(m\)\\
+\midrule
+Inner block & \(2^{18}\) & 2 & 62 & 16 & 48814\\
+Block wrapper & \(2^{18}\) & 4 & 59 & 22 & 48756\\
+Aggregate & \(2^{17}\) & 4 & 59 & 22 & 55360\\
+Release & \(2^{16}\) & 4 & 59 & 22 & 63223\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\end{minipage}\par\medskip
+
+The recursive verifier checks its circuit wiring with \(C\) independent
+challenge pairs. Across the three rungs the recursive
+FRI calculation uses rate \(1/16\), arity four and 22 grinding bits.
+
+\section{The post-quantum security ladder}\label{sec:cost}
+For \(C\) independent base-field challenge pairs, \(w\) routed wires
+and \(n\) rows, the permutation error bound has exponent \(C\log_2(p/(wn))\)
+(Proposition~1). An error exponent \(b\) denotes an error bound
+of \(2^{-b}\). In the quantum random-oracle comparison an interactive
+error exponent \(b\) contributes a query exponent \(b/2\). For a
+target quantum exponent \(\kappa\), the minimum number of pairs for the
+permutation term in this model is therefore
+\[
+ C_{\min}(w,n,\kappa)=
+ \left\lceil\frac{2\kappa}{\log_2(p/(wn))}\right\rceil,
+ \qquad wn<p .
+\]
+For a digest of \(h\) field elements the classical and quantum collision
+exponents are \(h\log_2(p)/2\) and \(h\log_2(p)/3\), respectively
+(Section~\ref{sec:ni}).
+
+\subsection{First rung (64-bit quantum target)}
+For a block wrapper at the measured \(2^{18}\) rows (or conservatively
+at \(2^{19}\) rows), 22 permutation pairs suffice for a nominal quantum
+exponent of 64. A stricter criterion comes from the error bound for
+extracting a witness from an accepting proof (Section~\ref{sec:history}).
+We choose parameters for which both the permutation and FRI error
+exponents exceed 137.32 bits across every layer. With 23 base-field
+permutation pairs, 59 recursive FRI queries and 62 inner FRI queries,
+the measured \(2^{18}\)-row block wrapper gives a permutation error
+exponent of 160.74 bits (80.37 quantum) and a FRI exponent of 139.82
+bits (69.91 quantum); even at \(2^{19}\) rows the same parameters give
+137.74 and 139.65 bits. The \(2^{17}\)-row aggregate gives 183.74
+permutation bits and 139.90 FRI bits, and the \(2^{18}\)-row inner
+block gives 139.81 FRI bits.
+
+For the eight-element digest, generic collision search costs about
+\(2^{123.95}\) classical queries or \(2^{82.64}\) quantum queries. The
+classical exponent falls 4.05 bits short of the 128-bit benchmark. The
+deployed launch verification key uses 21 permutation pairs, 54 outer
+queries and 57 inner queries on the same \(2^{17}\)-row aggregate
+(146.76 permutation bits at \(2^{18}\) and 129.8--130.0 FRI bits);
+raising those three counts to \((23,59,62)\) reaches the 137.32-bit
+criterion while keeping the aggregate inside \(2^{17}\) rows.
+
+\subsection{Second rung (96-bit quantum target)}
+Cat-3 widens the recursive commitment and transcript sponge to width-24
+Poseidon2 (rate 12, capacity 12, 12-element digest) and uses 160 routed
+wires, 102 outer FRI queries and 112 inner FRI queries over \(D=8\).
+The 12-element digest (\(371.86\) bits) gives a generic collision
+exponent of 185.93 classical bits and 123.95 quantum bits, clearing the
+96-bit quantum target by 28 bits. (For an ideal hash meeting the 192-bit
+classical birthday benchmark, a 13-element digest gives 201.43 classical
+queries.)
+
+With 102 outer queries and \(m=4\), the measured \(2^{18}\)-row block
+wrapper and \(2^{18}\)-row aggregate achieve a FRI exponent of 206.84
+bits (\(q=208.37\), \(f=206.84\); 103.42 quantum). At the largest
+observed Cat-3 circuit (the \(2^{19}\)-row bridge uniform wrapper),
+outer FRI gives 205.84 bits, and even at the \(2^{20}\) ceiling it
+gives 204.84 bits. With 112 inner queries and \(m=3\), the \(2^{18}\)-row
+inner block gives 208.65 bits (104.33 quantum).
+
+For the permutation check at 160 routed wires, Cat-3 uses 44 base-field
+pairs, giving 249.34 classical bits at \(2^{18}\) rows (124.67 quantum)
+and 205.34 at \(2^{19}\) rows (the largest Cat-3 circuit;
+Table~\ref{tab:perm}), clearing the 201.32-bit threshold across every
+Cat-3 circuit.
+
+\subsection{Third rung (128-bit quantum target)}
+For the third rung we evaluate FRI over the degree-sixteen challenge
+field \(\mathbb F_p[X]/(X^{16}-3)\) (\(\approx 2^{495.82}\) elements,
+multiplicative generator \(10+X\), two-adic generator of order
+\(2^{28}\)) in both the inner STARK and the recursive verifier, using
+width-24 Poseidon2 (rate 12, capacity 12, 12-element digest), 160 routed
+wires, 128 outer FRI queries and 131 inner FRI queries.
+
+All Cat-5 block wrappers, bridge wrappers and the aggregate circuit fit
+within \(2^{19}\) rows (the aggregate uses 338,291 rows, leaving
+\(35.5\%\) headroom). With 128 outer queries at \(2^{19}\) rows, the
+FRI query and folding exponents are 268.25 and 447.64 at \(m=10\)
+(134.13 nominal quantum bits), rising to 270.29 at \(m=13\); at the
+\(2^{20}\) ceiling they are 267.53 (\(m=10\)) and 269.57 (\(m=13\)).
+With 131 inner queries over \(D_{\mathrm{inner}}=16\), the \(2^{18}\)-row
+inner block gives 268.40 bits at \(m=10\) (134.20 quantum) and 270.48
+at \(m=13\). Every FRI layer therefore clears the 265.32-bit threshold.
+
+Instead of repeating base-field permutation pairs, Cat-5 draws one
+degree-sixteen permutation pair \((\beta,\gamma)\in\mathbb F_{p^{16}}^2\)
+and splits the grand-product and partial-product columns across 16
+base-field coordinates. At \(2^{19}\) rows and 160 routed wires, this
+gives a wire-copy error exponent of 469.50 bits (234.75 quantum; 468.50
+at \(2^{20}\)) and eliminates base-field zero-denominator prover retries
+completely. The aggregate batches 272 gate constraints and 336
+permutation constraints with 16 independent base-field challenges, giving
+a batching error exponent of \(16\log_2(p/607)=347.89\) bits
+(\(>265.32\)). The 12-element digest gives a generic quantum collision
+exponent of 123.95 in the unrestricted query model (4.05 bits below
+128; a 13-element ideal digest gives 134.28 quantum bits, and a
+17-element ideal digest gives 263.40 classical / 175.60 quantum bits).
+
+\subsection{CPU proving times}\label{sec:timing}
+Table~\ref{tab:provertime} compares the three implemented target
+configurations on blocks of 128 and 512 ordinary transfers (the minimum
+and maximum capacity classes) on a single 64-core AMD EPYC 9575F server
+(AVX-512 code generation via \texttt{-C target-cpu=native}, no GPU).
+Each class run generates three inner block proofs, wraps them with
+cached block-wrapper circuits, initializes the aggregate proof, and
+extends it across two consecutive warm recursive folds. All six final
+aggregate proofs verified with zero major page faults. Steady-state
+proving times per block are 38.5, 83.5 and 234.0 seconds at 128
+spends/block, and 71.3, 110.7 and 272.4 seconds at 512 spends/block---all
+under five minutes and well below Specie's 600-second target block
+interval.
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\tabtitle{tab:provertime}{Measured CPU proving times (seconds per block), proof sizes and peak memory for the three implemented target configurations on one 64-core AMD EPYC 9575F server (AVX-512, CPU-only, 128- and 512-spend blocks). Block generation and cached wrapping are means over three blocks; warm extension is the mean of two consecutive folds after initialization.}
+\begin{center}\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+ & Cat-1 & Cat-3\(^\dagger\) & Cat-5\\
+\midrule
+Inner block, 128 / 512 (s/blk) & 12.41 / 45.99 & 12.99 / 45.42 & 24.20 / 61.17\\
+Cached wrap, 128 / 512 (s/blk) & 19.11 / 18.40 & 36.67 / 32.67 & 130.47 / 130.89\\
+Warm fold, 128 / 512 (s/blk) & 6.94 / 6.95 & 33.85 / 32.58 & 79.33 / 80.37\\
+\midrule
+Steady-state, 128 (s/blk) & 38.46 & 83.52 & 234.00\\
+Steady-state, 512 (s/blk) & 71.34 & 110.67 & 272.44\\
+\midrule
+Initial aggregate proof (s) & 17.1 & 71.1 & 202.9\\
+Aggregate proof size (bytes) & 460,042 & 1,561,618 & 1,729,672\\
+Peak memory RSS (GiB) & 96.6 & 133.4 & 163.6\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\footnotesize
+\(^\dagger\)Timed at 44 base-field permutation pairs (warm folds 42.04 and 25.66~s at 128 spends; 35.59 and 29.57~s at 512 spends due to base-field retry draws). Cat-5's extension-field permutation had zero retries (79.19 and 79.47~s at 128; 80.18 and 80.57~s at 512). Peak RSS is measured across the combined 128- and 512-spend run.
+\end{minipage}\par\medskip
+
+The benchmark ran the proving phases sequentially without pipelining
+across blocks, and excludes one-time circuit construction (229.1, 496.7
+and 1,213.8~s, respectively) and final verification. Maturity-ring and
+proof-of-work checks run directly inside the aggregate circuit, adding
+no separate wrapper step. Because both Cat-5's block wrapper and its
+aggregate stay within \(2^{19}\) rows, Cat-5's proof size (1.65~MiB)
+remains comparable to Cat-3 (1.49~MiB) while keeping steady-state
+proving time under five minutes even at the 512-spend maximum class.
+
+\section{Copy constraints in the recursive verifier}\label{sec:perm}
+The recursive circuits use a PLONK permutation argument to enforce equality
+between wire positions connected by the circuit wiring~\cite{plonk}.
+There are \(L=wn\) routed positions, indexed by \(j\). Let \(s_j\in F\) be the
+identity label of position \(j\), let \(\sigma\) permute these positions,
+and let \(a_j\) be the wire value. A consistent assignment is constant on
+each cycle of \(\sigma\). The verifier absorbs the prover's wire commitment before drawing
+the pairs \((\beta_i,\gamma_i)\). For the profiles in Table~\ref{tab:ladder}, the recursive verifier uses
+\(F\) for each coordinate.
+
+\paragraph{Proposition 1 (product identity).}
+Suppose the position labels are distinct and the wire assignment is fixed
+and violates a copy constraint. For \(C\) independent uniform pairs in
+\(E^2\) (with \(E=F\) for Cat-1 and Cat-3, or \(E=\mathbb F_{p^{16}}\)
+and \(C=1\) for Cat-5), the probability that the two permutation
+products agree for every pair is at most
+\[
+             \min\{1,wn/|E|\}^{C}.
+\]
+
+\paragraph{Proof.}
+In the polynomial ring \(E[B,G]\) form
+\[
+ \begin{aligned}
+ f(B,G)={}&\prod_{j=1}^{L}(G+a_j+B s_j)\\
+           &-\prod_{j=1}^{L}(G+a_j+B s_{\sigma(j)}).
+ \end{aligned}
+\]
+If the products were identical, uniqueness of factorization would match
+their monic linear factors. Distinct labels force the factor with slope
+\(s_j\) on the left to match the factor belonging to \(\sigma^{-1}(j)\)
+on the right. Equality of the constant terms would then give
+\(a_j=a_{\sigma^{-1}(j)}\) for every \(j\), contrary to the hypothesis.
+Thus \(f\) is nonzero and has total degree at most \(L\). The
+Schwartz--Zippel bound gives at most \(L/|E|\) for one uniform pair.
+Independence gives the stated bound for the fixed assignment. \(\square\)
+
+The verifier implements the products through a running product and
+partial-product columns. Proposition~1 addresses the terminal product
+identity. Its use in the full verifier also requires binding the wire
+commitment and enforcing the row identities, their boundary conditions
+and the claimed polynomial openings. The proposition gives an upper bound
+on one error probability. Equality with that bound, and hence a matching
+attack cost, does not follow from the argument.
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\tabtitle{tab:perm}{Classical product-identity error exponents by routing width, challenge mode and padded row count.}
+\begin{center}\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Wires & Challenges & \(2^{18}\) & \(2^{19}\) & \(2^{20}\)\\
+\midrule
+64 & 21 base & 146.76 & 125.76 & 104.76\\
+64 & 23 base & 160.74 & 137.74 & 114.74\\
+\midrule
+160 & 44 base & 249.34 & 205.34 & 161.34\\
+160 & 1 ext (\(\mathbb F_{p^{16}}\)) & 470.50 & 469.50 & 468.50\\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{minipage}\par\medskip
+
+The other repeated base-field draw combines gate constraints. For fixed
+constraint evaluations \(u_0,\ldots,u_{k-1}\), at least one nonzero,
+\(\sum_{j=0}^{k-1}u_j A^j\) vanishes on at most \(k-1\) field elements.
+For independent draws after the evaluations are fixed, the analogous bound
+is \(((k-1)/p)^C\) when \(k-1<p\). Applying this estimate to a key
+requires its actual combination degree and the order in which the verifier receives commitments and draws
+challenges, since the coefficients must be fixed before the draw. In the inner block proof the combination challenge
+instead lies in \(K\). An independent out-of-domain evaluation of a fixed
+nonzero discrepancy polynomial of degree \(d\) has error at most
+\(d/|K|\) under uniform sampling from \(K\). Bounds for individual
+polynomials must account for the actual degree and sampling domain.
+
+\section{Transcript and opening claims}\label{sec:protocol}
+The Fiat--Shamir transformation derives the verifier's challenges by
+hashing the protocol transcript. For a challenge to test a prover claim,
+the transcript must bind the prover to that claim before the verifier
+derives the challenge. The inner
+verifier checks the claimed trace dimensions and compares the preprocessed
+commitment with the commitment derived for its fixed selector columns.
+Table~\ref{tab:transcript} gives the order in which the verifier absorbs these data and draws challenges.
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\tabtitle{tab:transcript}{Transcript for an inner block proof. Each line continues from the sponge state produced by the preceding line.}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Stage & Data absorbed and challenges drawn\\
+\midrule
+Trace & Absorb the degree, trace and preprocessed commitments, and public inputs. Draw the constraint-combination challenge.\\
+Quotient & Absorb the quotient commitment and draw an extension-field point \(\zeta\).\\
+Openings & Absorb evaluations in round, matrix, point and value order. Draw the opening-batch challenge.\\
+FRI folds & At each round absorb the fold commitment and draw its challenge. Absorb the final polynomial.\\
+Queries & Check the grinding witness and derive the query indices.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\end{minipage}\par\medskip
+
+To see the role of the opening step, consider \(k\) polynomials evaluated
+at a common point \(z\), with claimed values \(y_j\). Once these claims and
+the polynomials are fixed, their discrepancies define
+\[
+                 D_z(A)=\sum_{j=0}^{k-1} A^j\bigl(p_j(z)-y_j\bigr).
+\]
+One incorrect value makes \(D_z\) a nonzero polynomial. The chance that it
+vanishes at an independent uniform \(A\in K\) is at most
+\((k-1)/|K|\).  The opening protocol also combines
+quotients with distinct denominators \(X-\zeta\) and \(X-\zeta g\),
+where \(g\) advances one trace row. It tests proximity to a code after the
+combination. The fixed-point calculation alone does not bound that test.
+
+The recursive verifier has its own transcript. It absorbs the wire
+commitment before drawing the base-field permutation pairs, the
+grand-product and partial-product commitment before drawing the
+gate-combination challenges, and the quotient commitment before drawing
+\(\zeta\in K\). It then absorbs the openings before the FRI challenges.
+The verifier batches evaluations at \(\zeta\) and \(\zeta g\) using
+powers of a single challenge. A concrete proximity bound must accommodate both
+points, the degree pattern and the list size for the relevant code.
+
+Merkle authentication also depends on the interpretation of a leaf.
+A native verifier receives serialized rows, whereas a recursive circuit
+fixes its wire dimensions at construction. In the inner verifier,
+the opening-shape checks constrain the evaluation vector lengths. The
+commitment verifier compares each opened row length with the matrix width
+supplied by the polynomial commitment verifier. Matching the width and
+checking the Merkle path are separate steps in binding a row to its
+intended matrix.
+
+\section{Reed--Solomon proximity testing}\label{sec:fri}
+Each FRI fold reduces the domain and the allowed degree. An exceptional
+challenge can fold a word far from the code into one close to the folded
+code. The query test can also miss disagreements between successive
+committed words. The estimates below cover the FRI test after the opening
+claims have been combined. Combining claims at two evaluation points
+introduces a separate error term (Section~\ref{sec:protocol}).
+
+Let \(\rho=1/16\), put \(s=\sqrt{\rho}\), and
+choose an integer \(m\geq3\). Set \(\eta=s/(2m)\),
+\(\theta=1-s-\eta\), and \(u=m+1/2\). For a folding domain of length
+\(N_i\), the calculator evaluates
+\[
+ e_i=\frac{M}{|K|}
+       \left(\frac{(2u^5+3u\theta\rho)N_i}{3\rho^{3/2}}
+                      +\frac{u}{\sqrt\rho}\right),\qquad M=7 .
+\]
+The parenthesized expression is the linear proximity-gap error
+factor~\cite{proxgap25} used by \emph{soundcalc}~\cite{soundcalc}. For an arity-\(a\)
+fold its reference implementation applies a power-batching multiplier
+\(a-1\) at the reduced domain length. The numerical study uses \(M=7\)
+at the pre-fold length, which upper-bounds this arithmetic for \(a=2,4\)
+at the same multiplicity and rate. In particular, seven is not a bound
+on the number of nearby codewords. With explicit \(m\), the reference
+calculator's Johnson list-size estimate is \((m+1/2)/\sqrt{\rho}\),
+or \(229{,}094\) at the first-rung block-wrapper optimum
+\(m=57{,}273\).
+Any use of that list estimate in the two-point opening reduction must
+retain its dependence on \(m\).
+
+Let \(q\) be the number of queries, \(b\) the grinding difficulty, and
+\(N\) the initial domain length. The calculator uses the query term
+\[
+ e_{\mathrm{query}}
+ =\frac{2^{31-b}}{p}
+       \left((s+\eta)\,\frac{\lceil p/N\rceil N}{p}\right)^q .
+\]
+The factor involving \(N\) allows for the largest probability of an
+index obtained from a uniform base-field element. The grinding factor
+is exact for the recursive verifier's leading-zero test under uniform
+sampling. The inner challenger tests the low bits of the canonical field
+representative, giving probability \(\lceil p/2^b\rceil/p\).
+The calculator uses the larger leading-zero factor for both. Grinding
+occurs after the folding commitments. Its contribution belongs to the
+query term alone.
+
+For each layer in Table~\ref{tab:params}, we choose \(m\) to maximize
+the smaller of \(-\log_2 e_{\mathrm{query}}\) and
+\(-\log_2\max_i e_i\). The resulting error exponents are 139.81 for the
+inner block, 139.82 for the block wrapper, 139.90 for the aggregate and
+139.95 for the release wrapper. At the maximizing value \(m=48{,}756\)
+for the block wrapper, the query and folding exponents
+agree to three decimal places. Applying these figures to the verifier requires a proximity bound
+for its opening batches, list bounds at the selected radii,
+and round-by-round soundness for its folding schedule. Block et al.\ give such a framework for
+FRI and for classes of protocols that invoke it~\cite{fsfri}.
+
+\section{Classical and quantum query estimates}\label{sec:ni}
+Under Fiat--Shamir, the prover can query the oracle on different
+transcripts. An interactive probability for
+a fixed prover message therefore has a different interpretation from the
+success probability of a prover with an oracle-query budget. A round-by-round soundness
+proof designates each partial transcript as doomed or viable. For a false
+statement the initial state is doomed and an accepting final state is viable.
+The analysis bounds the probability of crossing from a doomed state to a
+viable one in a single round. This condition is stronger
+than an upper bound on a single algebraic error event.
+
+In the classical random-oracle model the transformation of Ben-Sasson,
+Chiesa and Spooner relates
+non-interactive soundness to state-restoration soundness and Merkle
+binding~\cite{bcs}. For a round error \(\varepsilon\), the nominal
+classical challenge term scales as \(t_0\varepsilon\), up to factors
+from the protocol and reduction. In the quantum
+random-oracle model, Chiesa, Manohar and Spooner give a reduction under
+round-by-round hypotheses~\cite{cms}. Suppressing protocol-dependent
+factors, the relevant terms have the form \(t_0^2\varepsilon\) and
+\(t_0^3/2^\lambda\) for interactive error \(\varepsilon\), hash length
+\(\lambda\), and quantum query budget \(t_0\). These expressions explain
+the exponents used in parameter selection. If
+\(\varepsilon=2^{-b}\), then \(t_0^2\varepsilon\) reaches one at
+\(t_0=2^{b/2}\). This substitution gives the nominal component exponents in
+Table~\ref{tab:ladder}. The constants in a reduction matter when those
+exponents lie close to the target.
+
+At the first rung the Merkle digest contains eight elements of \(F\). For an ideal hash
+with this range, the classical birthday scale is
+\(\tfrac12\log_2(p^8)=123.95\) in log queries. The generic quantum
+collision algorithm gives the corresponding one-third exponent,
+\(82.64\)~\cite{bht}. Using these numbers for the width-16 Poseidon2
+instantiation assumes that its concrete parameters resist structural
+attacks at the relevant cost. Modelling its transcript sponge as a random
+oracle is a further assumption. Collision resistance suffices for some
+Merkle binding arguments but does not by itself justify this oracle model.
+
+\section{From component estimates to aggregate proofs}\label{sec:history}
+The first rung illustrates the effect of the reduction constants.
+Let \(t\) be the adversary's quantum query budget and let \(\kappa\)
+bound the largest relaxed round-by-round knowledge error of the
+interactive protocol. Chiesa et al.~\cite[Theorems 6.10 and 11.3]{cdhz}
+give an explicit extraction bound. For \(k\) rounds and Fiat--Shamir
+query weight \(w\le t\), Theorem~6.10 bounds the state-restoration
+knowledge error by
+\[
+ 80(t+k+1)(w+k)\kappa+(t+k+1)k\,2^{-r_{\min}},
+\]
+where \(r_{\min}\) is the minimum round randomness length in bits.
+Theorem~11.3 multiplies this error by four and adds the errors of
+the vector commitment. Bounding \(w\) by \(t\) gives a leading
+contribution of \(320t^2\kappa\).
+
+For a quantum query budget of \(t=2^s\), the leading term is below
+one half precisely when
+\[
+ -\log_2\kappa > 2s+1+\log_2 320.
+\]
+This gives thresholds of 137.32, 201.32 and 265.32 bits for the three
+rungs. We apply this criterion separately to the wrapper's permutation
+and FRI error exponents.
+For the 64-bit design the leading term is 0.089 on substituting the
+measured \(2^{18}\)-row wrapper FRI exponent of 139.82 (or 0.374 on
+substituting the conservative \(2^{19}\)-row permutation exponent of
+137.74); for Cat-3 and Cat-5 the corresponding wrapper FRI values are
+0.011 (at 206.84) and 0.066 (at 268.25, \(m=10\)). Each value evaluates
+the leading term alone.
+A bound for the full verifier must also account for the round count,
+the minimum round randomness and the vector-commitment errors. Neither component error
+bounds the full protocol's round-by-round knowledge error.
+Establishing the theorem's hypotheses for Specie requires a knowledge-error bound for
+the two-point opening batch and an analysis relating the Poseidon2
+transcript and Merkle caps to the theorem's oracle construction. A cap
+consists of the node digests at a fixed level of the commitment tree.
+
+Recursion introduces a separate assumption about hashing. The circuit
+verifying a predecessor evaluates Poseidon2 to recompute its challenges.
+A security proof that gives the verifier access to an ideal random oracle
+does not by itself justify evaluating this concrete function inside the
+next circuit. Fractal makes the hash-instantiation assumption explicit
+when passing to recursive composition~\cite[Section 2.5]{fractal}.
+
+For proof-carrying data, Chiesa et al.~\cite[Theorem 1]{cgsy} give a
+setting in which recursion preserves the underlying knowledge-error bound
+at the same oracle-query budget. Their extractor recovers witnesses
+without restarting the prover. The reduction charges extraction time
+proportional to the number of proof nodes to the adversary's size. The
+authors give a separate, heuristic interpretation for recursive hash-based
+proofs. Applying this result to Specie requires an extraction guarantee
+for its instantiated verifier that remains valid when a predecessor proof
+is recovered from its successor. Appendix~\ref{sec:two} gives a conditional bound on
+the probability that the verifier accepts an aggregate proof for a false
+two-block history.
+
+All three rungs clear the single-term threshold for both wrapper checks. At the second rung the row count determines
+the number of permutation pairs needed for the target. At the third,
+the base-field domain limits the size of the circuit itself.
+For a full history, the relevant quantity is the
+probability that the verifier accepts an invalid sequence of transitions.
+Bounding that probability requires control of extraction error and cost
+across the successive proofs.
+
+\begingroup
+\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}
+\bibitem{fri} E. Ben-Sasson, I. Bentov, Y. Horesh and M. Riabzev.
+\href{https://doi.org/10.4230/LIPIcs.ICALP.2018.14}{Fast Reed--Solomon Interactive Oracle Proofs of Proximity}. ICALP, 2018.
+\bibitem{plonk} A. Gabizon, Z. J. Williamson and O. Ciobotaru.
+\href{https://eprint.iacr.org/2019/953}{PLONK: Permutations over Lagrange-bases for Oecumenical Noninteractive arguments of Knowledge}. IACR ePrint 2019/953.
+\bibitem{proxgap25} E. Ben-Sasson, D. Carmon, U. Hab\"ock, S. Kopparty and S. Saraf.
+\href{https://eccc.weizmann.ac.il/report/2025/169/}{On Proximity Gaps for Reed-Solomon Codes}. ECCC TR25-169, 2025.
+\bibitem{soundcalc} Ethereum Foundation. \href{https://github.com/ethereum/soundcalc}{Soundcalc}, reference implementation, revision \texttt{b325e30}.
+\bibitem{fsfri} A. R. Block, A. Garreta, J. Katz, J. Thaler, P. R. Tiwari and M. Zaj\c{a}c.
+\href{https://eprint.iacr.org/2023/1071}{Fiat-Shamir Security of FRI and Related SNARKs}. ASIACRYPT, 2023.
+\bibitem{bcs} E. Ben-Sasson, A. Chiesa and N. Spooner.
+\href{https://eprint.iacr.org/2016/116}{Interactive Oracle Proofs}. TCC, 2016.
+\bibitem{cms} A. Chiesa, P. Manohar and N. Spooner.
+\href{https://eprint.iacr.org/2019/834}{Succinct Arguments in the Quantum Random Oracle Model}. TCC, 2019.
+\bibitem{cdhz} A. Chiesa, Z. Di, Z. Hu and Y. Zheng.
+\href{https://eprint.iacr.org/2025/2166}{How to Prove Post-Quantum Security for Succinct Non-Interactive Reductions}. EUROCRYPT, 2026. Full version, IACR ePrint 2025/2166, 2 March 2026.
+\bibitem{fractal} A. Chiesa, D. Ojha and N. Spooner.
+\href{https://eprint.iacr.org/2019/1076}{Fractal: Post-Quantum and Transparent Recursive Proofs from Holography}. EUROCRYPT, 2020.
+\bibitem{cgsy} A. Chiesa, Z. Guan, S. Samocha and E. Yogev.
+\href{https://eprint.iacr.org/2023/1646}{Security Bounds for Proof-Carrying Data from Straightline Extractors}. TCC, 2024.
+\bibitem{bht} G. Brassard, P. H{\o}yer and A. Tapp.
+\href{https://arxiv.org/abs/quant-ph/9705002}{Quantum Algorithm for the Collision Problem}. 1997.
+\bibitem{nistpqc} National Institute of Standards and Technology.
+\href{https://csrc.nist.gov/Projects/Post-Quantum-Cryptography/Post-Quantum-Cryptography-Standardization/Evaluation-Criteria/Security-(Evaluation-Criteria)}{Security evaluation criteria for post-quantum cryptography standardization}.
+\end{thebibliography}
+\endgroup
+\appendix
+\section{A conditional bound for two blocks}\label{sec:two}
+Fix a network genesis \(G\) and the verification key \(v\) for the
+aggregate circuit with the history accumulator enabled. Suppose a client accepts an aggregate proof at height two for a false history.
+We bound the probability of this event in terms of three properties of
+the constituent proof systems. The reduction concerns the transition relation encoded by the
+circuits. In particular, its endpoints are commitments to states.
+
+\paragraph{Genesis and verification keys.}
+The client fixes the identifier and initial state root of \(G\) and
+compares them with the public inputs of the final proof. Each recursive
+fold constrains both values to equal the predecessor's corresponding
+public inputs. The base fold uses them as the initial identifier and
+state root. We require \(v\) to fix the component verification keys,
+including the permitted block-wrapper key for each capacity class
+and the keys for work, ring and active bridge checks. Selection among
+classes is constrained by the fold.
+
+\paragraph{The history relation.}
+Let a boundary record contain the block identifier, ledger and coinbase-ring
+roots, cumulative work and height, together with the network, bridge, fee
+and history data carried by the fold. Define a local step by taking the
+constraints for one block, its active component circuits and the fold's
+connections between their public inputs. For each active component proof,
+require a witness for the relation certified by that proof, expanding nested
+component proofs in the same way. Retain the checks on the header and the
+selected block class. The predecessor aggregate is represented by its
+boundary record. The resulting step relation contains no requirement to
+produce an aggregate proof.
+
+Write \(\mathcal H_2(G,x)\) if there are two such steps, the first using
+the genesis branch and the second using the recursive branch. The first
+starts at the prescribed genesis values. Its output record supplies every
+predecessor field read by the second step. The final public inputs agree
+with the client's claim \(x\) under the verifier's comparisons, including
+the tip header identifier and state root, cumulative work and height.
+This defines history in terms of the circuit interfaces. A claim about
+particular serialized block bodies would require the corresponding body
+bindings.
+
+\paragraph{Cryptographic hypotheses.}
+We use the following bounds in a common oracle experiment. Statements may
+be chosen adaptively. Let \(Q\) bound the total oracle queries made by the
+reduction, including extraction and verification, and fix a corresponding
+bound on running time.
+\begin{enumerate}
+\item Let \(e(Q)\) bound the probability that extraction fails to return a
+satisfying fold witness from an accepted aggregate proof. We require sequential
+extraction: a predecessor proof obtained from a witness can itself be
+submitted to extraction. The joint experiment must preserve the original
+accepted output and oracle distribution, or charge the statistical
+distance to \(e\). Each invocation must have this guarantee in the presence
+of the preceding transcript and auxiliary state.
+\item Let \(\ell(Q)\) bound the probability of producing an accepting set
+of active component proofs for one fold whose public values have no joint
+local-step witness. This is a one-block obligation. It includes the
+selected block wrapper and the work, ring and bridge checks called by the
+key, with their shared public values. It can be discharged by separate
+component bounds only after accounting for their bindings.
+\item Let \(s(Q)\) bound the probability of producing a proof that
+passes proof verification under \(v\), with cyclic verifier data matching the client's key (the verifier data
+carried forward by each recursive proof) and public height \(p-1\). This particular
+input is outside the fold language: the aggregate circuit constrains its
+output height to a canonical integer below \(2^{24}\).
+\end{enumerate}
+The reduction uses the agreement of the in-circuit predecessor verifier
+with proof verification under \(v\), including its public-input encoding
+and verifier data. The external verifier checks the cyclic verifier data
+against \(v\). The circuit equates the predecessor's circuit digest and
+Merkle cap for the constant and permutation columns with those of the
+current verifier.
+
+\paragraph{Proposition 2 (two-block soundness).}
+Under these hypotheses, for an adversary making at most \(q\) oracle
+queries, let \(Q=Q(q)\) cover that adversary, up to three extraction
+calls (including any reruns), and verification. The probability
+that the client accepts at height two for a claim \(x\) with
+\(\neg\mathcal H_2(G,x)\) is at most
+\[
+          \min\{1,\;3e(Q)+2\ell(Q)+s(Q)\}.
+\]
+
+\paragraph{Proof.}
+Extract a witness for the accepted aggregate proof. Its height satisfies
+\[
+                 h=1+c h_{\rm prev}\quad\text{in }F,
+                 \qquad c\in\{0,1\}.
+\]
+Here \(c=0\) selects genesis and \(c=1\) selects the predecessor proof.
+At \(h=2\) this forces \(c=1\) and \(h_{\rm prev}=1\). The witness
+therefore supplies an accepting height-one proof under the same key.
+Extract its fold witness.
+
+If this witness selects genesis, the fold starts from the public genesis
+root and identifier checked by the client. At the next fold the previous
+state root equals the selected block's input root, the previous identifier
+equals the parent hash in its header, and the cumulative-work adder starts
+from the preceding total. The fold makes the corresponding connections
+for the rest of the boundary record. Unless one of the two local component
+claims is false, their witnesses give the two steps defining
+\(\mathcal H_2(G,x)\).
+
+If the height-one witness instead selects a predecessor, the equation
+forces its height to be zero. Extract that proof's witness. At height zero
+the genesis branch is impossible, and the recursive branch must supply
+an accepting predecessor proof at height \(p-1\). This is an instance of
+the soundness event bounded by \(s(Q)\). Thus false acceptance entails an
+extraction failure in at most three calls, a false local claim at one of
+two steps, or acceptance at the excluded height. The union bound gives
+the result even when these events are dependent. \(\square\)
+
+The distinction between native and recursive verification matters here.
+The client has a tip header against which it checks the final identifier.
+The predecessor is private to the fold. The reduction uses the proof and
+public inputs recovered from that fold. Only the final proof is submitted
+to the client verifier.
+
+Proposition~2 isolates the hypotheses needed even at depth two.
+Instantiating \(\ell\) requires the batching and FRI arguments of
+Sections~\ref{sec:protocol} and~\ref{sec:fri}. A quantum instantiation
+also needs an extractor with the sequential guarantee above and a bound
+on \(Q(q)\). The component exponents in Table~\ref{tab:ladder} do not
+supply those quantities. For longer histories the analysis must track
+extraction cost and error as functions of depth.
+
+\end{multicols}
+\end{document}

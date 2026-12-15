@@ -1,0 +1,14 @@
+# Registered local effects are described in node/specs/REORG-EFFECTS.md.
+# Format: <cell>\t<test-file>\t<token that must appear in that file>.
+# ci/reorg_effect_matrix.sh compares this set with source markers and checks file/token presence.
+# It does not discover unmarked state or run the tests.
+mempool	node/test/functional/feature_mempool_reorg.py	resurrect
+mempool	node/test/functional/mempool_reorg_dropspend.py	DOUBLE-SPENT tx was wrongly resurrected
+mempool	node/test/unit/chainstate/node_context_tests.cpp	crash_mid_invalidate_restart_resurrects_the_rolled_back_tx
+tx-index	node/test/unit/storage/tx_location_records_tests.cpp	a_stale_record_still_resolves_so_the_reader_must_filter
+tx-index	node/test/functional/mempool_reorg_dropspend.py	assert_raises_rpc_error(-5, "No such transaction", a.getrawtransaction, spend_txid, True)
+reg-words	node/test/unit/chainstate/bridge_state_tests.cpp	reg_words_survive_reopen_and_reverse_on_disconnect
+agg-cursor	node/test/unit/chainstate/aggproof_retain_tests.cpp	uncoverable_heavier_branch_causes_no_disconnect
+agg-cursor	node/test/unit/chainstate/aggproof_retain_tests.cpp	cursor_does_not_survive_a_reorg_off_its_branch
+frontier	node/test/unit/node/frontier_follower_tests.cpp	follows_through_reorg
+reorg-failed-payloads	node/test/integration/bridge_lifecycle_test.cpp	still mines after the disconnect

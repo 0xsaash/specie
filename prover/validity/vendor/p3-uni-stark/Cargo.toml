@@ -1,0 +1,18 @@
+[package]
+name = "p3-uni-stark"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+itertools = { version = "0.13", default-features = false, features = ["use_alloc"] }
+p3-air         = { path = "../plonky3/air" }
+p3-challenger  = { path = "../plonky3/challenger" }
+p3-commit      = { path = "../plonky3/commit" }
+p3-dft         = { path = "../plonky3/dft" }
+p3-field       = { path = "../plonky3/field" }
+p3-matrix      = { path = "../plonky3/matrix" }
+p3-maybe-rayon = { path = "../plonky3/maybe-rayon" }
+p3-util        = { path = "../plonky3/util" }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+tracing = { version = "0.1", default-features = false }

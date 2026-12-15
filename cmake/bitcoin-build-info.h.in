@@ -1,0 +1,5 @@
+// CMake template for the build-info header.
+// CMake substitutes the source revision into BUILD_GIT_COMMIT so the binary can report
+// which commit it was built from.
+
+#define BUILD_GIT_COMMIT "@SPECIE_BUILD_REVISION@"

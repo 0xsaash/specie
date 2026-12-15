@@ -1,0 +1,3628 @@
+[
+{
+"name": "knob:narrow_on_freeze:I_FROZEN_NO_SELF_ENROL",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"A",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "knob:autoload_stamps_tip:I_WINDOW",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "knob:grace_not_persisted:I_WINDOW",
+"steps": [
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+3
+]
+},
+{
+"action": [
+"copy",
+"A",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 1,
+"iv": [
+0,
+3
+]
+}
+]
+},
+{
+"name": "knob:fresh_not_loaded:I_WINDOW",
+"steps": [
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+3
+]
+},
+{
+"action": [
+"copy",
+"A",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 1,
+"iv": [
+0,
+3
+]
+}
+]
+},
+{
+"name": "knob:enrol_before_autoload:I_SELF_ENROL_EMPTY",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "knob:mutable_granter_record:I_NO_SPURIOUS_FREEZE",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "knob:drop_rewrite_record:I_FREEZE_DURABLE",
+"steps": [
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+3
+],
+"outcome": "OK",
+"real_leaves": 65472,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"A",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"A"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:0",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:1",
+"steps": [
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:2",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+}
+]
+},
+{
+"name": "cover:3",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:4",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:5",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:6",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:7",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:8",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:9",
+"steps": [
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:10",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 1,
+"iv": [
+0,
+4
+]
+}
+]
+},
+{
+"name": "cover:11",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:12",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"boot",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:13",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:14",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:15",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:16",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:17",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:18",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:19",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+}
+]
+},
+{
+"name": "cover:20",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:21",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:22",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"A",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:23",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"A",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:24",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:25",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 1,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"boot",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:26",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"boot",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:27",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:28",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"A",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:29",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:30",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:31",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:32",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:33",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "ADDED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:34",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "ADDED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:35",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:36",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 1,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "ADDED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:37",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:38",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:39",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:40",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"B"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:41",
+"steps": [
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+2
+],
+"outcome": "OK",
+"real_leaves": 65408,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "NO_RECORD",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"C",
+"B"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+3
+],
+"outcome": "REFUSED_HOLDS",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+3
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": 192,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:42",
+"steps": [
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "NO_RECORD",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+1
+],
+"outcome": "OK",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"C",
+"C"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+3
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": 192,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:43",
+"steps": [
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+3
+],
+"outcome": "OK",
+"real_leaves": 65472,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"A"
+],
+"outcome": "NO_RECORD",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"A"
+],
+"outcome": "NO_RECORD",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:44",
+"steps": [
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+2
+],
+"outcome": "OK",
+"real_leaves": 65408,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "REFUSED_HOLDS",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"B",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:45",
+"steps": [
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"B",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "REFUSED_NO_RANGE",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 192,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+1
+],
+"outcome": "REFUSED_HOLDS",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"C",
+"C"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+3
+]
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:46",
+"steps": [
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+3
+],
+"outcome": "OK",
+"real_leaves": 65472,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+2
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"C"
+],
+"outcome": "NO_RECORD",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+3
+],
+"outcome": "OK",
+"real_leaves": 65472,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"C",
+"C"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+2
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:47",
+"steps": [
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"C",
+2
+],
+"outcome": "OK",
+"real_leaves": 65408,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"C",
+"B"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+3
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 192,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+2
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:48",
+"steps": [
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"C"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"A",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+2
+],
+"outcome": "REFUSED_HOLDS",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"C",
+1
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+3
+],
+"outcome": "REFUSED_HOLDS",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:49",
+"steps": [
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"C"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+3
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 192,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:50",
+"steps": [
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"setloc",
+"A",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+3
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 192,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"C",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:51",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"C"
+],
+"outcome": "CONFLICT",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"boot",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"B"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+2
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"C",
+"B",
+3
+],
+"outcome": "OK",
+"real_leaves": 65472,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_FROZEN",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:52",
+"steps": [
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+2
+],
+"outcome": "OK",
+"real_leaves": 65408,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+2
+]
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"rewrite",
+"B"
+],
+"outcome": "NO_RECORD",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_STALE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+1
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:53",
+"steps": [
+{
+"action": [
+"install",
+"A"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"B",
+1
+],
+"outcome": "OK",
+"real_leaves": 65344,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"A",
+"C",
+2
+],
+"outcome": "OK",
+"real_leaves": 128,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"C"
+],
+"outcome": "FORBIDDEN_INSTALL",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": 0,
+"iv": [
+0,
+4
+]
+},
+{
+"action": [
+"enrol",
+"C",
+"A",
+2
+],
+"outcome": "OK",
+"real_leaves": 65408,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"A",
+"A"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"relock",
+"A"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"C"
+],
+"outcome": "REFUSED_STALE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+}
+]
+},
+{
+"name": "cover:54",
+"steps": [
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"install",
+"B"
+],
+"outcome": "CREATED",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"import",
+"B",
+"B"
+],
+"outcome": "NOTHING",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"tick",
+3
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"C",
+3
+],
+"outcome": "OK",
+"real_leaves": 65472,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_STALE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"copy",
+"A",
+"B"
+],
+"outcome": "OK",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"pay",
+"B"
+],
+"outcome": "REFUSED_STALE",
+"real_leaves": null,
+"leaf": null,
+"iv": null
+},
+{
+"action": [
+"enrol",
+"B",
+"A",
+3
+],
+"outcome": "REFUSED_WHOLE",
+"real_leaves": 64,
+"leaf": null,
+"iv": null
+}
+]
+}
+]

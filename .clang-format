@@ -1,0 +1,47 @@
+# clang-format style for the project's own C and C++ sources (see .clang-format-ignore for the rest).
+# LLVM base, 2-space indent, attached braces, 120 columns, left-aligned pointers. One rule is
+# added on top: when a signature or call wraps, every argument goes on its own line.
+# This file governs formatting only.
+---
+Language: Cpp
+Standard: c++20
+BasedOnStyle: LLVM
+
+IndentWidth: 2
+TabWidth: 2
+UseTab: Never
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -2
+NamespaceIndentation: None
+
+BreakBeforeBraces: Attach
+
+BinPackParameters: false
+BinPackArguments: false
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowAllArgumentsOnNextLine: false
+AlignAfterOpenBracket: Align
+PenaltyReturnTypeOnItsOwnLine: 1000000
+
+PointerAlignment: Left
+ReferenceAlignment: Left
+DerivePointerAlignment: false
+SpaceBeforeParens: ControlStatements
+
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+
+AlignTrailingComments: true
+SpacesBeforeTrailingComments: 2
+ReflowComments: false
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+SortIncludes: false
+SortUsingDeclarations: Never
+BreakStringLiterals: false
+FixNamespaceComments: false
+IndentCaseLabels: false

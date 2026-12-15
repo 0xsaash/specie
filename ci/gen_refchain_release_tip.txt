@@ -1,0 +1,377 @@
+/-- **block 131's state, with this block's two writes over it**: the matured coin at `ms2` and the RELEASED coin at `rs`. The entering state IS block 131's
+    `tipStateNextOf ms0 o1 ms1 mc0 c1 mc1` (block 130's matured coin, block 131's change, block 131's matured coin); a release block has no transaction, so nothing is cleared. -/
+def tipStateNextOf (ms0 o1 ms1 ms2 rs : Nat) (mc0 c1 mc1 mc2 rc : Word) : State :=
+  State.write (State.write (Specie.RefChainBlock131Release.tipStateNextOf ms0 o1 ms1 mc0 c1 mc1) ms2 mc2) rs rc
+
+/-- its Array twin, leaf for leaf -/
+def tipStateNextA (ms0 o1 ms1 ms2 rs : Nat) (mc0 : Word) (c1A : Array Specie.Poseidon2.K) (mc1 mc2 : Word)
+    (rcA : Array Specie.Poseidon2.K) : Nat → Array Specie.Poseidon2.K :=
+  writeA (writeA (Specie.RefChainBlock131Release.tipStateNextA ms0 o1 ms1 mc0 c1A mc1) ms2 (toA12 mc2)) rs rcA
+
+theorem tipStateNextA_holds (ms0 o1 ms1 ms2 rs : Nat) (mc0 : Word) {c1A rcA : Array Specie.Poseidon2.K} {c1 rc : Word}
+    (h1 : Holds c1A c1) (hrc : Holds rcA rc) (mc1 mc2 : Word) :
+    ∀ j, Holds (tipStateNextA ms0 o1 ms1 ms2 rs mc0 c1A mc1 mc2 rcA j) (tipStateNextOf ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc j) :=
+  writeA_holds (writeA_holds (Specie.RefChainBlock131Release.tipStateNextA_holds ms0 o1 ms1 mc0 h1 mc1) (holds_toA12 _)) hrc
+
+theorem tipStateNext_empty_off (ms0 o1 ms1 ms2 rs : Nat) (mc0 c1 mc1 mc2 rc : Word) (k : Nat)
+    (h : k ∉ [ms0, o1, ms1, ms2, rs]) : tipStateNextOf ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc k = ZERO := by
+  simp only [List.mem_cons, List.mem_singleton, not_or] at h
+  simp [tipStateNextOf, Specie.RefChainBlock131Release.tipStateNextOf, State.write, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2]
+
+def tipStateNextRootA (ms0 o1 ms1 ms2 rs : Nat) (mc0 : Word) (c1A : Array Specie.Poseidon2.K) (mc1 mc2 : Word)
+    (rcA : Array Specie.Poseidon2.K) : Array Specie.Poseidon2.K :=
+  subS (tipStateNextA ms0 o1 ms1 ms2 rs mc0 c1A mc1 mc2 rcA) [ms0, o1, ms1, ms2, rs] 30 0
+
+theorem tipStateNextRoot_holds (ms0 o1 ms1 ms2 rs : Nat) (mc0 : Word) {c1A rcA : Array Specie.Poseidon2.K} {c1 rc : Word}
+    (h1 : Holds c1A c1) (hrc : Holds rcA rc) (mc1 mc2 : Word) :
+    Holds (tipStateNextRootA ms0 o1 ms1 ms2 rs mc0 c1A mc1 mc2 rcA)
+      (Specie.Machines.Merkle.merkle Specie.Poseidon2.PZ 30 (tipStateNextOf ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc)) :=
+  subS_holds (tipStateNextA_holds ms0 o1 ms1 ms2 rs mc0 h1 hrc mc1 mc2)
+    (tipStateNext_empty_off ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc) 30 0
+
+/-- **`Specie.Protocol.ValidBlock.state_root`** — the tip's own field against the state the block moved to (five occupied slots). -/
+theorem tip_state_root (ms0 o1 ms1 ms2 rs : Nat) (mc0 : Word) {c1A rcA : Array Specie.Poseidon2.K} {c1 rc : Word}
+    (h1 : Holds c1A c1) (hrc : Holds rcA rc) (mc1 mc2 : Word)
+    (hexec : powDigestBytesA (tipStateNextRootA ms0 o1 ms1 ms2 rs mc0 c1A mc1 mc2 rcA)
+      = (Specie.RefChainRelease.rawAt 132).stateRoot) :
+    tipHdr.stateRoot = Specie.RefChainPrim.H.treeRoot (tipStateNextOf ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc) := by
+  have hb : Specie.Block.PowHeaderRel.rootBytes48
+      (Specie.Machines.Merkle.merkle Specie.Poseidon2.PZ 30 (tipStateNextOf ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc))
+      = (Specie.RefChainRelease.rawAt 132).stateRoot := by
+    rw [← Specie.RefChainRingTwin.digestBytes_is_rootBytes,
+        ← powDigestBytesA_eq (tipStateNextRoot_holds ms0 o1 ms1 ms2 rs mc0 h1 hrc mc1 mc2)
+            (Specie.RefChainBlock130Release.stateRoot_canon _), hexec]
+  show Specie.Block.PowHeaderRel.wordOfRoot (Specie.RefChainRelease.rawAt 132).stateRoot
+      = Specie.Machines.Merkle.merkle Specie.Poseidon2.PZ 30 (tipStateNextOf ms0 o1 ms1 ms2 rs mc0 c1 mc1 mc2 rc)
+  rw [← hb, Specie.RefChainRingTwin.wordOfRoot_rootBytes48 (Specie.RefChainBlock130Release.stateRoot_canonical _)]
+
+/-- **`Specie.Protocol.ValidBlock.next_state`** — the chosen `st'` IS the expression the field names. No transaction, so `runState _ _ _ 0` is the entering state; one matured coin and ONE release. -/
+theorem tip_next_state (ms0 o1 ms1 : Nat) (mc0 c1 mc1 : Word) (d : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness)
+    (r : Release) (mc2 : Word) (ms2 : Nat)
+    (hone : d.txs = []) (hrel : d.releases = [r])
+    (hmat : (tipBodyOf rEnt d).matured = [(mc2, ms2)])
+    (hst : stEnt = Specie.RefChainBlock131Release.tipStateNextOf ms0 o1 ms1 mc0 c1 mc1) :
+    tipStateNextOf ms0 o1 ms1 ms2 r.slot mc0 c1 mc1 mc2
+        (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r))
+      = ((tipBodyOf rEnt d).releases.foldl
+          (fun s r => State.write s r.slot
+            (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod)
+              (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)))
+          ((tipBodyOf rEnt d).matured.foldl (fun s m => State.write s m.2 m.1)
+            (runState (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) stEnt
+              (tipBodyOf rEnt d).txs (tipBodyOf rEnt d).txs.length))) := by
+  have hone' : (tipBodyOf rEnt d).txs = [] := by show d.txs = []; exact hone
+  have hrel' : (tipBodyOf rEnt d).releases = [r] := by show d.releases = [r]; exact hrel
+  rw [hone', hrel', hmat, hst]
+  rfl
+
+/-! ### THE RELEASE'S OWN COMMITMENTS — salt, coin, op-4 leaf, digest
+
+`releaseCoin H r = ⟨r.net, r.dest, H.releaseSalt r.nf⟩` and `H.releaseSalt nf = h2(nf, [DOM_BRIDGE_SALT, 0^11])` (`RefChainReleaseParse.relSalt`). Both are `PZ` compositions, so they are evaluated through
+their ARRAY twins, as every commitment in this chain is: a spec-side evaluation of the salt would be the permutation hang. -/
+
+/-- the released coin's salt, Array-side -/
+def relSaltA (nfA : Array Specie.Poseidon2.K) : Array Specie.Poseidon2.K :=
+  pzA nfA (limb0A Specie.RefChainPrim.DOM_BRIDGE_SALT)
+
+/-- the released coin's commitment, Array-side: `commit(net, dest, derived_salt)` -/
+def relCommitA (net : Int) (dest : Word) (nfA : Array Specie.Poseidon2.K) : Array Specie.Poseidon2.K :=
+  pzA (pzA (toA12 (amountWord net)) (toA12 dest)) (relSaltA nfA)
+
+theorem relCommitA_holds (r : Release) :
+    Holds (relCommitA r.net r.dest (toA12 r.nf))
+      (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)) := by
+  show Holds _ (Specie.Poseidon2.PZ (Specie.Poseidon2.PZ (amountWord r.net) r.dest)
+    (Specie.Poseidon2.PZ r.nf (Specie.Machines.BridgeModel.limb0 Specie.RefChainPrim.DOM_BRIDGE_SALT)))
+  exact pzA_holds (pzA_holds (holds_toA12 _) (holds_toA12 _)) (pzA_holds (holds_toA12 _) (limb0A_holds _))
+
+/-- **the released coin's commitment is not the sentinel** — so `Chained`'s `hrelnz` is one executed comparison -/
+theorem tip_rel_commit_ne_zero (r : Release)
+    (h : powDigestBytesA (relCommitA r.net r.dest (toA12 r.nf)) ≠ List.replicate 48 0) :
+    commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r) ≠ ZERO := by
+  intro hz
+  apply h
+  rw [powDigestBytesA_eq (relCommitA_holds r) (fun i => Specie.Machines.FieldCollision.pz_canon _ _ i), hz]
+  decide
+
+/-- the op leaf, Array-side. The structure word is DATA — op type, tx index and the slot's two 16-bit limbs — so only the right-hand commitment needs carrying. -/
+def opLeafA (op txIdx slot : Nat) (rightA : Array Specie.Poseidon2.K) : Array Specie.Poseidon2.K :=
+  pzA (toA12 (w fun i => if i = 0 then (op : Int) else if i = 1 then (txIdx : Int)
+        else if i = 2 then ((slot % 65536 : Nat) : Int)
+        else if i = 3 then ((slot / 65536 : Nat) : Int) else 0)) rightA
+
+theorem opLeafA_holds (op txIdx slot : Nat) {rightA : Array Specie.Poseidon2.K} {right : Word}
+    (h : Holds rightA right) :
+    Holds (opLeafA op txIdx slot rightA) (opLeaf Specie.RefChainPrim.H op txIdx slot right) :=
+  pzA_holds (holds_toA12 _) h
+
+def relLeafA (slot gross : Nat) (right : Array Specie.Poseidon2.K) : Array Specie.Poseidon2.K :=
+  pzA (toA12 (w fun i => if i = 0 then 4 else if i = 1 then 0
+    else if i = 2 then ((slot % 65536 : Nat) : Int) else if i = 3 then ((slot / 65536 : Nat) : Int)
+    else if i = 4 then ((gross % 65536 : Nat) : Int) else if i = 5 then ((gross / 65536 : Nat) : Int) else 0)) right
+
+theorem relLeafA_holds (slot gross : Nat) {a : Array Specie.Poseidon2.K} {x : Word} (h : Holds a x) :
+    Holds (relLeafA slot gross a) (relLeaf Specie.RefChainPrim.H 0 slot gross x) :=
+  pzA_holds (holds_toA12 _) h
+
+/-! ### `execution_root` — the op table of a release block is TWO leaves: the matured insert (op 2, tx index 0) and the release (op 4, at the running tx index, which is 0) -/
+
+def tipExecOf (ms2 rs gross : Nat) (mc2 rc nf : Word) : Word :=
+  Specie.RefChainPrim.H.P (Specie.RefChainPrim.H.P ZERO (opLeaf Specie.RefChainPrim.H 2 0 ms2 mc2))
+    (relLeaf Specie.RefChainPrim.H 0 rs gross (Specie.RefChainPrim.H.P rc nf))
+
+def tipExecA (ms2 rs gross : Nat) (mc2A rcA nfA : Array Specie.Poseidon2.K) : Array Specie.Poseidon2.K :=
+  pzA (pzA (toA12 ZERO) (opLeafA 2 0 ms2 mc2A)) (relLeafA rs gross (pzA rcA nfA))
+
+theorem tipExecA_holds (ms2 rs gross : Nat) {mc2A rcA nfA : Array Specie.Poseidon2.K} {mc2 rc nf : Word}
+    (hm : Holds mc2A mc2) (hr : Holds rcA rc) (hn : Holds nfA nf) :
+    Holds (tipExecA ms2 rs gross mc2A rcA nfA) (tipExecOf ms2 rs gross mc2 rc nf) :=
+  pzA_holds (pzA_holds (holds_toA12 _) (opLeafA_holds 2 0 ms2 hm)) (relLeafA_holds rs gross (pzA_holds hr hn))
+
+/-- **the model's op table IS those two leaves.** One matured coin, no transaction, ONE release — each a decided fact about the decoded body. -/
+theorem tip_opTable_fold (d : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness) (r : Release) (mc2 : Word) (ms2 : Nat)
+    (hone : d.txs = []) (hrel : d.releases = [r]) (hmat : (tipBodyOf rEnt d).matured = [(mc2, ms2)]) :
+    (opTable (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (tipBodyOf rEnt d)).foldl (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod).P ZERO
+      = tipExecOf ms2 r.slot r.gross.toNat mc2
+          (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)) r.nf := by
+  have hone' : (tipBodyOf rEnt d).txs = [] := by show d.txs = []; exact hone
+  have hrel' : (tipBodyOf rEnt d).releases = [r] := by show d.releases = [r]; exact hrel
+  have hops : opTable (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (tipBodyOf rEnt d)
+      = [opLeaf (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) 2 0 ms2 mc2,
+         relLeaf (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) 0 r.slot r.gross.toNat
+           ((Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod).P
+             (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)) r.nf)] := by
+    unfold opTable
+    rw [hone', hrel', hmat]
+    rfl
+  rw [hops]
+  rfl
+
+theorem tipExecOf_canonical (ms2 rs gross : Nat) (mc2 rc nf : Word) :
+    Specie.Block.PowHeaderRel.RootCanonical (tipExecOf ms2 rs gross mc2 rc nf) := by
+  refine Specie.Block.PowHeaderRel.rootCanonical_of_lt_order (fun i => ?_)
+  obtain ⟨h0, h1⟩ := Specie.Machines.FieldCollision.pz_canon _ _ i
+  refine ⟨h0, ?_⟩
+  have hord : ((Specie.Machines.PowSpec.ORDER : Nat) : Int) = 2130706433 := by
+    unfold Specie.Machines.PowSpec.ORDER; norm_num
+  rw [hord]; exact h1
+
+/-- **`Specie.Protocol.ValidBlock.execution_root`** — the tip's field against the fold over its own operations -/
+theorem tip_execution_root (ms2 rs gross : Nat) {mc2A rcA nfA : Array Specie.Poseidon2.K} {mc2 rc nf : Word}
+    (hm : Holds mc2A mc2) (hr : Holds rcA rc) (hn : Holds nfA nf)
+    (hexec : powDigestBytesA (tipExecA ms2 rs gross mc2A rcA nfA) = (Specie.RefChainRelease.rawAt 132).executionRoot) :
+    tipHdr.executionRoot = tipExecOf ms2 rs gross mc2 rc nf := by
+  have hb : Specie.Block.PowHeaderRel.rootBytes48 (tipExecOf ms2 rs gross mc2 rc nf) = (Specie.RefChainRelease.rawAt 132).executionRoot := by
+    rw [← Specie.RefChainRingTwin.digestBytes_is_rootBytes,
+        ← powDigestBytesA_eq (tipExecA_holds ms2 rs gross hm hr hn) (fun i => Specie.Machines.FieldCollision.pz_canon _ _ i), hexec]
+  show Specie.Block.PowHeaderRel.wordOfRoot (Specie.RefChainRelease.rawAt 132).executionRoot = _
+  rw [← hb, Specie.RefChainRingTwin.wordOfRoot_rootBytes48 (tipExecOf_canonical ms2 rs gross mc2 rc nf)]
+
+/-! ### THE BRIDGE AT THE TIP — a RELEASE
+
+The parent's bridge is block 131's: the registry holds the sentinel (slot 0, repointed at the registered chain) and the chain's entry at slot 1 with reserve `a` (the lock's `a_lock`,
+`RefChainBlock131Release.tipLockOcc`); the nullifier tree holds only the sentinel. The release debits that entry by the recorded gross and splices its chain-separated nullifier key
+`nfk = h2(chain_id, h2(nf, [DOM_NULLIFIER, 0^11]))` into the nullifier tree at the fresh index 1, below the sentinel (`low = 0`). The corpus's `Specie.Block.BridgeExec.runBlockReleases` COMPUTES that:
+its success IS `ReleaseCover` (the per-chain aggregate fits the balance) and `ReleasesStep` (the nullifier is absent, the balance covers the gross, the splice and the debit are
+the ones computed). It fails when the chain is not registered, when the reserve is short, and — the replay control — when the nullifier is already present. -/
+
+/-- the step witness production chose: the registry entry's slot (1), the fresh nullifier index (1), the low leaf (0), the key, the entry and the low leaf it READ (both CHECKED) -/
+def tipRelWit (cid : Word) (p : RegParams) (a : Int) (nfk : Word) : Specie.Block.BridgeExec.StepWitness :=
+  { i := 1, j := 1, low := 0, nfk := nfk,
+    e := ⟨cid, p.anchorGenesis, 0, a, Specie.Machines.BridgeModel.sentinelEntry.nextIndex, Specie.Machines.BridgeModel.sentinelEntry.nextValue⟩,
+    l := Specie.Machines.BridgeModel.sentinelNLeaf }
+
+/-- the executed release phase over block 131's occupancies -/
+def tipRelRun (cid : Word) (p : RegParams) (a : Int) (r : Release) (nfk : Word) :
+    Option (List (Nat × Specie.Machines.BridgeModel.Entry) × List (Nat × Specie.Machines.BridgeModel.NLeaf)) :=
+  Specie.Block.BridgeExec.runBlockReleases Specie.RefChainPrim.Qprod [(r, tipRelWit cid p a nfk)]
+    (Specie.RefChainBlock131Release.tipLockOcc cid p a) [(0, Specie.Machines.BridgeModel.sentinelNLeaf)]
+
+/-- **THE ONE EXECUTED BOOLEAN `Specie.Protocol.ValidBlock.bridge` needs**: the release phase succeeds -/
+def tipRelB (cid : Word) (p : RegParams) (a : Int) (r : Release) (nfk : Word) : Bool :=
+  (tipRelRun cid p a r nfk).isSome
+
+/-- the occupancies the release phase computes (the registry with the entry debited, the nullifier tree with the key spliced in) -/
+def tipRelOcc (cid : Word) (p : RegParams) (a : Int) (r : Release) (nfk : Word) :
+    List (Nat × Specie.Machines.BridgeModel.Entry) × List (Nat × Specie.Machines.BridgeModel.NLeaf) :=
+  (tipRelRun cid p a r nfk).getD ([], [])
+
+/-- the block's bridge-op digest: the fold of its one op-4 leaf over the empty (ZERO) digest -/
+def tipRelDigestOf (r : Release) : Word :=
+  Specie.RefChainPrim.H.P ZERO (relLeaf Specie.RefChainPrim.H 0 r.slot r.gross.toNat
+    (Specie.RefChainPrim.H.P (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)) r.nf))
+
+def tipRelDigestA (r : Release) : Array Specie.Poseidon2.K :=
+  pzA (toA12 ZERO) (relLeafA r.slot r.gross.toNat (pzA (relCommitA r.net r.dest (toA12 r.nf)) (toA12 r.nf)))
+
+theorem tipRelDigest_holds (r : Release) : Holds (tipRelDigestA r) (tipRelDigestOf r) :=
+  pzA_holds (holds_toA12 _) (relLeafA_holds r.slot r.gross.toNat (pzA_holds (relCommitA_holds r) (holds_toA12 _)))
+
+/-- the bridge state the block leaves behind -/
+def tipBridgeNext (cid : Word) (p : RegParams) (a : Int) (mcL : Word) (r : Release) (nfk : Word) : Specie.Machines.BridgeModel.BridgeM :=
+  ⟨Specie.Block.BridgeFinite.regOf (tipRelOcc cid p a r nfk).1, Specie.Block.BridgeFinite.nullOf (tipRelOcc cid p a r nfk).2,
+   (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL).params, tipRelDigestOf r⟩
+
+theorem tip_rel_digest (r : Release) :
+    Specie.Machines.BridgeModel.bridgeDigestM (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) ([] : List (Tx Specie.Protocol.SigVerifyInst.SigWitness)) [r]
+      = tipRelDigestOf r := rfl
+
+/-- the chain-separated nullifier key, Array-evaluated, IS the model's `nfKey` (the driver supplies the key the release phase runs on through the evaluator: the spec-side fold is the permutation hang) -/
+theorem nfk_eq (cid nf : Word) :
+    Specie.DigEval.wordOfK (nfKeyA Specie.RefChainPrim.Qprod cid nf)
+      = Specie.Machines.BridgeModel.nfKey Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) cid nf :=
+  wordOfK_of_holds (nfKeyA_holds (H := Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) rfl Specie.RefChainPrim.Qprod cid nf)
+    (fun i => Specie.Machines.FieldCollision.pz_canon _ _ i)
+
+/-- **`Specie.Protocol.ValidBlock.bridge`** — the transition is the release phase: `ReleaseCover` and `ReleasesStep` from the executed run, no transaction, the digest the one-leaf fold -/
+theorem tip_bridge (cid : Word) (p : RegParams) (a : Int) (mcL : Word) (r : Release) (nfk : Word)
+    (hnfk : nfk = Specie.Machines.BridgeModel.nfKey Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r.chain r.nf)
+    (hB : tipRelB cid p a r nfk = true) :
+    Specie.Machines.BridgeModel.BridgeStepM Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod)
+      (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) ([] : List (Tx Specie.Protocol.SigVerifyInst.SigWitness)) [r]
+      (tipBridgeNext cid p a mcL r nfk) := by
+  unfold tipRelB at hB
+  obtain ⟨occ, hrun⟩ := Option.isSome_iff_exists.mp hB
+  obtain ⟨rocc', nocc'⟩ := occ
+  have hS := Specie.Block.BridgeExec.runBlockReleases_sound Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod)
+    (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL).params
+    (Specie.Machines.BridgeModel.bridgeDigestM (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) ([] : List (Tx Specie.Protocol.SigVerifyInst.SigWitness)) [r])
+    [(r, tipRelWit cid p a nfk)] (Specie.RefChainBlock131Release.tipLockOcc cid p a) rocc' [(0, Specie.Machines.BridgeModel.sentinelNLeaf)] nocc'
+    (fun q hq => by
+      simp only [List.mem_singleton] at hq
+      subst hq
+      exact hnfk) hrun
+  have hn : (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL).null
+      = Specie.Block.BridgeFinite.nullOf [(0, Specie.Machines.BridgeModel.sentinelNLeaf)] :=
+    Specie.RefChainRingTwin.genesis_bridge_is_the_sentinels.2.symm
+  have hb' : tipBridgeNext cid p a mcL r nfk
+      = ⟨Specie.Block.BridgeFinite.regOf rocc', Specie.Block.BridgeFinite.nullOf nocc', (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL).params,
+         Specie.Machines.BridgeModel.bridgeDigestM (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) ([] : List (Tx Specie.Protocol.SigVerifyInst.SigWitness)) [r]⟩ := by
+    unfold tipBridgeNext tipRelOcc
+    rw [hrun]
+    rfl
+  rw [hb']
+  refine ⟨(Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL).reg, (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL).params, ⟨rfl, rfl⟩, hS.1, ?_⟩
+  rw [hn]
+  exact hS.2
+
+/-- the evaluator's bridge root over the post-release occupancies CARRIES the model's -/
+theorem tipBridgeA_holds (Q : Params) (cid : Word) (p : RegParams) (a : Int) (mcL : Word) (r : Release) (nfk : Word) :
+    Holds (bridgeRootA Q (registryRootS Q (tipRelOcc cid p a r nfk).1 30) (nullifierRootS (tipRelOcc cid p a r nfk).2 30) (tipRelDigestA r))
+      (Specie.Machines.BridgeModel.bridgeRootM Q Specie.RefChainPrim.H (tipBridgeNext cid p a mcL r nfk)) := by
+  refine bridgeRootA_holds (H := Specie.RefChainPrim.H) rfl Q (b := tipBridgeNext cid p a mcL r nfk) ?_ ?_ (tipRelDigest_holds r)
+  · exact registryRootS_holds rfl Q _
+  · exact nullifierRootS_holds rfl _
+
+/-- **`Specie.Protocol.ValidBlock.bridge_root`** — the tip's field, against the bridge the block leaves behind (the release applied). -/
+theorem tip_bridge_root (Q : Params) (cid : Word) (p : RegParams) (a : Int) (mcL : Word) (r : Release) (nfk : Word)
+    (hexec : powDigestBytesA (bridgeRootA Q (registryRootS Q (tipRelOcc cid p a r nfk).1 30) (nullifierRootS (tipRelOcc cid p a r nfk).2 30) (tipRelDigestA r))
+             = (Specie.RefChainRelease.rawAt 132).bridgeRoot) :
+    tipHdr.bridgeRoot = Specie.Machines.BridgeModel.bridgeRootM Q Specie.RefChainPrim.H (tipBridgeNext cid p a mcL r nfk) := by
+  have hb : Specie.Block.PowHeaderRel.rootBytes48 (Specie.Machines.BridgeModel.bridgeRootM Q Specie.RefChainPrim.H (tipBridgeNext cid p a mcL r nfk))
+      = (Specie.RefChainRelease.rawAt 132).bridgeRoot := by
+    rw [← Specie.RefChainRingTwin.digestBytes_is_rootBytes,
+        ← powDigestBytesA_eq (tipBridgeA_holds Q cid p a mcL r nfk) (Specie.RefChainRingTwin.bridgeRoot_canon Q _), hexec]
+  show Specie.Block.PowHeaderRel.wordOfRoot (Specie.RefChainRelease.rawAt 132).bridgeRoot = _
+  rw [← hb, Specie.RefChainRingTwin.wordOfRoot_rootBytes48 (Specie.RefChainRingTwin.bridgeRoot_canonical Q _)]
+
+/-! ### THE THREE RELEASE FIELDS of `ValidBlock` — now REAL (F1–F4's bodies carried no release, so they were vacuous)
+
+`releases` is `ReleaseAccepted` of the parent bridge: an ABSTRACT hypothesis of every instance theorem, exactly as in the baseline. THIS FILE DOES NOT SHOW that the production release verifier accepts
+the release — that is the Rust side's `accept_release_stateless` result (`Foldable`, asserted by `prover/fold/specie-fold/tests/tier1_chain_release_produce.rs`). `release_height` and `release_amounts` are decided facts. -/
+
+def relAmtProp (r : Release) : Prop :=
+  0 ≤ r.gross ∧ r.gross ≤ Specie.RefChainPrim.Qprod.A_MAX ∧ r.gross ≤ Specie.RefChainPrim.Qprod.MAX_RELEASE_AMOUNT ∧ r.net = r.gross - releaseFee Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) tipHdr.height r.gross ∧ Specie.RefChainPrim.Qprod.FLOOR ≤ r.net
+
+instance (r : Release) : Decidable (relAmtProp r) := by unfold relAmtProp; infer_instance
+
+def relHeightProp : Prop := Specie.RefChainPrim.Qprod.AGG_LAG < tipHdr.height
+
+instance : Decidable relHeightProp := by unfold relHeightProp; infer_instance
+
+theorem tip_release_fields {B : Type} (ReleaseAccepted : B → Release → Prop) (bridge : B)
+    (d : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness) (r : Release)
+    (hrel : d.releases = [r]) (hRA : ReleaseAccepted bridge r) (hamt : relAmtProp r) (hh : relHeightProp) :
+    (∀ r' ∈ (tipBodyOf rEnt d).releases, ReleaseAccepted bridge r')
+    ∧ ((tipBodyOf rEnt d).releases ≠ [] → Specie.RefChainPrim.Qprod.AGG_LAG < tipHdr.height)
+    ∧ (∀ r' ∈ (tipBodyOf rEnt d).releases,
+        0 ≤ r'.gross ∧ r'.gross ≤ Specie.RefChainPrim.Qprod.A_MAX ∧ r'.gross ≤ Specie.RefChainPrim.Qprod.MAX_RELEASE_AMOUNT ∧ r'.net = r'.gross - releaseFee Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) tipHdr.height r'.gross ∧ Specie.RefChainPrim.Qprod.FLOOR ≤ r'.net) := by
+  have he : (tipBodyOf rEnt d).releases = [r] := by simp [tipBodyOf, bodyOfDecodedMatured, hrel]
+  refine ⟨?_, ?_, ?_⟩
+  · intro r' hr'; rw [he] at hr'; simp only [List.mem_singleton] at hr'; subst hr'; exact hRA
+  · intro _; exact hh
+  · intro r' hr'; rw [he] at hr'; simp only [List.mem_singleton] at hr'; subst hr'; exact hamt
+
+/-! ### THE PRODUCTION DECODER'S GATE, FOR A RELEASE
+
+`Specie.Block.GatedDecode.bodyGateB` is spend-only, `RefChainBlock131Release.bodyGateLockB` lock-only and block 130's `bodyGateRegB` register-only, so each is FALSE of a body carrying an op-4 release. `Specie.Block.DecodeGate.BodyGate` bounds the
+release slot; `Specie.Block.DecodeGate.WireWords` gates its three Words (chain id, nullifier, destination: canonical) and its net (`0 ≤ net ≤ 2^32 - 3`). This is that Boolean for a transaction-free body,
+and `toCheckedRel` is `Specie.Protocol.ValidBlock.toChecked` over the release gate for the block and the LOCK gate for its parent (block 131). -/
+
+def relWordsB (r : Release) : Bool :=
+  decide (Specie.Machines.SelCanon.CommitRows.WCanon r.chain ∧ Specie.Machines.SelCanon.CommitRows.WCanon r.nf ∧ Specie.Machines.SelCanon.CommitRows.WCanon r.dest ∧ 0 ≤ r.net ∧ r.net ≤ 4294967295 - 2)
+
+/-- the gate of a body whose only operations are releases (no transaction): ranges plus the release's wire words -/
+def bodyGateRelB {Sig : Type} (b : Body Sig) : Bool :=
+  b.txs.isEmpty
+  && b.releases.all (fun r => decide (r.slot < 1073741824) && (decide (0 ≤ r.gross ∧ r.gross ≤ 4294967295) && relWordsB r))
+  && b.matured.all (fun m => decide (m.2 < 1073741824))
+  && b.coinbase.all (fun c => decide (Specie.Machines.SelCanon.CommitRows.WCanon c.owner))
+
+theorem gate_of_bodyGateRelB {Sig : Type} {b : Body Sig} (h : bodyGateRelB b = true) :
+    Specie.Block.GatedDecode.Gate (Specie.Block.GatedDecode.projOf b) := by
+  unfold bodyGateRelB relWordsB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.isEmpty_iff] at h
+  obtain ⟨⟨⟨htx, hrel⟩, hmat⟩, hcb⟩ := h
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  · intro tx htx'
+    have h0 : tx ∈ b.txs := htx'
+    rw [htx] at h0
+    simp at h0
+  · intro s hs
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.1 hs
+    exact hmat m hm
+  · intro r hr
+    exact (hrel r hr).1
+  · show b.txs.length < 2130706432
+    rw [htx]; simp
+  · intro r hr
+    exact (hrel r hr).2.1
+  · intro p hp
+    obtain ⟨c, hc, rfl⟩ := List.mem_map.1 hp
+    exact hcb c hc
+  · intro tx htx'
+    have h0 : tx ∈ b.txs := htx'
+    rw [htx] at h0
+    simp at h0
+  · intro r hr
+    exact (hrel r hr).2.2
+
+/-- **a valid block over the structural parse is one over the production decoder**: the tip's body passes the RELEASE gate, its parent's (block 131) the LOCK gate -/
+theorem toCheckedRel {Sig : Type} {Q : Params} {H : Prim} {SigVerify : Word → Word → Sig → Prop}
+    {headerId : Header → Word}
+    {base : Nat → List Word → Option (List (Int × Word) × List Nat × List (Tx Sig) × List Release)}
+    {PoWValid : Header → Prop} {ringRoot : Specie.RingModel.RingM → Word}
+    {bridgeRoot : Specie.Machines.BridgeModel.BridgeM → Word}
+    {ReleaseAccepted : Specie.Machines.BridgeModel.BridgeM → Release → Prop}
+    {ctx : Context Sig Specie.RingModel.RingM Specie.Machines.BridgeModel.BridgeM} {st : State}
+    {hdr : Header} {body : Body Sig} {st' : State} {ring' : Specie.RingModel.RingM}
+    {bridge' : Specie.Machines.BridgeModel.BridgeM}
+    (V : ValidBlock Q H SigVerify headerId base PoWValid (Specie.RingModel.ringPopM 7) (Specie.RingModel.ringStepM 7)
+      ringRoot (Specie.Machines.BridgeModel.BridgeStepM Q H) bridgeRoot ReleaseAccepted ctx st hdr body st' ring' bridge')
+    (hb : bodyGateRelB body = true) (hp : Specie.RefChainBlock131Release.bodyGateLockB ctx.parentBody = true) :
+    ValidBlock Q H SigVerify headerId (Specie.Block.DecodeGate.decodeCheckedWire base) PoWValid (Specie.RingModel.ringPopM 7)
+      (Specie.RingModel.ringStepM 7) ringRoot (Specie.Machines.BridgeModel.BridgeStepM Q H) bridgeRoot ReleaseAccepted
+      ctx st hdr body st' ring' bridge' := by
+  refine Specie.Protocol.ValidBlock.toChecked V ?_ ?_
+  · intro r hr
+    have := V.parses
+    rw [hr] at this
+    cases this
+    exact gate_of_bodyGateRelB hb
+  · intro r hr
+    have := V.parent_parses
+    rw [hr] at this
+    cases this
+    exact Specie.RefChainBlock131Release.gate_of_bodyGateLockB hp
+

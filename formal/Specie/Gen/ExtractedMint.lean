@@ -1,0 +1,218 @@
+-- AUTO-GENERATED from MintCommitment24Air::eval (option-3 extractor) — DO NOT EDIT. Regenerate: EXTRACT_WRITE=1.
+-- mint gates as Int polynomials the AIR asserts == 0. l/n=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+set_option linter.unusedVariables false
+
+namespace Specie.Extracted.Mint
+
+abbrev Row := Nat → Int
+
+def gc0 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 0) - (pub_ 0))
+def gc1 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 10) - (pub_ 10))
+def gc2 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 11) - (pub_ 11))
+def gc3 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 12) - (pub_ 12))
+def gc4 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 13) - (pub_ 13))
+def gc5 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 14) - (pub_ 14))
+def gc6 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 15) - (pub_ 15))
+def gc7 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 16) - (pub_ 16))
+def gc8 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 17) - (pub_ 17))
+def gc9 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 18) - (pub_ 18))
+def gc10 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 19) - (pub_ 19))
+def gc11 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 1) - (pub_ 1))
+def gc12 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 20) - (pub_ 20))
+def gc13 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 21) - (pub_ 21))
+def gc14 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 22) - (pub_ 22))
+def gc15 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 23) - (pub_ 23))
+def gc16 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 24) - (pub_ 24))
+def gc17 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 25) - (pub_ 25))
+def gc18 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 26) - (pub_ 26))
+def gc19 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 27) - (pub_ 27))
+def gc20 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 28) - (pub_ 28))
+def gc21 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 29) - (pub_ 29))
+def gc22 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 2) - (pub_ 2))
+def gc23 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 30) - (pub_ 30))
+def gc24 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 31) - (pub_ 31))
+def gc25 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 32) - (pub_ 32))
+def gc26 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 33) - (pub_ 33))
+def gc27 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 34) - (pub_ 34))
+def gc28 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 35) - (pub_ 35))
+def gc29 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 36) - (pub_ 36))
+def gc30 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 3) - (pub_ 3))
+def gc31 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 4) - (pub_ 4))
+def gc32 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 5) - (pub_ 5))
+def gc33 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 658) - (pub_ 37))
+def gc34 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 659) - (pub_ 38))
+def gc35 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 660) - (pub_ 39))
+def gc36 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 661) - (pub_ 40))
+def gc37 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 662) - (pub_ 41))
+def gc38 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 663) - (pub_ 42))
+def gc39 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 664) - (pub_ 43))
+def gc40 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 665) - (pub_ 44))
+def gc41 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 666) - (pub_ 45))
+def gc42 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 667) - (pub_ 46))
+def gc43 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 668) - (pub_ 47))
+def gc44 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 669) - (pub_ 48))
+def gc45 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 6) - (pub_ 6))
+def gc46 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 7) - (pub_ 7))
+def gc47 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 8) - (pub_ 8))
+def gc48 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 9) - (pub_ 9))
+
+
+-- ── STABLE GATE IDENTITIES ── resolved by EXACT EXPRESSION against this region's extracted
+-- gates, from the golden named below. Consumers depend on THESE names, never on a `gcN`
+-- position: one inserted constraint renumbers every later gate, and a consumer naming the old
+-- index then states something about a DIFFERENT constraint. Use `<alias>_eq` to unfold.
+-- golden: formal/extracted/mint_commitment24_gate_identities.tsv
+/-- identity-pinned gate `ogc0`: resolved by exact expression; `ogc0_at` records today's position. -/
+def ogc0 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 0) - (pub_ 0))
+theorem ogc0_at : ogc0 = gc0 := rfl
+/-- identity-pinned gate `ogc1`: resolved by exact expression; `ogc1_at` records today's position. -/
+def ogc1 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 10) - (pub_ 10))
+theorem ogc1_at : ogc1 = gc1 := rfl
+/-- identity-pinned gate `ogc2`: resolved by exact expression; `ogc2_at` records today's position. -/
+def ogc2 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 11) - (pub_ 11))
+theorem ogc2_at : ogc2 = gc2 := rfl
+/-- identity-pinned gate `ogc3`: resolved by exact expression; `ogc3_at` records today's position. -/
+def ogc3 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 12) - (pub_ 12))
+theorem ogc3_at : ogc3 = gc3 := rfl
+/-- identity-pinned gate `ogc4`: resolved by exact expression; `ogc4_at` records today's position. -/
+def ogc4 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 13) - (pub_ 13))
+theorem ogc4_at : ogc4 = gc4 := rfl
+/-- identity-pinned gate `ogc5`: resolved by exact expression; `ogc5_at` records today's position. -/
+def ogc5 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 14) - (pub_ 14))
+theorem ogc5_at : ogc5 = gc5 := rfl
+/-- identity-pinned gate `ogc6`: resolved by exact expression; `ogc6_at` records today's position. -/
+def ogc6 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 15) - (pub_ 15))
+theorem ogc6_at : ogc6 = gc6 := rfl
+/-- identity-pinned gate `ogc7`: resolved by exact expression; `ogc7_at` records today's position. -/
+def ogc7 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 16) - (pub_ 16))
+theorem ogc7_at : ogc7 = gc7 := rfl
+/-- identity-pinned gate `ogc8`: resolved by exact expression; `ogc8_at` records today's position. -/
+def ogc8 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 17) - (pub_ 17))
+theorem ogc8_at : ogc8 = gc8 := rfl
+/-- identity-pinned gate `ogc9`: resolved by exact expression; `ogc9_at` records today's position. -/
+def ogc9 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 18) - (pub_ 18))
+theorem ogc9_at : ogc9 = gc9 := rfl
+/-- identity-pinned gate `ogc10`: resolved by exact expression; `ogc10_at` records today's position. -/
+def ogc10 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 19) - (pub_ 19))
+theorem ogc10_at : ogc10 = gc10 := rfl
+/-- identity-pinned gate `ogc11`: resolved by exact expression; `ogc11_at` records today's position. -/
+def ogc11 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 1) - (pub_ 1))
+theorem ogc11_at : ogc11 = gc11 := rfl
+/-- identity-pinned gate `ogc12`: resolved by exact expression; `ogc12_at` records today's position. -/
+def ogc12 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 20) - (pub_ 20))
+theorem ogc12_at : ogc12 = gc12 := rfl
+/-- identity-pinned gate `ogc13`: resolved by exact expression; `ogc13_at` records today's position. -/
+def ogc13 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 21) - (pub_ 21))
+theorem ogc13_at : ogc13 = gc13 := rfl
+/-- identity-pinned gate `ogc14`: resolved by exact expression; `ogc14_at` records today's position. -/
+def ogc14 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 22) - (pub_ 22))
+theorem ogc14_at : ogc14 = gc14 := rfl
+/-- identity-pinned gate `ogc15`: resolved by exact expression; `ogc15_at` records today's position. -/
+def ogc15 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 23) - (pub_ 23))
+theorem ogc15_at : ogc15 = gc15 := rfl
+/-- identity-pinned gate `ogc16`: resolved by exact expression; `ogc16_at` records today's position. -/
+def ogc16 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 24) - (pub_ 24))
+theorem ogc16_at : ogc16 = gc16 := rfl
+/-- identity-pinned gate `ogc17`: resolved by exact expression; `ogc17_at` records today's position. -/
+def ogc17 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 25) - (pub_ 25))
+theorem ogc17_at : ogc17 = gc17 := rfl
+/-- identity-pinned gate `ogc18`: resolved by exact expression; `ogc18_at` records today's position. -/
+def ogc18 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 26) - (pub_ 26))
+theorem ogc18_at : ogc18 = gc18 := rfl
+/-- identity-pinned gate `ogc19`: resolved by exact expression; `ogc19_at` records today's position. -/
+def ogc19 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 27) - (pub_ 27))
+theorem ogc19_at : ogc19 = gc19 := rfl
+/-- identity-pinned gate `ogc20`: resolved by exact expression; `ogc20_at` records today's position. -/
+def ogc20 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 28) - (pub_ 28))
+theorem ogc20_at : ogc20 = gc20 := rfl
+/-- identity-pinned gate `ogc21`: resolved by exact expression; `ogc21_at` records today's position. -/
+def ogc21 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 29) - (pub_ 29))
+theorem ogc21_at : ogc21 = gc21 := rfl
+/-- identity-pinned gate `ogc22`: resolved by exact expression; `ogc22_at` records today's position. -/
+def ogc22 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 2) - (pub_ 2))
+theorem ogc22_at : ogc22 = gc22 := rfl
+/-- identity-pinned gate `ogc23`: resolved by exact expression; `ogc23_at` records today's position. -/
+def ogc23 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 30) - (pub_ 30))
+theorem ogc23_at : ogc23 = gc23 := rfl
+/-- identity-pinned gate `ogc24`: resolved by exact expression; `ogc24_at` records today's position. -/
+def ogc24 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 31) - (pub_ 31))
+theorem ogc24_at : ogc24 = gc24 := rfl
+/-- identity-pinned gate `ogc25`: resolved by exact expression; `ogc25_at` records today's position. -/
+def ogc25 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 32) - (pub_ 32))
+theorem ogc25_at : ogc25 = gc25 := rfl
+/-- identity-pinned gate `ogc26`: resolved by exact expression; `ogc26_at` records today's position. -/
+def ogc26 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 33) - (pub_ 33))
+theorem ogc26_at : ogc26 = gc26 := rfl
+/-- identity-pinned gate `ogc27`: resolved by exact expression; `ogc27_at` records today's position. -/
+def ogc27 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 34) - (pub_ 34))
+theorem ogc27_at : ogc27 = gc27 := rfl
+/-- identity-pinned gate `ogc28`: resolved by exact expression; `ogc28_at` records today's position. -/
+def ogc28 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 35) - (pub_ 35))
+theorem ogc28_at : ogc28 = gc28 := rfl
+/-- identity-pinned gate `ogc29`: resolved by exact expression; `ogc29_at` records today's position. -/
+def ogc29 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 36) - (pub_ 36))
+theorem ogc29_at : ogc29 = gc29 := rfl
+/-- identity-pinned gate `ogc30`: resolved by exact expression; `ogc30_at` records today's position. -/
+def ogc30 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 3) - (pub_ 3))
+theorem ogc30_at : ogc30 = gc30 := rfl
+/-- identity-pinned gate `ogc31`: resolved by exact expression; `ogc31_at` records today's position. -/
+def ogc31 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 4) - (pub_ 4))
+theorem ogc31_at : ogc31 = gc31 := rfl
+/-- identity-pinned gate `ogc32`: resolved by exact expression; `ogc32_at` records today's position. -/
+def ogc32 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 5) - (pub_ 5))
+theorem ogc32_at : ogc32 = gc32 := rfl
+/-- identity-pinned gate `ogc33`: resolved by exact expression; `ogc33_at` records today's position. -/
+def ogc33 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 658) - (pub_ 37))
+theorem ogc33_at : ogc33 = gc33 := rfl
+/-- identity-pinned gate `ogc34`: resolved by exact expression; `ogc34_at` records today's position. -/
+def ogc34 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 659) - (pub_ 38))
+theorem ogc34_at : ogc34 = gc34 := rfl
+/-- identity-pinned gate `ogc35`: resolved by exact expression; `ogc35_at` records today's position. -/
+def ogc35 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 660) - (pub_ 39))
+theorem ogc35_at : ogc35 = gc35 := rfl
+/-- identity-pinned gate `ogc36`: resolved by exact expression; `ogc36_at` records today's position. -/
+def ogc36 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 661) - (pub_ 40))
+theorem ogc36_at : ogc36 = gc36 := rfl
+/-- identity-pinned gate `ogc37`: resolved by exact expression; `ogc37_at` records today's position. -/
+def ogc37 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 662) - (pub_ 41))
+theorem ogc37_at : ogc37 = gc37 := rfl
+/-- identity-pinned gate `ogc38`: resolved by exact expression; `ogc38_at` records today's position. -/
+def ogc38 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 663) - (pub_ 42))
+theorem ogc38_at : ogc38 = gc38 := rfl
+/-- identity-pinned gate `ogc39`: resolved by exact expression; `ogc39_at` records today's position. -/
+def ogc39 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 664) - (pub_ 43))
+theorem ogc39_at : ogc39 = gc39 := rfl
+/-- identity-pinned gate `ogc40`: resolved by exact expression; `ogc40_at` records today's position. -/
+def ogc40 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 665) - (pub_ 44))
+theorem ogc40_at : ogc40 = gc40 := rfl
+/-- identity-pinned gate `ogc41`: resolved by exact expression; `ogc41_at` records today's position. -/
+def ogc41 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 666) - (pub_ 45))
+theorem ogc41_at : ogc41 = gc41 := rfl
+/-- identity-pinned gate `ogc42`: resolved by exact expression; `ogc42_at` records today's position. -/
+def ogc42 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 667) - (pub_ 46))
+theorem ogc42_at : ogc42 = gc42 := rfl
+/-- identity-pinned gate `ogc43`: resolved by exact expression; `ogc43_at` records today's position. -/
+def ogc43 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 668) - (pub_ 47))
+theorem ogc43_at : ogc43 = gc43 := rfl
+/-- identity-pinned gate `ogc44`: resolved by exact expression; `ogc44_at` records today's position. -/
+def ogc44 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 669) - (pub_ 48))
+theorem ogc44_at : ogc44 = gc44 := rfl
+/-- identity-pinned gate `ogc45`: resolved by exact expression; `ogc45_at` records today's position. -/
+def ogc45 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 6) - (pub_ 6))
+theorem ogc45_at : ogc45 = gc45 := rfl
+/-- identity-pinned gate `ogc46`: resolved by exact expression; `ogc46_at` records today's position. -/
+def ogc46 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 7) - (pub_ 7))
+theorem ogc46_at : ogc46 = gc46 := rfl
+/-- identity-pinned gate `ogc47`: resolved by exact expression; `ogc47_at` records today's position. -/
+def ogc47 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 8) - (pub_ 8))
+theorem ogc47_at : ogc47 = gc47 := rfl
+/-- identity-pinned gate `ogc48`: resolved by exact expression; `ogc48_at` records today's position. -/
+def ogc48 (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) : Int := ((l 9) - (pub_ 9))
+theorem ogc48_at : ogc48 = gc48 := rfl
+-- 49 identity-pinned gates.
+/-- The mint chain_id weld `CID[0] − PI_CID[0]` (CID=0 = PI 0): the mint commitment's chain_id is bound to its public input, extracted from eval. -/
+abbrev mintCidBound : Row → Row → Row → Row → Row → Int → Int → Int → Int := ogc0
+theorem mintCidBound_eq (l n lp np pub_ : Row) (FIRST LAST TRANS : Int) :
+  mintCidBound l n lp np pub_ FIRST LAST TRANS = ((l 0) - (pub_ 0)) := rfl
+
+end Specie.Extracted.Mint

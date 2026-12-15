@@ -1,0 +1,56 @@
+# prover/validity test files that the fast tier's crate-wide pass does not run, one row each.
+# Every other file in prover/validity/tests is run by that pass (ci/prover-gate.sh); a file's #[ignore]
+# tests stay governed by ci/test_manifest.tsv. ci/prover_checks/validity_closure.py --check fails on a
+# file in neither place, a row for a missing file, an empty reason, or an "elsewhere" row that no
+# whole-file invocation in ci/prover-gate.sh or ci/conformance.sh runs.
+#
+# file	status	reason      status: elsewhere | excluded | lean (returns once the Lean side is regenerated)
+bridge_root	elsewhere	run whole by ci/prover-gate.sh
+consensus_interaction_corpus	elsewhere	run whole by ci/prover-gate.sh
+domain_binding_negatives	elsewhere	run whole by ci/prover-gate.sh
+duplicate_input_values	elsewhere	run whole by ci/prover-gate.sh
+fingerprint_depth_invariance	elsewhere	run whole by ci/prover-gate.sh
+fork_activation_negatives	elsewhere	run whole by ci/prover-gate.sh
+lock_slack_determinacy	elsewhere	run whole by ci/prover-gate.sh
+mixed_block_air_repro	elsewhere	run whole by ci/prover-gate.sh
+native_gate_negatives	elsewhere	run whole by ci/prover-gate.sh
+panic_unwind_pinned	elsewhere	run whole by ci/prover-gate.sh
+perm_block_gating_census	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_base_fee_sweep	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_block_tx_audit_degenerate	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_block_tx_audit_merged	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_bridge_lock_l2	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_bridge_op_fold	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_bridge_selector_pins	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_constraint_extract	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_exec_digest_vs_circuit	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_l2_attribution	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_msg_binding	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_perm_export	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_perm_model	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_perm_sites	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_placement_accumulator	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_primitives	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_registry_index_pi	elsewhere	run whole by ci/prover-gate.sh
+pq_w24_tx_seam_fuzz	elsewhere	run whole by ci/prover-gate.sh
+reconstruct_live_sibs_gate	elsewhere	run whole by ci/prover-gate.sh
+release_boundary_battery	elsewhere	run whole by ci/prover-gate.sh
+state_root_differential	elsewhere	run whole by ci/prover-gate.sh
+stateless_composition_gate	elsewhere	run whole by ci/prover-gate.sh
+tx_end_class_pin	elsewhere	run whole by ci/prover-gate.sh
+wire_fuzz_bridge	elsewhere	run whole by ci/prover-gate.sh
+component_field_census	elsewhere	run whole by ci/prover-gate.sh
+conformance	elsewhere	run whole by ci/conformance.sh
+lean_bridge_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_dig_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_envelope_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_exec_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_payload_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_pow_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_sig_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+lean_txsig_export	excluded	regenerates a formal/kat vector file in the source tree on every run
+sig_lane_differential	lean	compares against a lane table that predates the K=32 columns; returns with the Lean regeneration
+witness_lane_differential	lean	compares Lean and Rust witness lanes; returns with the Lean regeneration
+poseidon2_packed	elsewhere	full tier only, built for the host's SIMD width; without a packed target it compiles to no test, and the gate step fails if none ran
+class128_signed_all_constraints	elsewhere	full tier only: every composed block and signature constraint on the class-128 production trace, about six minutes
+lean_reconstruction_all_constraints	lean	reads a trace the Lean model emits (ci/lean/builder_emit_trace.py); its pinned assertion count predates K=32

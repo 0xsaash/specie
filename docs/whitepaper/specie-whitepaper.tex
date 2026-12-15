@@ -1,0 +1,931 @@
+% Build: latexmk -pdf specie-whitepaper.tex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[hmargin=25mm,vmargin=24mm,footskip=11mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[colorlinks=true,linkcolor=blue!40!black,citecolor=blue!40!black,%
+            urlcolor=blue!40!black]{hyperref}
+
+\graphicspath{{figures/}}
+
+\captionsetup{font=small,labelfont=bf,labelsep=period,width=.92\textwidth}
+\titlespacing*{\section}{0pt}{1.45\baselineskip}{0.55\baselineskip}
+\titlespacing*{\subsection}{0pt}{1.1\baselineskip}{0.4\baselineskip}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection.}{0.55em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+\setlist[itemize]{leftmargin=1.45em,topsep=.35\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+\setlist[enumerate]{leftmargin=1.55em,topsep=.35\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+\emergencystretch=1.5em
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\brokenpenalty=10000
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\definecolor{tldrbg}{RGB}{246,248,250}
+\definecolor{tldrbar}{RGB}{44,74,110}
+
+\title{\textbf{Specie: A Post-Quantum Reserve Chain\\for Private Digital Cash}}
+\author{The Specie Developers}
+\date{}
+
+\hypersetup{
+  pdftitle={Specie: A Post-Quantum Reserve Chain for Private Digital Cash},
+  pdfsubject={Architecture, monetary policy, post-quantum cryptography, permissionless bridges and spend-layer integration for Specie},
+  pdfauthor={The Specie Developers},
+  bookmarksnumbered=true
+}
+
+\begin{document}
+\maketitle
+\vspace{-1.4\baselineskip}
+
+\begin{abstract}
+\noindent
+Specie is a proof-of-work reserve chain built with post-quantum
+hash-based cryptography, succinct recursive validity proofs, a
+self-funding fee model, Bitcoin-anchored local finality and
+permissionless bridges to external payment systems. Its supply is
+fixed by a Bitcoin-shaped halving schedule with zero premine and no
+administrative keys. Rather than forcing retail throughput and payment
+privacy onto a global public ledger, Specie keeps the reserve chain
+minimal and auditable while allowing independent payment
+systems---referred to here as \emph{spend layers}---to register, hold
+segregated reserves and redeem burns with cryptographic proofs. As a
+concrete example, we show how a bearer-coin spend layer can run above
+Specie to deliver locally verified, private peer-to-peer electronic
+cash backed by a provable reserve.
+\end{abstract}
+
+\medskip
+\noindent
+\begingroup
+\setlength{\fboxsep}{0pt}%
+\setlength{\tabcolsep}{0pt}%
+\colorbox{tldrbg}{%
+  \begin{tabular}{@{}!{\color{tldrbar}\vrule width 2.5pt}p{\dimexpr\textwidth-2.5pt\relax}@{}}
+  \hspace{11pt}\begin{minipage}{\dimexpr\textwidth-25pt\relax}
+  \vspace{8pt}
+  \noindent\textbf{\color{tldrbar}TL;DR}\par\vspace{4pt}
+  \small
+  \begin{itemize}[leftmargin=1.25em,itemsep=2pt,topsep=1pt]
+  \item \textbf{Post-quantum by design:} Custody keys, signatures and
+    chain proofs rely solely on hash-based cryptography from genesis.
+    Coins held from day one are protected against future quantum
+    computers, and the proof system can be upgraded to higher security
+    margins later without changing addresses or consensus rules.
+  \item \textbf{Maximally decentralized and censorship-resistant:}
+    Permissionless proof of work with zero premine, no treasury, no
+    admin or freeze keys and no bridge whitelists. Bounded state,
+    CPU-only proving on a single server and succinct verification keep
+    independent nodes and provers open to anyone indefinitely.
+  \item \textbf{Sustainable 21M PoW monetary base:} 50~coins/block,
+    210,000-block halvings, 10-minute ASERT target. Base congestion
+    fees are burned; an automatic 0.04\%--0.20\% ad-valorem security
+    fee (plus $2\times$ on bridge releases) funds miners permanently as
+    the block subsidy declines.
+  \item \textbf{Fixed rules, no governance:} The reserve
+    chain has no scripting language or smart contracts, and only three
+    transaction types (spend, lock, register) plus batched releases.
+    New features live on external spend layers so the base rules can
+    stay fixed without ongoing protocol governance.
+  \item \textbf{Formally verified in Lean:} Because the reserve is
+    minimal, Specie extracts the deployed STARK circuit constraints
+    directly from the prover into Lean~4, proves they enforce the
+    consensus rules, and verifies real mined chains from genesis to
+    tip.
+  \item \textbf{Succinct chain proofs without proving farms:} Every block
+    fits bounded proving classes provable on a single CPU server within
+    the 10-minute interval and folds into one proof from genesis. Full nodes
+    re-execute every block, while wallets and spend layers confirm
+    consensus validity and coin or lock inclusion in milliseconds without
+    replaying history.
+  \item \textbf{Bitcoin-anchored finality:} Validating nodes can
+    enforce a durable local finality floor from compact Bitcoin anchor
+    commitments (6 Bitcoin confirmations and 6 Specie blocks deep)
+    with no federation or governance override.
+  \item \textbf{Permissionless, quarantined bridges:} Any payment
+    system can register, accept locks and redeem batched burn proofs.
+    Each layer draws only on its own locked pool; a broken spend layer
+    cannot inflate Specie or touch another layer's funds.
+  \item \textbf{Private P2P cash above the reserve:} Separating custody
+    from circulation lets external spend layers issue locally verified
+    bearer coins over a blind uniqueness oracle, extending Satoshi's
+    peer-to-peer electronic cash with payment privacy without weakening
+    the reserve beneath.
+  \end{itemize}
+  \vspace{7pt}
+  \end{minipage}
+  \end{tabular}%
+}
+\endgroup
+\vspace{0.6\baselineskip}
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Satoshi Nakamoto titled the Bitcoin whitepaper \emph{A Peer-to-Peer
+Electronic Cash System}~\cite{nakamoto}. Bitcoin delivered sound,
+issuer-free money: anyone can run a node, audit the full supply from
+genesis and hold coins without an intermediary. What it did not
+deliver is cash. Physical cash is checked locally by the recipient,
+settles immediately when handed over and leaves no public record of
+the payment. Bitcoin settles on a slow global ledger where every
+validator re-executes every transaction and every movement remains
+visible indefinitely.
+
+That trade-off is older than blockchains. Historically, monetary
+verification drifted steadily away from the holder (Figure~\ref{fig:proof-of-money}).
+A gold coin was verified directly by weight and assay. Banknotes moved
+verification to an issuer's solvency; bank deposits moved it into a
+private ledger kept by an institution. Each step improved speed and
+portability while inserting a custodian.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{fig-proof-of-money.pdf}
+  \caption{Where monetary verification lives. Metal coins were checked
+    directly by the holder; banknotes and bank accounts moved checking
+    to issuers and private ledgers. Bitcoin restored public
+    verification by replicating the entire ledger; bearer coins above
+    a provable reserve return verification to the recipient.}
+  \label{fig:proof-of-money}
+\end{figure}
+
+Early digital cash tried to mimic banknotes directly. Chaum's blind
+signatures~\cite{chaum} hid payment contents from the mint, and modern
+ecash systems such as Cashu and Fedimint~\cite{cashu,fedimint} revive
+that model on top of Bitcoin. In all of them, however, the mint or
+guardian federation still controls custody, issuance and double-spend
+tracking at once. Users cannot independently verify that liabilities
+match reserves~\cite{cashupol}, and a compromised operator causes
+total loss.
+
+Global blockchains went to the opposite extreme by removing the
+custodian and putting every payment in one shared ledger. That solves
+supply auditability at the expense of locality, privacy and
+throughput. The two halves of money---a slow, public, auditable
+reserve and a fast, private medium of exchange---make conflicting
+engineering demands. Specie separates them cleanly: it implements a
+post-quantum, succinctly provable proof-of-work reserve chain and provides a permissionless, cryptographically isolated
+bridge interface so independent spend layers can handle circulation
+above it.
+
+% ============================================================================
+\section{Why a Purpose-Built Reserve Chain?}
+\label{sec:why}
+
+Bitcoin already occupies the role of a neutral proof-of-work store of
+value. Building a new reserve chain requires solving structural
+problems that cannot be cleanly retrofitted onto Bitcoin without
+breaking its existing assumptions or waiting on contentious protocol
+changes. Specie addresses six of them from genesis:
+
+\begin{enumerate}
+\item \textbf{Post-quantum custody from genesis.} Bitcoin relies on
+  secp256k1 elliptic-curve signatures throughout its UTXO set.
+  Migrating an existing chain to post-quantum signatures raises hard
+  questions about exposed public keys, dormant coins and signature
+  sizes. Specie launches with zero elliptic curves, zero pairings and
+  zero trusted setup: every coin commitment uses Poseidon2
+  ($\approx 372$~bits) and every spend uses XMSS over one-time WOTS+
+  leaves. Coins held from genesis are retroactively resistant to a
+  future quantum adversary, and the hash-based proof system can upgrade
+  to higher post-quantum security levels via rule-preserving
+  verification-key rolls.
+
+\item \textbf{A sustainable post-subsidy proof-of-work budget.} Under
+  a fixed supply cap, block subsidies decay toward zero. Pure
+  congestion-fee markets starve miners whenever blocks are not full and
+  exhibit fee-only mining instability~\cite{carlsten}, while lifting the
+  supply cap destroys hard-money credibility. Specie keeps the hard
+  21-million ceiling and splits fees into two components: a burned
+  congestion fee that removes miner block-stuffing incentives and offsets
+  issuance, and an automatic ad-valorem security fee (4~basis points
+  rising to 20~basis points in later halving eras, plus $2\times$ on
+  bridge releases) paid to miners in proportion to settled value. This
+  secures average miner revenue without relying on permanent congestion;
+  single-block reward variance and out-of-band pool rebates remain known
+  late-era trade-offs of lump-sum payout~\cite{monetary}.
+
+\item \textbf{A self-auditing state machine.} Retrofitting validity
+  proofs onto Bitcoin from outside~\cite{zerosync} produces an
+  observer artifact that consensus neither bounds nor verifies. Specie
+  designs its entire state transition, arithmetic domain and block
+  capacity around succinct STARK proving and recursive aggregation. A
+  single short aggregate proof attests that the entire chain from
+  genesis obeyed consensus rules and reached its current state roots and
+  cumulative work, allowing wallets and spend layers to verify coin or
+  bridge-lock inclusion in milliseconds without downloading or replaying
+  history.
+
+\item \textbf{Permissionless, segregated two-way bridges.} On Bitcoin,
+  two-way pegs rely on federated multisigs, trusted custodians or
+  complex fraud-proof games. Specie enforces bridge registration,
+  reserve accounting and batched burn-proof verification natively in
+  reserve consensus. Any external payment system can register without permission,
+  and per-chain reserve pools isolate failures strictly: a compromised
+  spend layer can lose at most the coins locked into its own pool and
+  can never inflate Specie or affect another layer.
+
+\item \textbf{Cold-start finality anchored to Bitcoin.} Any new
+  proof-of-work chain starts with less hash power than Bitcoin and
+  faces deep reorganization risk during its early years. Specie nodes
+  can track Bitcoin mainnet headers and raise a durable local
+  finality floor from compact Bitcoin anchor commitments after
+  6 Bitcoin confirmations and 6 Specie blocks. This borrows Bitcoin's
+  hash-rate security to harden settled history without a federation,
+  privileged signer or governance mechanism.
+
+\item \textbf{Protocol simplicity and ossification.} General-purpose
+  smart-contract chains cannot ossify: virtual machines, opcode sets,
+  gas schedules and precompiles create a permanent cycle of upgrades
+  that requires permanent governance. Even Bitcoin faces recurring
+  soft-fork pressure because it lacks native post-quantum signatures,
+  an automatic post-subsidy fee model and native ZK bridge
+  verification. Specie puts zero general-purpose programmability on
+  the reserve chain---only ordinary spends, locks, registrations and batched
+  releases---while baking post-quantum custody, automatic fee scaling
+  and a generic ZK bridge interface into genesis. Once those rules are
+  in place, the reserve requires no ongoing feature additions: new
+  execution models, privacy protocols and financial contracts launch
+  on permissionless spend layers without touching reserve consensus.
+\end{enumerate}
+
+% ============================================================================
+\section{Layered Money and Blockchain Unbundling}
+\label{sec:layers}
+
+Shared ledgers face a structural trilemma among decentralization,
+privacy and throughput (Figure~\ref{fig:trilemma}). Decentralization
+requires many independent validators; validation requires inspecting
+every payment; re-executing encrypted transactions across many
+validators caps throughput~\cite{zcash,cryptonote}. Moving execution
+into rollups or encrypted compute committees~\cite{aztec,zama} improves
+throughput by concentrating sequencing, proving or decryption keys in
+fewer hands. Client-side validation schemes~\cite{todd,rgb} shift
+verification to the recipient, yet still anchor every individual spend
+to a base blockchain transaction.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.60\textwidth]{fig-trilemma-venn.pdf}
+  \caption{The shared-ledger trilemma. Transparent chains trade away
+    privacy~\cite{phantom}; shielded chains trade away throughput;
+    custodial or committee systems trade away decentralization.
+    Separating the public reserve from off-ledger bearer circulation
+    avoids forcing one system to serve all three goals at once.}
+  \label{fig:trilemma}
+\end{figure}
+
+Following how shared networks have shed responsibilities clarifies why
+this split works (Figure~\ref{fig:unbundling}). Bitcoin validators
+both validate every transaction and agree on a total global order.
+Consensusless payment designs such as FastPay~\cite{fastpay} observed
+that single-owner transfers do not need global ordering across
+unrelated payments, keeping only per-transfer validation.\footnote{Shared
+accounts still require consensus~\cite{consensusnum}. As shown in
+\S\ref{sec:bearer}, a minimal uniqueness oracle resolves contended
+spending conditions on a single write-once record without imposing a
+global order across unrelated transfers.}
+
+Taking that reduction one step further leaves transacting parties to
+verify transaction history and signatures locally, while shrinking the
+shared network's job to the single global fact two parties cannot
+check alone: that a given coin state has not already been spent
+elsewhere.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{fig-unbundling.pdf}
+  \caption{Unbundling shared-network duties. Bitcoin globally orders
+    and validates all transfers; FastPay removes global ordering; a
+    bearer-coin spend layer retains only a write-once uniqueness
+    check and returns validation and history storage to the parties.}
+  \label{fig:unbundling}
+\end{figure}
+
+Money has long used this division of labor~\cite{bhatia}: a slow,
+auditable reserve at the base and faster payment instruments above it
+(Figure~\ref{fig:architecture}). Specie is intentionally built as the
+reserve layer, designed to stay maximally decentralized and
+censorship-resistant over the long run: permissionless proof of work
+with zero premine, no treasury cut, no administrative or freeze keys,
+no on-chain governance and no bridge whitelists, combined with a
+supply-bounded UTXO set, CPU-only proving on a single server (no
+proving farms) and succinct proofs so independent nodes and provers stay
+within reach of anyone who wants to run them. Competing payment systems, wallets and
+exchanges can therefore settle on it as a neutral commons.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.92\textwidth]{fig-architecture.pdf}
+  \caption{Layered architecture. Specie holds segregated reserve pools
+    on a proof-of-work base chain. Independent spend layers (open
+    bearer-coin networks, consortiums or payment processors) lock
+    coins into their own pool and release them only against valid
+    retirement proofs. Failure in one layer stays confined to its
+    pool.}
+  \label{fig:architecture}
+\end{figure}
+
+Unlike Lightning channels~\cite{lightning}, which require pre-funded
+liquidity, watchtowers and interactive routing paths, a reserve chain
+with programmable bridges imposes no single payment topology. A spend
+layer can be a bearer-coin cash network, a rollup, an exchange
+clearing network or a specialized payment rail. High-frequency retail
+payments net off-chain on spend layers while Specie handles custody,
+exchange settlement and periodic reserve rebalancing.
+
+% ============================================================================
+\section{The Specie Reserve Chain}
+\label{sec:reserve}
+
+Specie's reserve chain is deliberately narrow. It has no scripting
+language, no virtual machine and only three transaction types---ordinary
+spends, bridge locks and bridge registrations---along with block-level
+bridge releases. Keeping the consensus surface small simplifies auditing,
+formal verification and succinct proving.
+
+\subsection{Authenticated State and Block Structure}
+Consensus state at each block consists of four Merkle-committed
+structures:
+\begin{itemize}
+\item \textbf{Coin tree:} A fixed-depth sparse Merkle tree holding up
+  to $2^{30}$ ($\approx 1.07\times 10^9$) concurrent unspent coin
+  commitments. Spent slots become reusable in the next block, so
+  capacity bounds simultaneous live coins rather than cumulative
+  history.
+\item \textbf{Coinbase maturity ring:} A fixed-depth queue holding
+  newly mined coinbase outputs for 128 blocks before they mature into
+  spendable coins.
+\item \textbf{Bridge registry:} Maps each registered external system's
+  self-certifying identifier to its immutable verifier parameters,
+  reserve balance and anchor state.
+\item \textbf{Release nullifier set:} A per-layer set of spent burn
+  nullifiers preventing any foreign burn from being redeemed twice.
+\end{itemize}
+
+Every block header commits both to the exact serialized block body
+(via SHA-256) and to the canonical sequence of executed state
+operations (via Poseidon2), alongside the post-block roots of all four
+state structures. All inputs in a block are authenticated against the
+same parent state: an output created in a block cannot be spent in the
+same block, and no coin slot can be spent twice.
+
+\subsection{Post-Quantum Cryptography and Upgradability}
+All ledger commitments, state-tree nodes, nullifiers and transaction
+digests use Poseidon2 producing 372-bit digests (about $186$~bits of
+classical and $124$~bits of quantum collision resistance against
+generic attacks~\cite{bht}). Proof of work hashes canonical header
+bytes with BLAKE3~\cite{blake3} under ASERT difficulty adjustment
+(10-minute target, 2-day half-life, anchored at block~1).
+
+Spend authorization uses XMSS~\cite{xmss} built over one-time WOTS+
+leaves~\cite{lamport,wotsplus} and the same Poseidon2 hash. Each owner
+address is an XMSS Merkle root covering $65{,}536$ one-time leaves,
+giving users a static receiving address without the single-use
+limitation of bare one-time keys. Because signing two distinct messages
+with the same one-time leaf leaks key material, consensus forbids
+replace-by-fee (see~\S\ref{sec:fees} for how fee ceilings and floating
+change handle congestion).
+
+The recursive proof system---hash-based STARK block proofs folded into
+a recursive aggregate~\cite{plonky3}---likewise uses zero elliptic
+curves and zero trusted setup. At launch, its designated verifier
+profile provides roughly 124~bits of classical soundness and 63~bits
+against a quantum adversary (comparable to breaking AES-128 via Grover
+search)~\cite{soundness}. Because full nodes re-execute every block
+and custody keys rest on 372-bit Poseidon2 and XMSS/WOTS+, native
+value and custody are unaffected by proof-system degradation;
+consumers waiting on finalized re-execution remain protected. Higher post-quantum proof security levels (NIST categories~3 and~5)
+also fit within the 10-minute single-CPU proving
+budget~\cite{soundness} and can be adopted through a rule-preserving
+verification-key roll, without changing addresses, UTXOs or monetary
+rules~\cite{security}.
+
+\subsection{Succinct Recursive Validity and Bitcoin Anchoring}
+Every block is bounded by fixed proving classes keyed on
+signature-equivalent proving load and maximum payload size. Because
+the reserve state machine is minimal and blocks target a 10-minute
+interval, block proving and recursive aggregation run on a single CPU
+server, in under five minutes per block on a 64-core machine---no GPU
+clusters or centralized proving farms are required. Block proofs fold sequentially into a single recursive
+aggregate proof~\cite{valiant} trailing the chain tip by a 6-block lag
+so proving runs asynchronously without stalling block production. Unlike
+proof-of-stake succinct chains such as Mina~\cite{mina}, Specie binds
+recursive proofs directly into a fair-launched proof-of-work
+consensus: the aggregate attests both rule validity and cumulative
+work, so an attacker cannot manufacture cheap valid-looking headers
+without performing real proof of work.
+
+A validity proof proves that a chain followed consensus rules, not
+that it is the canonical heaviest branch. Fork choice follows greatest
+valid cumulative proof of work. To harden settlement against deep
+reorganizations, validating nodes optionally track Bitcoin mainnet
+headers and recognize compact Bitcoin anchor commitments encoding a
+Specie block height and header identifier. Once an anchor matches a
+block on the node's own active chain with at least 6 Bitcoin
+confirmations and at least 6 subsequent Specie blocks, the node
+raises a durable local finality floor that only moves forward,
+refusing any reorganization at or below that height. Anchoring
+requires no federation or privileged publisher; it is strictly a local
+protection over history the node has already validated~\cite{security}.
+
+\subsection{Ossification and Formal Verification}
+General-purpose execution environments and evolving consensus rules
+are difficult to verify formally, and any proof has to be redone when
+the specification changes. Validity-proven chains also carry a
+specific hazard: the prover's algebraic constraints can silently
+diverge from the written consensus rules, allowing an
+under-constrained circuit to accept an invalid transition. Keeping
+Specie restricted to three transaction types and a fixed four-root
+state makes the state machine small enough to verify the real system
+rather than a simplified sketch.
+
+Specie extracts the deployed STARK circuit constraints directly from
+the prover into Lean~4, proves that satisfying them enforces the
+consensus rules, and verifies real mined chains from genesis to tip
+across coinbase maturation, spends and bridge operations. Because the
+reserve needs no scripting or new transaction types to support
+external spend layers, those verified rules can ossify, keeping the
+proof durable over time. The only anticipated long-term protocol
+change is a rule-preserving verification-key roll if higher
+post-quantum proof security levels are adopted later, leaving custody
+keys, UTXO semantics and monetary rules untouched. The formal
+verification work, its explicit cryptographic and boundary
+assumptions, and the concrete soundness analysis are documented in
+the companion papers~\cite{paper1,soundness,security}.
+
+% ============================================================================
+\section{Monetary Policy and Sustainable Security}
+\label{sec:monetary}
+
+Specie preserves Bitcoin's issuance discipline while addressing two
+long-term pressures on capped proof-of-work ledgers: post-subsidy
+security and unbounded UTXO growth. Full derivations and worked
+scenarios appear in the companion monetary-policy paper~\cite{monetary}.
+
+\subsection{Issuance Schedule}
+Block rewards follow Bitcoin's emission curve: 50~coins per 10-minute
+block, halving every $210{,}000$ blocks (roughly every four years)
+toward an exact ceiling of $20{,}999{,}947.48$~coins, with zero
+premine and no treasury allocation.
+
+\subsection{Split Fee Market}
+\label{sec:fees}
+Transactions pay two distinct consensus fees:
+\begin{itemize}
+\item \textbf{Burned base congestion fee.} Each block header updates a
+  protocol-computed base fee in the style of EIP-1559~\cite{eip1559},
+  steered by the tighter of two utilization metrics: proving load and
+  payload bytes. Realized congestion fees are \emph{burned} rather
+  than paid to miners, eliminating miner incentives to stuff blocks to
+  manipulate fees and creating a permanent deflationary sink.
+\item \textbf{Miner-paid security fee.} Every ordinary spend, bridge
+  lock and registration pays an ad-valorem fee on gross consumed
+  inputs directly to the miner's coinbase. The rate follows a fixed
+  schedule tied to halving eras: 4~bps across the first seven eras,
+  stepping up through 12, 16, 18 and 19~bps to a terminal 20~bps
+  thereafter. Bridge releases bypass the congestion base fee and pay a
+  height-dependent release fee at twice the security-fee schedule
+  directly to the miner.
+\end{itemize}
+
+Because miners compete on security-fee revenue per unit of proving
+load rather than congestion tips, the chain maintains an automatic
+proof-of-work security budget proportional to economic settlement
+volume even after block subsidies vanish, without altering the
+21-million cap.
+
+Because XMSS one-time leaves cannot safely re-sign a transaction with a
+higher fee, Specie does not use replace-by-fee. Instead, wallets sign a
+maximum fee ceiling, an expiry height and a floating change output; the
+including block computes the exact realized fee and adjusts the change
+output deterministically. If congestion exceeds the ceiling, the
+transaction expires cleanly and the wallet signs a fresh attempt with
+the next unused leaf.
+
+\subsection{Preventing Dust Accumulation}
+Unbounded UTXO growth is a permanent tax on every full node: tiny,
+economically unspendable dust outputs accumulate in the active state
+and steadily raise the cost of validating the chain. Because Specie
+has a fixed 21-million-coin supply, a consensus minimum output value
+of $0.021$~coins turns the supply cap itself into a hard ceiling on
+live state size---at most one billion spendable coins can ever exist
+at once, keeping the active ledger compact enough to verify
+indefinitely. Multi-output transfers and bridge locks enforce this
+floor, while single-output consolidations (which shrink the UTXO set)
+remain unrestricted; small everyday payments belong on external spend
+layers rather than in reserve-chain state~\cite{specie,monetary}.
+
+% ============================================================================
+\section{Permissionless Bridges and Spend-Layer Isolation}
+\label{sec:bridge}
+
+Any external system capable of producing verifiable burn proofs---a
+bearer-coin cash network, a rollup, an exchange settlement rail or a
+payment operator---can connect to Specie without permission. The
+mechanism recalls pegged sidechains~\cite{sidechains}, but replaces
+federated custody and fragile light-client assumptions with reserve-chain consensus
+accounting covered by Specie's validity proof~\cite{specie}.
+
+\paragraph{Registration.}
+Anyone may register an external system by posting a registration
+transaction that burns a small fixed fee and declares the system's
+release verification key, burn contract and initial anchor. Specie
+folds these parameters into a self-certifying chain identifier and
+opens an empty reserve pool. Parameters are immutable once registered,
+and registered entries are never deleted.
+
+\paragraph{Lock.}
+To move value onto a registered layer, a Specie holder submits a lock
+transaction moving coins into that layer's reserve pool together with
+a commitment identifying the recipient on that layer. Once confirmed under the destination
+layer's finality policy (matching a validating node's active chain
+and, where required, its Bitcoin-final prefix), the destination layer
+verifies inclusion of the lock against Specie's succinct aggregate
+proof and mints the corresponding representation asset.
+
+\paragraph{Batched Release.}
+To exit back to Specie, users burn assets on the spend layer.
+Permissionless relayers aggregate burns into compact batched proofs
+verified under the layer's registered key and broadcast them over
+Specie's release relay network. Consensus bounds both per-release
+value (capped at $1{,}000$~coins gross) and per-block bridge throughput
+to keep block proving predictable and pace any reserve drain. Each
+verified release debits the layer's reserve pool, pays the release fee
+to the miner, creates the net coin and records the burn's nullifier
+permanently so it can never be replayed.
+
+\paragraph{Isolation.}
+Two reserve-side invariants hold unconditionally regardless of what
+happens on any spend layer:
+\begin{enumerate}
+\item \textbf{No over-release:} A layer's reserve pool can never go
+  negative; cumulative gross releases from a layer cannot exceed
+  cumulative locks into it on the same branch.
+\item \textbf{Strict segregation:} Redemptions for one layer draw
+  exclusively on its own pool. Even if a spend layer's validators
+  collude or its verifier is broken, the worst outcome is drainage of
+  that layer's pool. Neither Specie's total supply nor any other
+  registered layer's reserve can be touched.
+\end{enumerate}
+
+% ============================================================================
+\section{Example Spend Layer: Private P2P Electronic Cash}
+\label{sec:bearer}
+
+Specie itself is a transparent reserve chain: it deliberately does not
+hide amounts or attempt sub-second retail settlement on the reserve
+chain. To illustrate how an external spend layer built above Specie
+extends Satoshi's peer-to-peer electronic cash with true payment
+privacy, we sketch a bearer-coin spend architecture backed by
+a minimal blind uniqueness oracle---a design specified and implemented
+in~\cite{unicityagg,unicityexec}. Specie does not depend on
+or privilege any particular spend layer in consensus; any such system
+connects through the same permissionless bridge interface.
+
+\subsection{The Blind Uniqueness Oracle}
+In this architecture, coins do not live in a shared ledger. The only
+shared component is a \emph{uniqueness oracle}~\cite{unicityagg}
+answering one question---\emph{has this coin state already been
+spent?} (Figure~\ref{fig:oracle-interface}). It maintains an
+append-only map of opaque spent-state fingerprints and returns
+certified inclusion or non-inclusion proofs without seeing amounts,
+counterparties or links across hops of the same coin.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.88\textwidth]{fig-oracle-interface.pdf}
+  \caption{Uniqueness-oracle interface. A sender submits an
+    opaque state fingerprint; the oracle certifies uniqueness with an
+    inclusion or absence proof; the recipient checks the coin and its
+    proofs locally without querying a shared ledger.}
+  \label{fig:oracle-interface}
+\end{figure}
+
+Because the oracle holds no accounts and no balances, it cannot steal
+funds or reorder payments. A refusal of service delays transfers
+rather than confiscating assets.
+
+\subsection{Bearer Coins and Local Verification}
+When a user locks Specie into the spend layer's bridge pool, a minting
+verifier pairs Specie's succinct lock proof (verified against a
+Bitcoin-final validated tip) with the oracle's proof that the genesis
+state was recorded once (Figure~\ref{fig:genesis-token}). The
+resulting bearer coin carries its own chain of custody: every past
+transfer signature, an oracle inclusion proof for every spent
+predecessor state and an absence proof for its live state.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.92\textwidth]{fig-genesis-token.pdf}
+  \caption{Bearer-coin genesis and custody chain. Minting joins
+    Specie's succinct lock proof with a unique oracle record; each
+    subsequent transfer appends a signature and oracle proof verified
+    directly in the recipient's wallet.}
+  \label{fig:genesis-token}
+\end{figure}
+
+Transfers travel over any channel---a direct socket, messaging app, QR
+code or file---and can split value across multiple successor states to
+make change. Settlement is final as soon as the oracle certifies the single
+fingerprint write and the recipient verifies the coin locally, so
+throughput scales horizontally with transacting parties rather than
+with global validator re-execution.
+
+\subsection{Structural Privacy, Censorship Resistance and Offline Handoffs}
+Because transaction amounts, counterparties and coin lineage never
+enter the oracle, privacy on a bearer-coin spend layer is structural
+rather than bolted onto a public chain. Senders can derive unlinkable
+one-time keys per hop~\cite{unicityexec}, leaving only the two
+transacting parties with visibility of a payment---matching physical
+cash. Selective censorship fails for the same reason: an oracle
+observing random fingerprints cannot tell which payment to block. A
+censor is forced into blanket shutdown of the entire layer, which is
+visibly costly and mitigated by replicating the lightweight oracle
+service. Entry and exit through the
+Specie bridge remain publicly auditable on the reserve chain: circulation is
+private while vault balances stay transparent.
+
+Fully indefinite offline digital transfer without trust is impossible
+because double-spend detection is inherently global. Within that
+physical limit, time-locked spending conditions support bounded
+offline payments to a known recipient (Figure~\ref{fig:offline}).
+While online, the payer locks a coin so only the payee can spend it
+before a chosen deadline (and the payer can reclaim it only
+afterward). Offline, the payer hands over the locked coin and proofs;
+the recipient verifies them locally against a previously fetched
+oracle root, knowing no one else can spend the coin before the
+deadline, and claims it whenever they next reconnect. For unknown
+payees, secure-element hardware can enforce local single-spending with
+deferred oracle reconciliation.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\textwidth]{fig-offline.pdf}
+  \caption{Bounded offline payment. While connected, the payer locks a
+    coin to the payee until an agreed deadline; offline, the
+    recipient verifies the lock proof against a held oracle commitment
+    and claims the coin upon reconnecting.}
+  \label{fig:offline}
+\end{figure}
+
+% ============================================================================
+\section{Properties and Trust Accounting}
+\label{sec:properties}
+
+Table~\ref{tab:accounting} separates what Specie guarantees natively
+at the reserve from what a bearer-coin spend layer adds above it,
+along with the explicit condition each guarantee depends on.
+
+\begin{table}[H]
+\centering
+\caption{Division of monetary and security properties between the
+  Specie reserve and a bearer-coin spend layer.}
+\label{tab:accounting}
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}L{.21\textwidth}L{.21\textwidth}Y@{}}
+\toprule
+\textbf{Property} & \textbf{Layer} & \textbf{Mechanism and explicit condition}\\
+\midrule
+Hard supply cap \& PoW budget & Specie (reserve) & 50-coin halvings (21M ceiling), burned base fee, 4--20~bps security fee; relies on honest PoW majority.\\
+Decentralization \& censorship resistance & Specie (reserve) & Permissionless PoW, zero premine, no admin keys or governance, no bridge whitelists, and supply-bounded state keeping full nodes cheap to run.\\
+Simplicity \& ossification & Specie (reserve) & No scripting language; three transaction types, fixed era schedule and generic ZK bridges allow consensus to freeze (only rule-preserving verification-key rolls if higher post-quantum proof levels are adopted).\\
+Formal verification & Specie (reserve) & Deployed STARK circuit constraints extracted into Lean~4 and proved against consensus rules, with real mined chains verified from genesis to tip; conditional on documented cryptographic and boundary assumptions~\cite{paper1,security}.\\
+Post-quantum custody & Specie (reserve) & 372-bit Poseidon2 + XMSS/WOTS+ from genesis; relies on hash security and wallet leaf non-reuse.\\
+Succinct reserve audit & Specie (reserve) & Recursive STARK/FRI aggregate ($\approx 124$~bits classical, AES-128-equivalent quantum, upgradable) provable on a single CPU server (no proving farms); full nodes backstop by re-execution.\\
+Reorg hardening & Specie (reserve) & Local Bitcoin anchor floor (6 Bitcoin confirmations + 6 Specie blocks); local guarantee, not global consensus agreement.\\
+Reserve isolation & Specie (reserve) & Per-layer reserve accounting and per-block release rate caps; a broken layer loses only its own pool.\\
+Local cash verification & Spend layer & Self-contained bearer coins and oracle proofs checked directly in the recipient's wallet.\\
+Privacy \& anti-censorship & Spend layer & Blind uniqueness oracle sees only unlinkable fingerprints; bridge entry/exit remains public on the reserve.\\
+Bounded offline transfer & Spend layer & Pre-locked time-bounded transfers verified against a held anchor; requires eventual reconnection to claim.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+Attempting to build a long-term store of value and a private,
+high-throughput medium of exchange inside one global ledger forces
+permanent compromises on privacy, scalability, security budgets or
+decentralization. Specie resolves that tension by focusing the base chain on
+the reserve role alone: decentralized, censorship-resistant proof of work, post-quantum
+hash-based custody from genesis, a sustainable split fee market,
+succinct recursive validity proofs, local Bitcoin-anchored finality
+and permissionless, strictly segregated bridges.
+
+Keeping the reserve neutral, non-programmable and ossifiable avoids
+the permanent governance cycles that erode long-term monetary
+credibility while giving competing payment systems a stable foundation
+to build on. Paired with a bearer-coin spend layer, the resulting two-layer
+architecture delivers verifiable reserve soundness alongside locally
+checked, private peer-to-peer digital cash---extending Satoshi's
+original design without weakening the monetary base underneath it.
+
+% ============================================================================
+%  References
+% ============================================================================
+\begingroup
+\small
+\sloppy
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+
+\bibitem{nakamoto}
+S.~Nakamoto.
+\newblock \emph{Bitcoin: A Peer-to-Peer Electronic Cash System}. 2008.
+\newblock \url{https://bitcoin.org/bitcoin.pdf}
+
+\bibitem{chaum}
+D.~Chaum.
+\newblock \emph{Blind Signatures for Untraceable Payments}.
+\newblock Advances in Cryptology: Proceedings of CRYPTO~'82, Plenum Press, 1983.
+
+\bibitem{cashu}
+Cashu.
+\newblock \emph{Cashu: Open-Source Chaumian Ecash for Bitcoin}.
+\newblock Protocol specifications (NUTs). \url{https://cashu.space}
+
+\bibitem{fedimint}
+Fedimint.
+\newblock \emph{Fedimint: Federated Ecash on Bitcoin}.
+\newblock \url{https://fedimint.org}
+
+\bibitem{cashupol}
+calle.
+\newblock \emph{A Proof of Liabilities Scheme for Ecash Mints}. 2023.
+\newblock \url{https://gist.github.com/callebtc/ed5228d1d8cbaade0104db5d1cf63939}
+
+\bibitem{carlsten}
+M.~Carlsten, H.~Kalodner, S.~M.~Weinberg, A.~Narayanan.
+\newblock \emph{On the Instability of Bitcoin Without the Block Reward}.
+\newblock ACM CCS, 2016.
+
+\bibitem{zerosync}
+R.~Linus, L.~George.
+\newblock \emph{ZeroSync: Introducing Validity Proofs to Bitcoin}. 2023.
+\newblock \url{https://zerosync.org/zerosync.pdf}
+
+\bibitem{zcash}
+E.~Ben-Sasson, A.~Chiesa, C.~Garman, M.~Green, I.~Miers, E.~Tromer, M.~Virza.
+\newblock \emph{Zerocash: Decentralized Anonymous Payments from Bitcoin}.
+\newblock IEEE Symposium on Security and Privacy, 2014.
+
+\bibitem{cryptonote}
+N.~van Saberhagen.
+\newblock \emph{CryptoNote v2.0}. 2013.
+\newblock \url{https://cryptonote.org/whitepaper.pdf}
+
+\bibitem{phantom}
+Y.~Sompolinsky, S.~Wyborski, A.~Zohar.
+\newblock \emph{PHANTOM GHOSTDAG: A Scalable Generalization of Nakamoto Consensus}.
+\newblock ACM AFT, 2021.
+
+\bibitem{aztec}
+Aztec Labs.
+\newblock \emph{The Aztec Network: A Privacy-Preserving Layer~2 with Decentralized Sequencing}.
+\newblock Protocol documentation, 2025. \url{https://docs.aztec.network}
+
+\bibitem{zama}
+Zama.
+\newblock \emph{The Zama Confidential Blockchain Protocol}.
+\newblock Litepaper, 2025. \url{https://docs.zama.org/protocol/zama-protocol-litepaper}
+
+\bibitem{todd}
+P.~Todd.
+\newblock \emph{Preventing Consensus Fraud with Commitments and Single-Use-Seals}. 2016.
+\newblock \url{https://petertodd.org/2016/commitments-and-single-use-seals}
+
+\bibitem{rgb}
+LNP/BP Standards Association.
+\newblock \emph{RGB: Smart Contracts on Bitcoin via Client-Side Validation}.
+\newblock \url{https://rgb.tech}
+
+\bibitem{fastpay}
+M.~Baudet, G.~Danezis, A.~Sonnino.
+\newblock \emph{FastPay: High-Performance Byzantine Fault Tolerant Settlement}.
+\newblock ACM AFT, 2020.
+
+\bibitem{consensusnum}
+R.~Guerraoui, P.~Kuznetsov, M.~Monti, M.~Pavlovi\v{c}, D.-A.~Seredinschi.
+\newblock \emph{The Consensus Number of a Cryptocurrency}.
+\newblock ACM PODC, 2019.
+
+\bibitem{bhatia}
+N.~Bhatia.
+\newblock \emph{Layered Money: From Gold and Dollars to Bitcoin and Central Bank Digital Currencies}. 2021.
+
+\bibitem{lightning}
+J.~Poon, T.~Dryja.
+\newblock \emph{The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments}. 2016.
+\newblock \url{https://lightning.network/lightning-network-paper.pdf}
+
+\bibitem{bht}
+G.~Brassard, P.~H{\o}yer, A.~Tapp.
+\newblock \emph{Quantum Cryptanalysis of Hash and Claw-Free Functions}.
+\newblock LATIN 1998, LNCS 1380, pp.~163--169, 1998.
+
+\bibitem{blake3}
+J.~O'Connor, J.-P.~Aumasson, S.~Neves, Z.~Wilcox-O'Hearn.
+\newblock \emph{BLAKE3: One Function, Fast Everywhere}.
+\newblock \url{https://github.com/BLAKE3-team/BLAKE3-specs}
+
+\bibitem{xmss}
+A.~H\"ulsing, D.~Butin, S.~Gazdag, J.~Rijneveld, A.~Mohaisen.
+\newblock \emph{XMSS: eXtended Merkle Signature Scheme}.
+\newblock RFC 8391, 2018.
+
+\bibitem{lamport}
+L.~Lamport.
+\newblock \emph{Constructing Digital Signatures from a One-Way Function}.
+\newblock SRI International, Technical Report CSL-98, 1979.
+
+\bibitem{wotsplus}
+A.~H\"ulsing.
+\newblock \emph{W-OTS+ --- Shorter Signatures for Hash-Based Signature Schemes}.
+\newblock AFRICACRYPT, 2013.
+
+\bibitem{plonky3}
+Polygon Zero.
+\newblock \emph{Plonky3: A Toolkit for Polynomial IOP-Based Zero-Knowledge Proof Systems}.
+\newblock \url{https://github.com/Plonky3/Plonky3}
+
+\bibitem{valiant}
+P.~Valiant.
+\newblock \emph{Incrementally Verifiable Computation, or Proofs of Knowledge Imply Time/Space Efficiency}.
+\newblock TCC, 2008.
+
+\bibitem{mina}
+J.~Bonneau, I.~Meckler, V.~Rao, E.~Shapiro.
+\newblock \emph{Mina: Decentralized Cryptocurrency at Scale}.
+\newblock Cryptology ePrint Archive, 2020/352.
+
+\bibitem{eip1559}
+V.~Buterin, E.~Conner, R.~Dudley, M.~Slipper, I.~Norden, A.~Bakhta.
+\newblock \emph{EIP-1559: Fee Market Change for ETH 1.0 Chain}.
+\newblock Ethereum Improvement Proposals, 2019.
+
+\bibitem{sidechains}
+A.~Back, M.~Corallo, L.~Dashjr, M.~Friedenbach, G.~Maxwell, A.~Miller, A.~Poelstra, J.~Tim\'on, P.~Wuille.
+\newblock \emph{Enabling Blockchain Innovations with Pegged Sidechains}. 2014.
+\newblock \url{https://blockstream.com/sidechains.pdf}
+
+\bibitem{specie}
+The Specie Developers.
+\newblock \emph{Specie: A Data-Structures and Consensus Specification}.
+
+\bibitem{monetary}
+The Specie Developers.
+\newblock \emph{Specie Monetary Policy: Issuance, Fee Market, Security Budget and Bridge Economics}.
+
+\bibitem{security}
+The Specie Developers.
+\newblock \emph{Security of the Specie Reserve Ledger}.
+
+\bibitem{soundness}
+The Specie Developers.
+\newblock \emph{Classical and Post-Quantum Soundness of the Specie Proof System}.
+
+\bibitem{paper1}
+The Specie Developers.
+\newblock \emph{A Verified Algebraic Model of Block Execution in Specie: Conditional Soundness and Completeness}.
+
+\bibitem{unicityagg}
+R.~Laanoja, M.~Gault, D.~Draheim, A.~Buldas.
+\newblock \emph{The Trust-Free Aggregation Layer of the Unicity Infrastructure}.
+\newblock arXiv:2608.05316, 2026. \url{https://arxiv.org/abs/2608.05316}
+
+\bibitem{unicityexec}
+A.~Buldas, D.~Draheim, M.~Gault, R.~Laanoja, V.~Rogojin, A.~Truu.
+\newblock \emph{The Unicity Execution Layer}.
+\newblock arXiv:2606.02181, 2026. \url{https://arxiv.org/abs/2606.02181}
+
+\end{thebibliography}
+\endgroup
+
+\end{document}

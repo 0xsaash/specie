@@ -1,0 +1,17 @@
+# nonmem_order gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [3096,3097,3098,3099,3100,3101,3102,3103,3104,3105,3106,3107]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 13 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+((1 - l[3107]) * (1 - l[3023]))
+(l[3096] - (1 * l[3072]))
+(l[3097] - (l[3096] * l[3073]))
+(l[3098] - (l[3097] * l[3074]))
+(l[3099] - (l[3098] * l[3075]))
+(l[3100] - (l[3099] * l[3076]))
+(l[3101] - (l[3100] * l[3077]))
+(l[3102] - (l[3101] * l[3078]))
+(l[3103] - (l[3102] * l[3079]))
+(l[3104] - (l[3103] * l[3080]))
+(l[3105] - (l[3104] * l[3081]))
+(l[3106] - (l[3105] * l[3082]))
+(l[3107] - (l[3106] * l[3083]))

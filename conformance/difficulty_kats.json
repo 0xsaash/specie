@@ -1,0 +1,41 @@
+{
+  "spec_version": "1.7",
+  "interval_seconds": 600,
+  "halflife_seconds": 172800,
+  "anchor": { "height": 1, "time": 0, "target_nbits": "0x1e010000"  },
+  "on_schedule": {  "on_schedule_nbits": "0x1e010000", "anchor_nbits": "0x1e010000" },
+  "vectors": [
+    { "name": "on_schedule_h2", "height": 2, "parent_time": 0, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "on_schedule_h3", "height": 3, "parent_time": 600, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "on_schedule_h1000", "height": 1000, "parent_time": 598800, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "dt_zero_equals_max", "height": 100, "parent_time": 58800, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "fast_half_interval", "height": 3, "parent_time": 300, "nbits": "0x1e00ffb2", "target": "000000ffb2000000000000000000000000000000000000000000000000000000" },
+    { "name": "very_fast_anchor_time", "height": 3, "parent_time": 0, "nbits": "0x1e00ff63", "target": "000000ff63800000000000000000000000000000000000000000000000000000" },
+    { "name": "slow_clamped_to_max", "height": 3, "parent_time": 100000, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts7_last_non_overflowing", "height": 3, "parent_time": 1210200, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts7_frac_max", "height": 3, "parent_time": 1382999, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts8_first_overflow", "height": 3, "parent_time": 1383000, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts8_frac_max", "height": 3, "parent_time": 1555799, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts9_overflow", "height": 3, "parent_time": 1555800, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts16_overflow", "height": 3, "parent_time": 2765400, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "shifts20_overflow", "height": 3, "parent_time": 3456600, "nbits": "0x1e010000", "target": "0000010000000000000000000000000000000000000000000000000000000000" },
+    { "name": "neg_shifts1_exact", "height": 3, "parent_time": -172200, "nbits": "0x1e008000", "target": "0000008000000000000000000000000000000000000000000000000000000000" },
+    { "name": "neg_shifts4_exact", "height": 3, "parent_time": -690600, "nbits": "0x1d100000", "target": "0000001000000000000000000000000000000000000000000000000000000000" },
+    { "name": "neg_shifts4_frac", "height": 3, "parent_time": -633000, "nbits": "0x1d142880", "target": "0000001428800000000000000000000000000000000000000000000000000000" },
+    { "name": "neg_shifts20_deep", "height": 3, "parent_time": -3455400, "nbits": "0x1b100000", "target": "0000000000100000000000000000000000000000000000000000000000000000" }
+  ],
+  "nbits_decode": {  "vectors": [
+    { "name": "exp0_decodes_zero_target", "nbits": "0x007fffff", "target": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "name": "exp1_target_one", "nbits": "0x01010000", "target": "0000000000000000000000000000000000000000000000000000000000000001" },
+    { "name": "exp1_mantissa_max", "nbits": "0x017fffff", "target": "000000000000000000000000000000000000000000000000000000000000007f" },
+    { "name": "exp2_shift_eight", "nbits": "0x02010000", "target": "0000000000000000000000000000000000000000000000000000000000000100" },
+    { "name": "exp3_mantissa_identity", "nbits": "0x03010000", "target": "0000000000000000000000000000000000000000000000000000000000010000" },
+    { "name": "exp4_first_multiply", "nbits": "0x04010000", "target": "0000000000000000000000000000000000000000000000000000000001000000" },
+    { "name": "exp32_cut_inclusive_top", "nbits": "0x20010000", "target": "0100000000000000000000000000000000000000000000000000000000000000" },
+    { "name": "exp33_above_core_band", "nbits": "0x21010000", "target": null, "rejected": true },
+    { "name": "exp33_mant_min_core_accepts", "nbits": "0x21000001", "target": null, "rejected": true },
+    { "name": "exp33_mant_max_core_accepts", "nbits": "0x2100ffff", "target": null, "rejected": true },
+    { "name": "exp34_mant_min_core_accepts", "nbits": "0x22000001", "target": null, "rejected": true },
+    { "name": "sign_bit_rejected", "nbits": "0x1e810000", "target": null, "rejected": true }
+  ] }
+}

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="52 24 896 446" font-family="'Times New Roman', 'Nimbus Roman', 'Liberation Serif', serif">
+  <defs>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="7.5" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8" fill="none" stroke="#111" stroke-width="1.4"/>
+    </marker>
+  </defs>
+  <rect x="52" y="24" width="896" height="446" fill="#fff"/>
+
+  <!-- oracle box -->
+  <rect x="235" y="36" width="530" height="114" rx="14" fill="#2c4a6e" fill-opacity="0.04" stroke="#111" stroke-width="1.8"/>
+  <text x="500" y="84" text-anchor="middle" font-size="28" font-weight="bold" fill="#000">uniqueness oracle</text>
+  <text x="500" y="124" text-anchor="middle" font-size="22" font-style="italic" fill="#222">&#8220;has this state been spent?&#8221; &#8212; yes / no</text>
+
+  <!-- coin box -->
+  <rect x="366" y="316" width="268" height="74" rx="10" fill="#fff" stroke="#111" stroke-width="1.7"/>
+  <text x="500" y="362" text-anchor="middle" font-size="24" fill="#000"><tspan font-weight="bold">coin</tspan> + proof</text>
+
+  <!-- parties -->
+  <circle cx="116" cy="353" r="42" fill="none" stroke="#111" stroke-width="1.7"/>
+  <text x="116" y="363" text-anchor="middle" font-size="30" font-weight="bold" fill="#000">A</text>
+
+  <circle cx="884" cy="353" r="42" fill="none" stroke="#111" stroke-width="1.7"/>
+  <text x="884" y="363" text-anchor="middle" font-size="30" font-weight="bold" fill="#000">B</text>
+  <text x="850" y="430" text-anchor="middle" font-size="21" font-style="italic" fill="#000">verifies on arrival</text>
+  <text x="850" y="456" text-anchor="middle" font-size="19" font-style="italic" fill="#333">no chain to call</text>
+
+  <!-- transfer arrows -->
+  <line x1="162" y1="353" x2="358" y2="353" stroke="#111" stroke-width="1.6" marker-end="url(#ar)"/>
+  <line x1="638" y1="353" x2="834" y2="353" stroke="#111" stroke-width="1.6" marker-end="url(#ar)"/>
+
+  <!-- oracle round-trip -->
+  <line x1="452" y1="312" x2="452" y2="158" stroke="#111" stroke-width="1.6" marker-end="url(#ar)"/>
+  <text x="434" y="222" text-anchor="end" font-size="23" font-weight="bold" fill="#000">commit</text>
+  <text x="434" y="250" text-anchor="end" font-size="20" font-style="italic" fill="#333">opaque fingerprint</text>
+
+  <line x1="548" y1="154" x2="548" y2="308" stroke="#333" stroke-width="1.6" marker-end="url(#ar)"/>
+  <text x="566" y="222" text-anchor="start" font-size="23" font-weight="bold" fill="#000">proof</text>
+  <text x="566" y="250" text-anchor="start" font-size="20" font-style="italic" fill="#333">spent? yes / no</text>
+</svg>

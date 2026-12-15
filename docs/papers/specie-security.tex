@@ -1,0 +1,768 @@
+% Build: latexmk -pdf specie-security.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,booktabs,tabularx,array}
+\newcommand{\papertitle}{Security of the Specie Reserve Ledger}
+\newcommand{\papersubtitle}{Threat model, ledger invariants, cryptographic foundations, bridge isolation and verification boundaries}
+  \usepackage[hmargin=21mm,vmargin=22mm,footskip=11mm]{geometry}
+  \usepackage{newtxtext,newtxmath}
+  \usepackage{microtype,multicol,titling,titlesec,enumitem}
+  \setlength{\columnsep}{7mm}
+  \raggedcolumns
+  \setlength{\parindent}{1em}
+  \setlength{\parskip}{0pt}
+  \setlength{\droptitle}{-2em}
+  \pretitle{\centering\LARGE\bfseries}
+  \posttitle{\par\smallskip{\large\mdseries\itshape\papersubtitle\par}\medskip}
+  \preauthor{}\postauthor{}
+  \predate{}\postdate{}
+  \titleformat{\section}{\normalfont\large\bfseries}{\thesection}{.6em}{}
+  \titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{.55em}{}
+  \titlespacing*{\section}{0pt}{1.6ex plus .6ex minus .2ex}{.7ex}
+  \titlespacing*{\subsection}{0pt}{1.2ex plus .4ex minus .2ex}{.5ex}
+  \setlist[enumerate]{leftmargin=1.55em,topsep=.4\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+  \setlist[itemize]{leftmargin=1.4em,topsep=.35\baselineskip,itemsep=.2\baselineskip,parsep=0pt}
+  \emergencystretch=1em
+  \clubpenalty=10000
+  \widowpenalty=10000
+  \displaywidowpenalty=10000
+  \brokenpenalty=10000
+\title{\papertitle}
+\author{}
+\date{}
+\usepackage{hyperref}
+\hypersetup{hidelinks,
+  pdftitle={\papertitle},
+  pdfsubject={Threat model, consensus invariants, cryptographic foundations, bridge isolation and verification boundaries of the Specie reserve ledger},
+  pdfauthor={},bookmarksnumbered=true}
+\urlstyle{tt}
+\newcommand{\fld}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\tabtitle}[2]{\par\refstepcounter{table}\label{#1}\noindent\textbf{Table~\thetable.} #2\par\smallskip}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+
+\begin{document}
+  \maketitle
+
+\begin{abstract}
+\noindent
+Specie is a proof-of-work reserve ledger that custodies native coins
+and reserves for registered external payment systems. Validating nodes
+re-execute every block, so supply conservation, provenance, replay
+protection and custody rest on 372-bit Poseidon2 commitments and
+XMSS/WOTS+ signatures rather than on proof soundness. Succinct STARK
+and recursive aggregate proofs (\(\approx 124\)~bits classical,
+\(\approx 63\)~bits quantum, NIST category~1) govern three boundaries:
+foreign-chain bridge releases, proof-trusting light clients and
+formal-to-deployed correspondence. This paper defines the threat model,
+ledger invariants, bridge isolation and P2P admission limits,
+adversarial boundaries and remaining open obligations.
+\end{abstract}
+
+\begin{multicols}{2}
+
+\section{Security architecture and trust stratification}\label{sec:arch}
+A reserve ledger makes three distinct security promises. To coin
+holders it promises that new supply enters only through the emission
+schedule, that coins can be spent at most once and only under their
+owner's authority, and that accepted history cannot be rewritten
+cheaply. To registered external payment systems it promises that value
+locked into a system's reserve is isolated from every other system,
+cannot be released beyond its balance and cannot be replayed. To
+succinct-proof clients and destination bridge contracts it promises
+that a single recursive aggregate proof attests to valid state
+transitions without requiring full block re-execution.
+
+Specie~\cite{specie} enforces these promises across three stratified
+verification layers so that a failure in a succinct layer does not
+collapse native custody:
+\begin{enumerate}
+\item \emph{Native full-node re-execution.} Validating nodes verify
+  proof of work, decode each block body, check all 45 core ledger
+  rules, verify XMSS signatures directly and apply every state, ring,
+  registry and nullifier transition against the parent state.
+\item \emph{Succinct validity and recursive aggregation.} Each block
+  carries a STARK proof of its execution, folded into a recursive
+  aggregate proof covering the active chain up to a lag of
+  \(\mathrm{AGG\_LAG}=6\)~blocks.
+\item \emph{External-chain anchoring and bridge proofs.} Nodes track
+  Bitcoin headers to enforce a local, durable finality floor, and
+  verify batched zero-knowledge burn proofs before debiting a
+  registered chain's reserve.
+\end{enumerate}
+
+Throughout this paper we classify every security statement into one of
+three grades. A property is \emph{established} when an explicit
+protocol mechanism enforces it and verified tests or model theorems
+back that enforcement. It is \emph{conditional} when it holds given a
+named cryptographic or correspondence assumption that is not
+mechanically discharged. It is \emph{open} when the mechanism,
+formal model update, external audit or off-chain consumer enforcement
+remains uncompleted.
+
+\section{System model and adversary}\label{sec:model}
+The consensus state at height \(h\) consists of four authenticated
+components \((S,Q,R,N)\):
+\begin{itemize}
+\item \(S\): a depth-30 sparse Merkle tree mapping \(2^{30}\)
+  reusable slots to live coin commitments;
+\item \(Q\): a depth-7 maturity ring holding coinbase outputs for
+  \(M=128\)~blocks before they enter \(S\) (at most
+  \(\mathrm{MAXCB}=2\) coinbase outputs per block);
+\item \(R\): a registry of external payment systems, storing each
+  registered chain's immutable parameter commitment, reserve balance
+  \(\mathrm{balance}[c]\ge 0\) and anchor state;
+\item \(N\): a chain-separated set of spent release nullifiers.
+\end{itemize}
+
+Transactions come in three consensus versions: ordinary spends (v1),
+bridge locks (v2) moving coins into a registered chain's reserve, and
+bridge registrations (v3) creating a new immutable registry entry.
+Bridge releases (op-4) carry batched burn proofs that debit a chain's
+reserve and create new coins in \(S\). A block may carry at most
+\(K=32\) combined bridge operations
+(\(n_{\mathrm{v2}}+n_{\mathrm{v3}}+n_{\mathrm{rel}}\le 32\)) across
+at most \(M_{\mathrm{rel}}=4\) release batches, with all bridge
+transactions placed in a contiguous suffix of the block's transaction
+list (\(\mathrm{v1}^*\,(\mathrm{v2}\mid\mathrm{v3})^*\)).
+
+\subsection{Participants}
+A \emph{validating node} checks headers, proof of work and full block
+bodies, re-executes state transitions and selects the valid chain with
+greatest cumulative work. A \emph{producer} assembles blocks and, with
+a \emph{prover}, produces block and aggregate proofs. A \emph{sender}
+authorizes spends with a stateful hash-based wallet. A \emph{registered
+chain} is identified by a self-certifying chain identifier folded from
+its verifier key, burn contract, anchor and configuration words. A
+\emph{relayer} monitors burns on a registered chain, assembles batched
+release proofs and submits them to the peer-to-peer network. An
+\emph{anchor publisher} embeds Specie header commitments in Bitcoin
+transactions. A \emph{destination consumer} mints representation
+assets on an external payment system against Specie locks. A
+\emph{proof-trusting client} verifies the aggregate proof without
+re-executing blocks.
+
+\subsection{Adversary and scope}
+The adversary may control arbitrary peer connections, transmit
+malformed or hostile messages and proofs, submit arbitrary
+transactions or release batches, register malicious external chains,
+publish or withhold Bitcoin anchors, choose every private witness cell
+in proofs it creates, and command any hash-rate fraction below the
+honest proof-of-work majority. It cannot break the collision or
+preimage resistance of Poseidon2, SHA-256 or BLAKE3, forge XMSS/WOTS+
+signatures without leaf reuse, or forge proofs beyond the system's
+soundness error.
+
+Compromise of a user's wallet host, consensus failure inside a
+registered external payment system, and total network eclipse of an
+isolated node are outside the consensus invariants proved here.
+
+\section{Cryptographic foundations and post-quantum posture}\label{sec:crypto}
+Specie separates \emph{custody cryptography} (commitments and
+signatures that protect value over decades) from \emph{proof
+cryptography} (recursive succinctness that accelerates verification).
+
+\subsection{Ledger hashes and signatures}
+All ledger commitments, state-tree nodes, coinbase salts, nullifiers,
+registry digests and transaction message digests use width-24
+Poseidon2 over the KoalaBear prime field
+\(p=2^{31}-2^{24}+1=2{,}130{,}706{,}433\) (\(\log_2 p\approx 30.989\)),
+producing 12-element digests (\(48\)~bytes, \(371.86\)~bits). Against
+generic attacks this yields roughly \(185.9\)~bits of classical
+collision resistance, \(124.0\)~bits of quantum collision resistance
+under BHT~\cite{bht}, and \(185.9\)~bits of quantum preimage
+resistance under Grover search. Block payload commitments use
+RFC-6962 SHA-256 (\fld{payloadRoot}), and proof of work uses BLAKE3
+over canonical header bytes under ASERT difficulty adjustment
+(600-second target, 2-day half-life, anchored at block~1).
+
+Spend authorization uses XMSS~\cite{xmss} instantiated over WOTS+
+leaves and the same width-24 Poseidon2 compression function:
+\begin{itemize}
+\item Each owner address is a 12-element XMSS Merkle root over
+  \(2^{16}=65{,}536\) one-time WOTS+ leaves (height \(H=16\)),
+  removing the address-reuse cliff of bare one-time keys while
+  keeping a static receiving address.
+\item Each WOTS+ leaf uses Winternitz parameter \(w=4\) across
+  \(133\) hash chains (\(128\) message digits plus \(5\) checksum
+  digits) with a per-leaf domain-separated 5-element public randomizer
+  (\(\approx 155\)~bits) derived from a 4-element tree randomizer,
+  yielding a fixed \(7{,}192\)-byte wire signature.
+\item Unforgeability holds only while no leaf signs two distinct
+  messages. Consensus therefore prohibits replace-by-fee (RBF), and
+  stateful wallets maintain monotonic leaf counters and a restore
+  fence when recovering from a seed alone.
+\item Signatures bind a domain tag consisting of the network and fork
+  identifiers \((\mathit{network\_id},\mathit{fork\_id})\) into every
+  transaction digest, preventing cross-network replay between networks
+  with distinct tags. Because a changed domain alters the signed
+  digest, leaf accounting must span all domains sharing an owner root.
+\item Wallets derive secret seeds, tree randomizers, output salts and
+  vault keys from a single root seed under distinct domain tags. In
+  the random-oracle model, disclosing public salts or randomizers
+  gives no advantage in recovering secret material.
+\end{itemize}
+
+\subsection{Recursive proof system and concrete soundness}
+The designated verifier profile pins all proof-system parameters
+(Table~\ref{tab:params}). Each block is proved with a Plonky3 STARK
+over the degree-8 extension of KoalaBear using FRI~\cite{fri} at rate
+\(1/16\) (log blowup~4), 57 queries and 16 grinding bits. The
+recursive Plonky2 aggregate wraps block, class and release proofs at
+\(2^{17}\) rows and 587 public inputs with rate \(1/16\), 54 query
+rounds, 22 grinding bits, cap height~4 and 21 permutation-argument
+challenge repetitions. The batched release wrapper runs at \(2^{15}\)
+rows with 49 statement public inputs and 57 wrapper public inputs.
+
+A companion term-by-term analysis~\cite{soundness} bounds each
+component of the designated verifier under Johnson-regime FRI
+proximity and Schwartz--Zippel soundness (Table~\ref{tab:soundness}):
+\begin{itemize}
+\item \emph{Commitment and transcript hash.} The recursive layers use
+  8-element width-16 Poseidon2 digests (\(247.91\)~bits), giving
+  \(123.95\)~bits of classical collision security and \(82.64\)~bits
+  quantum (BHT).
+\item \emph{FRI low-degree tests.} Across all four layers (inner
+  block, block wrapper, recursive aggregate and release wrapper),
+  query and folding terms sit between \(129.68\) and \(129.95\)~bits
+  classically, and between \(64.84\) and \(64.98\)~bits quantum.
+\item \emph{Recursive permutation argument.} Copy-constraint
+  challenges are drawn from the 31-bit base field, contributing
+  roughly \(m/p\) per repetition (where \(m\) is routed wires times
+  trace height). Running 21 independent repetitions lifts this term
+  to roughly \(126\)~bits classically and \(63\)~bits quantum.
+\end{itemize}
+
+\tabtitle{tab:soundness}{Component soundness exponents (bits) for the designated verifier configuration~\cite{soundness}. Governing terms are italicized.}
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\noindent\begin{tabularx}{\linewidth}{@{}Y R{1.2cm} R{1.2cm}@{}}
+\toprule
+\textbf{Component} & \textbf{Class.} & \textbf{Quant.} \\
+\midrule
+8-element commitment hash & \emph{123.95} & 82.64 \\
+Inner block FRI (arity 2, 57 queries) & 129.83 & 64.91 \\
+Block wrapper FRI (arity 4) & 129.68 & 64.84 \\
+Aggregate FRI (arity 4, 54 rounds) & 129.91 & 64.96 \\
+Release wrapper FRI (\(2^{15}\), arity 4) & 129.97 & 64.98 \\
+Permutation argument (21 reps) & \(\approx 126\) & \emph{\(\approx 63\)} \\
+\midrule
+12-element ledger hash (custody) & 185.93 & 123.95 \\
+\bottomrule
+\end{tabularx}
+\endgroup
+\smallskip
+
+\subsection{Post-quantum posture and fallback}
+Native custody is protected retroactively: even a future fault-tolerant
+quantum computer cannot forge historical XMSS/WOTS+ signatures or
+collide 372-bit Poseidon2 coin commitments, and validating nodes never
+trust a block proof over re-execution.
+
+By contrast, every Fiat--Shamir FRI argument suffers a tight
+square-root loss under a quantum random oracle: classical soundness
+error \(\varepsilon\) degrades to roughly \(t^2\varepsilon\) for a
+\(t\)-query quantum adversary~\cite{soundness}. Halving the
+\(\approx 126\)-bit permutation term and \(\approx 130\)-bit FRI terms
+places the proof system at roughly \(63\)~quantum bits---comparable to
+Grover search against AES-128, i.e.\ NIST post-quantum category~1.
+
+Crucially, a quantum proof forgery does \emph{not} translate directly
+into native coin theft. Full nodes re-execute every block and reject
+invalid transitions regardless of proof validity. For external
+consumers that wait for a finalized, re-executed chain (confirmation
+depth backed by an honest validating majority, or an unrewritable
+Bitcoin anchor), an invalid block never enters the canonical chain.
+What quantum forgery degrades is the \emph{instant, zero-wait
+proof-trusting path}: a consumer falls back from trusting a proof
+immediately to trusting finalized re-execution. All three post-quantum
+security targets (NIST categories~1, 3 and~5) fit within KoalaBear's
+\(2^{24}\) domain and run under five minutes per block on a single CPU
+server~\cite{soundness}. Moving to category~3 or~5 is a rule-preserving
+verification-key roll.
+
+Four elements remain owed to turn the per-term analysis into a
+complete composed system bound: the two-point rational opening-batching
+correspondence, formal recursive composition across all four layers,
+explicit constants for the quantum-random-oracle Fiat--Shamir
+reduction, and an end-to-end toy-parameter forgery validation of the
+recursive permutation term.
+
+\section{Core ledger invariants}\label{sec:invariants}
+The consensus rules enforce twelve core invariants~\cite{specie}
+(summarized in Appendix~\ref{app:props}).
+
+\subsection{Supply conservation and provenance}
+Let \(S\) denote live coins, \(Q\) unmatured coinbase outputs and
+\(\mathrm{balance}[c]\) the reserve of chain \(c\). From empty genesis
+balances, at every height \(n\),
+\[
+\begin{aligned}
+\sum_{u\in S} a_u &+ \sum_{q\in Q} a_q + \sum_c \mathrm{balance}[c] \\
+  &= \sum_{h=1}^{n}\bigl(\mathrm{emis}(h) - \mathrm{burned}(h)\bigr),
+\end{aligned}
+\]
+where \(\mathrm{emis}(h)\) follows the 50-coin halving schedule
+(exact ceiling \(20{,}999{,}947.48\) coins)~\cite{monetary}, and
+\(\mathrm{burned}(h)\) equals realized transaction base congestion
+fees plus the \(210{,}000\)-unit registration fee burned by each v3
+registration. Ad-valorem security fees (4--20~bps on gross inputs) and
+height-dependent release fees (8--40~bps),
+\[
+f_{\mathrm{rel}}(h,a_{\mathrm{gross}})
+  = \max\!\Bigl(2,\;\Bigl\lfloor
+      \frac{2\,r_{\mathrm{bps}}(h)\,a_{\mathrm{gross}}}{10^4}
+    \Bigr\rfloor\Bigr),
+\]
+are paid to the coinbase and preserve total supply.
+
+Every occupied slot in \(S\) enters solely via a matured coinbase
+output from \(Q\), a valid transaction output or a verified bridge
+release, and leaves solely through a valid authorized spend. Every
+input within a block is authenticated against the block's fixed parent
+root \(R_{\mathrm{prev}}\): an output created in block \(h\) cannot be
+spent in block \(h\), and no input slot can be consumed twice in one
+block.
+
+\subsection{Exact committed transition}
+Each block header commits to \fld{payloadRoot} (RFC-6962 SHA-256 over
+coinbase, transaction, matured-slot and release leaves),
+\fld{executionRoot} (Poseidon2 MD-fold over canonical executed
+operations), and the post-block roots of \(S\), \(Q\), \(R\) and \(N\).
+The block circuit welds \fld{executionRoot} and all four state
+transitions to the header. Because the aggregate proof does not
+re-hash the raw wire body into \fld{payloadRoot}, validating nodes
+enforce \fld{payloadRoot} equality natively; light clients that do not
+fetch bodies do not obtain body-to-execution equality from the
+aggregate alone.
+
+\subsection{Supply-bounded state capacity}
+Because spent slots become reusable in the following block, the
+depth-30 state tree bounds \emph{simultaneous} live coins at
+\(2^{30}\approx 1.07\times 10^9\) rather than cumulative historical
+outputs. Consensus enforces a dust floor
+\(\mathrm{FLOOR}=21{,}000\)~units (\(0.021\)~coins) on every output of
+a multi-output transaction and on the mandatory single change output
+of every v2 bridge lock; single-output v1 consolidations, v3
+registrations (which burn \(210{,}000\)~units) and coinbase outputs
+are exempt. Furthermore, every v2 lock requires
+\(a_{\mathrm{lock}}\ge\mathrm{MIN\_LOCK\_AMOUNT}=21{,}084\)~units
+(the exact smallest gross amount whose net clears \(\mathrm{FLOOR}\)
+at the terminal 40~bps release fee), and every release requires
+\(a_{\mathrm{net}}\ge\mathrm{FLOOR}\).
+
+Requiring v2 lock change \(\ge\mathrm{FLOOR}\) closes the dust-slot
+inflation loop that would otherwise allow repeated lock-and-release
+cycles to mint sub-floor change outputs at negligible unit cost. With
+this rule active in consensus, the block circuit and wallet assembly,
+every lock-release cycle locks at least \(\mathrm{FLOOR}\) per net new
+slot, keeping live non-coinbase state occupancy bounded by total
+circulating supply divided by \(\mathrm{FLOOR}\) (at most
+\(\approx 1.0\times 10^9 < 2^{30}\) even at the maximum 21~million
+coin cap).
+
+\subsection{Chain continuity, fork choice and Bitcoin finality}
+Each block enters with its parent's four state roots; the recursive
+aggregate threads roots, header identifiers, heights and cumulative
+work from genesis. Fork choice ranks valid chains strictly by exact
+cumulative proof-of-work; higher work never overrides a failed
+validity rule.
+
+To harden settlement against deep proof-of-work reorganizations, nodes
+optionally track Bitcoin headers and accept 45-byte \fld{OP_RETURN}
+anchor commitments (\fld{SPCA} magic, version~1, 8-byte height,
+32-byte Specie header identifier). A node advances its durable,
+monotonic finality floor to height \(H\) only after verifying that:
+(i)~the commitment matches a block on its own natively validated
+active chain at height \(H\), (ii)~the Bitcoin transaction has at
+least \(6\) confirmations on the node's Bitcoin header chain, and
+(iii)~the anchored Specie block is buried by at least \(6\) validated
+Specie successors. Once set, the node refuses any reorganization
+disconnecting a block at or below \(H\). Conflicting anchors for a
+different block at or below the floor raise a persistent operator
+alert without overriding the floor.
+
+Bitcoin anchoring is strictly a \emph{local} non-reorganization
+guarantee. Anchor publishers supply observations, never consensus
+authority. Two nodes observing different forks before setting their
+floors could in principle finalize incompatible histories; anchoring
+protects each node's already-confirmed history rather than proving
+global Byzantine agreement.
+
+\section{Bridge isolation, adversarial economics and DoS resistance}\label{sec:bridge}
+Bridge releases are the only consensus operations whose validity rests
+on verifying an external system's state transition rather than native
+re-execution. Specie therefore isolates external-chain risk through
+accounting boundaries, rate caps and admission controls.
+
+\subsection{Per-chain reserve isolation and rate caps}
+Each registered chain \(c\) holds an independent reserve balance
+\(\mathrm{balance}[c]\). A release claiming burns on chain \(c\)
+debits \(\mathrm{balance}[c]\) by its gross amount \(a_{\mathrm{gross}}\)
+and fails if \(\mathrm{balance}[c]<a_{\mathrm{gross}}\). Consequently,
+even a complete break of chain \(c\)'s consensus or verifier key
+cannot mint unbacked Specie or debit any other chain \(c'\neq c\).
+
+Per-block throughput is bounded by \(K=32\) combined bridge operations
+across at most \(M_{\mathrm{rel}}=4\) release batches, with a
+per-release cap of \(\mathrm{MAX\_RELEASE\_AMOUNT}=1{,}000\)~coins
+gross (\(10^9\)~units). Across any \(N\) consecutive blocks, at most
+\(32{,}000\,N\)~coins gross can exit across all reserves combined.
+This cap slows reserve drainage over block time; it is not an
+automatic circuit breaker and does not prevent eventual full drainage
+of a compromised chain's own reserve.
+
+\subsection{No-replay, immutability and ramp exclusion}
+Every release inserts a chain-separated nullifier into \(N\) after
+proving absence against the carried nullifier root; replay of any
+previously released burn along the same branch is rejected natively
+and in-circuit. A chain's \fld{chain_id} is the Poseidon2 fold of its
+canonical registration parameters (verifier key commitment, burn
+contract, anchor and configuration word), with strict canonical bounds
+(\(<p\)) enforced on every word and 32-bit configuration field at
+parse in both the Rust prover and the C++ node. Forward transitions
+never modify or delete a registered chain's parameters. Releases are
+prohibited at heights \(h\le\mathrm{AGG\_LAG}\) (\(h\le 6\)), where
+no aggregate proof can yet cover the release-referencing history.
+
+\subsection{Release admission and P2P DoS boundaries}
+Batched release proofs are substantially larger and costlier to verify
+than ordinary transactions (\(\approx 0.28\)--\(1.1\)~MB per
+\(\Pi_{\mathrm{meta}}\) proof). An unthrottled P2P relay would let
+an attacker exhaust node CPU by flooding invalid proofs. The node's
+release-relay and admission pipeline layers five defenses:
+\begin{enumerate}
+\item \emph{Stateless pre-screening.} Before invoking FRI
+  verification, Phase~A parses the batch with strict size and limb
+  bounds, checks batch count, per-release gross bounds and fee floors
+  (default operator minimum \(100\)~units), checks registration
+  parameters and anchor state against the active tip, and verifies
+  that no nullifier is already spent or duplicated.
+\item \emph{Token-bucketed FRI verification.} P2P FRI verifications
+  are paced by a token bucket refilling at \(5\)~tokens/s (burst
+  \(10\)), with separate bounded queues for P2P (\(32\)~slots) and
+  local RPC (\(4\)~slots).
+\item \emph{Bounded solicitation state.} The relay scheduler caps
+  announced batches at \(256\) globally (\(32\) per peer, at most
+  \(4\) advertisers per batch) and active \fld{GETDATA} solicitations
+  at \(32\) globally (\(4\) per peer), with a 30-second timeout and
+  immediate slot/token refund on disconnect or skipped send.
+\item \emph{Bounded release pool.} Resident verified batches are
+  capped at \(64\), with at most \(1\) competing batch per nullifier
+  and deterministic fee-rate eviction.
+\item \emph{Polarity-separated negative caching.} A \(1{,}024\)-entry
+  reject cache separates permanent cryptographic/malformed rejections
+  (peer penalty and persistent suppression) from tip-dependent
+  rejections (such as stale anchors or transient underfunding, which
+  clear on tip advance without misbanning honest peers).
+\end{enumerate}
+
+\subsection{Destination-chain settlement boundary}
+When a destination payment system mints wrapped claims against Specie
+v2 locks, Specie consensus guarantees only that the lock entered a
+valid block and increased \(\mathrm{balance}[c]\). Safe minting on the
+destination side requires the external consumer to verify: (i)~an
+aggregate proof or validated chain prefix meeting its finality policy
+(including Bitcoin anchor depth where used), (ii)~inclusion of the
+lock execution leaf for its own \fld{chain_id} and amount, and
+(iii)~idempotent handling of repeated lock commitments, because Specie
+consensus permits two distinct v2 locks to carry identical amount,
+destination and nonce. These are destination-side settlement rules,
+not Specie reserve consensus rules.
+
+\section{Adversarial analysis}\label{sec:adversarial}
+Table~\ref{tab:threats} summarizes the primary attack classes against
+Specie, the mechanism containing each attack, and the residual
+exposure.
+
+\tabtitle{tab:threats}{Adversarial threat classes, primary defenses and residual boundaries.}
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.14}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.24\linewidth}L{.38\linewidth}Y@{}}
+\toprule
+\textbf{Attack} & \textbf{Primary defense} & \textbf{Residual boundary} \\
+\midrule
+Forged block proof / invalid native tx & Full-node re-execution rejects independently of proof. & Proof-trusting light client relies on proof soundness and payload check. \\
+Compromised external chain or verifier & Per-chain reserve isolation (\(\mathrm{balance}[c]\ge 0\)); \(32{,}000\)~coins/block cap. & Chain's own reserve can drain over time; other chains unaffected. \\
+Deep PoW reorg & Cumulative-work fork choice; Bitcoin anchor floor (6~BTC + 6~Specie). & Floor is local; does not prove global node agreement. \\
+Quantum adversary & 372-bit Poseidon2 + XMSS/WOTS+ protect custody; full nodes re-execute. & Proof soundness drops to \(\approx 63\)~bits (Cat~1); light clients fall back to finality wait. \\
+State-slot dust exhaustion & \(\mathrm{FLOOR}=21{,}000\) on multi-out and v2 lock change; \(\mathrm{MIN\_LOCK}=21{,}084\). & Slot ceiling \(2^{30}\) remains above supply/\(\mathrm{FLOOR}\). \\
+P2P FRI CPU flood & Phase-A pre-screen, 5/s FRI bucket, 32-inflight cap, negative cache. & Bounded overhead only; eclipse attacks out of scope. \\
+XMSS leaf reuse & Consensus forbids RBF; wallet enforces monotonic leaf counter and restore fence. & Seed-only restore without fence can reuse an unconfirmed leaf. \\
+Duplicate lock / coin commitment & Slots distinguish coins in consensus; nullifiers prevent release replay. & Wallet commitment-keyed tracker and external mint deduplication remain open. \\
+\bottomrule
+\end{tabularx}
+\endgroup
+\smallskip
+
+\section{Verification boundary and formal coverage}\label{sec:boundary}
+A companion paper~\cite{paper1} proves conditional soundness and
+completeness of block execution in a Lean algebraic model, including
+model-level supply conservation (\fld{validHistory_supply}), state-slot
+occupancy (\fld{room_of_chain}) and release non-replay
+(\fld{releasesStep_no_replay}). Reaching the deployed C++/Rust node from those theorems crosses seven explicit
+boundary obligations:
+\begin{enumerate}
+\item \textbf{Hash assumptions.} Collision and preimage resistance of
+  Poseidon2, SHA-256 and BLAKE3; the Lean proofs exclude named
+  collision events symbolically without assigning probabilities.
+\item \textbf{Signature non-reuse.} Unforgeability of XMSS/WOTS+
+  conditional on wallet-enforced single-use leaves.
+\item \textbf{Proof-system soundness.} That an accepted recursive
+  proof implies a satisfying AIR trace for the committed circuit
+  (Section~\ref{sec:crypto}).
+\item \textbf{Key provenance.} That deployed verification keys commit
+  to the exact circuit whose constraints were extracted into Lean
+  (currently established by reproducible build provenance, not a
+  mechanized proof).
+\item \textbf{Acceptance path.} That a node accepts a block only when
+  a proof verified over public inputs matching that block's header,
+  body and authenticated parent.
+\item \textbf{Native checks.} The composed Lean theorem takes 21
+  native predicates (\fld{NativeChecks}) from the node, including
+  proof of work, ASERT difficulty, median-time-past, payload root,
+  capacity class and hot-path XMSS verification. These C++ checks are
+  extensively tested, not formally verified.
+\item \textbf{Wire decoding.} That the model's header and body match
+  the canonical decoding of accepted wire bytes. The model's
+  transaction decoder rejects versions outside \(\{1,2,3\}\) matching
+  production, and shared boundary vectors exercise parity, but
+  full-domain decoder equivalence is not formally proved.
+\end{enumerate}
+
+Obligations~3 to~5 form the single standing external obligation
+(\texttt{modpremises\_\allowbreak supplied\_\allowbreak by\_\allowbreak production}),
+for which the formal premise audit returns \fld{CONDITIONAL} rather
+than an unconditional pass. Across the current formal corpus, 68
+assumption fields are tracked, with 48 AIR-satisfaction fields
+covering 1,345 circuit equations and 5 bundle fields covering 125
+equations, every equation pinned against the extracted circuit.
+
+\subsection{Reject channels and conformance vectors}
+Core ledger validation defines 31 transaction reject reasons and 14
+block reject reasons. An automated channel check confirms that all 45
+variants are mapped to an enforcement channel (Appendix~\ref{app:reject}),
+and the Rust coverage registry classifies every variant by exhaustive
+match with zero unassigned gaps and zero light-client obligations: 20
+in-circuit rows reach seam-discharged evidence (constraint,
+discriminating negative test and formal seam), 15 of those carry
+extracted-gate implications, 1 is unprovable by construction, and 7
+in-circuit rows remain partial. Bridge release and registration checks
+use separate error enums tracked alongside the core table.
+
+One authorization subtlety deserves explicit notice. While
+\fld{BadSignature} is enforced both natively and in-circuit, the
+operation digest committed by the block circuit omits the transaction
+header's \fld{fee_max} and expiry height. The Lean authorization
+theorems therefore derive spend, lock and registration authorization
+of the full serialized message from the node's native signature check
+rather than from the circuit alone.
+
+Cross-implementation conformance suites share test vectors across the
+Rust reference, the C++ node and Lean for headers, transactions,
+payload roots, execution digests, occupancy, signatures, bridge
+derivations, parsing and difficulty (including all 18 ASERT
+retargeting vectors and 12 compact-target vectors, four of which
+distinguish widened 512-bit arithmetic from wrapping 256-bit
+implementations). Shared vectors are strong boundary checks, not
+proofs of whole-domain implementation equivalence.
+
+\subsection{Open security obligations}
+Seven concrete obligations remain open (summarized in
+Appendix~\ref{app:open}):
+\begin{enumerate}
+\item \emph{Composed soundness bound and external review.} Complete
+  opening-batching, multi-layer composition and QROM Fiat--Shamir
+  constants, and commission an independent cryptographic review.
+\item \emph{Proof-to-model link.} Discharge or formally bound the
+  standing bundle obligation
+  (\texttt{modpremises\_\allowbreak supplied\_\allowbreak by\_\allowbreak production}:
+  soundness, key provenance and acceptance path).
+\item \emph{Destination settlement consumer.} Implement and
+  adversarially test a production minting consumer enforcing finality
+  and duplicate-lock-commitment policy.
+\item \emph{Proof-trusting light client.} Specify and audit the
+  chain-selection and body-acceptance guarantee for clients that
+  verify aggregates without full re-execution.
+\item \emph{Wallet slot-keyed coin tracking.} Consensus allows equal
+  commitments at distinct slots, whereas the current wallet tracker
+  keys coins by commitment and logs duplicates without crediting
+  subsequent sightings; full recovery requires slot-indexed node
+  scanning.
+\item \emph{Formal authorization and decoder links.} Extend Lean
+  authorization theorems to cover \fld{fee_max} and expiry, and prove
+  full-domain wire-decoder correspondence.
+\item \emph{External audit and release-candidate gates.} No external
+  security audit has been completed; release readiness requires an
+  independent audit alongside full release-gate verification on the
+  tagged release candidate.
+\end{enumerate}
+
+\begingroup
+\small
+\begin{thebibliography}{9}
+\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+\bibitem{specie} The Specie Developers.
+  \emph{Specie: A Data-Structures and Consensus Specification}.
+\bibitem{monetary} The Specie Developers.
+  \emph{Specie Monetary Policy: Issuance, fee market, security budget and bridge economics}.
+\bibitem{paper1} The Specie Developers.
+  \emph{A verified algebraic model of block execution in Specie: Conditional soundness and completeness}.
+\bibitem{soundness} The Specie Developers.
+  \emph{Classical and Post-Quantum Soundness of the Specie Proof System}.
+\bibitem{fri} Eli Ben-Sasson, Iddo Bentov, Yinon Horesh and Michael Riabzev.
+  \href{https://eprint.iacr.org/2018/046}{\emph{Scalable, transparent, and post-quantum secure computational integrity}}.
+  Cryptology ePrint Archive, 2018/046, 2018.
+\bibitem{xmss} Andreas H\"ulsing, Denis Butin, Stefan Gazdag, Joost Rijneveld and Aziz Mohaisen.
+  \href{https://www.rfc-editor.org/rfc/rfc8391}{\emph{XMSS: eXtended Merkle Signature Scheme}}.
+  RFC 8391, 2018.
+\bibitem{bht} Gilles Brassard, Peter H{\o}yer and Alain Tapp.
+  \emph{Quantum cryptanalysis of hash and claw-free functions}.
+  LATIN 1998, LNCS 1380, pp.~163--169, 1998.
+\end{thebibliography}
+\endgroup
+\end{multicols}\clearpage
+
+\appendix
+\section{Security invariants and evidence}\label{app:props}
+\emph{Model theorem} denotes a Lean theorem about the formal ledger
+(reaching production through Section~\ref{sec:boundary}).
+\emph{Enforced} denotes native node validation and/or circuit
+constraints mapped in Appendix~\ref{app:reject}.
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:props}{Core ledger, bridge, chain and wallet security invariants, enforcement evidence and residual assumptions.}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.24\linewidth}L{.34\linewidth}Y@{}}
+\toprule
+\textbf{Property} & \textbf{Enforcement and evidence} & \textbf{Residual assumption or gap}\\
+\midrule
+Supply conservation & Model theorem \fld{validHistory_supply}; conservation, emission and burn rules enforced natively and in-circuit. & Boundary obligations 1--7.\\
+Coin provenance & Membership, coinbase maturity ring and release insertion enforced. & Hash binding; release provenance rests on the registered chain's verifier.\\
+Fixed-parent independence & Parent-root membership, intra-block reuse and chained-spend rejects enforced. & Poseidon2 collision resistance on state-tree paths.\\
+Exact committed transition & \fld{executionRoot} and four state roots enforced in-circuit and in fold; \fld{payloadRoot} enforced natively. & Proof-trusting clients lack native body-to-\fld{payloadRoot} execution.\\
+State capacity & Reusable \(2^{30}\) slots; \(\mathrm{FLOOR}=21{,}000\) on multi-output and v2 lock change; model theorem \fld{room_of_chain}. & Supply-bounded occupancy proved through height \(16{,}777{,}214\) (\(\approx 319\)~yr).\\
+Per-chain reserve isolation & Independent \(\mathrm{balance}[c]\ge 0\); \(K=32\) ops/block and \(1{,}000\)-coin gross release cap (\(32{,}000\,N\) over \(N\) blocks), formalized in \fld{ValidBlock}. & Rate bound only; compromised chain can drain its own reserve over time.\\
+Release no-replay & Model theorem \fld{releasesStep_no_replay}; nullifier absence enforced natively and in fold. & Registered verifier must bind each burn uniquely to its nullifier.\\
+Registration immutability \& permanence & \fld{chain_id} folds canonical params (\(<p\)); duplicate registration rejected; no forward deletion; enforced natively, in fold and in Lean. & Boundary obligations 1--7.\\
+Chain continuity & Aggregate threads roots, header IDs, heights and cumulative work from genesis. & Proof-system soundness for clients that do not re-execute.\\
+Greatest valid work & Exact cumulative-work fork choice; shared ASERT difficulty KATs (18 retarget + 12 decode). & Proof-of-work majority assumption; C++ fork choice tested, not proved.\\
+Anchored history & 45-byte Bitcoin \fld{OP_RETURN} commitment, 6 BTC confirmations, 6 Specie depth, durable floor. & Strictly local guarantee; no cross-node consensus agreement claim.\\
+Signing domains & Domain tag \((\mathit{network\_id},\mathit{fork\_id})\) folded into signed digest. & Wallet leaf accounting must span all domains sharing an owner root.\\
+Wallet derivation & Domain-separated KDF for seed, randomizer, salts and vault key. & Random-oracle argument; no mechanized KDF proof.\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\clearpage
+\section{Reject-reason enforcement channels}\label{app:reject}
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:reject}{Enforcement channels for the 31 transaction and 14 block core reject codes. \emph{Shape} denotes the operation grammar committed by the verification key. \emph{Reserved} codes keep their ordinals and cannot arise from a canonical block. Bridge release and registration checks use separate error enums (see note below).}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.21\linewidth}R{.05\linewidth}Y@{}}
+\toprule
+\textbf{Channel} & \textbf{No.} & \textbf{Reasons}\\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Transaction (31)}}\\
+Circuit & 18 & \fld{TooManyInputs}, \fld{TooManyOutputs}, \fld{MalformedDuplicateInput}, \fld{DoubleSpendInBatch}, \fld{ChainedSpendNotAllowed}, \fld{UnknownInput}, \fld{BadConservation}, \fld{BadSignature}, \fld{FeeBelowMinimum}, \fld{IndexOutOfRange}, \fld{InputSlotMismatch}, \fld{InputSlotConsumed}, \fld{OutputSlotOccupied}, \fld{AmountOverflow}, \fld{BelowFloor} (incl.\ v2 lock change), \fld{BridgeLockAmountOutOfRange} (\(\ge 21{,}084\)), \fld{ExpiredTx}, \fld{FeeCeilingExceeded}\\
+Circuit and fold & 2 & \fld{BridgeLockUnregisteredChain}, \fld{BridgeLockReserveMismatch}\\
+Shape & 4 & \fld{MalformedNoInputs}, \fld{MalformedNoOutputs}, \fld{BridgeLockInvalidOutputs}, \fld{BridgeRegisterInvalidOutputs}\\
+Shape and native & 1 & \fld{UnsupportedTxVersion}\\
+Hash assumption & 1 & \fld{CommitmentIsEmpty}\\
+Reserved & 4 & \fld{DuplicateNewCommitment}, \fld{BridgeLockChainIdMismatch}, \fld{BridgeLockFieldsInV1}, \fld{BridgeLockMalformedCommitment}\\
+Sentinel & 1 & \fld{None}\\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Block (14)}}\\
+Circuit & 4 & \fld{InputReusedInBlock}, \fld{CoinbaseBadSalt}, \fld{ReleaseAtRampHeight}, \fld{BridgeTxNotLast}\\
+Circuit and fold & 3 & \fld{BaseFeeWrong}, \fld{MaturedCountMismatch}, \fld{ExecRootMismatch}\\
+Circuit and native & 1 & \fld{CoinbaseWrongEmission}\\
+Shape and native & 1 & \fld{BodyMalformed}\\
+Reserved & 3 & \fld{CoinbaseDuplicateCommitment}, \fld{CoinbaseBelowFloor}, \fld{ReleaseBeforeAggLag}\\
+Sentinel, wrapper & 2 & \fld{None}, \fld{TxInvalid}\\
+\bottomrule
+\end{tabularx}
+\endgroup
+\smallskip
+
+\begin{sloppypar}
+\noindent\textbf{Bridge release and registration errors.} Release
+proof verification, effect binding, economic bounds and registration
+rules use separate enums enforced across proof verification, fold,
+circuit and native gates: \fld{BadProof}, \fld{BadProofOrVk},
+\fld{PiUnbound}, \fld{CoinMismatch}, \fld{StaleAnchor},
+\fld{WeakConfig}, \fld{UnknownVk}, \fld{EnvelopeViolation},
+\fld{BelowFee}, \fld{AmountRange}, \fld{AboveMax},
+\fld{AmountLimitExceeded}, \fld{BridgeProofsOverLimit} (\(K\le 32\),
+\(M_{\mathrm{rel}}\le 4\)), \fld{Unregistered}, \fld{NotRegistered},
+\fld{ReserveUnderflow}, \fld{ReplayedNullifier}, \fld{Duplicate} and
+\fld{FeeInsufficient}.
+\end{sloppypar}
+
+\section{Designated parameters}\label{app:params}
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:params}{Designated cryptographic, proof-system, bridge and anchoring parameters. Parameter values identify the configuration and are not themselves composed security bounds.}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.42\linewidth}Y@{}}
+\toprule
+\textbf{Quantity} & \textbf{Value}\\
+\midrule
+Base field & KoalaBear, \(p=2{,}130{,}706{,}433\), two-adicity 24\\
+Extension degree (inner and outer) & 8\\
+Ledger hash & Width-24 Poseidon2, 12 elements (\(\approx 371.9\)~bits)\\
+Proof commitment/transcript hash & Width-16 Poseidon2, 8 elements (\(\approx 247.9\)~bits)\\
+Signature scheme & XMSS (\(H=16\), \(65{,}536\) leaves) over WOTS+ (\(w=4\), 133 chains, \(7{,}192\)~B)\\
+Block STARK FRI & Log blowup 4 (rate \(1/16\)), 57 queries, 16 grinding bits\\
+Aggregate FRI & Rate bits 4, 54 query rounds, 22 grinding bits, cap height 4\\
+Aggregate circuit & \(2^{17}\) rows, 587 public inputs, 21 permutation repetitions\\
+Release batch wrapper & \(2^{15}\) rows, 49 statement and 57 wrapper public inputs\\
+\midrule
+State tree capacity & \(2^{30}\) reusable slots (depth 30)\\
+Coinbase maturity & \(M=128\) blocks (ring depth 7), at most \(\mathrm{MAXCB}=2\) outputs\\
+Target block interval / ASERT half-life & 600~s / 172,800~s (2~days), anchored at height~1\\
+Minimum output (\fld{FLOOR}) & 21,000 units (0.021~coins); applies to multi-out and v2 lock change\\
+Minimum bridge lock (\fld{MIN_LOCK_AMOUNT}) & 21,084 units (clears \fld{FLOOR} at terminal 40~bps release fee)\\
+Maximum release amount (gross) & 1,000,000,000 units (1,000~coins)\\
+Release fee schedule & \(\max(2,\lfloor 2\cdot r_{\mathrm{bps}}(h)\cdot a_{\mathrm{gross}}/10^4\rfloor)\), 8--40~bps (to coinbase)\\
+Registration fee & 210,000 units (\(10\times\mathrm{FLOOR}\), burned)\\
+Bridge per-block limits & \(K\le 32\) combined ops, \(M_{\mathrm{rel}}\le 4\) release batches, \(\mathrm{AGG\_LAG}=6\)\\
+Bitcoin anchor profile & 45-byte \fld{OP_RETURN} (\fld{SPCA} v1), \(\ge 6\) BTC confs, \(\ge 6\) Specie depth\\
+P2P release admission bounds & 5/s FRI bucket (burst 10), 32 global / 4 per-peer inflight, 64 pool cap\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\section{Open security obligations}\label{app:open}
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:open}{Open security obligations and what closes each.}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.31\linewidth}L{.21\linewidth}Y@{}}
+\toprule
+\textbf{Obligation} & \textbf{Classification} & \textbf{Closing condition}\\
+\midrule
+Composed proof-system soundness & Conditional / open & Opening batching, multi-layer composition, QROM Fiat--Shamir constants and external cryptographic review.\\
+Production proof-to-model link & Conditional & Discharge \fld{modpremises_supplied_by_production} (soundness, key provenance and acceptance path).\\
+Destination-chain settlement consumer & Open (off-chain) & Production consumer enforcing finality policy and duplicate-lock-commitment handling, with adversarial tests.\\
+Proof-trusting light client & Open & Stated chain-selection and body-acceptance guarantee reviewed against malicious peers and reorgs.\\
+Wallet equal-commitment tracking & Open (wallet) & Expose output slots on node scan endpoints and key wallet coin tracking by slot.\\
+Lean auth bounds \& wire decoder & Open & Extend Lean auth theorems to \fld{fee_max}/expiry and prove wire-decoder correspondence.\\
+External audit \& release gate & Open & Independent security audit and full release-gate verification on the tagged release candidate.\\
+\bottomrule
+\end{tabularx}
+\endgroup
+\end{document}

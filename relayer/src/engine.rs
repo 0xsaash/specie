@@ -1,0 +1,521 @@
+//! Level-triggered Bridge-IN reconciliation engine (BRIDGE-IN-RELAYER.md section 8.4).
+//! Each tick queries eligibility in chunks of 256 and drops spent burns older than retention_secs,
+//! then either rebroadcasts a still-valid cached_batch or proves a new one.
+//! A batch is at most MAX_BRIDGE_PROOFS (32) oldest eligible burns with sum of gross <= balance.
+//! The proved batch is persisted to cached_batch before sendreleasebatch.
+//! An eligible cached batch ends the tick so those burns are never re-proved.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use specie_prover::poseidon2_w24::Word12;
+use specie_prover::state_machine::{release_fee, release_net};
+
+use crate::backend::{BackendError, BurnRecord, ChainProofBackend, Network};
+use crate::journal::{CachedBatch, RelayerJournal};
+use crate::rpc::{BridgeEligibility, NodeRpc, MAX_ELIGIBILITY_CHUNK};
+use crate::wire::{
+    batch_id_to_hex, compute_batch_id, encode_unplaced, hex_to_word, word_to_hex,
+    UnplacedReleaseItem, MAX_BRIDGE_PROOFS,
+};
+
+/// Minimum total release fee (base units) for timed or partial flushes on main and test.
+pub const DEFAULT_MIN_BATCH_FEE: u64 = 100;
+
+#[derive(Debug, Clone)]
+pub struct RelayerConfig {
+    pub network: Network,
+    pub retention_secs: u64,
+    pub poll_interval_ms: u64,
+    pub batch_window_secs: u64,
+    pub rebroadcast_interval_secs: u64,
+    pub min_batch_fee: u64,
+    pub immediate: bool,
+}
+
+impl Default for RelayerConfig {
+    fn default() -> Self {
+        Self {
+            network: Network::Main,
+            retention_secs: 86_400,
+            poll_interval_ms: 2_000,
+            batch_window_secs: 120,
+            rebroadcast_interval_secs: 60,
+            min_batch_fee: DEFAULT_MIN_BATCH_FEE,
+            immediate: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TickOutcome {
+    /// No active burns, not yet eligible, or no flush trigger fired.
+    Idle,
+    /// The existing cached_batch is still valid and eligible; held without re-proving.
+    CachedBatchHeld {
+        batch_id: String,
+        rebroadcasted: bool,
+    },
+    /// A new batch is proved, persisted to cached_batch, then submitted to specied.
+    ProvedAndSubmitted {
+        batch_id: String,
+        b_cnt: usize,
+        broadcast_ok: bool,
+        dropped_bad_nfs: Vec<String>,
+    },
+    /// Tick aborted on a transient RPC or backend error; journal burns are left unmutated.
+    Deferred(String),
+}
+
+pub struct RelayerEngine<R: NodeRpc> {
+    config: RelayerConfig,
+    rpc: R,
+    journal: RelayerJournal,
+    backends: BTreeMap<String, Box<dyn ChainProofBackend>>,
+}
+
+impl<R: NodeRpc> RelayerEngine<R> {
+    pub fn new(config: RelayerConfig, rpc: R, journal: RelayerJournal) -> Self {
+        Self {
+            config,
+            rpc,
+            journal,
+            backends: BTreeMap::new(),
+        }
+    }
+
+    pub fn register_backend(&mut self, backend: Box<dyn ChainProofBackend>) -> Result<(), String> {
+        if self.config.network == Network::Main && !backend.allows_mainnet() {
+            return Err("refusing to register non-mainnet backend when --network=main".to_string());
+        }
+        let cid_hex = word_to_hex(&backend.chain_id());
+        self.backends.insert(cid_hex, backend);
+        Ok(())
+    }
+
+    pub fn journal(&self) -> &RelayerJournal {
+        &self.journal
+    }
+
+    pub fn journal_mut(&mut self) -> &mut RelayerJournal {
+        &mut self.journal
+    }
+
+    pub fn rpc(&self) -> &R {
+        &self.rpc
+    }
+
+    pub fn rpc_mut(&mut self) -> &mut R {
+        &mut self.rpc
+    }
+
+    pub fn ingest_burn(&mut self, record: &BurnRecord, now_unix: u64) -> Result<bool, String> {
+        let changed = self.journal.ingest_burn(record, now_unix);
+        if changed {
+            self.journal.save_atomic()?;
+        }
+        Ok(changed)
+    }
+
+    /// Run one reconciliation tick for every registered chain.
+    pub fn tick_all(&mut self, now_unix: u64, is_startup: bool) -> Vec<(String, Result<TickOutcome, String>)> {
+        let chain_ids: Vec<String> = self.backends.keys().cloned().collect();
+        let mut results = Vec::with_capacity(chain_ids.len());
+        for cid in chain_ids {
+            let r = self.tick_chain_hex(&cid, now_unix, is_startup);
+            results.push((cid, r));
+        }
+        results
+    }
+
+    /// Run one level-triggered reconciliation tick for chain_id.
+    pub fn tick_chain(
+        &mut self,
+        chain_id: &Word12,
+        now_unix: u64,
+        is_startup: bool,
+    ) -> Result<TickOutcome, String> {
+        let cid_hex = word_to_hex(chain_id);
+        self.tick_chain_hex(&cid_hex, now_unix, is_startup)
+    }
+
+    fn tick_chain_hex(
+        &mut self,
+        cid_hex: &str,
+        now_unix: u64,
+        is_startup: bool,
+    ) -> Result<TickOutcome, String> {
+        let chain_id = hex_to_word(cid_hex)?;
+        let allows_mainnet = self
+            .backends
+            .get(cid_hex)
+            .ok_or_else(|| format!("no backend registered for chain {cid_hex}"))?
+            .allows_mainnet();
+
+        let entries = self.journal.burns_for_chain(cid_hex);
+        if entries.is_empty() {
+            return Ok(TickOutcome::Idle);
+        }
+
+        let mut nf_words = Vec::with_capacity(entries.len());
+        for (nf_hex, _) in &entries {
+            nf_words.push(hex_to_word(nf_hex)?);
+        }
+
+        let elig = match self.query_eligibility_chunked(&chain_id, &nf_words) {
+            Ok(e) => e,
+            Err(reason) => return Ok(TickOutcome::Deferred(reason)),
+        };
+
+        if elig.chain != self.config.network.as_rpc_str() {
+            return Err(format!(
+                "network mismatch: relayer configured for --network={}, but specied reports chain={}",
+                self.config.network.as_rpc_str(),
+                elig.chain
+            ));
+        }
+        if (self.config.network == Network::Main || elig.chain == "main") && !allows_mainnet {
+            return Err("refusing to run non-mainnet backend against mainnet specied".to_string());
+        }
+
+        struct UnspentItem {
+            nf_hex: String,
+            ingested_unix: u64,
+            record: BurnRecord,
+        }
+
+        let mut journal_dirty = false;
+        let mut unspent: Vec<UnspentItem> = Vec::new();
+        let mut unspent_map: HashMap<String, BurnRecord> = HashMap::new();
+
+        for ((nf_hex, jb), &spent) in entries.iter().zip(elig.nullifiers_spent.iter()) {
+            if spent {
+                let first_t = jb.first_seen_spent_unix.unwrap_or(now_unix);
+                if jb.first_seen_spent_unix.is_none() {
+                    if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
+                        slot.first_seen_spent_unix = Some(first_t);
+                        journal_dirty = true;
+                    }
+                }
+                if now_unix.saturating_sub(first_t) >= self.config.retention_secs {
+                    if self.journal.remove_burn(cid_hex, nf_hex) {
+                        journal_dirty = true;
+                    }
+                }
+            } else {
+                if jb.first_seen_spent_unix.is_some() {
+                    if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
+                        slot.first_seen_spent_unix = None;
+                        journal_dirty = true;
+                    }
+                }
+                let rec = jb.record.to_record()?;
+                unspent_map.insert(nf_hex.clone(), rec.clone());
+                unspent.push(UnspentItem {
+                    nf_hex: nf_hex.clone(),
+                    ingested_unix: jb.ingested_unix,
+                    record: rec,
+                });
+            }
+        }
+
+        unspent.sort_by(|a, b| {
+            a.ingested_unix
+                .cmp(&b.ingested_unix)
+                .then_with(|| a.nf_hex.cmp(&b.nf_hex))
+        });
+
+        let mut partial_rival_remainder = false;
+        if let Some(cached) = self.journal.cached_batch(cid_hex).cloned() {
+            let all_unspent = !cached.member_nfs.is_empty()
+                && cached.member_nfs.iter().all(|nf| unspent_map.contains_key(nf));
+            let any_spent = cached.member_nfs.iter().any(|nf| !unspent_map.contains_key(nf));
+            let proved_anchor = cached.anchor_word().ok();
+            let proved_vk = cached.vk_commit_word().ok();
+            let proved_contract = cached.burn_contract_word().ok();
+            let reg_params_match = proved_anchor.is_some()
+                && elig.anchor == proved_anchor
+                && proved_vk.is_some()
+                && elig.vk_commit == proved_vk
+                && proved_contract.is_some()
+                && elig.burn_contract == proved_contract;
+
+            let mut cached_gross_sum: u128 = 0;
+            let mut all_pass_release_net = true;
+            if all_unspent {
+                for nf in &cached.member_nfs {
+                    let rec = &unspent_map[nf];
+                    if release_net(elig.next_height, rec.gross).is_none() {
+                        all_pass_release_net = false;
+                        break;
+                    }
+                    cached_gross_sum += rec.gross as u128;
+                }
+            }
+            let balance_covers = cached_gross_sum <= elig.balance as u128;
+
+            if all_unspent
+                && elig.registered
+                && elig.release_height_eligible
+                && reg_params_match
+                && balance_covers
+                && all_pass_release_net
+            {
+                if journal_dirty {
+                    self.journal.save_atomic()?;
+                }
+                let mempool = match self.rpc.get_release_mempool() {
+                    Ok(m) => m,
+                    Err(e) => return Ok(TickOutcome::Deferred(format!("getreleasemempool: {e}"))),
+                };
+                let in_pool = mempool.batch_ids.contains(&cached.batch_id);
+                let due = is_startup
+                    || cached.last_broadcast_unix == 0
+                    || now_unix.saturating_sub(cached.last_broadcast_unix)
+                        >= self.config.rebroadcast_interval_secs;
+                let mut rebroadcasted = false;
+                let mut clear_on_perm_reject = false;
+                if !in_pool && due {
+                    let raw = cached.raw_bytes()?;
+                    match self.rpc.send_release_batch(&raw) {
+                        Ok(_) => {
+                            if let Some(cb) = self.journal.cached_batch_mut(cid_hex) {
+                                cb.last_broadcast_unix = now_unix;
+                            }
+                            self.journal.save_atomic()?;
+                            rebroadcasted = true;
+                        }
+                        Err(e) if e.is_permanent_batch_reject() => {
+                            eprintln!(
+                                "specie-relayer: cached batch {} permanently rejected on chain {cid_hex} ({e}); clearing cache for re-prove",
+                                cached.batch_id
+                            );
+                            partial_rival_remainder = true;
+                            self.journal.clear_cached_batch(cid_hex);
+                            journal_dirty = true;
+                            clear_on_perm_reject = true;
+                        }
+                        Err(e) => {
+                            return Ok(TickOutcome::Deferred(format!("rebroadcast sendreleasebatch: {e}")));
+                        }
+                    }
+                }
+                if !clear_on_perm_reject {
+                    // End the tick: extra unbatched burns wait, and an eligible cached batch is never re-proved.
+                    return Ok(TickOutcome::CachedBatchHeld {
+                        batch_id: cached.batch_id,
+                        rebroadcasted,
+                    });
+                }
+            } else if any_spent || !all_unspent || !reg_params_match || !all_pass_release_net {
+                partial_rival_remainder = cached.member_nfs.iter().any(|nf| unspent_map.contains_key(nf));
+                self.journal.clear_cached_batch(cid_hex);
+                journal_dirty = true;
+            } else {
+                if journal_dirty {
+                    self.journal.save_atomic()?;
+                }
+                return Ok(TickOutcome::Idle);
+            }
+        }
+
+        if journal_dirty {
+            self.journal.save_atomic()?;
+        }
+
+        if !elig.registered || !elig.release_height_eligible || unspent.is_empty() {
+            return Ok(TickOutcome::Idle);
+        }
+        let (Some(anchor), Some(burn_contract), Some(vk_commit)) =
+            (elig.anchor, elig.burn_contract, elig.vk_commit)
+        else {
+            return Ok(TickOutcome::Idle);
+        };
+
+        let mut dropped_bad_nfs: Vec<String> = Vec::new();
+        let max_iters = unspent.len();
+
+        for _ in 0..max_iters {
+            let mut selected_idx: Vec<usize> = Vec::new();
+            let mut sum_gross: u128 = 0;
+            let mut sum_fee: u64 = 0;
+            for (idx, item) in unspent.iter().enumerate() {
+                if selected_idx.len() >= MAX_BRIDGE_PROOFS {
+                    break;
+                }
+                if release_net(elig.next_height, item.record.gross).is_none() {
+                    continue;
+                }
+                let next_gross = sum_gross + item.record.gross as u128;
+                if next_gross > elig.balance as u128 {
+                    continue;
+                }
+                sum_gross = next_gross;
+                sum_fee = sum_fee.saturating_add(release_fee(elig.next_height, item.record.gross));
+                selected_idx.push(idx);
+            }
+
+            if selected_idx.is_empty() {
+                return Ok(TickOutcome::Idle);
+            }
+
+            let oldest_age = now_unix.saturating_sub(unspent[selected_idx[0]].ingested_unix);
+            let flush = selected_idx.len() == MAX_BRIDGE_PROOFS
+                || (partial_rival_remainder && sum_fee >= self.config.min_batch_fee)
+                || (oldest_age >= self.config.batch_window_secs && sum_fee >= self.config.min_batch_fee)
+                || (self.config.immediate && !selected_idx.is_empty());
+
+            if !flush {
+                return Ok(TickOutcome::Idle);
+            }
+
+            let selected_records: Vec<BurnRecord> = selected_idx
+                .iter()
+                .map(|&i| unspent[i].record.clone())
+                .collect();
+            let selected_nfs: Vec<String> = selected_idx
+                .iter()
+                .map(|&i| unspent[i].nf_hex.clone())
+                .collect();
+
+            let prove_res = {
+                let backend = self
+                    .backends
+                    .get(cid_hex)
+                    .ok_or_else(|| format!("missing backend for {cid_hex}"))?;
+                backend.prove_batch(&anchor, &burn_contract, &vk_commit, &selected_records)
+            };
+
+            match prove_res {
+                Ok(proved) => {
+                    let wire_items: Vec<UnplacedReleaseItem> = selected_records
+                        .iter()
+                        .map(|r| UnplacedReleaseItem {
+                            chain_id: r.chain_id,
+                            gross: r.gross,
+                            dest: r.dest_owner,
+                            nf: r.derived_nf(),
+                        })
+                        .collect();
+                    let raw = encode_unplaced(
+                        &wire_items,
+                        &proved.proof_bytes,
+                        &proved.vk_bytes,
+                        &proved.param_words,
+                    )?;
+                    let batch_id = batch_id_to_hex(&compute_batch_id(&raw));
+                    let b_cnt = selected_records.len();
+
+                    // Persist cached_batch before sendreleasebatch so a crash still retries the same proof.
+                    self.journal.set_cached_batch(
+                        cid_hex.to_string(),
+                        CachedBatch {
+                            batch_id: batch_id.clone(),
+                            raw_batch_hex: hex::encode(&raw),
+                            proved_anchor: word_to_hex(&anchor),
+                            proved_vk_commit: word_to_hex(&vk_commit),
+                            proved_burn_contract: word_to_hex(&burn_contract),
+                            member_nfs: selected_nfs,
+                            last_broadcast_unix: 0,
+                        },
+                    );
+                    self.journal.save_atomic()?;
+
+                    let broadcast_ok = match self.rpc.send_release_batch(&raw) {
+                        Ok(_) => {
+                            if let Some(cb) = self.journal.cached_batch_mut(cid_hex) {
+                                cb.last_broadcast_unix = now_unix;
+                            }
+                            self.journal.save_atomic()?;
+                            true
+                        }
+                        Err(e) if e.is_permanent_batch_reject() => {
+                            eprintln!(
+                                "specie-relayer: newly proved batch {batch_id} permanently rejected on chain {cid_hex} ({e}); clearing cache"
+                            );
+                            self.journal.clear_cached_batch(cid_hex);
+                            self.journal.save_atomic()?;
+                            false
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "specie-relayer: sendreleasebatch failed on chain {cid_hex} (cached for retry): {e}"
+                            );
+                            false
+                        }
+                    };
+
+                    return Ok(TickOutcome::ProvedAndSubmitted {
+                        batch_id,
+                        b_cnt,
+                        broadcast_ok,
+                        dropped_bad_nfs,
+                    });
+                }
+                Err(BackendError::InvalidBurnWitness { bad_nfs, reason }) => {
+                    let selected_set: HashSet<&str> =
+                        selected_nfs.iter().map(|s| s.as_str()).collect();
+                    let offending: HashSet<String> = bad_nfs
+                        .iter()
+                        .map(word_to_hex)
+                        .filter(|nf| selected_set.contains(nf.as_str()))
+                        .collect();
+
+                    // Empty intersection is treated as transient: no burn is dropped.
+                    if offending.is_empty() {
+                        return Ok(TickOutcome::Deferred(format!(
+                            "backend returned InvalidBurnWitness with no matching selected nfs ({reason})"
+                        )));
+                    }
+
+                    eprintln!(
+                        "specie-relayer: dropping {} invalid burn witness(es) on chain {}: {}",
+                        offending.len(),
+                        cid_hex,
+                        reason
+                    );
+                    for nf_hex in &offending {
+                        self.journal.remove_burn(cid_hex, nf_hex);
+                        dropped_bad_nfs.push(nf_hex.clone());
+                    }
+                    self.journal.save_atomic()?;
+                    unspent.retain(|item| !offending.contains(&item.nf_hex));
+                    if unspent.is_empty() {
+                        return Ok(TickOutcome::Idle);
+                    }
+                }
+                Err(BackendError::Transient(msg)) => {
+                    return Ok(TickOutcome::Deferred(format!("backend transient error: {msg}")));
+                }
+            }
+        }
+
+        Ok(TickOutcome::Idle)
+    }
+
+    fn query_eligibility_chunked(
+        &self,
+        chain_id: &Word12,
+        nfs: &[Word12],
+    ) -> Result<BridgeEligibility, String> {
+        let mut combined: Option<BridgeEligibility> = None;
+        for chunk in nfs.chunks(MAX_ELIGIBILITY_CHUNK) {
+            let part = self
+                .rpc
+                .get_bridge_eligibility(chain_id, chunk)
+                .map_err(|e| format!("getbridgeeligibility failed: {e}"))?;
+            match &mut combined {
+                None => combined = Some(part),
+                Some(acc) => {
+                    if acc.tip_hash != part.tip_hash {
+                        return Err(format!(
+                            "chunk tip_hash changed mid-query ({} != {}); aborting tick",
+                            acc.tip_hash, part.tip_hash
+                        ));
+                    }
+                    acc.nullifiers_spent.extend_from_slice(&part.nullifiers_spent);
+                }
+            }
+        }
+        combined.ok_or_else(|| "empty nullifier list".to_string())
+    }
+}

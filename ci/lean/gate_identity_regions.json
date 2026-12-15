@@ -1,0 +1,430 @@
+{
+ "tx_cap": {
+  "golden": "block_tx24_tx_cap_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedCap.lean",
+  "lift": "Specie/Gen/LiftCap.lean",
+  "ns": "Specie.Extracted.Cap"
+ },
+ "acb_bind": {
+  "golden": "block_tx24_acb_bind_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedAcbBind.lean",
+  "lift": "Specie/Gen/LiftAcbBind.lean",
+  "ns": "Specie.Extracted.AcbBind"
+ },
+ "active": {
+  "golden": "multi_wots_is_real_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedActive.lean",
+  "lift": null,
+  "no_lift_why": "the active region has no GENERATED field lift: its consumer is formal/Specie/Block/ExtractedActiveProof.lean, which names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.Active"
+ },
+ "amount": {
+  "golden": "block_tx24_amount_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedAmount.lean",
+  "lift": "Specie/Gen/LiftAmount.lean",
+  "ns": "Specie.Extracted.Amount"
+ },
+ "anydel": {
+  "golden": "block_tx24_anydel_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedAnyDel.lean",
+  "lift": "Specie/Gen/LiftAnyDel.lean",
+  "ns": "Specie.Extracted.AnyDel"
+ },
+ "auth_path": {
+  "golden": "block_tx24_auth_path_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedAuthPath.lean",
+  "lift": "Specie/Gen/LiftAuthPath.lean",
+  "ns": "Specie.Extracted.AuthPath"
+ },
+ "auth_seam": {
+  "golden": "block_tx24_auth_seam_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedAuthSeam.lean",
+  "lift": "Specie/Gen/LiftAuthSeam.lean",
+  "ns": "Specie.Extracted.AuthSeam"
+ },
+ "balance_weld": {
+  "golden": "balance_weld24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBalanceWeld.lean",
+  "lift": null,
+  "no_lift_why": "the balance_weld24 region has no GENERATED field lift: its only consumer is formal/Specie/Block/ExtractedBalanceWeldProof.lean, a handwritten proof that names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.BalanceWeld"
+ },
+ "base_fee_next": {
+  "golden": "block_tx24_base_fee_next_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBaseFeeNext.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.BaseFeeNext"
+ },
+ "batch_msg": {
+  "golden": "block_wots24_batch_msg_set_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBatchMsg.lean",
+  "lift": "Specie/Gen/LiftBatchMsg.lean",
+  "ns": "Specie.Extracted.BatchMsg"
+ },
+ "block_load": {
+  "golden": "block_tx24_block_load_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBlockLoad.lean",
+  "lift": "Specie/Gen/LiftBlockLoad.lean",
+  "ns": "Specie.Extracted.BlockLoad"
+ },
+ "bridge_opdigest": {
+  "golden": "block_tx24_bridge_opdigest_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBridgeOpDigest.lean",
+  "lift": "Specie/Gen/LiftBridgeOpDigest.lean",
+  "ns": "Specie.Extracted.BridgeOpDigest"
+ },
+ "bridge_release": {
+  "golden": "block_tx24_bridge_release_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBridgeRelease.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.BridgeRelease"
+ },
+ "bridge_suffix": {
+  "golden": "block_tx24_bridge_suffix_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBridgeSuffix.lean",
+  "lift": null,
+  "no_lift_why": "The suffix transition and transaction-start proofs use the gates directly.",
+  "ns": "Specie.Extracted.BridgeSuffix"
+ },
+ "bridge_welds": {
+  "golden": "block_tx24_bridge_welds_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedBridge.lean",
+  "lift": "Specie/Gen/LiftBridgeWelds.lean",
+  "ns": "Specie.Extracted.Bridge"
+ },
+ "chain_id_fold": {
+  "golden": "chain_id_fold24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedChainIdFold.lean",
+  "lift": null,
+  "no_lift_why": "the chain_id_fold region has no GENERATED field lift: its consumer is formal/Specie/Block/ExtractedChainIdFoldProof.lean, which names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.ChainId"
+ },
+ "chain_id_o13": {
+  "golden": "chain_id_fold24_o13_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedChainIdO13.lean",
+  "lift": null,
+  "no_lift_why": "the chain_id_o13 region has no GENERATED field lift: its consumer is formal/Specie/Block/ChainIdO13Lift.lean, which names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.ChainIdO13"
+ },
+ "chained_spend": {
+  "golden": "block_tx24_chained_spend_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedChained.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.Chained"
+ },
+ "change_word": {
+  "golden": "block_tx24_change_word_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedChangeWord.lean",
+  "lift": "Specie/Gen/LiftChangeWord.lean",
+  "ns": "Specie.Extracted.ChangeWord"
+ },
+ "coinbase_carry": {
+  "golden": "block_tx24_coinbase_carry_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedCoinbaseCarry.lean",
+  "lift": "Specie/Gen/LiftCoinbaseCarry.lean",
+  "ns": "Specie.Extracted.CoinbaseCarry"
+ },
+ "coinbase_salt": {
+  "golden": "block_tx24_coinbase_salt_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSalt.lean",
+  "lift": "Specie/Gen/LiftSalt.lean",
+  "ns": "Specie.Extracted.Salt"
+ },
+ "conservation": {
+  "golden": "block_tx24_conservation_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedConservation.lean",
+  "lift": "Specie/Gen/LiftCons.lean",
+  "ns": "Specie.Extracted.Cons"
+ },
+ "dig_fold": {
+  "golden": "block_tx24_dig_fold_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedDigFold.lean",
+  "lift": "Specie/Gen/LiftDigFold.lean",
+  "ns": "Specie.Extracted.DigFold"
+ },
+ "emission": {
+  "golden": "block_tx24_emission_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedEmission.lean",
+  "lift": "Specie/Gen/LiftEmission.lean",
+  "ns": "Specie.Extracted.Emission"
+ },
+ "expiry": {
+  "golden": "block_tx24_expiry_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedExpiry.lean",
+  "lift": null,
+  "no_lift_why": "covered by the _full variant",
+  "ns": "Specie.Extracted.Expiry"
+ },
+ "expiry_full": {
+  "golden": "block_tx24_expiry_full_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedExpiryFull.lean",
+  "lift": "Specie/Gen/LiftExpiryFull.lean",
+  "ns": "Specie.Extracted.ExpiryFull"
+ },
+ "fee_ceiling": {
+  "golden": "block_tx24_fee_ceiling_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedFeeCeiling.lean",
+  "lift": null,
+  "no_lift_why": "covered by the _full variant",
+  "ns": "Specie.Extracted.FeeCeil"
+ },
+ "fee_ceiling_full": {
+  "golden": "block_tx24_fee_ceiling_full_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedFeeCeilFull.lean",
+  "lift": "Specie/Gen/LiftFeeCeilFull.lean",
+  "ns": "Specie.Extracted.FeeCeilFull"
+ },
+ "fee_deriv": {
+  "golden": "block_tx24_fee_deriv_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedFeeDeriv.lean",
+  "lift": "Specie/Gen/LiftFeeDeriv.lean",
+  "ns": "Specie.Extracted.FeeDeriv"
+ },
+ "floor": {
+  "golden": "block_tx24_floor_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedFloor.lean",
+  "lift": "Specie/Gen/LiftFloor.lean",
+  "ns": "Specie.Extracted.Floor"
+ },
+ "fork_domain": {
+  "golden": "block_tx24_fork_domain_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedForkDomain.lean",
+  "lift": "Specie/Gen/LiftForkDomain.lean",
+  "ns": "Specie.Extracted.ForkDomain"
+ },
+ "grouping": {
+  "golden": "block_tx24_grouping_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedGrouping.lean",
+  "lift": "Specie/Gen/LiftGrouping.lean",
+  "ns": "Specie.Extracted.Grouping"
+ },
+ "head_counts": {
+  "golden": "block_tx24_head_counts_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedHeadCounts.lean",
+  "lift": "Specie/Gen/LiftHeadCounts.lean",
+  "ns": "Specie.Extracted.HeadCounts"
+ },
+ "last_row_stxe": {
+  "golden": "block_tx24_last_row_stxe_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedLastRowStxe.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.LastRowStxe"
+ },
+ "lock_content": {
+  "golden": "block_tx24_lock_content_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedLockContent.lean",
+  "lift": "Specie/Gen/LiftLockContent.lean",
+  "ns": "Specie.Extracted.LockContent"
+ },
+ "lock_floor": {
+  "golden": "block_tx24_lock_floor_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedLockFloor.lean",
+  "lift": "Specie/Gen/LiftLockFloor.lean",
+  "ns": "Specie.Extracted.LockFloor"
+ },
+ "maturation_accum": {
+  "golden": "block_tx24_maturation_accum_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedMaturationAccum.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.MaturationAccum"
+ },
+ "membership": {
+  "golden": "membership24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedMembership.lean",
+  "lift": null,
+  "no_lift_why": "the membership region has no GENERATED field lift: its consumer is formal/Specie/Block/ExtractedMembershipProof.lean, which names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.Mem"
+ },
+ "merkle_rails": {
+  "golden": "block_tx24_merkle_rails_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedMerkleRails.lean",
+  "lift": "Specie/Gen/LiftMerkleRails.lean",
+  "ns": "Specie.Extracted.Rails"
+ },
+ "mint": {
+  "golden": "mint_commitment24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedMint.lean",
+  "lift": null,
+  "no_lift_why": "the mint region has no GENERATED field lift: its consumer is formal/Specie/Machines/MintCommit24.lean, which names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.Mint"
+ },
+ "mono_advance": {
+  "golden": "mono_advance24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedMonoAdvance.lean",
+  "lift": null,
+  "no_lift_why": "the mono_advance24 region has no GENERATED field lift: its only consumer is formal/Specie/Block/ExtractedMonoAdvanceProof.lean, a handwritten proof that names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.MonoAdvance"
+ },
+ "msg_lane": {
+  "golden": "block_tx24_msg_lane_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedMsgLane.lean",
+  "lift": null,
+  "no_lift_why": "no field lift for this region; all consumers are handwritten",
+  "ns": "Specie.Extracted.MsgLane"
+ },
+ "nonmem_order": {
+  "golden": "nonmem_order24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedNonmemOrder.lean",
+  "lift": null,
+  "no_lift_why": "the nonmem_order region has no GENERATED field lift: its consumer is formal/Specie/Block/ExtractedNonmemOrderProof.lean, which names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.NonmemOrder"
+ },
+ "occupancy": {
+  "golden": "block_tx24_occupancy_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedOccupancy.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.Occupancy"
+ },
+ "op_digest": {
+  "golden": "block_tx24_op_digest_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedOpDigest.lean",
+  "lift": "Specie/Gen/LiftOpDigest.lean",
+  "ns": "Specie.Extracted.OpDigest"
+ },
+ "op_selectors": {
+  "golden": "block_tx24_op_selectors_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedOpSelectors.lean",
+  "lift": "Specie/Gen/LiftOpSelectors.lean",
+  "ns": "Specie.Extracted.OpSelectors"
+ },
+ "op_structure": {
+  "golden": "block_tx24_op_structure_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedOpStructure.lean",
+  "lift": "Specie/Gen/LiftOpStructure.lean",
+  "ns": "Specie.Extracted.OpStructure"
+ },
+ "padding_tail": {
+  "golden": "block_tx24_padding_tail_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedPaddingTail.lean",
+  "lift": "Specie/Gen/LiftPaddingTail.lean",
+  "ns": "Specie.Extracted.PaddingTail"
+ },
+ "path_bit": {
+  "golden": "block_tx24_path_bit_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedPathBit.lean",
+  "lift": null,
+  "no_lift_why": "one gate, a selector-gated booleanity; no field lift exists or is wanted",
+  "ns": "Specie.Extracted.PathBit"
+ },
+ "placement": {
+  "golden": "block_tx24_placement_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedPlacement.lean",
+  "lift": "Specie/Gen/LiftPlacement.lean",
+  "ns": "Specie.Extracted.Placement"
+ },
+ "ramp": {
+  "golden": "block_tx24_ramp_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedRamp.lean",
+  "lift": null,
+  "no_lift_why": "the ramp region has no GENERATED field lift: its only consumer is formal/Specie/Block/ExtractedRampProof.lean, a handwritten proof that names all 30 gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.Ramp"
+ },
+ "release_fee_accum": {
+  "golden": "block_tx24_release_fee_accum_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedReleaseFeeAccum.lean",
+  "lift": null,
+  "no_lift_why": "Range, accumulator and pricing proofs use the extracted gates directly.",
+  "ns": "Specie.Extracted.ReleaseFeeAccum"
+ },
+ "release_fee_remainder": {
+  "golden": "block_tx24_release_fee_remainder_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedReleaseFeeRemainder.lean",
+  "lift": null,
+  "no_lift_why": "ReleaseFeeDivision uses the complement equation directly.",
+  "ns": "Specie.Extracted.ReleaseFeeRemainder"
+ },
+ "sec_accum": {
+  "golden": "block_tx24_sec_accum_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSecAccum.lean",
+  "lift": "Specie/Gen/LiftSecAccum.lean",
+  "ns": "Specie.Extracted.SecAccum"
+ },
+ "sec_div": {
+  "golden": "block_tx24_sec_div_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSecDiv.lean",
+  "lift": "Specie/Gen/LiftSecDiv.lean",
+  "ns": "Specie.Extracted.SecDiv"
+ },
+ "sig": {
+  "golden": "block_wots24_owner_weld_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSig.lean",
+  "lift": "Specie/Gen/LiftSig.lean",
+  "ns": "Specie.Extracted.Sig"
+ },
+ "slastout": {
+  "golden": "block_tx24_slastout_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSlastOut.lean",
+  "lift": "Specie/Gen/LiftSlastOut.lean",
+  "ns": "Specie.Extracted.SlastOut"
+ },
+ "slf_host": {
+  "golden": "block_tx24_slf_host_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSlfHost.lean",
+  "lift": "Specie/Gen/LiftSlfHost.lean",
+  "ns": "Specie.Extracted.SlfHost"
+ },
+ "slo_seg_pin": {
+  "golden": "block_tx24_slo_seg_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedSloSeg.lean",
+  "lift": "Specie/Gen/LiftSloSeg.lean",
+  "ns": "Specie.Extracted.SloSeg"
+ },
+ "state_rail": {
+  "golden": "block_tx24_state_rail_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedStateRail.lean",
+  "lift": "Specie/Gen/LiftStateRail.lean",
+  "ns": "Specie.Extracted.StateRail"
+ },
+ "tx_end_count": {
+  "golden": "block_tx24_tx_end_count_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedTxEndCount.lean",
+  "lift": null,
+  "no_lift_why": "no generated field lift for this region; every consumer is handwritten",
+  "ns": "Specie.Extracted.TxEndCount"
+ },
+ "tx_sums": {
+  "golden": "block_tx24_tx_sums_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedTxSums.lean",
+  "lift": "Specie/Gen/LiftTxSums.lean",
+  "ns": "Specie.Extracted.TxSums"
+ },
+ "tx_version": {
+  "golden": "block_tx24_tx_version_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedTxVersion.lean",
+  "lift": "Specie/Gen/LiftTxVersion.lean",
+  "ns": "Specie.Extracted.TxVersion"
+ },
+ "w0_mux": {
+  "golden": "block_tx24_w0_mux_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedW0Mux.lean",
+  "lift": "Specie/Gen/LiftW0Mux.lean",
+  "ns": "Specie.Extracted.W0Mux"
+ },
+ "word_cmp_canon": {
+  "golden": "word_cmp24_canon_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedWordCmpCanon.lean",
+  "lift": null,
+  "no_lift_why": "the word_cmp_canon region has no GENERATED field lift: its only consumer is formal/Specie/Block/ExtractedWordCmpCanonProof.lean, a handwritten proof that names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.WordCmpCanon"
+ },
+ "word_cmp_lex": {
+  "golden": "word_cmp24_lex_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedWordCmpLex.lean",
+  "lift": null,
+  "no_lift_why": "the word_cmp_lex region has no GENERATED field lift: its only consumer is formal/Specie/Block/ExtractedWordCmpLexProof.lean, a handwritten proof that names its gates positionally and is read by the ordinary consumer scan, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.WordCmpLex"
+ },
+ "work24": {
+  "golden": "work24_gate_identities.tsv",
+  "lean": "formal/Specie/Gen/ExtractedWork.lean",
+  "lift": null,
+  "no_lift_why": "the work24 AIR has no generated field lift: its only consumer is formal/instances/Work24TraceCheck.lean, which kernel-checks three gates against an exported production trace rather than carrying them as premises, so there are no lift subjects to preserve. Every identity is therefore `direct` BY DECLARATION, not by an empty ref set.",
+  "ns": "Specie.Extracted.Work"
+ }
+}

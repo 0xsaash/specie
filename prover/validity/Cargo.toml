@@ -1,0 +1,69 @@
+# Manifest of the `specie-prover` crate: Plonky3 / KoalaBear / Poseidon2 batch-AIR proofs of
+# transaction and block validity.
+# It builds as a lib, a cdylib and a staticlib; the staticlib is linked directly by the C++ node.
+# Feature `gpu` (off by default, needs the CUDA toolkit) enables GPU Merkle commitment.
+# Feature `test-fixtures` (off by default) exposes test-only harnesses; `cargo test` enables it
+# through the self dev-dependency, so production builds exclude it.
+# Plonky3 is vendored in-tree under `vendor/`.
+
+[package]
+name = "specie-prover"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Specie prover: Plonky3 + KoalaBear + Poseidon2 batch-AIR tx/block validity."
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+default = []
+gpu = ["dep:cuda-dft", "dep:rayon"]
+test-fixtures = []
+# 16-lane AVX-512 packing on hosts built with avx512f (the cmake avx512 profile); without it an
+# AVX-512 build packs 8 lanes with AVX2.
+simd-avx512 = ["p3-koala-bear/nightly-features"]
+
+[dependencies]
+p3-air           = { path = "vendor/plonky3/air" }
+p3-challenger    = { path = "vendor/plonky3/challenger" }
+p3-commit        = { path = "vendor/plonky3/commit" }
+p3-dft           = { path = "vendor/plonky3/dft" }
+p3-field         = { path = "vendor/plonky3/field" }
+p3-fri           = { path = "vendor/plonky3/fri" }
+p3-koala-bear    = { path = "vendor/plonky3/koala-bear" }
+p3-matrix        = { path = "vendor/plonky3/matrix" }
+p3-blake3-air    = { path = "vendor/plonky3/blake3-air" }
+p3-merkle-tree   = { path = "vendor/plonky3/merkle-tree" }
+p3-poseidon2     = { path = "vendor/plonky3/poseidon2" }
+p3-poseidon2-air = { path = "vendor/plonky3/poseidon2-air" }
+p3-symmetric     = { path = "vendor/plonky3/symmetric" }
+p3-uni-stark     = { path = "vendor/p3-uni-stark" }
+
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex        = "0.4"
+sha2       = "0.10"
+blake3     = "1"
+rand       = "0.10"
+ckb-merkle-mountain-range = "0.6.1"
+
+cuda-dft = { path = "../cuda-dft", optional = true }
+rayon    = { version = "1", optional = true }
+
+[dev-dependencies]
+specie-prover      = { path = ".", features = ["test-fixtures"] }
+proptest           = "1"
+tracing            = "0.1"
+tracing-forest     = "0.3"
+tracing-subscriber = { version = "0.3", features = ["std", "env-filter"] }
+
+[profile.release]
+debug = 1
+lto   = "thin"
+
+[[bin]]
+name = "dump_constants"
+path = "src/bin/dump_constants.rs"
+

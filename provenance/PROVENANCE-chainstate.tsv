@@ -1,0 +1,8 @@
+# Bitcoin Core fork origins — pinned 27472a542c605df547b957dd947fa301f6efa63a
+# upstream_blob and local_blob record the import baseline, not current local bytes.
+# FORKED-BASELINE describes the import; subsequent edits are maintained in this repo.
+local_path	upstream_path	upstream_blob	local_blob	status
+node/src/chainstate/chain.h	src/chain.h	7701e9262a4274c094710540d2e1039ca3ffb775	7701e9262a4274c094710540d2e1039ca3ffb775	FORKED-BASELINE
+node/src/chainstate/chain.cpp	src/chain.cpp	b066f0f7c68958fa2b637fee2d397266c0f93b61	b066f0f7c68958fa2b637fee2d397266c0f93b61	FORKED-BASELINE
+node/src/chainstate/flatfile.h	src/flatfile.h	6cdf22ffabd63b3114831357465de523a052026a	6cdf22ffabd63b3114831357465de523a052026a	FORKED-BASELINE
+node/src/chainstate/flatfile.cpp	src/flatfile.cpp	b1b1e045660932297ff7cc2cdc2e164dde831618	b1b1e045660932297ff7cc2cdc2e164dde831618	FORKED-BASELINE

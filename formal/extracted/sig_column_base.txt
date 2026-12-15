@@ -1,0 +1,2 @@
+6053
+# block_tx24::WIDTH the hand-written Lean column references are expressed in. Written by ci/lean/shift_sig_columns.py, which refuses to run unless --from matches it — the shift is not idempotent.

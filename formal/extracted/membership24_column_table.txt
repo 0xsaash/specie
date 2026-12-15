@@ -1,0 +1,9 @@
+# EVERY NAMED COLUMN of membership24's main trace, from the AIR's own constants.
+# Regenerate: EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract
+# Sorted by column. Consecutive entries bound a BLOCK; the last entry is WIDTH.
+BIT	0
+NODE	1
+SIB	13
+INPUT	25
+PERM	49
+WIDTH	264

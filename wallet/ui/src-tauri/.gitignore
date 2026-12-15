@@ -1,0 +1,4 @@
+# Ignore list for the Tauri desktop wallet shell.
+# Excludes Cargo build output and Tauri-generated files from version control.
+/target/
+/gen/

@@ -1,0 +1,16 @@
+# bridge_suffix gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [6054,6055,6053]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 12 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+((l[2962] * l[2961]) * ((1 - l[2965]) - l[6053]))
+((l[2962] * l[6054]) * ((1 - l[4378]) - l[4380]))
+(FIRST * l[6053])
+(FIRST * l[6054])
+(FIRST * l[6055])
+(TRANS * ((1 - lp[3]) * (n[6053] - l[6053])))
+(TRANS * ((1 - lp[3]) * (n[6054] - l[6054])))
+(TRANS * ((1 - lp[3]) * (n[6055] - l[6055])))
+(TRANS * (lp[3] * (n[6053] - (l[4374] + l[4376]))))
+(TRANS * (lp[3] * (n[6054] - ((l[6054] + (l[4374] + l[4376])) - (l[6054] * (l[4374] + l[4376]))))))
+(TRANS * (lp[3] * (n[6055] - ((l[6055] + l[4375]) - (l[6055] * l[4375])))))
+(l[2962] * l[6055])

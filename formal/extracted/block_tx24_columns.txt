@@ -1,0 +1,19 @@
+# COLUMN NUMBERS the Lean corpus names, from block_tx24's own constants — NOT hand-typed.
+# Regenerate: EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract extract_grouping_constraints
+# Read by ci/lean/check_lean_consts.py, which requires an equal `abbrev NAME : Nat := V` in Lean.
+FD_D	5488
+PI_FEE	90
+PI_MATURED	106
+PI_HEIGHT	118
+PI_BRIDGE_OP_DIGEST	120
+PI_CCB1	132
+PI_HAS2	144
+PI_MCB1	145
+PI_HAS2MAT	157
+PI_PAYLOAD_LEN	158
+PI_BLOCK_LOAD	159
+PI_PARENT_BF	160
+PI_PARENT_PL	162
+PI_PARENT_LD	163
+PI_NETWORK	164
+BLOCK_NUM_PIS	166

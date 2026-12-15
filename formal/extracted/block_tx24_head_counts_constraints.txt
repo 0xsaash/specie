@@ -1,0 +1,10 @@
+# head_counts gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [5423,5424]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 6 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(TRANS * ((1 - n[3444]) * (n[5423] - l[5423])))
+(TRANS * ((1 - n[3444]) * (n[5424] - l[5424])))
+(l[2963] * (l[4827] - l[5423]))
+(l[2963] * (l[4828] - l[5424]))
+(l[3444] * (l[5423] - l[2971]))
+(l[3444] * (l[5424] - l[2972]))

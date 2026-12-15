@@ -1,0 +1,8 @@
+# block_load gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [5028]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 4 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(LAST * ((l[5028] - (l[5027] + l[2954])) - (((((((((((((0 + (l[5034] * 1)) + (l[5035] * 2)) + (l[5036] * 4)) + (l[5037] * 8)) + (l[5038] * 16)) + (l[5039] * 32)) + (l[5040] * 64)) + (l[5041] * 128)) + (l[5042] * 256)) + (l[5043] * 512)) + (l[5044] * 1024)) + (l[5045] * 2048)) + (l[5046] * 4096))))
+(LAST * ((l[5028] - (l[5033] * (l[5027] + l[2954]))) - ((1 - l[5033]) * l[5029])))
+(LAST * ((l[5028] - l[5029]) - (((((((((((((0 + (l[5047] * 1)) + (l[5048] * 2)) + (l[5049] * 4)) + (l[5050] * 8)) + (l[5051] * 16)) + (l[5052] * 32)) + (l[5053] * 64)) + (l[5054] * 128)) + (l[5055] * 256)) + (l[5056] * 512)) + (l[5057] * 1024)) + (l[5058] * 2048)) + (l[5059] * 4096))))
+(LAST * (l[5028] - pub[159]))

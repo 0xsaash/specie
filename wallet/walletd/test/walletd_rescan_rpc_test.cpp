@@ -1,0 +1,375 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Test: the safety gates of the walletd `rescan` RPC handler, run through the real RPC dispatch.
+// These gates sit between a malicious or buggy node and one-time-key disclosure:
+//   1. A restore (restore=true) is refused (RESTORE_UNFENCED) if the node reports a spend of an
+//      owned address without a leaf_index, since adopting would re-sign consumed leaves.
+//   2. A routine rescan (restore omitted) is not gated and keeps the durable forward-only cursor.
+//   3. The fence marker is written only when nothing was left unfenceable.
+//   4. The recovery marker takes the earliest arming; a later rescan never moves it forward.
+//   5. If adopting throws mid-restore, the handler relocks so a half-fenced key manager cannot
+//      sign, and reports the error.
+// A non-owned address spent without leaf_index must not block a restore. A scripted ChainClient
+// plays the node, because an honest node never omits leaf_index.
+
+#include "wallet_rpc.hpp"
+
+#include "specie/wallet/abi.h"
+#include "specie/wallet/at_rest.h"
+#include "specie/wallet/coin_tracker.h"
+
+#include <rpc/protocol.h>
+#include <rpc/request.h>
+#include <rpc/server.h>
+#include <univalue.h>
+
+#include <unistd.h>
+
+#include <any>
+#include <array>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace sfs = std::filesystem;
+using namespace specie::wallet;
+using specie::walletd::WalletContext;
+
+static int g_fail = 0;
+static void Check(bool c, const char* w) {
+  std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", w);
+  if (!c)
+    ++g_fail;
+}
+
+struct ScriptedChain : public ChainClient {
+  std::vector<WBlock> blocks;
+  bool node_network_synced() override { return true; }
+  uint64_t node_prune_height() override { return 0; }
+  uint64_t get_block_count() override { return blocks.size(); }
+  Hash get_best_block_hash() override { return blocks.empty() ? Hash{} : blocks.back().hash; }
+  WBlock get_block(uint64_t h) override {
+    if (h >= blocks.size())
+      throw std::runtime_error("no such block");
+    return blocks[h];
+  }
+  CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
+  Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
+  std::vector<WTx> get_mempool() override { return {}; }
+};
+
+static Hash fill(uint8_t b) {
+  Hash h;
+  h.fill(b);
+  return h;
+}
+
+struct Rpc {
+  CRPCTable table;
+  Rpc() {
+    specie::walletd::RegisterWalletRpc(table);
+    SetRPCWarmupFinished();
+  }
+  UniValue call(WalletContext& ctx, const char* method, UniValue params, std::string& err) {
+    JSONRPCRequest req;
+    req.strMethod = method;
+    req.params = std::move(params);
+    req.context = std::any(static_cast<WalletContext*>(&ctx));
+    err.clear();
+    try {
+      return table.execute(req);
+    } catch (const UniValue& e) {
+      err = e["message"].isStr() ? e["message"].get_str() : e.write();
+    } catch (const std::exception& e) {
+      err = std::string("std::exception: ") + e.what();
+    }
+    return UniValue();
+  }
+};
+
+int main() {
+  const sfs::path dir = sfs::temp_directory_path() / ("specie_wd_rescan_rpc_" + std::to_string(::getpid()));
+  sfs::remove_all(dir);
+  sfs::create_directories(dir / "keys");
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x51);
+  const std::string PASS = "correct horse";
+  {
+    std::vector<uint8_t> payload{'S'};
+    payload.insert(payload.end(), seed.begin(), seed.end());
+    at_rest_write((dir / "seed.enc").string(), PASS, payload);
+  }
+
+  ScriptedChain chain;
+  CoinTracker tracker;
+  WalletContext ctx;
+  ctx.net = Network::Regtest;
+  ctx.seed_path = (dir / "seed.enc").string();
+  ctx.keys_dir = (dir / "keys").string();
+  ctx.binding_path = (dir / "bindings.dat").string();
+  ctx.used_path = (dir / "used.dat").string();
+  ctx.highwater_path = (dir / "keys" / "highwater").string();
+  ctx.vault_path = (dir / "vault.bin").string();
+  ctx.vault_location_path = (dir / "vault.location").string();
+  ctx.vault_synced_path = (dir / "vault.synced").string();
+  ctx.recovered_path = (dir / "recovered.marker").string();
+  ctx.fence_applied_path = (dir / "keys" / "fence.applied").string();
+  ctx.account = 0;
+  ctx.chain = &chain;
+  ctx.tracker = &tracker;
+
+  std::string err;
+  Check(specie::walletd::wallet_unlock(ctx, PASS, err) && ctx.km, "unlock: real KeyManager (keygen)");
+  if (!ctx.km) {
+    std::printf("FATAL: %s\n", err.c_str());
+    return 1;
+  }
+  const OwnerRoot R = ctx.km->active_root();
+
+  {
+    WTx cb;
+    cb.txid = fill(0x01);
+    cb.coinbase = true;
+    cb.outputs = {{5000, R, fill(0xA1)}};
+    WBlock b0;
+    b0.height = 0;
+    b0.hash = fill(0xB0);
+    b0.txs = {cb};
+    Hash commit{};
+    specie_commit(5000, R.data(), fill(0xA1).data(), commit.data());
+    WTx sp;
+    sp.txid = fill(0x02);
+    WInput in;
+    in.commitment = commit;
+    in.owner = R;
+    in.leaf_index = std::nullopt;
+    sp.inputs = {in};
+    OwnerRoot X;
+    X.fill(0xEE);
+    sp.outputs = {{4000, X, fill(0xA2)}};
+    WBlock b1;
+    b1.height = 1;
+    b1.hash = fill(0xB1);
+    b1.txs = {sp};
+    chain.blocks = {b0, b1};
+  }
+
+  Rpc rpc;
+  auto params = [](std::optional<bool> restore) {
+    UniValue p(UniValue::VARR);
+    if (restore)
+      p.push_back(*restore);
+    return p;
+  };
+
+  std::printf("\n[1] restore=true + a spend of an owned address WITHOUT leaf_index\n");
+  {
+    std::string e;
+    const UniValue r = rpc.call(ctx, "rescan", params(true), e);
+    Check(r.isNull() && e.find("RESTORE_UNFENCED") != std::string::npos,
+          "the handler REFUSES with RESTORE_UNFENCED (fail closed: the cursor cannot be fenced)");
+    Check(ctx.km != nullptr, "the wallet stays unlocked (the refusal happens BEFORE adopt; nothing half-applied)");
+    Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
+          "no fence marker was written (signing stays blocked for a restored wallet)");
+    Check(ctx.recovered_height < 0 && !sfs::exists(ctx.recovered_path),
+          "the recovery marker was NOT armed by a refused restore");
+  }
+
+  std::printf("\n[2] routine rescan (restore omitted) over the same unfenceable chain\n");
+  {
+    std::string e;
+    const UniValue r = rpc.call(ctx, "rescan", params(std::nullopt), e);
+    Check(!r.isNull() && e.empty(), "a routine rescan is NOT refused (it keeps the durable forward-only cursor)");
+    Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
+          "... but the fence marker is still NOT written while a spend is unfenceable");
+    Check(ctx.recovered_height < 0, "... and a routine rescan never arms the recovery marker");
+  }
+
+  std::printf("\n[3] the node now reports leaf_index=0 for that spend: restore=true succeeds and FENCES\n");
+  {
+    chain.blocks[1].txs[0].inputs[0].leaf_index = 0;
+    {
+      OwnerRoot Y;
+      Y.fill(0x99);
+      WTx st;
+      st.txid = fill(0x04);
+      WInput in;
+      in.commitment = fill(0xC4);
+      in.owner = Y;
+      in.leaf_index = std::nullopt;
+      st.inputs = {in};
+      WBlock b2;
+      b2.height = 2;
+      b2.hash = fill(0xB2);
+      b2.txs = {st};
+      chain.blocks.push_back(b2);
+    }
+    std::string e;
+    const UniValue r = rpc.call(ctx, "rescan", params(true), e);
+    Check(
+        !r.isNull() && e.empty(),
+        "restore=true is accepted once every OWNED spend carries a leaf_index — a NON-owned spend without one does not block it");
+    Check(ctx.km && ctx.km->tree_for(0, 0).cursor() == 1 + specie::wallet::TIER2_RESTORE_LEAF_STRIDE,
+          "address-0 cursor fenced past on-chain leaf + Tier-2 safety stride (1 + 1024 = 1025)");
+    Check(ctx.restore_fence_applied && sfs::exists(ctx.fence_applied_path),
+          "the fence marker is written ONLY on a fully-fenced rescan");
+    Check(ctx.recovered_height == 2 && sfs::exists(ctx.recovered_path),
+          "the recovery marker is armed at the restore tip (2)");
+    Check(r.isObject() && r["recovered_marker"].getInt<int64_t>() == 2 && r["tip"].getInt<int64_t>() == 2,
+          "the result reports recovered_marker == tip == 2");
+  }
+
+  std::printf("\n[4] earliest-arming rule and idempotence of the Tier-2 stride\n");
+  {
+    WBlock b3;
+    b3.height = 3;
+    b3.hash = fill(0xB3);
+    chain.blocks.push_back(b3);
+    std::string e;
+    (void)rpc.call(ctx, "rescan", params(true), e);
+    Check(e.empty() && ctx.recovered_height == 2,
+          "a restore-rescan at tip 3 keeps the marker at 2 (never un-protects coins minted since)");
+    Check(ctx.km && ctx.km->tree_for(0, 0).cursor() == 1 + specie::wallet::TIER2_RESTORE_LEAF_STRIDE,
+          "repeating restore=true is idempotent (does not burn another 1024 leaves)");
+    ctx.recovered_height = 5;
+    specie::walletd::persist_recovered(ctx);
+    (void)rpc.call(ctx, "rescan", params(true), e);
+    Check(e.empty() && ctx.recovered_height == 3, "a marker armed LATER than this tip is lowered to the tip (3)");
+  }
+
+  std::printf("\n[5] adopt_recovered throws mid-restore (tree persist fails): the handler must relock\n");
+  {
+    WTx sp;
+    sp.txid = fill(0x03);
+    WInput in;
+    in.commitment = fill(0xC3);
+    in.owner = R;
+    in.leaf_index = 2000;
+    sp.inputs = {in};
+    WBlock b4;
+    b4.height = 4;
+    b4.hash = fill(0xB4);
+    b4.txs = {sp};
+    chain.blocks.push_back(b4);
+    const sfs::path tree0 = dir / "keys" / "tree0";
+    std::vector<uint8_t> tree0_bytes;
+    {
+      std::ifstream f(tree0, std::ios::binary);
+      tree0_bytes.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    Check(!tree0_bytes.empty(), "precondition — address 0's tree file exists to be substituted");
+    sfs::remove(tree0);
+    sfs::create_directory(tree0);
+    std::string e;
+    const UniValue r = rpc.call(ctx, "rescan", params(true), e);
+    {
+      std::error_code ec;
+      sfs::remove(tree0 / ".." / "tree0.tmp", ec);
+      sfs::remove(tree0, ec);
+    }
+    {
+      std::ofstream f(tree0, std::ios::binary | std::ios::trunc);
+      f.write(reinterpret_cast<const char*>(tree0_bytes.data()), tree0_bytes.size());
+    }
+    Check(r.isNull() && !e.empty() && e.find("RESTORE_UNFENCED") == std::string::npos,
+          "the persist failure is surfaced as an error (not swallowed, not the unfenced refusal)");
+    Check(ctx.km == nullptr, "the wallet is RELOCKED (poisoned): a half-fenced KeyManager can never sign");
+    Check(specie::walletd::wallet_unlock(ctx, PASS, err) && ctx.km &&
+              ctx.km->tree_for(0, 0).cursor() == 1 + specie::wallet::TIER2_RESTORE_LEAF_STRIDE,
+          "a fresh unlock reloads the clean durable state (cursor still at 1025)");
+    std::string e2;
+    (void)rpc.call(ctx, "rescan", params(true), e2);
+    Check(e2.empty() && ctx.km && ctx.km->tree_for(0, 0).cursor() >= 2001,
+          "re-running the rescan with keys/ writable completes the fence (cursor >= 2001)");
+  }
+
+  std::printf("\n[6] Tier-2 0-onchain-spend stride vs Tier-1 vault-synced exact fence\n");
+  {
+    auto init_wallet = [&](const sfs::path& d, ScriptedChain& ch, CoinTracker& tr, WalletContext& w) {
+      sfs::remove_all(d);
+      sfs::create_directories(d / "keys");
+      std::vector<uint8_t> payload{'S'};
+      payload.insert(payload.end(), seed.begin(), seed.end());
+      at_rest_write((d / "seed.enc").string(), PASS, payload);
+      w.net = Network::Regtest;
+      w.seed_path = (d / "seed.enc").string();
+      w.keys_dir = (d / "keys").string();
+      w.binding_path = (d / "bindings.dat").string();
+      w.used_path = (d / "used.dat").string();
+      w.highwater_path = (d / "keys" / "highwater").string();
+      w.vault_path = (d / "vault.bin").string();
+      w.vault_location_path = (d / "vault.location").string();
+      w.vault_synced_path = (d / "vault.synced").string();
+      w.recovered_path = (d / "recovered.marker").string();
+      w.fence_applied_path = (d / "keys" / "fence.applied").string();
+      w.account = 0;
+      w.chain = &ch;
+      w.tracker = &tr;
+    };
+
+    WBlock b0;
+    b0.height = 0;
+    b0.hash = fill(0xD0);
+    WTx fund;
+    fund.txid = fill(0xE0);
+    fund.coinbase = true;
+    fund.outputs = {{100'000'000, R, fill(0xF0)}};
+    b0.txs = {fund};
+
+    // (a) Vault-less Tier-2 restore on an address that received coins but has 0 confirmed spends.
+    const sfs::path d6a = sfs::temp_directory_path() / ("specie-rescan-t2-0spend-" + std::to_string(::getpid()));
+    ScriptedChain c6a;
+    CoinTracker t6a;
+    WalletContext w6a;
+    init_wallet(d6a, c6a, t6a, w6a);
+    std::string e6;
+    Check(specie::walletd::wallet_unlock(w6a, PASS, e6), "t2-0spend: unlock");
+    c6a.blocks.push_back(b0);
+    std::string re;
+    const UniValue res = rpc.call(w6a, "rescan", params(true), re);
+    Check(!res.isNull() && re.empty(), "t2-0spend: restore=true succeeds");
+    Check(w6a.km && w6a.km->tree_for(0, 0).cursor() == specie::wallet::TIER2_RESTORE_LEAF_STRIDE,
+          "t2-0spend: touched address with 0 on-chain spends jumps to 1024 (clears expired txs)");
+    specie::walletd::wallet_lock(w6a);
+    sfs::remove_all(d6a);
+
+    // (b) Tier-1 (vault_synced) restore keeps the exact chain floor without burning 1024 leaves.
+    const sfs::path d6b = sfs::temp_directory_path() / ("specie-rescan-t1-exact-" + std::to_string(::getpid()));
+    ScriptedChain c6b;
+    CoinTracker t6b;
+    WalletContext w6b;
+    init_wallet(d6b, c6b, t6b, w6b);
+    Check(specie::walletd::wallet_unlock(w6b, PASS, e6), "t1-exact: unlock");
+    w6b.vault_synced = true;
+    c6b.blocks.push_back(b0);
+    WBlock b1;
+    b1.height = 1;
+    b1.hash = fill(0xD1);
+    WTx sp1;
+    sp1.txid = fill(0xE1);
+    WInput in1;
+    in1.commitment = fill(0xC1);
+    in1.owner = R;
+    in1.leaf_index = 2;
+    sp1.inputs = {in1};
+    b1.txs = {sp1};
+    c6b.blocks.push_back(b1);
+    re.clear();
+    const UniValue res1 = rpc.call(w6b, "rescan", params(true), re);
+    Check(!res1.isNull() && re.empty(), "t1-exact: restore=true succeeds");
+    Check(w6b.km && w6b.km->tree_for(0, 0).cursor() == 3,
+          "t1-exact: vault-synced Tier-1 restore fences exactly to 2 + 1 = 3 (no stride burned)");
+    specie::walletd::wallet_lock(w6b);
+    sfs::remove_all(d6b);
+  }
+
+  specie::walletd::wallet_lock(ctx);
+  sfs::remove_all(dir);
+  std::printf("\n%s: %d failure(s)\n", g_fail ? "FAILED" : "OK", g_fail);
+  return g_fail ? 1 : 0;
+}

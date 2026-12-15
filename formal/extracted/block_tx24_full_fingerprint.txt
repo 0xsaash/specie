@@ -1,0 +1,1 @@
+block_tx24 canonical AIR (economics=true, depth=2, prep_w=43): constraints=6938 distinct_child_nodes=163098 content=528c43630a51e1b4

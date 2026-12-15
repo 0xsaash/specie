@@ -1,0 +1,25 @@
+# EVERY NAMED COLUMN of multi_wots_batch24's main trace, from the AIR's own constants.
+# Regenerate: EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract
+# Sorted by column. Consecutive entries bound a BLOCK; the last entry is WIDTH.
+MB_A0	0
+MB_P1	12
+MB_P2	227
+MB_P3	442
+MB_D0	657
+MB_D1	658
+MB_E	659
+MB_LEFT	671
+MB_KPW	683
+MB_BPERM	688
+MB_ESDL	903
+MB_ESDP	915
+MB_WACC	1130
+MB_WORD	1131
+MB_TACC	1132
+MB_MACC	1133
+MB_MSP	1145
+MB_MSDL	1360
+MB_MSDP	1372
+MB_CPK	1587
+MB_IS_REAL	1802
+MB_WIDTH	1803

@@ -1,0 +1,53 @@
+# Checks
+
+Every check is a script in this folder and runs from the repository root. The public GitHub-hosted
+workflow (`.github/workflows/public-checks.yml`) runs workflow linting (`actionlint`), C/C++
+formatting (`ci/check_format.sh`), and source, provenance and specification checks. Anything that
+compiles Rust runs separately, outside the public workflow: the node build with `check-fast` (the
+node links the fold verifier), prover tests, sanitizers, fuzzing, extended functional tests and the
+formal audit.
+
+| Area | Command |
+| --- | --- |
+| Source and specs | `bash ci/check_format.sh`, `bash ci/check_gate_parses.sh`, `bash ci/check_spec_refs.sh`, `bash ci/spec_lint.sh`, `bash ci/wallet_spec_lint.sh` |
+| Prover | `GATE_TIER=fast bash ci/prover-gate.sh` |
+| Node | `NODE_CTEST_TIER=standard bash ci/node-gate.sh` |
+| Extended node | `RUSTUP_TOOLCHAIN=nightly SPECIE_EXTENDED=1 NODE_CTEST_TIER=full bash ci/node-gate.sh` (includes the block-composition mutation check) and `bash ci/lockorder.sh` |
+| Sanitizers | `SPECIE_SANITIZE=1 SPECIE_BUILD_DIR=build-san bash ci/node-gate.sh` |
+| Fuzzing | `bash ci/chainindex_fuzz.sh`, `bash ci/tx_body_fuzz.sh`, `bash ci/anchor_codec_fuzz.sh`, `bash ci/release_batch_fuzz.sh`, `bash ci/derust_fuzz.sh` |
+| Mutation | `bash ci/block_shape_mutation.sh [build-dir]` removes each block-composition rule in turn and requires `block_shape_matrix` to fail; it rebuilds the unit tests once per rule |
+| Wallet UI and Tauri | `npm ci`, `npm run test:unit`, `npm run build` in `wallet/ui`; `cargo test` in `wallet/ui/src-tauri` |
+| Formal proofs | `bash ci/formal_audit.sh` |
+
+To run the prover and node gates together:
+
+```sh
+GATE_TIER=fast bash ci/gate.sh
+bash ci/gate.sh --plan        # print the component commands without running them
+```
+
+`bash ci/formal_audit.sh` has no workflow and is run by hand. It runs every Lean lane and takes about
+three hours on a 40-core machine.
+
+`GATE_TIER=full GATE_HEAVY=1 bash ci/gate.sh` adds the heavy proof tests and production-key checks.
+It needs a large machine and several hours. Setting the `GATE_SHARD_*` variables splits it across
+Linux machines through `ci/full_gate_shards.py`.
+
+Test output and build diagnostics are written under `release-evidence/prover-gate.*/`, or
+`GATE_LOG_DIR` if set.
+
+In test builds, `SPECIE_FOLD_SAMPLE_CACHE=1` with `SPECIE_FOLD_CACHE_DIR` set reuses circuit samples
+between runs. Each sample is keyed by a digest of the compiled source, dependencies, compiler and
+build settings, and is verified before use. Production builds do not include the sample cache.
+
+## Tools
+
+| Checks | Need |
+| --- | --- |
+| Prover and node | Python 3, CMake, GCC 13, stable and nightly Rust, Node and npm |
+| Source and specs | `pdflatex`; clang-format 21.1.8 (`pip install clang-format==21.1.8`) |
+| Wallet Tauri | WebKit and GTK development libraries |
+| Fuzzing | Clang 18 with libFuzzer |
+| Formal proofs | Lean and Lake |
+
+Each check looks for its tools before running.

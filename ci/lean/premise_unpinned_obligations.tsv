@@ -1,0 +1,4 @@
+# Unpinned ModPremises gate subjects. The route checker compares this declaration
+# with the measured set exactly: empty is complete, matching nonempty is incomplete,
+# and any mismatch fails. Prefer identity-pinning each gate subject.
+# field	subject	route	region

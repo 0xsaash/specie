@@ -1,0 +1,11 @@
+# Probe crate for the wire proofs: `wireprobe`, a small library translated by Aeneas to Lean.
+# It holds the coinbase-prefix decoder that the Kani harnesses and the Lean theorems in
+# formal/wire/lean/ both reason about.
+
+[package]
+name = "wireprobe"
+version = "0.0.0"
+edition = "2021"
+[lib]
+path = "src/lib.rs"
+crate-type = ["lib"]

@@ -1,0 +1,4 @@
+# Ignores Python bytecode caches produced by running the functional tests.
+
+__pycache__/
+*.pyc

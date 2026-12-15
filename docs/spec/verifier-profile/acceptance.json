@@ -1,0 +1,123 @@
+{
+  "scope": "committed aggregate and release C-ABI acceptance vectors; not full protocol conformance",
+  "library_sha256": "edbf2c20940048976c592d39dad6c626e8208ad6eec7150edef46a8dca8c73e1",
+  "production_fri_mode": 0,
+  "passed": true,
+  "cases": [
+    {
+      "case": "depth7/valid",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "case": "depth7/flipped_agg_byte",
+      "actual": 4,
+      "expected": 4
+    },
+    {
+      "case": "depth7/wrong_stateroot",
+      "actual": 5,
+      "expected": 5
+    },
+    {
+      "case": "depth7/wrong_height",
+      "actual": 5,
+      "expected": 5
+    },
+    {
+      "case": "depth7/truncated_vk",
+      "actual": 2,
+      "expected": 2
+    },
+    {
+      "case": "depth7/bad_magic",
+      "actual": 3,
+      "expected": 3
+    },
+    {
+      "case": "depth7/live_genesis",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "case": "depth3/valid",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "case": "depth3/flipped_agg_byte",
+      "actual": 4,
+      "expected": 4
+    },
+    {
+      "case": "depth3/wrong_stateroot",
+      "actual": 5,
+      "expected": 5
+    },
+    {
+      "case": "depth3/wrong_height",
+      "actual": 5,
+      "expected": 5
+    },
+    {
+      "case": "depth3/truncated_vk",
+      "actual": 2,
+      "expected": 2
+    },
+    {
+      "case": "depth3/bad_magic",
+      "actual": 3,
+      "expected": 3
+    },
+    {
+      "case": "depth3/live_genesis",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "case": "release/foldable",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "case": "release/foldable_multi_b3",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "case": "release/malformed",
+      "actual": 1,
+      "expected": 1
+    },
+    {
+      "case": "release/param_mismatch",
+      "actual": 3,
+      "expected": 3
+    },
+    {
+      "case": "release/proof_or_vk_rejected",
+      "actual": 4,
+      "expected": 4
+    },
+    {
+      "case": "release/pi_unbound",
+      "actual": 5,
+      "expected": 5
+    },
+    {
+      "case": "release/amount_range",
+      "actual": 6,
+      "expected": 6
+    },
+    {
+      "case": "release/below_floor",
+      "actual": 7,
+      "expected": 7
+    },
+    {
+      "case": "release/amount_limit_exceeded",
+      "actual": 9,
+      "expected": 9
+    }
+  ]
+}

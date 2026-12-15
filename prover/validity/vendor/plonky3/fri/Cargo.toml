@@ -1,0 +1,40 @@
+[package]
+name = "p3-fri"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+itertools = { workspace = true, default-features = false, features = ["use_alloc"] }
+p3-challenger.workspace = true
+p3-commit.workspace = true
+p3-dft.workspace = true
+p3-field.workspace = true
+p3-interpolation.workspace = true
+p3-matrix.workspace = true
+p3-maybe-rayon.workspace = true
+p3-util.workspace = true
+rand.workspace = true
+serde = { workspace = true, features = ["derive", "alloc"] }
+tracing = { workspace = true, default-features = false }
+
+[features]
+test-forge = []
+
+[dev-dependencies]
+criterion.workspace = true
+p3-baby-bear.workspace = true
+p3-circle.workspace = true
+p3-dft.workspace = true
+p3-goldilocks.workspace = true
+p3-keccak.workspace = true
+p3-mds.workspace = true
+p3-merkle-tree.workspace = true
+p3-mersenne-31.workspace = true
+p3-poseidon2.workspace = true
+p3-symmetric.workspace = true
+rand_chacha.workspace = true
+
+[[bench]]
+name = "fold_even_odd"
+harness = false

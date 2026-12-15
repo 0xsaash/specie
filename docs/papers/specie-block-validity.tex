@@ -1,0 +1,1400 @@
+% Build: latexmk -pdf specie-block-validity.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{upquote}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,booktabs,tabularx,array}
+\newcommand{\papertitle}{A verified algebraic model of block execution in Specie}
+\newcommand{\papersubtitle}{Conditional soundness and completeness}
+\newcommand{\paperdate}{13 December 2026}
+\DeclareUnicodeCharacter{00AC}{\ensuremath{\neg}}
+\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
+\DeclareUnicodeCharacter{2192}{\ensuremath{\to}}
+\DeclareUnicodeCharacter{2200}{\ensuremath{\forall}}
+\DeclareUnicodeCharacter{2203}{\ensuremath{\exists}}
+\DeclareUnicodeCharacter{2208}{\ensuremath{\in}}
+\DeclareUnicodeCharacter{2227}{\ensuremath{\land}}
+\DeclareUnicodeCharacter{2260}{\ensuremath{\ne}}
+\DeclareUnicodeCharacter{2264}{\ensuremath{\le}}
+  \usepackage[hmargin=21mm,vmargin=22mm,footskip=11mm]{geometry}
+  \usepackage{newtxtext,newtxmath}
+  \usepackage{microtype,multicol,titling,titlesec,enumitem}
+  \setlength{\columnsep}{7mm}
+  \raggedcolumns
+  \setlength{\parindent}{1em}
+  \setlength{\parskip}{0pt}
+  \setlength{\droptitle}{-3.3em}
+  \pretitle{\centering\LARGE\bfseries}
+  \posttitle{\par\smallskip{\large\mdseries\itshape\papersubtitle\par}\medskip}
+  \preauthor{}\postauthor{}
+  \predate{\centering\small}\postdate{\par}
+  \titleformat{\section}{\normalfont\large\bfseries}{\thesection}{.6em}{}
+  \titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{.55em}{}
+  \titlespacing*{\section}{0pt}{1.6ex plus .6ex minus .2ex}{.7ex}
+  \titlespacing*{\subsection}{0pt}{1.2ex plus .4ex minus .2ex}{.5ex}
+  \setlist[enumerate]{leftmargin=1.55em,topsep=.4\baselineskip,itemsep=.25\baselineskip,parsep=0pt}
+  \emergencystretch=1em
+  \clubpenalty=10000
+  \widowpenalty=10000
+  \displaywidowpenalty=10000
+  \brokenpenalty=10000
+\title{\papertitle}
+\author{}
+\date{\paperdate}
+\usepackage{hyperref}
+\hypersetup{hidelinks,
+  pdftitle={\papertitle},pdfsubject={\papersubtitle\space of the block circuit model},
+  pdfauthor={},bookmarksnumbered=true}
+\urlstyle{tt}
+\newcommand{\src}[2]{#2}
+\newcommand{\fld}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\tabtitle}[2]{\par\refstepcounter{table}\label{#1}\noindent\textbf{Table~\thetable.} #2\par\smallskip}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+
+\begin{document}
+  \maketitle
+
+\begin{abstract}
+Specie's consensus rules define a valid block as a transition between
+ledger states. Its block circuit represents that transition by polynomial
+constraints on an execution trace. We formalize the correspondence in
+Lean and prove conditional soundness and completeness for the circuit
+model. Given an authenticated parent state and explicit trace and
+cryptographic hypotheses, a satisfying trace together with the node's
+checks on the serialized block implies a valid transition. Conversely,
+under the stated conditions on the block, its parent and the protocol
+parameters, every valid block admits a satisfying trace with the
+prescribed public inputs. Executing the consensus rules in Lean on a
+reference chain from genesis through height~130 reproduces, byte for
+byte, the production Rust implementation's commitments to spendable
+coins and to rewards awaiting maturity. The completeness proof exposed
+three missing bridge rules in the formal ledger specification and a
+carry error in the model of transaction totals. We compare the modeled
+constraints with equations extracted from Rust and, under explicit
+hypotheses on word decoding and tail parsing, prove that the model and
+a translation of the Rust decoder agree on rewards for accepted inputs.
+\end{abstract}
+
+\begin{multicols}{2}
+\section{Introduction}\label{sec:scope}
+A Specie full node validates a block against the preceding ledger
+state. As in Bitcoin, it checks which coins a transaction spends,
+whether their owners authorized the spend, and how much the miner may
+claim in rewards~\cite{bitcoin,bitcoin-guide}. Specie also defines a
+recursive proof of ledger history~\cite{specie}. Its block circuit
+encodes a single transition as polynomial constraints on a table of
+field elements, the execution trace~\cite{stark}. A proof that such a
+table exists has a ledger interpretation only to the extent that the
+constraints capture the consensus rules.
+
+We study this correspondence in Lean~\cite{lean}. The ledger
+specification defines validity on coins, transactions and states. The
+circuit model describes the equations a trace must satisfy.
+Section~\ref{sec:sound} proves that a satisfying trace yields a valid
+transition under explicit hypotheses on the parent state, cryptography
+and witness. The node's checks enter here because identifying the
+transactions in the trace with those in the block requires decoding
+the serialized body and checking its commitment against the header.
+Section~\ref{sec:complete} proves the converse under its own hypotheses
+by constructing a trace for a valid block, with public inputs fixed by
+the header, body and parent state.
+
+The executable specification also permits a direct comparison with the
+production implementation. Starting from the serialized blocks produced
+by Rust, Lean follows a mining reward from its inclusion at height~1
+through maturity to the transaction that spends it at height~130. Lean
+checks the proof of work and the spend signature and recomputes the
+Merkle roots for the spendable coins and the rewards awaiting maturity.
+Both roots agree byte for byte with the values in the header. For the
+spending block, the example discharges every non-cryptographic premise
+of the block soundness theorem (Section~\ref{sec:repro}).
+
+The library contains 35,008 named theorems and lemmas
+(Section~\ref{sec:evidence}). Lean's kernel checks thousands of these
+proofs by computation, including identities between extracted circuit
+equations and their Lean definitions. We use Lean's runtime evaluator
+to replay the reference chain and compare its commitments with Rust's.
+
+\section{The ledger and its circuit model}\label{sec:model}
+A Specie coin records an amount, an owner and a salt. Hashing these
+three values gives the coin's \emph{commitment}. The salt allows coins
+with the same owner and amount to have different commitments. The
+ledger stores the commitment at a numbered position called a
+\emph{slot}. For example, if a block assigns an input to slot 17,
+the commitment of the coin being spent must equal the value at
+position 17 in the parent state. Spending clears that slot. Two slots
+can hold equal commitments and still be spent separately. Each new
+output goes into a slot that was empty at the start of the block and
+is still empty when the output is inserted. The block body records
+these positions. The owner's signature authorizes the coin and terms
+of the spend independently of its placement~\cite{specie}.
+
+The ledger also records reserves held for other payment systems.
+Registering a chain creates its reserve. A \emph{lock} adds value to
+the reserve and binds the destination data in a hash called the
+\emph{mint commitment}. A \emph{release} draws on the reserve to
+create a spendable Specie coin~\cite{specie}.
+
+\subsection{Chain parameters}
+Nodes on a network share the parameters that govern where coins can
+be stored, when rewards become spendable and how much work a block
+may contain. We give the values for the main network.
+
+\emph{State-tree depth.} Spendable coins are recorded in a binary \emph{Merkle tree}.
+Its leaves hold slot values, with zero marking an empty slot.
+Hashing pairs of children up to the root gives a single commitment
+to the whole tree. An authentication
+path consists of the sibling hashes needed to recompute the root from
+one leaf and its slot number. The tree has depth 30, so
+there are \(2^{30}\) possible slot numbers. This is the capacity of
+the ledger across blocks.
+
+\emph{Reward maturity.} Block rewards enter the spendable state after
+a delay. The \emph{coinbase} lists a block's reward outputs. Their
+commitments wait in a separate tree, the \emph{maturity ring}.
+Successive blocks cycle through its 128 positions. Block height
+counts from zero at genesis. In our reference history the reward
+from height 1 enters the spendable tree at 129.
+The example spends it at 130, the earliest possible height because
+inputs read the parent's tree.
+
+\emph{Block capacity.} An ordinary spend may have up to 32 inputs and
+32 outputs. For a whole block the protocol chooses the smallest
+\emph{capacity class} \(c\) in \(\{128,256,512\}\) that fits both its
+input signatures and its operations. Class \(c\)
+allows at most \(c\) signatures and \(8c-1\) operations. For example,
+class 128 allows 128 signatures and 1,023 operations. The operation
+count includes input deletions, output insertions, coinbase outputs,
+maturing coins and bridge operations.
+
+\emph{Amount units.} Amounts are expressed in millionths of a coin.
+An individual amount is an integer between zero and \(2^{32}-1\) in
+these units. Section~\ref{sec:findings} explains how the circuit
+represents the sum of several amounts.
+
+\subsection{What makes a spend valid}
+A block's body supplies the transactions and their slot assignments.
+Its header commits to the body and resulting states. In Lean,
+\fld{ValidBlock} relates the block and its parent to those states.
+One of its 40 fields requires each transaction to satisfy the 18
+fields of \fld{ValidTx}. Two concern the inputs to a spend.
+Let \(s\) be the parent slot map, \(I\) the inputs of transaction \(x\),
+and \(m(x)\) its signed message. For every \(i\in I\) we require
+\[
+\begin{gathered}
+ s[i.\mathrm{slot}] = \mathrm{commit}_H(i.\mathrm{coin}),\\
+ \mathrm{Verify}(i.\mathrm{owner},m(x),i.\mathrm{sig}).
+\end{gathered}
+\]
+The first line establishes that the coin exists at its recorded slot,
+using the protocol hash \(H\). The second establishes that the coin's
+owner authorized the spend.
+
+Two terms of that authorization matter later. The owner signs an
+\emph{expiry height}, the last height at which the transaction may be
+included, and a \emph{fee ceiling}, the largest combined fee the owner
+agrees to pay. The ceiling is the value \fld{fee_max} in the serialized
+transaction. The base fee rate can change between signing and
+inclusion. At inclusion, the applicable rate and the transaction's
+\emph{virtual size}, its encoded length excluding slot placements,
+determine the realized fee. A separate security fee depends on the
+height and total input value. The Lean
+rule named \fld{fee_ceiling} requires
+\[
+ f_{\rm realized}+f_{\rm security}\ \le\ f_{\max}.
+\]
+For example, a realized fee of 9 units and a security fee of 2 exceed
+a signed ceiling of 10 units. The transaction is invalid at that
+height. A change in the base fee leaves the signed message unchanged.
+The transaction can still be included before or at expiry if the combined
+fee falls within its ceiling. The \src{docs/spec/specie-wallet-spec.pdf}{wallet} binds each one-time
+signing leaf to one digest from its first use. Raising or lowering the
+ceiling, or changing the expiry, changes that digest. A wallet may
+rebroadcast the original signed transaction. If the wallet rules permit
+a new spend of the coin, signing different terms requires a fresh leaf.
+Amounts locked in a bridge or burned to register a chain are
+accounted for separately~\cite{specie}.
+
+\subsection{How the circuit represents execution}
+The circuit records a block's execution in a table called a
+\emph{trace}. Its public inputs include the state roots before and
+after the block. The prover supplies the private entries, such as
+authentication paths and signature data. Other columns have values
+fixed in advance to specify which operation or check belongs on each
+row. A \emph{witness} is an assignment of values satisfying the
+circuit equations for the given public inputs.
+
+The equations relate entries in the same or adjacent rows. Arithmetic
+in the KoalaBear field is modulo the prime
+\(p=2{,}130{,}706{,}433\)~\cite{specie}. Two integers differing by \(p\) therefore
+have the same field value. To interpret an equation as a statement
+about coin amounts or counts, the proof must also establish the
+relevant integer bounds.
+
+\section{From a satisfying trace to a valid block}\label{sec:sound}
+Fix the protocol parameters, parent state and decoded block \(b\).
+Write \(C(t,b)\) for the \fld{ComponentProofs} premise, which comprises the modeled
+block constraints, signature layouts and links to public header data
+and state roots on trace \(t\). Write \(N(b)\) for the 21 fields of
+\fld{NativeChecks} (Table~\ref{tab:native}). All remaining hypotheses
+of the theorem form \(A(t,b)\), listed in Appendix~\ref{app:lean}.
+These include authentication of the parent, the bridge transition,
+cryptographic and trace conditions, and several facts the node checks
+directly. For example, the theorem takes nonzero output commitments
+as a separate hypothesis in \(A\).
+The Lean theorem \texttt{validBlock\_\allowbreak native\_\allowbreak from\_\allowbreak field\_\allowbreak events} gives
+\[
+ \forall t,\quad C(t,b)\land N(b)\land A(t,b)
+       \ \Longrightarrow\ \mathrm{ValidBlock}(b).
+\]
+Execution gives the successor state and preserves the link between
+reward coins and ring commitments. The theorem takes the satisfying trace as a premise. When interpreting
+an accepted proof, we assume the proof system is sound at the deployed
+parameters. Table~\ref{tab:fields} attributes
+each rule. In \(N(b)\), \fld{decodeCheckedWire} applies the same
+parser and body checks as \fld{decodeCheckedBody} in \fld{ValidBlock},
+with additional checks on transaction, release and coinbase fields.
+Lean proves that whenever the wire decoder succeeds, the body decoder
+returns the same decoded fields.
+
+A Merkle path authenticates the spent coin's slot against the parent
+root. The header's \emph{execution digest} hashes the ordered block
+operations, including their slot numbers. Because the theorem excludes
+hash collisions between different operation lists, a matching digest
+identifies the deletions and insertions recorded in the body.
+
+Authorization uses a second digest. For spends, locks and registrations,
+the Rust circuit hashes the fee ceiling, expiry, network and active fork
+with the signed input, output and bridge data. The signature component
+verifies each input signature against the message expanded from that
+digest, as required by the specification~\cite[Def.~8.2]{specie}.
+At the start of each transaction, the Rust block circuit checks that
+the block height is at most the signed expiry height. At the end, it
+checks that the sum of the realized and security fees is at most the
+signed fee ceiling~\cite{rust-block-limits}.
+
+For an ordinary spend, the authorization theorem shows that each
+input owner signed the executed effects with the fee ceiling and expiry
+recorded in the trace. The inclusion height is at most that expiry,
+and the realized and security fees together are at most that ceiling.
+To identify the spend in the decoded body, the proof uses two node
+checks. Each transaction has an input and each ordinary spend has an
+output. The execution digest computed from the body's operations must
+also match the digest in the header.
+
+Changing only the fee ceiling or expiry leaves the list of executed
+operations unchanged. Both limits enter the signed message. The header
+identifier commits to the execution digest and to a separate hash of
+the block contents, the payload root. The composed circuit takes that
+root from the header. Under the specification, the node parses the
+body and checks its payload root against the header~\cite[Section~8.1,
+Rule~7.12]{specie}. Under proof-system soundness, the proof attests
+to an execution consistent with the public inputs. In the model, the
+rows for a spent input identify some transaction in a supplied body
+once its operations are linked to that execution. Identifying a
+particular body transaction requires matching its index. The proof
+alone does not establish that the transaction at that index in the
+committed body carries the trace's signed limits. For the serialized
+transaction, the block validity theorem uses
+the node's checks on its signature (\fld{wire_sig}), expiry and combined
+fees. To prove that a spent coin exists at the stated slot, Lean
+matches the input to a deletion row. The signature batch links that
+row to an owner root and a message. Appendix~\ref{app:witness} gives
+the equations and collision exclusions used in this step.
+
+The Lean theorem \fld{validBlock_scaffold} proves block validity and
+preservation of the reward-ring invariant without assuming a signing
+history, a WOTS+ verification verdict on the trace, or an exclusion of
+forgeries. It takes the structural relations used to match inputs to
+deletions and requires the trace's total security fee to equal the sum
+for the decoded transactions. The field-event theorem displayed in
+Appendix~\ref{app:lean} derives that equality and retains the signature
+premises. The separate authorization theorem uses the WOTS+ verdict
+and the forgery exclusion to establish that the executed spend's message
+belongs to the owner's signing history (Appendix~\ref{app:spend-attestation}).
+
+\section{Completeness}\label{sec:complete}
+For block \(b\), let \(u(b)\) be its prescribed public inputs, including
+both state roots. Write \(M_{c(b)}\) for the Lean model of the constraints
+in the smallest capacity class that fits \(b\). The single-block theorem applies at 32-bit heights where
+the active fork identifier is zero (\fld{hfork}). It assumes that the
+payload length assigned to the block's serialized words equals the
+protocol's virtual size computed from the decoded body (\fld{hpay}).
+Under these and the stated conditions on slots, decoding, signatures
+and protocol parameters, Lean proves
+\[
+  \mathrm{ValidBlock}(b) \ \Longrightarrow\
+      \exists\,t\;M_{c(b)}(t,u(b)).
+\]
+Appendix~\ref{app:lean} gives the full statement. Its conclusion concerns
+the modeled constraints. Section~\ref{sec:correspond} compares the model
+with the Rust circuit by extraction and by evaluating concrete traces.
+Applying the soundness theorem to a witness also requires the premises
+of Section~\ref{sec:sound}.
+
+\subsection{Extending a valid history}
+A block receives the commitments of matured coins from the ring.
+Following their history from genesis supplies the coin data that
+hash to each commitment. The next base fee depends on the parent's
+rate and two measurements of its body.
+Virtual size combines transaction sizes with prescribed weights for
+framing, coinbase and releases. \emph{Fee load} measures congestion
+using signature counts and fee-bearing operations. Capacity selection
+additionally reserves space for maturing coins and releases.
+
+For the current block, the history theorem derives \fld{hpay} from
+successful decoding, the coinbase count bound and a formula relating
+decoded bodies to their virtual sizes. Lean proves that formula for
+the \src{formal/instances/RefChainCompleteTip.lean}{reference decoder}.
+
+These two parent measurements appear as public field elements. To
+represent their integer values exactly, the
+\href{history-local.lean}{history theorem} requires the particular
+parent body \(b_p\) to satisfy
+\[
+ \mathrm{payloadVBytes}(b_p)<p,\qquad \mathrm{feeLoad}(b_p)<p.
+\]
+When \(b_p\) is the preceding validated body, its validity and the
+protocol formulas give both bounds. The current block's validity
+supplies its own load bound.
+
+In the reference history, the body at height 129 occupies 77 bytes.
+The fee schedule counts 69 virtual bytes and a fee load of one.
+At height 130 a spend consumes the matured reward and creates two
+outputs. A Lean program validated blocks 1 through 128 from genesis
+and checked the decoded bodies and headers at heights 129 and 130,
+including the spend signature, proof of work and committed roots.
+The Lean kernel checked the implication from these premises to the
+existence of a trace with the reference block's state roots and execution
+digest. The height-130 conclusion depends on the runtime checks. It has no
+standalone kernel-checked proof for the reference block.
+
+\subsection{Paths to empty leaves}
+The witness uses the slots recorded in the block body for transaction
+inputs and outputs, matured rewards and bridge releases. In a valid
+block, each destination slot is empty both at the start of the block
+and just before the coin is inserted~\cite[Def.~3.3]{specie}.
+
+A \emph{segment} groups trace rows for one operation. New coinbase
+outputs, the bridge operation of a lock or registration, and padding
+leave the spendable tree unchanged. In each case the Rust circuit
+authenticates an empty leaf against the current root before and after
+the step. Lean selects the leaf by classical choice. Consecutive
+padding segments can share it.
+
+The history theorem assumes \(L+4096<2^{30}\), where \(L\) counts
+occupied parent slots. Each of the block's at most 4,095 operations
+can fill at most one slot, so a free leaf exists after every step.
+
+Appendix~\ref{app:occupancy} estimates occupancy for histories that
+obey the main network's fee rules and per-block bridge limit. The Lean
+history theorem takes the free-slot condition as a premise.
+
+\section{Correspondence with Rust}\label{sec:correspond}
+Agreement with Rust depends on which equations apply, the values
+assigned to the trace, and which block a sequence of bytes denotes.
+
+\subsection{Comparing circuit equations}\label{sec:equations}
+To extract the equations, we run the Rust block component with a
+symbol for each trace cell in place of a numerical value. Each
+assertion then yields a polynomial expression. The reference
+configuration uses a tree of depth two and three segments, one each
+for a coinbase output, an input deletion and an output insertion.
+It yields 6,938 equations and has 43 fixed columns, numbered 0 to 42.
+In the combined block and signature trace, column 43 is the first fixed
+column of the signature component. The hypothesis \fld{hchidx} gives
+the WOTS+ chain index there on rows 0 through 132 of each signature
+group.
+
+We ran the Rust extractor again at the production tree depth of 30. Each
+class uses 32 rows per segment. Classes 128, 256 and 512 have room for
+1,023, 2,047 and 4,095 real segments, respectively. The fee and issuance
+rules were enabled in all three tests. We compared each expression with
+the expression at the same position in the reference list, including
+its constants, variables, row offsets and order of operands. A separate
+Rust test checks selected fixed columns row by row against formulas
+written in Rust to represent the Lean layout.
+
+The Rust block component emitted the same 6,938 polynomial equations
+at each tested size. The Lean files group equations by circuit region.
+The 1,955 numbered equations selected within these regions correspond to
+1,841 distinct Rust assertions because regions overlap. Of the remaining
+5,097 assertions, 642 match a Boolean constraint indexed by column, and
+126 more match named Lean expressions. We compared all 2,609 of these
+distinct assertions on traces (Section~\ref{sec:trace-comparison}).
+Another 4,300 define the 215 cells in each of twenty Poseidon2
+permutations. The remaining 29 concern coinbase commitments, fee
+accounting and the output count of a lock. The four-trace comparison
+covers neither of these last two groups. To reduce trace width in
+production, the deployed block circuit shares eight physical Poseidon2
+lanes across these twenty logical hash invocations on mutually exclusive
+rows (and omits one unconsumed hash window). We prove in Lean that a
+trace satisfies the packed production constraints if and only if it
+expands to a satisfying trace of the unpacked model analyzed here, and
+verify executed-spend signatures directly on the packed witness, so the
+soundness and completeness theorems of Sections~\ref{sec:sound}
+and~\ref{sec:complete} transfer directly to the deployed circuit.
+
+A separate audit counted 1,345 references in 48 lists of Lean proof
+hypotheses. Of these, 1,190 match numbered equations in their own
+regions, two name fee-sum equations included in the trace comparison,
+and 153 refer to the combined block and signature component. The audit
+counts references to hypotheses. Section~\ref{sec:trace-comparison}
+reports the evaluation of all 6,938 Rust assertions on the spend trace
+and its reconstruction.
+
+The extraction includes bounds encoded in arithmetic, such as the reconstruction of
+a 16-bit integer from its bits. It also includes arithmetic written
+out inside a hash computation. Separate proof-system mechanisms, such
+as table lookups, arguments that two columns contain the same entries
+in a different order, and proofs of values of committed polynomials,
+lie outside this comparison. The extraction relies on the Rust symbolic
+evaluator. We rebuilt the recursive proof circuit for Specie's
+production network (mainnet) and its local regression-test network
+(regtest). In each case, the verification key and circuit parameters
+matched those recorded in the repository\footnote{\nolinkurl{prover/fold/specie-fold/tests/fold_vk_pin.rs}}.
+The repository includes two aggregate proofs for each network configuration.
+Each covers a test chain through its second block after genesis and occupies
+415,457 bytes in serialized form, including the five-byte prefix.
+The verification key for each configuration occupies 1,525 bytes.
+
+\subsection{Comparing the contents of a trace}\label{sec:trace-comparison}
+We compared four traces from the Rust block component, covering an ordinary
+spend, a spend at a high base fee, a bridge lock and a registration.
+The exporter checked each trace against the block equations. We
+evaluated the 2,609 distinct block equations identified in
+Section~\ref{sec:equations} on both the Rust trace and its partial
+reconstruction. Every equation held on every row of all four examples.
+
+Both evaluations used the exported public inputs and the fixed columns
+from the modeled layout. The first used Rust's values for all witness
+cells. In the second, Python evaluated the modeled builder's column
+formulas\footnote{\nolinkurl{formal/Specie/Machines/ColBuilder.lean}} and recomputed an inverse used to test for zero. We measured
+single-cell sensitivity on a subset of 1,871 named regional equations. They
+read 1,619 witness columns directly. Python recomputed 1,314 and
+copied 305 from Rust. Of the 305 copied columns, 192 hold hash
+outputs and 42 hold authentication-path siblings, the signature
+message or signed transaction fields. The remaining 71 include
+29 bits of the parent block's payload length and 14 bits of its fee
+load.
+
+We varied one cell at a time on rows used by ledger operations.
+Of the 1,695 equations that read a recomputed column, 1,668 changed
+value on at least one of the four examples. Of the other 27, twelve
+had a zero public input because no reward matured. In the remaining
+fifteen, two factors were zero, so changing either one alone left
+their product zero. A response shows sensitivity on the sampled rows.
+It does not establish that the circuit uniquely determines the cell.
+Of the 951 equations that read a copied column, 836
+responded on at least one reconstruction and 766 on all four.
+
+The four examples exposed changes in 281 of the 305 copied columns.
+A bridge release and a block with two coinbase rewards exercised
+the remaining 24 columns. Across the six
+reconstructions, each of the 305 copied columns had at least one cell
+whose alteration caused a selected equation to fail on an operation
+row.
+
+The six examples each had a single output per transaction. They left
+30 recomputed columns without a response. These columns hold bits used to check the
+minimum amount for a transaction with multiple outputs. A seventh
+example spent one input into two outputs above the minimum. It
+activated the check on both output rows. The final-borrow equation
+then responded. Across all seven examples, 1,669 of the 1,695 equations
+responded to a change in a recomputed cell. The remaining 26 comprised
+24 maturation equations and two emission equations. Every one of the
+1,314 recomputed columns affected at least one equation on these rows.
+
+Lean and Rust both impose \(b(b-1)=0\) on each of the 32 bits in
+the two limbs of the output amount minus the minimum. Only the lowest
+bit of each limb has a named Boolean equation in the regional comparison.
+The circuit premise in Lean imposes the equation for every bit by
+column index. All 32 equations are included in the 2,609 checked above.
+For a transaction with multiple outputs, Lean connects the decoded
+amount to its output row. On that row the floor comparison is active.
+The bit equations bound the two limbs, and the borrow equations with
+zero final borrow give an output amount of at least 21,000.
+
+For the ordinary spend, the Rust evaluator\footnote{\nolinkurl{prover/validity/tests/block_all_constraints_on_trace.rs}} checked a standalone block trace at
+the production Merkle tree depth of 30. Three operations occupied 32
+rows each, and padding brought the trace to 128 rows. All 6,938 block
+equations held on every row, including the first and last rows and the
+transitions between rows. This standalone trace contains no signature group.
+
+For the same spend we reconstructed the trace in Python. The model
+carries the owner of a change output forward on rows where the Rust
+builder writes zero. The circuit permits either value on those rows,
+but the permutation cells must agree with the input used to compute
+them. Copying those cells from Rust while retaining the modeled inputs
+caused 48 equations to fail. Recomputing the change-word permutations
+removed half of the failures. After recomputing all 16 permutation
+blocks that read a reconstructed input, all 6,938 equations held on
+every row.
+
+For a fixed input, the modeled Poseidon2 constraints determine all
+215 cells of a permutation block uniquely. Lean proves that the cells
+constructed from the permutation rounds satisfy the constraints and
+that every satisfying assignment agrees with this construction at
+each of the 215 positions. The result holds for every input, so it
+applies on any row once the block constraints and their input are
+identified on that row.
+
+In the reconstruction, some permutation inputs come from Rust.
+To measure how much of the trace the model determines,
+we count a permutation column only if every witness input on which
+it depends can be obtained from the modeled builder formulas.
+Public inputs are fixed throughout the comparison. On this basis
+the reconstruction accounts for 4,175 of the 6,203 witness columns,
+including 13 of the block component's 20 permutation blocks.
+Of the 2,028 supplied columns, 1,938 occur in a block equation.
+The other 90 occur in none. Of the 6,938 equations, 4,279 read only
+witness columns obtainable from the modeled formulas. The Rust evaluator
+checked all 6,938 on this particular reconstruction across all 128 rows.
+The completeness theorem in Section~\ref{sec:complete} quantifies over
+witnesses in the model and makes no claim about the identity of this
+reconstructed trace.
+
+We also evaluated the composed block and signature circuit on a signed
+spend at depth 30. The class-128 trace had 32,768 rows and 8,718 columns.
+The first 256 rows carried the input signature. The remaining 127
+signature groups were padding. All 9,578 constraints held on every row.
+The block component accounts for 6,938 constraints and composition adds
+2,640. The checks bind the verified signing key through its authentication
+path to the block's owner digest, and the signed message through the
+message digest to the spend. This experiment evaluates the composed
+circuit on the signed trace. It does not generate or verify a proof
+under the class key.
+
+\subsection{Decoding the block body}
+A theorem about a decoded block applies to a particular sequence of
+bytes only if the model and the implementation read those bytes
+consistently. We used Aeneas~\cite{aeneas} to translate the Rust code
+that reads the coinbase total and individual reward outputs into
+Lean. The serialized field named \fld{emission} carries the total,
+including transaction security fees and the ad valorem fee for each
+bridge release. A bounded model
+check tested the source rewrite needed for translation.
+
+Each 48-byte word encodes twelve field elements. The Rust reader rejects
+a word if any of its twelve integers is greater than or equal to the
+field modulus. The correspondence theorem requires the reader to return
+an answer on each word and the translated and model representations to
+agree whenever the reader accepts. These conditions permit rejection of
+noncanonical words.
+
+The theorem takes agreement on parsing the rest of the body as a separate
+premise. Under these conditions, whenever the translated Rust decoder
+accepts a byte sequence, the model returns the same decoded record and
+leaves the same bytes unread. In particular, the individual reward
+outputs agree, and the serialized reward total equals the sum of their
+amounts.
+
+\subsection{Which bridge operations the examples cover}
+The reference history ends with an ordinary spend at height 130.
+Its decoder accepts only bodies with an empty release section.
+A separate history registers a chain at height 130, locks funds at
+131 and releases them at 132. For this withdrawal, the Rust producer
+exports the public inputs of the wrapped burn proof and the commitment
+computed from its verification key. Lean checks that the chain,
+destination, gross withdrawal (at most 1,000 coins), ad valorem release
+fee and nullifier in the proof match the decoded release. The anchor,
+burn contract and key commitment match the registration at height 130.
+
+The height-132 application derives release acceptance for the decoded
+withdrawal. It establishes that the reserve funded by the lock covers
+the gross amount and that the nullifier is unused. The state transition
+debits the reserve and records the nullifier to prevent a second
+withdrawal. The sole premise for release acceptance is that the foreign
+burn proof verifies under the identified key for the stated burn.
+
+\section{Findings from witness construction}\label{sec:findings}
+\subsection{Bridge transactions}
+The completeness proof exposed three omissions in the formal ledger
+rules. First, the rules allowed a lock with no ordinary outputs. The
+circuit requires exactly one. Every lock the circuit admitted met the
+old rule, so soundness could still hold. Completeness required a
+witness for the zero-output lock, which the circuit could never admit.
+Second, the circuit requires lock and registration transactions to form
+a contiguous suffix of the block's transaction list (with at most 32
+combined bridge operations per block, including releases). Third, a lock
+must fund both the terminal ad valorem release fee and a released coin
+worth at least 21,000 units, giving a minimum lock of 21,084 units (with
+its change output also meeting the 21,000-unit floor). We amended the
+formal validity rules in all three cases.
+
+The C++ node enforces all three rules. Its
+lock validator\footnote{\nolinkurl{node/consensus/ledger.hpp}}
+requires exactly one ordinary output and checks the minimum lock amount and
+change floor. Its block validator\footnote{\nolinkurl{node/consensus/ledger.hpp}}
+rejects an ordinary spend following a lock or registration and enforces the
+32-operation bridge ceiling. In the
+C++ tests\footnote{\nolinkurl{node/test/consensus/reference/check_ledger.cpp}},
+locks with zero or two outputs were rejected, a spend followed by a
+lock or registration was accepted, and reversing the order
+caused both blocks to be rejected.
+
+\subsection{Signatures and amount totals}
+The Lean witness builder left the signature rows inactive on signed
+blocks. A previous proof assumed those rows held the required
+signatures and messages. Correcting the row schedule and accumulation
+let us derive their contents.
+
+The builder also computed the public amount totals incorrectly.
+Each amount \(a_i\) has two 16-bit parts, or \emph{limbs}, with
+\(a_i=\ell_i+2^{16}h_i\). For inputs and outputs separately,
+the circuit publishes
+\(L_a=\sum_i\ell_i\) and \(H_a=\sum_i h_i\). The witness builder had
+summed the amounts first and then split the total. For amounts 65,535
+and 1, both high parts are zero, so the circuit expects
+\((65{,}536,0)\). Splitting the total instead gives \((0,1)\).
+Both pairs represent the same integer, but the circuit checks the
+two entries individually.
+
+A consumer recovers the total as \(L_a+2^{16}H_a\) using 64-bit integer
+arithmetic. In particular, \(L_a\) can exceed 65,535. It must be used
+in full. The output sum includes the amount locked by a bridge
+transaction. The lock and its ordinary change output occupy separate
+segments, each contributing one term. The largest class has 4,095
+segments, so either sum is at most
+\(4{,}095\cdot65{,}535=268{,}365{,}825<p\). Thus the field represents
+each published sum exactly.
+
+For each transaction, the total input value equals the total value of
+the ordinary outputs plus the realized and security fees. The right-hand
+side also includes the amount transferred to the reserve for a lock,
+or the registration fee for a registration.
+
+Let \(B\) be the base fee rate, \(v\) the transaction's virtual size and
+\(f\) its realized fee. At the end of the transaction the circuit checks
+\(Bv=7{,}527f+r\) with \(0\le r<7{,}527\) using byte arithmetic with
+carries. It reconstructs each of the two limbs of \(f\) from 16 Boolean
+bits. Thus the product \(Bv\) may exceed \(2^{32}-1\), but a transaction
+whose fee quotient exceeds that bound cannot satisfy the equations.
+
+Let \(d_0,d_1\) be the low and high input sums after subtracting the
+corresponding output and fee limbs, including any bridge term. The
+balance equations are
+\[
+  d_0=2^{16}q,\qquad d_1=-q.
+\]
+The circuit represents \(q+64\) by 16 Boolean bits and sets the upper
+nine to zero on the transaction's final row. Hence \(-64\le q\le63\).
+There are at most 32 input terms and at most 35 terms to subtract
+(32 outputs, two fees and one bridge term). Thus \(\lvert d_i\rvert\le35(2^{16}-1)\). Both residuals
+have magnitude at most \(35(2^{16}-1)+64\cdot2^{16}<p\), so the
+field equations hold over the integers. Multiplying the high equation
+by \(2^{16}\) and adding the low equation gives exact conservation,
+even when the total input value exceeds \(p\). A separate pair of limb equations checks that the
+coinbase pays the block subsidy plus security and release
+fees~\cite{rust-block-limits}.
+
+\section{Checking the proofs}\label{sec:evidence}
+\subsection{Size of the formalization}
+The soundness and completeness developments draw on 559 distinct Specie
+library modules, including transitive imports. They contain 236,684
+lines of Lean, of which 70,549 are hand-maintained and 166,135 are
+generated. The extracted equations row in Table~\ref{tab:size} includes
+additional modules generated from the circuit extractor.
+
+\par\smallskip
+\noindent\begin{minipage}{\linewidth}
+\begingroup\small
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.08}
+\tabtitle{tab:size}{Size of the Lean development. The 764-module library contains 277,707 lines, excluding blanks and comments.}
+\noindent\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+\textbf{Component} & \textbf{Manual} & \textbf{Generated} & \textbf{Theorems}\\
+\midrule
+Ledger rules and types & 405 & 0 & 11\\
+Trace model and layout & 249 & 926 & 32\\
+Extracted equations and indices & 0 & 30,069 & 7,306\\
+Shared proof modules & 29,925 & 40,140 & 6,328\\
+Soundness only & 5,980 & 0 & 287\\
+Completeness and history only & 33,990 & 95,706 & 15,636\\
+Other library modules & 27,297 & 13,020 & 5,408\\
+\midrule
+\textbf{Library total} & \textbf{97,846} & \textbf{179,861} & \textbf{35,008}\\
+\midrule
+Paper's history proof and examples & 455 & 0 & 5\\
+Aeneas decoder and proofs & 1,607 & 528 & 84\\
+\bottomrule
+\end{tabularx}
+\endgroup
+\end{minipage}
+\par\smallskip
+
+Of the library's 35,008 explicit theorem and lemma declarations, 6,327
+are hand-maintained and 28,681 are generated. The Aeneas decoder also
+uses 59 lines in a hand-edited translation template, recorded separately.
+
+The declarations of \fld{ValidTx}, \fld{ValidBlock} and \fld{NativeChecks}
+occupy 27, 65 and 37 lines, respectively. Reading them also requires
+the definitions they use, including the signed message and the ledger
+state update. The ledger model contains 314 lines outside its eleven
+lemmas. Adding the native checks gives a 351-line ledger interface, which
+takes the hash, signature and bridge operations as parameters. Across
+the modules used by the two results, hand-maintained theorem statements
+and bodies occupy 61,645 lines, about 176 per line of this interface.
+
+The Rust extractor\footnote{\nolinkurl{prover/validity/tests/pq_w24_constraint_extract.rs}}
+emits Lean definitions of circuit equations and lemmas identifying
+individual constraints. Python scripts generate proofs that the
+constructed trace columns satisfy their equations\footnote{\nolinkurl{ci/lean/gen_col_builder.py}}
+and that their values lie within the prescribed ranges\footnote{\nolinkurl{ci/lean/gen_canon_range.py}}.
+Lean's kernel checks each proof against its stated hypotheses and
+definitions. The evidence that the modeled layout and equations match
+the Rust block circuit comes from the symbolic extraction and comparisons
+in Section~\ref{sec:equations}. Identifying the executed transactions with
+the committed block body also requires the body checks in
+Section~\ref{sec:sound}.
+
+\subsection{Axiom audit}
+An \emph{axiom} is a declaration accepted without proof. We audited 83,552 elaborated declarations in
+Specie modules and the audit file, following their dependencies into
+imported libraries.
+The two main proofs used only the standard axioms for equality of
+equivalent propositions, classical choice and identification of
+equivalent elements in a quotient. The audit detected a deliberately
+admitted theorem and an axiom hidden behind an opaque declaration.
+Separate checks found a module omitted from a successful build and
+tracked changes to theorem hypotheses. Removing one circuit equation
+from each generator also caused the audit to report the omissions.
+
+Even a theorem with a clean axiom report can have hypotheses that
+never hold. An earlier reference-history theorem assumed that for
+\emph{all} byte strings \(a,b\), equality of their SHA-256 digests
+implies \(a=b\). We proved in Lean that this is impossible for the
+modeled SHA-256 function. Its output is 32 bytes long, so the
+\(256^{33}\) inputs of length 33 have only \(256^{32}\) possible
+digests. That hypothesis made the earlier theorem inapplicable to
+every history. Section~\ref{sec:complete} uses two bounds on the actual
+parent body instead. A separate decoder theorem concerns two bodies
+that decode successfully and have the same payload root. If they
+disagree on the coinbase, matured slots, transactions or releases,
+then a SHA-256 collision exists. Estimating the computational
+cost or probability of finding such a collision lies outside that result.
+
+\section{Related work}
+Avigad et al.\ verified the algebraic representation of Cairo execution
+in Lean~\cite{cairo}. They proved that, outside a bounded set of
+exceptional challenges, a table satisfying the polynomial constraints
+determines a valid Cairo execution between the specified initial and
+final states. Our soundness theorem asks the corresponding question
+for a ledger transition, whose validity also depends on checks on the
+serialized block. Our completeness theorem asks whether each valid
+block admits a trace in the circuit model.
+
+Soundness of the proof protocol concerns the probability of accepting
+a false claim. Hirai formalized in Lean the round-by-round soundness
+analysis of Garreta, Mohnblatt and Wagner for FRI, the test for
+proximity to a low-degree polynomial~\cite{fri-lean}. Marmsoler used
+Isabelle/HOL to bound the probability that a STARK verifier accepts
+an incorrect result for repeated squaring when the prover has a
+bounded number of random-oracle queries~\cite{isabelle-stark}.
+
+Picus checks whether a circuit input uniquely determines its
+output~\cite{picus}. Completeness asks whether every permitted block
+has a witness, a distinction illustrated by the bridge lock in
+Section~\ref{sec:findings}. Clean embeds a circuit language in
+Lean~\cite{clean}. Specie's Rust implementation calls for a further
+comparison between its assertions and their Lean representations.
+Mina uses recursive proofs to certify successive ledger transitions
+in a succinct proof of chain history~\cite{mina}.
+
+\section{Validation on example histories}\label{sec:repro}
+For the height-130 spend, the application supplies the modeled circuit
+constraints for the trace. Block validity and the bridge-operation bound
+supply all 21 native checks. On the same trace, the security-fee total
+equals the sum computed from the decoded transactions. The example also
+establishes the eleven parameter conditions, the two bounds on the
+number of reward outputs, the matured-coin pairing and all five nonzero
+conditions. Two of the nonzero conditions hold over empty sets.
+Given the parent ring root supplied by the authenticated parent state,
+the application constructs the reward-ring path and proves both
+collision exclusions for that path.
+
+The two limbs of the fork identifier are zero on every row of this
+trace. The witness construction supplies the four signature permutation
+relations for the same wiring and the invariant for the incoming reward
+ring. The three bridge conditions follow from the independently checked
+block validity of this example, which contains no release.
+
+The independently checked height-130 block supplies all eight fields
+of the authenticated-parent predicate. Its maturation rule identifies
+the matured commitments with the contents of the incoming ring slot,
+whose invariant excludes zero. For this spend, the example discharges
+every non-cryptographic premise of the structural theorem
+\texttt{validBlock\_\allowbreak and\_\allowbreak ring\_\allowbreak of\_\allowbreak unbundled},
+which establishes block validity and preserves the reward-ring invariant.
+The remaining premises of this application exclude collisions or related
+hash events at seventeen sites.
+
+We checked six example histories. Three end with a bridge operation
+(registration, lock or release). The others end with a spend creating
+three outputs, a block paying its reward in two outputs, or a block in
+which two reward coins mature. For each history, Lean checked the
+final block against the ledger rules and verified the sequence of
+state transitions from genesis under the assumptions of the example.
+The tests also confirmed that deliberately altered data failed the
+corresponding checks. The history examples use the decoded block bodies. A verifier
+holding only the recursive proof still lacks the body binding described
+in Section~\ref{sec:sound}.
+
+\begingroup
+\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+\bibitem{bitcoin} Satoshi Nakamoto.
+\href{https://bitcoin.org/bitcoin.pdf}{\emph{Bitcoin: A Peer-to-Peer Electronic Cash System}}. 2008.
+\bibitem{bitcoin-guide} \emph{Bitcoin Developer Guide}.
+\href{https://developer.bitcoin.org/devguide/block_chain.html}{Block Chain} and
+\href{https://developer.bitcoin.org/devguide/operating_modes.html}{Operating Modes}.
+\url{https://developer.bitcoin.org/devguide/}.
+\bibitem{mina} Joseph Bonneau, Izaak Meckler, Vanishree Rao and Evan Shapiro.
+\href{https://eprint.iacr.org/2020/352}{\emph{Mina: Decentralized Cryptocurrency at Scale}}.
+Cryptology ePrint Archive, 2020/352, revised 2026.
+\bibitem{specie} The Specie Developers.
+\src{docs/spec/specie-data-structures-spec.pdf}{\emph{Specie: A Data-Structures and Consensus Specification}}.
+Version 1.7, 31 October 2026.
+\bibitem{stark} Eli Ben-Sasson, Iddo Bentov, Yinon Horesh and Michael Riabzev.
+\href{https://eprint.iacr.org/2018/046}{\emph{Scalable, transparent, and post-quantum secure computational integrity}}.
+Cryptology ePrint Archive, 2018/046, 2018.
+\bibitem{aeneas} Son Ho and Jonathan Protzenko.
+\href{https://www.microsoft.com/en-us/research/publication/aeneas-rust-verification-by-functional-translation/}{\emph{Aeneas: Rust Verification by Functional Translation}}.
+Proceedings of the ACM on Programming Languages, 6 (ICFP), article 116, 2022.
+\bibitem{lean} Leonardo de Moura and Sebastian Ullrich.
+\href{https://doi.org/10.1007/978-3-030-79876-5_37}{\emph{The Lean 4 Theorem Prover and Programming Language}}.
+28th International Conference on Automated Deduction, 2021.
+\bibitem{picus} Shankara Pailoor, Yanju Chen, Franklyn Wang, Clara
+Rodr\'iguez, Jacob Van Geffen, Jason Morton, Michael Chu, Brian Gu,
+Yu Feng and I\c{s}{\i}l Dillig.
+\href{https://doi.org/10.1145/3591282}{\emph{Automated Detection of Under-Constrained Circuits in Zero-Knowledge Proofs}}.
+Proceedings of the ACM on Programming Languages, 7 (PLDI), article 168, 2023.
+\bibitem{clean} zkSecurity and contributors.
+\href{https://github.com/Verified-zkEVM/clean/tree/6f1214cc4619e324c3a32e94dea216c7cacb769e}{\emph{Clean}}, a Lean circuit language. 17 February 2026. \url{https://github.com/Verified-zkEVM/clean}.
+\bibitem{rust-block-limits} The Specie Developers.
+\emph{Rust block transaction circuit}\footnote{\nolinkurl{prover/validity/src/air/block_tx24.rs}}.
+\fld{block_tx24.rs}.
+\bibitem{cairo} Jeremy Avigad, Lior Goldberg, David Levit, Yoav Seginer
+and Alon Titelman.
+\href{https://doi.org/10.1145/3497775.3503675}{\emph{A Verified Algebraic Representation of Cairo Program Execution}}.
+Certified Programs and Proofs (CPP), pp.~153--165, 2022.
+\bibitem{fri-lean} Albert Garreta, Nicolas Mohnblatt and Benedikt Wagner.
+\href{https://eprint.iacr.org/2025/1993}{\emph{A Simplified Round-by-round Soundness Proof of FRI}}.
+Cryptology ePrint Archive, 2025/1993.
+Yoichi Hirai, \href{https://github.com/zksecurity/simple-rbr-fri/blob/main/SimpleRbrFri/Soundness.lean}{Lean formalization of Theorem~5.2},
+\href{https://zkproof.org/talks/a-simplified-round-by-round-soundness-proof-of-fri-and-lean/}{presented at ZKProof~8}, 2026.
+\bibitem{isabelle-stark} Diego Marmsoler.
+\href{https://arxiv.org/abs/2608.01965}{\emph{Isabelle/STARK: A Formalization of zk-STARK in Isabelle/HOL}}.
+arXiv:2608.01965v2, September 2026.
+\end{thebibliography}
+\endgroup
+\end{multicols}\clearpage
+
+\appendix
+\section{Sources of the ledger validity rules}\label{app:rules}
+Table~\ref{tab:fields} shows how the
+\src{formal/Specie/Block/BlockComposition.lean}{Lean proof} establishes
+each validity rule. Each row identifies the premises used for its fields. \(C\) supplies component evidence, \(N\) supplies the
+21 native predicates, and \(A\) supplies the remaining hypotheses.
+In the two spend rules from Section~\ref{sec:model},
+\fld{st} is the parent slot map, \(Q\) supplies the protocol parameters
+and \(H\) supplies the cryptographic operations.
+\begin{quote}\small\ttfamily\raggedright
+inputs\_exist : \(\forall\) i \(\in\) tx.inputs, st i.slot = commit H i.coin\\
+authorized : \(\forall\) i \(\in\) tx.inputs,\\
+\hspace*{2em}SigVerify i.coin.owner (message Q height H tx) i.sig
+\end{quote}
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.05}
+\tabtitle{tab:fields}{Evidence for all 40 block fields and all 18 transaction fields. Names follow the \src{formal/Specie/Protocol/ValidBlock.lean}{ledger definition}.}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.39\linewidth}L{.09\linewidth}Y@{}}
+\toprule
+\textbf{Block fields} & \textbf{Premises} & \textbf{What the proof uses}\\
+\midrule
+\fld{chain}, \fld{covered}, \fld{parent_body}, \fld{parent_parses}, \fld{parent_state}, \fld{parent_ring}, \fld{parent_bridge}, \fld{base_fee}
+& \(A\) & \fld{V} authenticates the ancestors, parent body and parent states and fixes the next base fee.\\
+\fld{height}, \fld{prev}, \fld{version}, \fld{pow}, \fld{difficulty}, \fld{time}
+& \(N\) & The header extends its parent and meets the version, proof-of-work, difficulty and timestamp rules.\\
+\fld{parses}, \fld{payload}, \fld{size}, \fld{capacity}
+& \(N\) & The body decodes, matches the header commitment and fits the byte and operation limits.\\
+\fld{cb_count}, \fld{cb_amounts}, \fld{cb_salt}, \fld{cb_emission}
+& \(C,N,A\) & Coinbase and ring constraints give the count, amount ranges and salt. Issuance also uses the fee formulas and a native count of bridge operations.\\
+\fld{cb_leaves}
+& \(A\) & The node rejects zero coinbase commitments, as required by \fld{no_zero_coinbase}.\\
+\fld{matured_from_ring}
+& \(A\) & \fld{Mat.from_ring} gives the ordered commitments. The node pairs them with the recorded slots after checking the counts.\\
+\fld{ring_root}
+& \(N\) & The header commits to the updated ring by \fld{N.ring_root}.\\
+\fld{txs}, \fld{no_reuse}, \fld{no_double_write}, \fld{inserts_empty}, \fld{bridge_count}, \fld{bridge_position}
+& \(C,N,A\) & Each transaction is valid. Ordered slot checks exclude repeated spends and writes and require empty insertion slots. Combined bridge operations stay within 32 per block, and bridge transactions form a contiguous suffix.\\
+\fld{releases}, \fld{bridge}, \fld{bridge_root}
+& \(A\) & The bridge premise \fld{NB} gives acceptance of each release, the change in bridge state and its resulting root.\\
+\fld{release_height}, \fld{release_amounts}, \fld{execution_root}
+& \(N\) & Release timing and amount bounds, and the digest of the operations in the body.\\
+\fld{state_root}
+& \(C,N,A\) & The authenticated paths and the execution digest link the computed state root to the header.\\
+\fld{next_state}, \fld{ring}
+& None & The state and ring updates hold by definition.\\
+\midrule
+\textbf{Transaction fields} & \textbf{Premises} & \textbf{What the proof uses}\\
+\midrule
+\fld{n_in}, \fld{n_out}, \fld{amounts}, \fld{lock_amount}
+& \(C,N,A\) & Input and output counts, amount bounds and the minimum that a lock must retain after its release fee.\\
+\fld{expiry}, \fld{fee_ceiling}
+& \(N\) & Inclusion meets the signed expiry. Realized and security fees together stay within the signed ceiling.\\
+\fld{floor}, \fld{conservation}
+& \(C,N,A\) & Output minima and the balance between inputs, outputs, fees and any amount locked or burned.\\
+\fld{slots_in_range}, \fld{inputs_exist}, \fld{inputs_distinct}, \fld{outputs_empty}, \fld{outputs_distinct}
+& \(C,N,A\) & Merkle paths establish slot contents. The execution digest identifies their order and placement, subject to the slot bound and collision exclusions.\\
+\fld{authorized}, \fld{lock_chain}, \fld{register_chain}
+& \(N\) & Signatures on decoded transactions, the lock's mint data and the chain identifier derived at registration.\\
+\fld{outputs_nonzero}
+& \(A\) & The node rejects zero output commitments, as required by \fld{no_zero_output}.\\
+\fld{lock_commitment}
+& \(A\) & \fld{no_zero_mint} requires the commitment derived from the lock to be nonzero.\\
+\bottomrule
+\end{tabularx}
+\par\smallskip\noindent
+For \fld{authorized}, \fld{expiry} and \fld{fee_ceiling}, \(N\)
+supplies the node's signature and limit checks on the decoded transaction.
+Definition~8.2 requires the composed proof to bind the executed effects
+to the signed digest, verify the signature and enforce the limits in that
+digest. Validation of the serialized body's payload root belongs to the
+node (Section~8.1 of~\cite{specie}).
+\endgroup
+
+\clearpage
+\section{Native checks and witness assumptions}\label{app:witness}
+Table~\ref{tab:native} lists the fields of \(N(b)\) that the soundness
+theorem assumes for the decoded block and its context.
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:native}{The 21 fields of \fld{NativeChecks}. A field may group several checks.}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.39\linewidth}Y@{}}
+\toprule
+\textbf{Native fields} & \textbf{Predicate in \(N(b)\)}\\
+\midrule
+\fld{height}, \fld{prev}, \fld{version}, \fld{pow}, \fld{difficulty}, \fld{time}
+& The child names its parent, advances the height and meets the version, proof-of-work, target and median-time rules.\\
+\fld{parses}, \fld{payload}, \fld{size}, \fld{capacity}
+& The body decodes to the stated fields, matches its commitment and fits the byte and operation limits.\\
+\fld{ring_root}, \fld{execution_root}
+& Updating the maturity ring gives the header's ring root. The digest of the ordered block operations matches the header.\\
+\fld{release_height}, \fld{release_amounts}, \fld{bridge_ops}
+& A release requires a block height above the protocol's lag threshold. Its gross amount obeys both \fld{A_MAX} and the 1,000-coin cap, its net equals gross minus the height-dependent release fee and clears the output floor, and combined bridge operations stay within 32 per block.\\
+\fld{tx_nonempty}, \fld{wire_sig}, \fld{head_rules}
+& Transactions have inputs and ordinary spends have outputs. Each input signature verifies on the decoded message. The node checks expiry, the ranges of the signed fields and the combined fees against the signed ceiling.\\
+\fld{lock_chain}, \fld{lock_amount}, \fld{register_chain}
+& The decoded mint data have the required encoding and give the claimed commitment. Lock amounts are in range. The registration parameters give the stated chain identifier.\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\par\medskip\noindent
+The \src{formal/Specie/Block/BlockFromFieldEvents.lean}{soundness theorem}
+takes the following additional evidence through \(A\).
+Appendix~\ref{app:lean} gives the full list.
+\begin{enumerate}
+\item \textbf{Circuit layout and private values.}
+The class fixes the trace size and the rows for each signature and
+each step in its hash computations. The key must bind this layout.
+Public inputs identify the height, signing domain (network and active
+fork identifiers), state roots and execution digest.
+
+For every spend, lock and registration, \fld{delfacts_of_input}
+uses the signature-batch and authentication-path layouts in \(C\).
+From these layouts and the modeled equations, Lean derives the
+signature-root, message-digest and authentication-path relations
+(\fld{sig_of_M}, \fld{msd_of_M}, \fld{ap_of_M}). The proof also
+uses the block's owner and message folds. On the signature side,
+canonical trace entries and \fld{sig_perm_blocks} supply the three
+permutation relations for root digests, message digests and authentication
+paths. Excluding collisions in the owner and message folds allows the proof
+to identify the batch entry for a deletion. Locks and registrations also
+use the bridge fold collision exclusion (\fld{no_lock_fold_collision}).
+
+The declared block theorem separately takes \fld{hS}, the WOTS+
+machine and layout premises, and batch facts used to construct the
+signature-verification verdict. The deletion proof itself derives its
+signature-root relation from \(C\). The Rust comparison in
+Section~\ref{sec:equations} covers the block component.
+The theorem requires the block and signature premises to hold on the
+same trace. Section~\ref{sec:trace-comparison} tests their Rust
+composition on one signed spend. General correspondence between the
+modeled signature component and its implementation lies outside that test.
+
+\item \textbf{Parent state and matured coins.}
+Coin data must hash to the authenticated ring commitments, and state
+values must use the prescribed encodings. The node pairs maturing
+commitments with their destination slots in order after checking the
+two lists have equal length. Lean shows this gives the required
+matured list and count recorded in \(A\) as \fld{Mat}. Coinbase salts and registered chain identifiers
+must follow their protocol derivations.
+
+\item \textbf{Hash collisions and signing history.}
+The theorem excludes hash collisions on this execution's coin commitments,
+state and ring paths, signed messages, operations, bridge data and
+intermediate hashes of owners, messages, locks and signature data.
+The separate authorization result uses a signing history.
+An XMSS owner key is the root of a height-16 tree with 65,536 WOTS+
+leaves~\cite{specie}. For each owner root and leaf index, the
+\src{docs/spec/specie-wallet-spec.pdf}{wallet} must sign at most one
+distinct message over the key's lifetime, including transactions never
+broadcast or later removed by a reorganisation.
+WOTS+ uses 133 base-4 chains of three steps for the 256-bit expanded
+message and checksum. The \src{docs/spec/poseidon2-w24-profile.json}{width-24
+Poseidon2 permutation} over KoalaBear uses eight full and 23 partial rounds.
+In Lean, \fld{signed} relates an owner root to a message and records
+no leaf index. The \src{formal/Specie/Block/BlockComposition.lean}{\fld{no_forgery}
+premise} assumes that verified trace messages for an input owner belong
+to that owner's signing history. Lean gives neither a reduction to WOTS+ security nor a numerical forgery bound.
+The node checks the coinbase output count and amount bounds.
+
+\item \textbf{The empty marker.}
+Zero marks an empty leaf. The theorem requires nonzero commitments
+for inputs, releases, transaction outputs, coinbase outputs and bridge
+mints. All five exclusions belong to \(A\). The node rejects zero
+transaction and coinbase output commitments. It also rejects a zero
+release commitment when inserting the released coin at its recorded
+slot. For a lock, the node derives the mint commitment from its
+opening. The theorem separately assumes that this hash is nonzero.
+\end{enumerate}
+
+\clearpage
+\section{Bounding the number of occupied slots}\label{app:occupancy}
+Consider a history from the empty genesis state with the main network's
+parameters. Let \(F=21{,}000\) be the minimum output value enforced on
+multi-output transactions and on the change output of every bridge lock.
+Assign weight \(\max(F,v)\) to each coin of value \(v\). Let \(W_h\) be
+the sum of these weights over spendable coins and immature rewards, plus
+the value held in bridge reserves after block \(h\). Every occupied slot
+holds one spendable coin, so the number \(L_h\) of occupied slots
+satisfies \(F L_h\le W_h\). At genesis \(W_0=0\).
+
+The coinbase pays scheduled issuance, transaction security fees and
+height-dependent ad valorem fees for bridge releases. Realized
+transaction fees and registration fees (210,000 units each) are
+burned~\cite[Coinbase reward rule]{specie}. Count the miner's fees at
+face value when collected. Replacing the face values of the block's at
+most two reward outputs by their weights adds at most \(2F\). Maturation
+moves a coin from the reward ring to a spendable slot without changing
+its weight.
+
+Because every bridge lock's change output meets \(F\), locking adds no
+weight premium regardless of how many locks appear in a block (up to 32
+combined bridge operations). A release pays its output (which meets
+\(F\)) and its ad valorem fee from the reserve, adding no
+weight~\cite[Bridge count and transaction position and Release validity rules]{specie}.
+Thus bridge locks and releases add no weight to \(W_h\).
+
+For a spend or registration with total input value \(x\), the inputs
+weigh at least \(\max(F,x)\). If all outputs meet the floor, their
+value plus the security fee is at most \(x\). Otherwise there is one
+output of weight \(F\). At the maximum security-fee rate of 20 basis
+points, the increase in weight, including the fee, is at most
+\[
+ F+\lfloor x/500\rfloor-\max(F,x)\ \le\ 42.
+\]
+A block has at most 512 inputs, and each transaction uses at least
+one~\cite[Block capacity classes, Per-transaction validity and Security fee]{specie}.
+
+The per-block increase above scheduled issuance is therefore at most
+\(2F+512\cdot42=63{,}504\). Let \(U_h\) denote cumulative issuance.
+Summing from the empty genesis state gives
+\[
+ L_h\ \le\ \left\lfloor\frac{U_h+63{,}504\,h}{F}\right\rfloor .
+\]
+At parent height \(16{,}777{,}214\), cumulative issuance is
+\(20{,}999{,}947{,}480{,}000\) units. The bound leaves at least
+\(23{,}010{,}030\) slots free. In particular,
+\[
+ L_h+4{,}096\ \le\ 1{,}050{,}735{,}890 < 2^{30}.
+\]
+Both height and cumulative issuance are nondecreasing, so the same
+strict inequality holds at all earlier parent heights under these rules.
+At the main network's target interval of 600 seconds per block, this
+horizon is about 319 years from genesis~\cite{specie}. At later heights
+within the theorem's 32-bit range, completeness still requires the
+free-slot premise.
+
+\clearpage
+\section{Lean statements of the block theorems}\label{app:lean}
+\subsection{The assumptions in the soundness theorem}
+Section~\ref{sec:sound} uses \(A(t,b)\) to collect the additional
+hypotheses of block soundness. Fix the parameters and data of the
+declaration below, including the parent state, the header and body,
+the coins that open the parent's ring commitments (\fld{coins}), and
+the relation recording which messages each owner signed (\fld{signed}).
+Let \fld{C} be the evidence of \fld{ComponentProofs} for this trace.
+It supplies the block constraints, signature layouts and links to public header data and state roots.
+The 21 predicates in \(N(b)\) are the fields of \fld{NativeChecks}.
+Node checks cited in Table~\ref{tab:fields} can also supply hypotheses in \(A\), including \fld{Mat}, \fld{no_zero_coinbase} and \fld{no_zero_output}.
+
+With these choices fixed, define \(A(t,b)\) as the conjunction of
+the types of the hypotheses in Table~\ref{tab:lean-assumptions}.
+Each name refers to its type in the soundness declaration below.
+The segment bound \fld{hsegs2} (at least two segments) already
+implies \fld{hsegs} (at least one).
+For example, \fld{NB} requires acceptance of every release, the
+prescribed bridge transition and agreement with the header's bridge
+root. The type of \fld{NI} refers to \fld{C.block}, the block
+constraints for this same trace.
+
+\tabtitle{tab:lean-assumptions}{Hypotheses defining \(A(t,b)\) in Section~\ref{sec:sound}.}
+\begingroup\small\noindent
+\begin{tabularx}{\linewidth}{@{}L{.36\linewidth}Y@{}}
+\toprule
+\textbf{Subject} & \textbf{Hypotheses in the declaration}\\
+\midrule
+Parent, bridge, protocol formulas and ring update & \fld{NB} \fld{V} \fld{F} \fld{RW} \\
+Trace dimensions, protocol constants and signing domain & \fld{hsegs} \fld{hsegs2} \fld{hcap} \fld{hamax} \fld{hmaxio} \fld{hfloor} \fld{hdom} \fld{hlast} \fld{hda} \fld{hregfee} \fld{hmaxcb} \fld{hffee} \\
+Matured coins and ring invariant & \fld{Rm} \fld{inv} \fld{Mat} \\
+Signature permutation blocks used to match deletions & \fld{sig_perm_blocks} \\
+Signature-verification inputs of the field-event theorem & \fld{ME} \fld{MC} \fld{MP} \fld{MS} \fld{MF} \fld{MK} \fld{Bk} \fld{G} \fld{SL} \fld{WL} \fld{hchidx} \fld{hS} \fld{SLy} \fld{FR} \fld{BM} \fld{hlen} \\
+Hash, message and state-root functions & \fld{same_hash} \fld{same_txMessage} \fld{tree_is_merkle} \\
+Field collision exclusions and coinbase conditions & \fld{no_leaf_field} \fld{no_commit_field} \fld{no_out_commit_field} \fld{NI} \fld{RA} \fld{NE} \\
+Signing-history exclusion of the field-event theorem & \fld{no_forgery} \\
+Nonzero coin and mint commitments & \fld{no_zero_commit} \fld{no_zero_release} \fld{no_zero_output} \fld{no_zero_coinbase} \fld{no_zero_mint} \\
+Coinbase salts, state encoding and registration identifier & \fld{hsalt} \fld{RC} \fld{hst} \\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\subsection{Soundness}
+In \fld{Specie.Block.BlockFromFieldEvents}\footnote{\nolinkurl{formal/Specie/Block/BlockFromFieldEvents.lean}}, the conclusion gives
+\fld{ValidBlock} for the state obtained by execution and \fld{RingInv}
+for the updated reward ring. The listing gives the soundness declaration with source comments omitted. This field-event declaration constructs \fld{CryptoAssumptions}
+and passes its structural fields to \fld{validBlock_scaffold}.
+
+\begingroup\fontsize{9}{11}\selectfont
+\begin{verbatim}
+theorem validBlock_native_from_field_events {t : Trace} {segs h n : Nat} {E : Word →
+  Specie.Machines.MsgLane.Lanes}
+    {bhdr : Premises.Header}
+    (Q : Params) (H : Prim) (headerId : Protocol.Header → Word)
+    (base : Nat → List Word → Option (List (Int × Word) × List Nat ×
+      List (Tx Specie.Protocol.SigVerifyInst.SigWitness) × List Release))
+    (PoWValid : Protocol.Header → Prop)
+    (BridgeStep : Bridge → List (Tx Specie.Protocol.SigVerifyInst.SigWitness) → List Release →
+      Bridge → Prop)
+    (bridgeRoot : Bridge → Word) (ReleaseAccepted : Bridge → Release → Prop)
+    (ctx : Context Specie.Protocol.SigVerifyInst.SigWitness RingModel.RingM Bridge) (st :
+      State) (hdr : Protocol.Header)
+    (body : Body Specie.Protocol.SigVerifyInst.SigWitness) (bridge' : Bridge)
+    (C : ComponentProofs t segs h n E PZ bhdr hdr ctx.parent.stateRoot)
+    (N : NativeChecks Q H (Specie.Block.NativeBlock.NativeVerifyAtMsg PZ E) headerId
+      (decodeCheckedWire base)
+      PoWValid (RingModel.ringPopM 7) (RingModel.ringStepM 7) (RingModel.ringRootM 7 PZ)
+        BridgeStep bridgeRoot
+      ReleaseAccepted ctx hdr body)
+    (NB : NativeBridge BridgeStep bridgeRoot ReleaseAccepted ctx hdr body bridge')
+    (V : ValidParent Q H headerId (Specie.Machines.DecodeRefinement.decodeCheckedBody base)
+      (RingModel.ringRootM 7 PZ)
+      bridgeRoot ctx st hdr)
+    (F : ProtocolFormulas H)
+    (RW : RingWelds t PZ hdr ctx.parent.ringRoot ctx.ring
+      (ringNext 7 ctx.ring hdr.height (body.coinbase.map (fun c => commit H c))))
+    (hsegs : 0 < segs) (hsegs2 : 2 ≤ segs) (hcap : Q.CAPACITY = 1073741824)
+    (hamax : Q.A_MAX = 4294967295) (hmaxio : Q.MAX_INPUTS = 32 ∧ Q.MAX_OUTPUTS = 32)
+    (hfloor : Q.FLOOR = 21000) (hdom : Q.DOM_DIGEST = 1397773400) (hlast : Q.DOM_LAST_OUTPUT =
+      1279349588) (hda : Specie.Protocol.DomainAgrees (height := hdr.height) t Q)
+    (hregfee : Q.REGISTRATION_FEE = 210000) (hmaxcb : Q.MAXCB = 2)
+    (coins : RingCoins) (Rm : MatAssumptions t PZ H h segs (coins (RingModel.slotOf 7
+      hdr.height)))
+    (inv : RingInv H coins ctx.ring)
+    (ME : Specie.Machines.WotsEndpoint.EndpointMod t) (MC :
+      Specie.Machines.WotsChecksum.ChecksumMod t)
+    (MP : Specie.Machines.WotsPacking.PackingMod t) (MS : Specie.Machines.WotsSponge.SpongeMod
+      t) (MF : Specie.Machines.WotsEndsFold.EndsFoldMod t)
+    (MK : Specie.Machines.WotsChainEndpoint.KpwMod t) (Bk :
+      Specie.Machines.WotsPermLiftRaw.WotsPermBlocks t)
+    (G : ∀ g, g < n → Specie.Machines.WotsChecksum.GroupLayout t (g * 256))
+    (SL : ∀ g, g < n → Specie.Machines.WotsSponge.SpongeLayout t (g * 256))
+    (WL : ∀ g, g < n → ∀ j, j < 16 → Specie.Machines.WotsPacking.WordLayout t (g * 256 + 8 *
+      j))
+    (hchidx : ∀ g, g < n → ∀ k, k ≤ 132 → t.pp (g * 256 + k) 43 = (k : Int))
+    (signed : Word → Word → Prop) (same_hash : H.P = PZ)
+    (same_txMessage : H.txMessage = Specie.Machines.MsgLane.txMessage E PZ)
+    (tree_is_merkle : ∀ s : State, H.treeRoot s = Specie.Machines.Merkle.merkle PZ 30 s)
+    (no_leaf_field : Specie.Machines.LeafConversion.NoLeafFieldCollision t H body)
+    (no_commit_field : Specie.Machines.CommitConversion.NoCommitFieldCollision t H h segs
+      body)
+    (no_out_commit_field : Specie.Machines.CommitConversion.NoOutCommitFieldCollision t H h
+      segs body)
+    (Mat : Specie.Block.RingMaterialization.MaturedMaterialized body ctx.ring hdr.height)
+    (no_zero_commit : ∀ (k : Nat) (tx : Tx Specie.Protocol.SigVerifyInst.SigWitness),
+      body.txs[k]? = some tx →
+      ∀ inp ∈ tx.inputs, commit H inp.coin ≠ ZERO)
+    (no_zero_release : ∀ r ∈ body.releases, commit H (releaseCoin H r) ≠ ZERO)
+    (no_zero_output : ∀ k : Nat, ∀ tx ∈ body.txs[k]?, ∀ o ∈ tx.outputs, commit H o.coin ≠
+      ZERO)
+    (no_zero_coinbase : ∀ c ∈ body.coinbase, commit H c ≠ ZERO)
+    (no_zero_mint : ∀ k : Nat, ∀ tx ∈ body.txs[k]?, ∀ a cid mc, tx.kind = .lock a cid mc → mc
+      ≠ ZERO)
+    (sig_perm_blocks : Specie.Machines.SigPermLiftRaw.SigPermBlocks t)
+    (no_forgery : ¬ SigForgery t (Specie.Block.NativeBlock.NativeVerifyAtMsg PZ E)
+      (Specie.Protocol.SigVerifyInst.sigAt t) signed body)
+    {bb : Nat} (hS : SigSat t) (SLy : SigLayout t bb)
+    (FR : RsdPermFaithful t PZ) (BM : BatchMsgs t PZ (msgOfGroup t))
+    (NI : ¬ InnerFoldEvent C.block)
+    (hlen : (groupRows t t.T).length ≤ (delRows t (t.T - 1)).length)
+    (hsalt : ∀ (k : Nat) (c : Coin), body.coinbase[k]? = some c → ∀ i, Canon (c.salt i))
+    (RC : Specie.Block.RegRelConversion.RegChainDerived Q H body)
+    (hst : Specie.Block.PathConversion.StateCanon st)
+    (RA : NoCbFieldEvents t H h segs body)
+    (NE : NoCollisionEvents (hgt := hdr.height) t E Q H h segs st body)
+    (hffee : Q.F_FEE = 2)
+    :
+    ValidBlock Q H (Specie.Block.NativeBlock.NativeVerifyAtMsg PZ E) headerId
+      (Specie.Machines.DecodeRefinement.decodeCheckedBody base) PoWValid (RingModel.ringPopM
+        7) (RingModel.ringStepM 7)
+      (RingModel.ringRootM 7 PZ) BridgeStep bridgeRoot ReleaseAccepted ctx st hdr body
+      (Specie.Protocol.ExecLink.nextState H st body)
+      (ringNext 7 ctx.ring hdr.height (body.coinbase.map (fun c => commit H c))) bridge'
+    ∧ RingInv H (coinsNext 7 coins hdr.height body.coinbase)
+      (ringNext 7 ctx.ring hdr.height (body.coinbase.map (fun c => commit H c)))
+\end{verbatim}
+\endgroup
+
+\subsection{Authorization of an ordinary spend}\label{app:spend-attestation}
+Fix an ordinary spend \(x\) at index \(k\) in the decoded body and
+an input \(i\) of \(x\). Write \(x[f,e]\) for \(x\) with fee ceiling
+\(f\) and expiry \(e\), and \(m(f,e)\) for its signing message at block
+height \(h_b\). Let \(r\) be the realized fee at the header's base fee
+and \(s\) the security fee on the sum of the inputs at \(h_b\).
+The ordinary-spend case of \fld{authorized_attested} gives
+\[
+\begin{aligned}
+\exists f,e,\sigma,\quad&
+  \mathrm{SigVerify}(i.\mathrm{owner},m(f,e),\sigma)
+  \ \land\ \mathrm{signed}(i.\mathrm{owner},m(f,e))\\
+ &{}\land\ r+s\le f\ \land\ h_b\le e\\
+ &{}\land\ 0\le f\le Q.\mathrm{A\_MAX}\ \land\ e\le Q.\mathrm{A\_MAX}.
+\end{aligned}
+\]
+Here \(i.\mathrm{owner}\) denotes the owner of the input coin.
+
+The declaration takes \fld{ComponentProofs}, \fld{CryptoAssumptions},
+\fld{NativeChecks}, \fld{SlotFacts} and \fld{ProtocolFormulas}.
+Its other hypotheses fix the digest and last-output domain tags
+(\fld{hdom}, \fld{hlast}), require agreement on the signing domain
+(\fld{hda}), set \(Q.\mathrm{A\_MAX}=2^{32}-1\), and require at
+least one segment. The transaction and input membership conditions
+are as stated above. Of the native checks the spend proof reads
+only \fld{tx_nonempty} and \fld{execution_root}. For the matched
+signature group, \fld{wots} supplies the verification verdict and
+\fld{no_forgery} places the verified message in the signing history.
+The block validity proof takes authorization of the serialized spend
+directly from \fld{wire_sig}.
+
+\clearpage
+\subsection{Completeness for one block}
+The following corollary of \src{formal/Specie/Block/ClassComplete.lean}{\fld{modPremises_of_valid}}
+gives the constraints directly for the selected class \fld{C} and
+permutation inputs \fld{wired}. For those same witnesses, the source
+theorem gives an implication whose premise is the fieldless structure
+\fld{ClassCarried}. Applying it to the empty constructor proves the
+conclusion below. Applying soundness to this trace additionally requires
+the hypotheses in Section~\ref{sec:sound}.
+
+\begingroup\fontsize{9}{11}\selectfont
+\begin{verbatim}
+example {Sig Ring Bridge : Type} {Q : Specie.Protocol.Params} {H :
+  Specie.Protocol.Prim}
+    {SigVerify : Word → Word → Sig → Prop} {headerId : Specie.Protocol.Header → Word}
+    {decode : Nat → List Word → Option (List (Int × Word) × List Nat × List
+      (Specie.Protocol.Tx Sig)
+        × List Specie.Protocol.Release)}
+    {PoWValid : Specie.Protocol.Header → Prop} {ringPop : Ring → Int → List Word}
+    {RingStep : Ring → Int → List Word → Ring → Prop} {ringRoot : Ring → Word}
+    {BridgeStep : Bridge → List (Specie.Protocol.Tx Sig) → List Specie.Protocol.Release →
+      Bridge → Prop}
+    {bridgeRoot : Bridge → Word} {ReleaseAccepted : Bridge → Specie.Protocol.Release → Prop}
+    {ctx : Specie.Protocol.Context Sig Ring Bridge} {st : Specie.Protocol.State}
+    {hdr : Specie.Protocol.Header} {body : Specie.Protocol.Body Sig} {st' :
+      Specie.Protocol.State}
+    {ring' : Ring} {bridge' : Bridge}
+    (F : CapacityFormula H) (hmax : Q.MAX_BLOCK_LOAD = 512) (hmaxcb : Q.MAXCB ≤ 2)
+    (V : Specie.Protocol.ValidBlock Q H SigVerify headerId decode PoWValid ringPop RingStep
+      ringRoot BridgeStep
+          bridgeRoot ReleaseAccepted ctx st hdr body st' ring' bridge')
+    (A0 : Specie.Gen.PubOfBlock.PubAux) (pl ld sel : Nat) (rest0 : SelData)
+    (hHP : ∀ x y, H.P x y = Specie.Poseidon2.PZ x y) (hB :
+      Specie.Machines.DecodeRefinement.BodyRanges body)
+    (hCS : ∀ (ht : Int) (k : Nat), H.coinbaseSalt ht k = Specie.Poseidon2.PZ (fun i => if
+      i.val = 0 then ht else 0) (Specie.Machines.BlockPermLift.indexW k))
+    (hmat0 : ∀ (j : Nat) (a : Specie.Protocol.ExecLink.OpSpec),
+      (Specie.Machines.WitnessSel.segSpecsOf H body)[j]? = some a → a.op = 2 →
+      ∃ aw ow sl : Specie.Machines.LockAuth.Word, (∃ amt, aw = Specie.Protocol.amountWord amt)
+        ∧ a.right = H.P (H.P aw ow) sl
+        ∧ (∀ l, l < 24 → rest0.dINO (j * classH) l = if l < 12 then
+          Specie.Machines.WitnessSel.wlimb aw l else Specie.Machines.WitnessSel.wlimb ow (l -
+          12))
+        ∧ (∀ l, l < 24 → rest0.dINO (j * classH + 1) l = if l < 12 then
+          Specie.Machines.WitnessSel.wlimb (H.P aw ow) l else Specie.Machines.WitnessSel.wlimb
+          sl (l - 12)))
+    (hfree : ∀ j, ∃ i, i < 2 ^ 30 ∧ Specie.Machines.WitnessFold.liveBefore H body st j i =
+      Specie.Machines.LockAuth.ZERO)
+    (htree : ∀ s : Specie.Protocol.State, H.treeRoot s = Specie.Machines.Merkle.merkle
+      Specie.Poseidon2.PZ 30 s)
+    (hcap : Q.CAPACITY ≤ 2 ^ 30)
+    (hnz : ∀ (k : Nat) (tx : Specie.Protocol.Tx Sig), body.txs[k]? = some tx → ∀ i ∈
+      tx.inputs, Specie.Protocol.commit H i.coin ≠ Specie.Machines.LockAuth.ZERO)
+    (hamax : Q.A_MAX = 4294967295) (hfloor : Q.FLOOR = 21000) (hffee : Q.F_FEE = 2)
+    (hmaxio : Q.MAX_INPUTS = 32 ∧ Q.MAX_OUTPUTS = 32)
+    (hu32 : ∀ (k : Nat) (tx : Specie.Protocol.Tx Sig), body.txs[k]? = some tx → tx.expiry ≤
+      4294967295)
+    (hhpos : 0 ≤ hdr.height) (hhmax : hdr.height ≤ 4294967295) (hbf0 : 0 ≤ hdr.baseFee) (hbf1
+      : hdr.baseFee ≤ 4294967295)
+    (hpbf : 2 ≤ ctx.parent.baseFee) (hmat2 : body.matured.length ≤ 2)
+    (hpay : H.payloadLen body.words = 13 + (1 + (if 2 ≤ body.coinbase.length then 1 else 0)) *
+      56
+      + (body.txs.map (fun tx => 19 + 156 * (if tx.kind.version = 2 then 1 else 0) + 200 * (if
+        tx.kind.version = 3 then 1 else 0)
+          + 7300 * (tx.inputs.length : Int) + 104 * (tx.outputs.length : Int))).sum + 152 *
+            (body.releases.length : Int))
+    (hpr : PubRangePremises H ctx.parent ctx.parentBody body A0) (hnetid : 0 ≤ Q.netId ∧
+      Q.netId ≤ 4294967295)
+    (hform : Specie.Block.BlockComposition.ProtocolFormulas H) (hregfee : Q.REGISTRATION_FEE =
+      210000)
+    (hmatR0 : ∀ (j : Nat) (a : Specie.Protocol.ExecLink.OpSpec),
+      (Specie.Machines.WitnessSel.segSpecsOf H body)[j]? = some a → a.op = 2 →
+      0 ≤ rest0.dINO (j * classH) 1 ∧ rest0.dINO (j * classH) 1 < 65536)
+    (sw : Sig → Specie.Protocol.SigVerifyInst.SigWitness)
+    (hleaf : ∀ r, 0 ≤ (Specie.Machines.SigLanes.sigAt (Specie.Machines.SigLanes.sigsOf sw
+      body) r).leafIndex ∧ (Specie.Machines.SigLanes.sigAt (Specie.Machines.SigLanes.sigsOf sw
+      body) r).leafIndex < 2 ^ 16)
+    (hdom : Q.DOM_DIGEST = 1397773400) (hfork : Q.forkIdAt hdr.height = 0)
+    (hlot : Specie.Protocol.lastOutTag Q = Specie.Machines.LockAuth.lastOutW)
+    (same_txMessage : H.txMessage = Specie.Machines.MsgLane.txMessage
+      Specie.Machines.ExpandLiftRaw.EZ Specie.Poseidon2.PZ)
+    (hring_known : Specie.Machines.MaturedKnown.RingKnown H ringPop ctx.ring)
+    (hsw : ∀ owner m sig, SigVerify owner m sig →
+      Specie.Protocol.SigVerifyInst.VerifyReconstructed Specie.Poseidon2.PZ owner m (sw sig))
+    (BC : Specie.Machines.SelCanon.CommitRows.BodyCanon H body) (TC :
+      Specie.Machines.SelCanon.BlockRecord.TxCn body) (hSig :
+      Specie.Machines.SelCanon.LayeredRest.SigCn (Specie.Machines.SigLanes.sigsOf sw body))
+    (hst : Specie.Machines.SelCanon.RailLanes.SCan st) (R0 :
+      Specie.Machines.SelCanon.BlockRecord.RestCn rest0) :
+    ∃ C, classOf (capLoad H body) = some C ∧ ∃ wired : Nat → Nat → Specie.Poseidon2.St,
+        ModPremises (tB (classT C) (classSegs C) classH C H ctx.parent hdr body (auxOf Q
+          hdr.height H body ctx.parentBody A0) pl ld sel (restInv C H ctx.parent hdr body
+          (auxOf Q hdr.height H body ctx.parentBody A0) pl ld sel
+          (Specie.Machines.SigLanes.withSig Q hdr.height H sw body classH
+          (Specie.Machines.RailRecord.railRest H body st (fun j => Classical.choose (hfree j))
+          classH rest0)) wired) wired)
+          (classSegs C) classH Specie.Machines.ExpandLiftRaw.EZ Specie.Poseidon2.PZ
+\end{verbatim}
+\endgroup
+
+\end{document}

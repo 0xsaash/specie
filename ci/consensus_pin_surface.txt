@@ -1,0 +1,27 @@
+# Pinned consensus headers checked by ci/vendor_integrity.sh against ci/vendor_pin.manifest.
+node/consensus/bridge_release.hpp
+node/consensus/exec_root.hpp
+node/consensus/history_w24.hpp
+node/consensus/indexed_engine_inc.hpp
+node/consensus/indexed_engine.hpp
+node/consensus/indexed_ledger.hpp
+node/consensus/indexed_merkle.hpp
+node/consensus/indexed_tree.hpp
+node/consensus/koalabear.hpp
+node/consensus/ledger.hpp
+node/consensus/mmr.hpp
+node/consensus/nullifier_tree.hpp
+node/consensus/payload.hpp
+node/consensus/poseidon2_constants.hpp
+node/consensus/poseidon2_w24.hpp
+node/consensus/poseidon2.hpp
+node/consensus/registry_tree.hpp
+node/consensus/ring.hpp
+node/consensus/signing_domain.hpp
+node/consensus/state_engine.hpp
+node/consensus/state_tree.hpp
+node/consensus/vendor/picosha2.h
+node/consensus/wallet_abi.hpp
+node/consensus/wots_wallet.hpp
+node/consensus/wots.hpp
+node/consensus/xmss_w24.hpp

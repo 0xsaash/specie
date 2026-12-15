@@ -1,0 +1,5 @@
+# bridge_release gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [2216,2228,2443,1018]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 1 small defining gates below; 97 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(l[1018] - (((l[4375] * l[2634]) + ((l[4374] + l[4376]) * l[48])) + (((1 - l[4375]) - (l[4374] + l[4376])) * l[263])))

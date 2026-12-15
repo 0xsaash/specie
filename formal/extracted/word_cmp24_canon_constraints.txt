@@ -1,0 +1,8 @@
+# word_cmp_canon gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [1488,1489]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 4 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+((((((((((0 + (l[24] * 1)) + (l[25] * 2)) + (l[26] * 4)) + (l[27] * 8)) + (l[28] * 16)) + (l[29] * 32)) + (l[30] * 64)) - 127) * l[1489]) - (1 - l[1488]))
+(l[1488] * ((((((((((((((((((((((((0 + l[0]) + l[1]) + l[2]) + l[3]) + l[4]) + l[5]) + l[6]) + l[7]) + l[8]) + l[9]) + l[10]) + l[11]) + l[12]) + l[13]) + l[14]) + l[15]) + l[16]) + l[17]) + l[18]) + l[19]) + l[20]) + l[21]) + l[22]) + l[23]))
+(l[1488] * ((((((((0 + (l[24] * 1)) + (l[25] * 2)) + (l[26] * 4)) + (l[27] * 8)) + (l[28] * 16)) + (l[29] * 32)) + (l[30] * 64)) - 127))
+(l[1488] * (l[1488] - 1))

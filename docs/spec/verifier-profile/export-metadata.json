@@ -1,0 +1,32 @@
+[
+  {
+    "release_degree_bits": 15,
+    "release_public_inputs": 57,
+    "d_release": [
+      815330850,
+      581819694,
+      1895071877,
+      952957672,
+      1011016085,
+      558267970,
+      559611622,
+      1927623686
+    ],
+    "outer_fri": {
+      "rate_bits": 4,
+      "cap_height": 4,
+      "proof_of_work_bits": 22,
+      "num_query_rounds": 54
+    }
+  },
+  {
+    "aggregate": "depth7",
+    "degree_bits": 17,
+    "public_inputs": 587
+  },
+  {
+    "aggregate": "depth3",
+    "degree_bits": 17,
+    "public_inputs": 587
+  }
+]

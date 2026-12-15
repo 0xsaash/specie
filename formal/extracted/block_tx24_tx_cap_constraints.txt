@@ -1,0 +1,18 @@
+# tx_cap gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [4829,4830,4831,4832,4833,4834,4835,4836,4837,4838,4839,4840]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 14 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(l[2963] * ((l[4827] + ((((((0 + (l[4829] * 1)) + (l[4830] * 2)) + (l[4831] * 4)) + (l[4832] * 8)) + (l[4833] * 16)) + (l[4834] * 32))) - 32))
+(l[2963] * ((l[4828] + ((((((0 + (l[4835] * 1)) + (l[4836] * 2)) + (l[4837] * 4)) + (l[4838] * 8)) + (l[4839] * 16)) + (l[4840] * 32))) - 32))
+(l[4829] * (l[4829] - 1))
+(l[4830] * (l[4830] - 1))
+(l[4831] * (l[4831] - 1))
+(l[4832] * (l[4832] - 1))
+(l[4833] * (l[4833] - 1))
+(l[4834] * (l[4834] - 1))
+(l[4835] * (l[4835] - 1))
+(l[4836] * (l[4836] - 1))
+(l[4837] * (l[4837] - 1))
+(l[4838] * (l[4838] - 1))
+(l[4839] * (l[4839] - 1))
+(l[4840] * (l[4840] - 1))

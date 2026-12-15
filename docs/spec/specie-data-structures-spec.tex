@@ -1,0 +1,2469 @@
+\documentclass[11pt]{report}
+
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{needspace}
+\usepackage{seqsplit}
+\usepackage{collcell}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{titlesec}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,hypertexnames=false]{hyperref}
+
+% Chapters organize one continuous protocol document; they do not start new pages.
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]
+  {\normalfont\LARGE\bfseries}{\thechapter}{0.8em}{}
+\titlespacing*{\chapter}{0pt}{3.5ex plus 1ex minus .2ex}{1.8ex plus .2ex}
+
+% Last-resort line-break stretch: lets TeX spread a tight line rather than run
+% into the right margin (kills sub-point and prose overfulls without hyphens).
+\setlength{\emergencystretch}{3em}
+
+% ---------- theorem-style environments ----------
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[chapter]
+\newtheoremstyle{consrulestyle}
+  {0.8em}{0.8em}%
+  {\normalfont}%
+  {0pt}%
+  {\bfseries}%
+  {.}%
+  {\newline}%
+  {}%
+\theoremstyle{consrulestyle}
+\newtheorem{consrule}{Consensus Rule}[chapter]
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+% ---------- notation ----------
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\Hsh}{\mathsf{P}_{24}}
+\newcommand{\htwo}{\mathsf{h}_2}
+\newcommand{\Mem}{\mathsf{Mem}}
+\newcommand{\NonMem}{\mathsf{NonMem}}
+\newcommand{\ins}{\mathsf{ins}}
+\newcommand{\del}{\mathsf{del}}
+\newcommand{\eff}{\mathsf{eff}}
+\newcommand{\dig}{\mathsf{digest}}
+\newcommand{\emis}{\mathsf{emis}}
+\newcommand{\cb}{\mathsf{coinbase}}
+\newcommand{\real}{\mathsf{real}}
+\newcommand{\Valid}{\mathsf{Valid}}
+\newcommand{\EMPTY}{\mathsf{EMPTY}}
+\newcommand{\MAXIN}{\texttt{MAX\_INPUTS}}
+\newcommand{\MAXOUT}{\texttt{MAX\_OUTPUTS}}
+\newcommand{\FLOOR}{\texttt{FLOOR}}
+\newcommand{\FFEE}{\texttt{F\_FEE}}
+
+% Consensus-constant values are generated from conformance/consensus_constants.json.
+% Use the generated \val* macros; ci/spec_lint.sh enforces synchronization.
+\input{generated/consts.tex}
+\input{generated/profile-consts.tex}
+% The header formatVersion is not in the conformance export; ci/spec_lint.sh checks it
+% against FORMAT_VERSION in prover/validity/src/header.rs.
+\newcommand{\specFormatVersion}{1}
+
+% Companion normative document for wallet-layer (non-consensus) obligations. Version single-sourced
+% here; ci/spec_lint.sh checks it against docs/spec/specie-wallet-spec.tex's \date.
+\newcommand{\walletspecver}{1.0}
+\newcommand{\walletspec}{the \emph{Specie Wallet Specification} (v\walletspecver)}
+
+\title{\textbf{Specie:\\A Data-Structures and Consensus Specification}}
+\author{The Specie Developers}
+\date{v1.7 --- 2026-10-31}
+
+\begin{document}
+% Avoid text running past the right margin: prefer loose interword spacing and allow breaking
+% before long unbreakable \texttt identifiers/hex strings rather than overfilling the line.
+\sloppy
+\emergencystretch=3em
+\maketitle
+
+\begin{abstract}
+\noindent
+Specie is a post-quantum, proof-of-work UTXO blockchain that serves as a reserve layer: a store of
+value carrying no general programming surface and no high-throughput or private-payment machinery.
+Those functions belong to separate \emph{spend layers}: any external chain, rollup or payments network
+coupled to Specie by a permissionless and non-custodial lock-and-release bridge.
+Consensus predicates are enforced two ways: natively by a full node and, in zero knowledge, by a STARK
+proving the same value-relevant predicates.
+The proving stack combines Plonky3 components with vendored Plonky2 recursion over the 31-bit KoalaBear
+field with Poseidon2; its classical soundness is bounded above by approximately 124 bits through the commitment hash, under the stated cryptographic assumptions.
+Owner authorization is XMSS over one-time WOTS+, a post-quantum signature.
+This document \emph{normatively} specifies the data structures and rules that realize this: the
+state tree, coins, transactions, blocks and their transition, the proof-attested history accumulator, the permissionless bridge
+registry and its nullifier set, the proof-system objects, consensus rules, reject diagnostics and launch parameters.
+The value-relevant consensus rules are formalized in Lean. The proof development records
+conditional soundness and completeness results and the remaining implementation links.
+\end{abstract}
+
+\setcounter{tocdepth}{2}% chapters, sections, subsections only --- no paragraph-level clutter
+{\hypersetup{linkcolor=black}\tableofcontents}
+
+\chapter{Preliminaries}\label{ch:prelim}
+
+\phantomsection
+The key words MUST, MUST NOT, SHOULD, MAY and SHALL have the meanings in RFC~2119.
+Implementations MUST reproduce the specified results and byte encodings. Invalid inputs MUST be
+rejected; diagnostic codes are described in \S\ref{sec:reasons}.
+The Lean formalization and general reference implementation are informative.
+Proof verification uses the network-designated verifier profile in \S\ref{sec:verifierprofile},
+which fixes normative acceptance behavior. Non-consensus wallet obligations
+are specified in \walletspec. Consensus constants are collected in Chapter~\ref{sec:params}.
+
+\section{Notation and basic types}
+Array indices are zero-based. The interval $[a,b)$ contains indices $a,\ldots,b-1$; the slice $x[a:b]$ contains those entries of $x$.
+$\Vert$ denotes concatenation. Integers on the wire are little-endian unless specified otherwise.
+The principal symbols:
+
+\begin{center}
+\begin{tabular}{@{}l >{\raggedright\arraybackslash}p{10.2cm}@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$\F$, $p$ & the KoalaBear field and its prime (Def.~\ref{def:field}) \\
+$\Hsh$, $\htwo$ & the Poseidon2 permutation; $\htwo$ its two-to-one compression (Def.~\ref{def:hash}) \\
+Word, $\EMPTY$ & the state-layer value type and its zero value (Def.~\ref{def:word}) \\
+$C$ & a coin commitment (Def.~\ref{def:commit}) \\
+$\mathit{owner}$, $s$, $a$ & a coin's XMSS public key (the key-tree root, Def.~\ref{def:wots}), salt and amount \\
+$S$, $R$, $R'$ & the state tree (sparse Merkle tree, Def.~\ref{def:depth}) and its root before / after a block \\
+$Q$, $Q'$ & the coinbase ring roots before and after a block (Def.~\ref{def:ring}) \\
+$\mathit{bridgeRoot}$ & the header commitment to the bridge trees and this block's bridge-operation digest (Def.~\ref{def:bridgeroot}) \\
+$\sigma$, $\dig(\mathit{tx})$ & a transaction's XMSS signature(s) and canonical digest (Def.~\ref{def:digest}) \\
+$\emis(h)$ & block emission at height $h$ (Rule~\ref{rule:coinbase}) \\
+$\cb$ & the coinbase; $\cb_h$ block $h$'s coinbase \\
+$\Mem$, $\NonMem$ & commitment membership and slot emptiness against a state root (Def.~\ref{def:ops}) \\
+$\ins$, $\del$ & the insert / delete operations on the state set $S$ (Def.~\ref{def:ops}) \\
+$\eff$ & a transaction's effect summary (Def.~\ref{def:blockproof}) \\
+$\real$ & a transaction's \emph{real} (non-padding) input/output entries \\
+$\Valid_{\mathit{tx}}$ & the per-transaction validity predicate (Rule~\ref{rule:validtx}) \\
+$\MAXIN$, $\FFEE$, $\FLOOR$ & consensus constants (Table~\ref{tab:consts}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{definition}[Field]\label{def:field}
+$\F = \mathrm{GF}(p)$, where $p = 2^{31}-2^{24}+1 = \texttt{0x7F000001}$ (KoalaBear).
+Poseidon2 and field-valued tree arithmetic use $\F$.
+\end{definition}
+
+\begin{definition}[Word]\label{def:word}
+A Word is an ordered vector of $12$ elements of $\F$.
+Serialize each element as a four-byte unsigned little-endian integer, in index order, producing
+$48$ bytes. $\EMPTY=[0]^{12}$.
+
+Every serialized field element MUST be a canonical residue $<p$; otherwise parsing MUST reject it.
+This rule applies to Word limbs and standalone field elements, including signature fields.
+
+Commitments, state and ring roots, owners, salts and transaction digests are Words.
+A \emph{digest} is a Word produced by a hash or fold. A \emph{byte-digest} is a separate type:
+an opaque $32$-byte SHA-256 or BLAKE3 output. The header's \texttt{hashPrevBlock} and \texttt{payloadRoot} are byte-digests;
+its state, ring, execution and bridge roots are Words.
+\end{definition}
+
+\begin{definition}[Hash]\label{def:hash}
+The consensus permutation $\Hsh:\F^{24}\to\F^{24}$ is the KoalaBear width-$24$
+Poseidon2 instance fixed by the normative artifact
+\path{docs/spec/poseidon2-w24-profile.json}. The artifact specifies the S-box, rounds,
+linear layers, round constants, canonical field coefficients, implementation provenance and
+known-answer vectors. Field elements in that artifact are canonical integers in $[0,p)$;
+an implementation's internal representation is not part of the protocol.
+
+For $12$-limb Words $x,y$ (Def.~\ref{def:word}),
+$\htwo(x,y):=\Hsh(x\Vert y)[0:12]$, with no feed-forward. Each use site specifies its exact preimage.
+
+The proof system uses a separate Poseidon2 instance at width $16$ for STARK commitments, FRI, and
+Fiat--Shamir. SHA-256 computes the payload commitment (Def.~\ref{def:payload}). BLAKE3 is the
+proof-of-work hash and block identifier (Def.~\ref{def:powdigest}, Def.~\ref{def:pow}).
+\end{definition}
+
+\begin{definition}[Word fold]\label{def:wordfold}
+For an initial Word $a_0$ and ordered Words $w_0,\ldots,w_{m-1}$, define
+$a_{i+1}=\htwo(a_i,w_i)$ for $i\in[0,m)$ and
+$\mathrm{fold}(a_0;w_0,\ldots,w_{m-1})=a_m$. An empty sequence returns $a_0$.
+Each use site specifies its initial Word, item encoding and order.
+\end{definition}
+
+\section{Domain separation}\label{sec:domainsep}
+
+Domain tags are $32$-bit values placed in the preimages specified at each use site.
+The registry gives each value, its big-endian ASCII mnemonic and its active use or retired status.
+Use sites name the tag; values are not restated.\par
+
+\paragraph{Domain-tag registry (normative).}
+\begin{center}\begin{tabular}{@{}l l l >{\raggedright\arraybackslash}p{7.2cm}@{}}
+\toprule
+Tag & Value & ASCII & Use site \\
+\midrule
+$\mathrm{DOM\_DIGEST}$      & \texttt{0x53505458} & \texttt{SPTX} & transaction-digest fold seed (Def.~\ref{def:digest}) \\
+$\mathrm{DOM\_LAST\_OUTPUT}$ & \texttt{0x4C415354} & \texttt{LAST} & floating-output digest word (Def.~\ref{def:digest}) \\
+$\mathrm{DOM\_POW}$         & \texttt{\valPOWDOM} & \texttt{\valPOWDOMASCII} & PoW-digest fold seed limb (Def.~\ref{def:powdigest}) \\
+$\mathrm{DOM\_POW\_OUTER}$  & \texttt{0x5350504F} & \texttt{SPPO} & outer BLAKE3 preimage tag of \texttt{hashPow} (Def.~\ref{def:pow}) \\
+$\mathrm{DOM\_EXEC}$        & \texttt{0x45584543} & \texttt{EXEC} & retired; no active use \\
+$\mathrm{DOM\_BRIDGE\_ROOT}$& \texttt{0x42524F54} & \texttt{BROT} & header \texttt{bridgeRoot} outer fold (Def.~\ref{def:bridgeroot}) \\
+$\mathrm{DOM\_HIST\_LEAF}$& \texttt{0x484C4546} & \texttt{HLEF} & history-accumulator leaf over the id groups (Def.~\ref{def:histleaf}) \\
+$\mathrm{DOM\_HIST\_NODE}$& \texttt{0x484E4F44} & \texttt{HNOD} & history-accumulator node, outer permutation (Def.~\ref{def:histleaf}) \\
+$\mathrm{DOM\_HIST\_BAG}$& \texttt{0x48424147} & \texttt{HBAG} & history-accumulator bagging step and seed (Def.~\ref{def:histappend}) \\
+$\mathrm{DOM\_NULLIFIER}$   & \texttt{0x4E554C4C} & \texttt{NULL} & release nullifier-set key (Def.~\ref{def:nullifierset}) \\
+$\mathrm{DOM\_CHAIN\_ID}$   & \texttt{0x43484944} & \texttt{CHID} & $\mathit{chain\_id}$ params fold (Def.~\ref{def:registry}) \\
+$\mathrm{DOM\_REGISTRY}$    & \texttt{0x52454749} & \texttt{REGI} & registry-leaf mutable-state commitment (Def.~\ref{def:registry}) \\
+$\mathrm{DOM\_BRIDGE\_MINT}$& \texttt{0x424D4E54} & \texttt{BMNT} & mint-commitment $\mathit{token\_word}$ (Def.~\ref{def:mintcommit}) \\
+$\mathrm{DOM\_BRIDGE\_SALT}$& \texttt{0x42534C54} & \texttt{BSLT} & released-coin derived salt (Def.~\ref{def:release}) \\
+$\mathrm{DOM\_BURN\_BATCH}$ & \texttt{0x42424154} & \texttt{BBAT} & batch release-proof statement fold (Def.~\ref{def:release}) \\
+$\mathrm{DOM\_RELEASE\_VK}$ & \texttt{0x52564B43} & \texttt{RVKC} & retired; no active use \\
+$\mathrm{DOM\_ANCHOR\_VK}$  & \texttt{0x41564B43} & \texttt{AVKC} & retired; no active use \\
+$\mathrm{DOM\_VK\_COMMIT}$  & \texttt{0x564B434D} & \texttt{VKCM} & release-VK commitment fold (Def.~\ref{def:register}) \\
+$\mathrm{DOM\_CHAIN}$       & \texttt{0x574F4348} & \texttt{WOCH} & WOTS+ chain-step tweak (Def.~\ref{def:wots}) \\
+$\mathrm{DOM\_PK}$          & \texttt{0x574F504B} & \texttt{WOPK} & WOTS+ leaf public-key compression (Def.~\ref{def:wots}) \\
+$\mathrm{DOM\_TREE}$        & \texttt{0x584D5353} & \texttt{XMSS} & key-tree internal-node tweak (Def.~\ref{def:wots}) \\
+\bottomrule
+\end{tabular}\end{center}
+\noindent The payload tree uses the RFC~6962 $\mathtt{0x00}$/$\mathtt{0x01}$ leaf/node tags
+(Def.~\ref{def:payload}).
+Wallet-side key/salt \emph{derivation} tags ($\mathrm{DOM\_WSK}$, $\mathrm{DOM\_WKP}$, $\mathrm{DOM\_SALT}$,
+$\mathrm{DOM\_DRV}$) are not consensus and are specified by \walletspec, \S\emph{Key derivation}.
+
+
+\begin{definition}[Amounts]\label{def:amounts}
+Amounts are integers $0\le a\le A_{\max}=2^{32}-1$. Define
+\[
+\mathrm{lo}=a\bmod 2^{16},\qquad \mathrm{hi}=\lfloor a/2^{16}\rfloor,\qquad
+\mathrm{amount\_word}(a)=[\mathrm{lo},\mathrm{hi},0^{10}].
+\]
+
+Both limbs MUST lie in $[0,2^{16})$. Every amount encoding MUST reject out-of-range
+values rather than truncate them to two limbs.\par
+Conservation and emission are specified in Rules~\ref{rule:validtx} and~\ref{rule:coinbase}.
+\end{definition}
+
+\chapter{Coins and commitments}
+
+\begin{definition}[Coin]
+A coin is $(a,\mathit{owner},s)$, where $a$ is an amount (Def.~\ref{def:amounts}),
+$\mathit{owner}$ is an XMSS root (Def.~\ref{def:wots}), and $s$ is a Word salt.
+Output-floor requirements and exemptions are in Rule~\ref{rule:validtx}.
+\end{definition}
+
+\begin{definition}[Commitment]\label{def:commit}
+\[
+C(a,\mathit{owner},s)=\htwo\bigl(\htwo(\mathrm{amount\_word}(a),\mathit{owner}),s\bigr).
+\]
+Every live coin uses this commitment. A released coin uses the derived salt of
+Def.~\ref{def:release}. Transaction-created coins publish their openings $(a,\mathit{owner},s)$
+in the wire encoding (\S\ref{sec:txwire}).
+\end{definition}
+
+\begin{definition}[Owner keys: XMSS over one-time WOTS+]\label{def:wots}
+An owner is the Word root of a height-$h_{\rm XMSS}=\valXMSSHEIGHT$ binary key tree with
+$\valXMSSCAPACITY$ WOTS+ leaves. The algorithms below define this variant;
+RFC~8391 is not its wire or hash specification. Signature fields and serialization are
+specified in Def.~\ref{def:sig}.
+
+\textbf{Digits.} This signature scheme fixes $w=\valWOTSW$ (base $4$); $w$ is not a configurable parameter. Each chain has
+$w-1=\valWOTSCHAINLEN$ steps. Def.~\ref{def:digest} supplies message digits $\beta_0,\ldots,\beta_{127}$.
+Append five base-$4$ checksum digits, least-significant first:
+\[
+\mathrm{cs}=\sum_{i=0}^{127}(w-1-\beta_i),\qquad
+\beta_{128+k}=\lfloor\mathrm{cs}/w^k\rfloor\bmod w\quad (k\in[0,5)).
+\]
+There are $\valWOTSCHAINS$ digits in total, each in $[0,w)$.
+
+\textbf{Chain step.} For a Word $x$, chain index $i\in[0,\valWOTSCHAINS)$,
+absolute step index $j\in[0,w-1)$ and public randomizer
+$\mathit{kp\_seed}\in\F^{\valKPSEEDELEMS}$:
+\[
+\begin{gathered}
+T=[\mathrm{DOM\_CHAIN},i,j,\text{$\mathit{kp\_seed}$},0^{12-3-\valKPSEEDELEMS}],\\
+\mathrm{step}(x;i,j)=\Hsh([x\Vert T])[0:12].
+\end{gathered}
+\]
+Thus $c_i^0$ is the secret Word, $c_i^{j+1}=\mathrm{step}(c_i^j;i,j)$, and
+$e_i=c_i^{w-1}$ is the chain end.
+
+\textbf{Leaf.}
+\[
+\text{$\displaystyle
+\mathit{leaf}=\htwo\bigl(
+\mathrm{fold}(e_0;e_1,\ldots,e_{\valWOTSCHAINS-1}),
+[\mathrm{DOM\_PK},\mathit{kp\_seed},0^{12-1-\valKPSEEDELEMS}]\bigr).
+$}
+\]
+
+\textbf{Tree node.} For child Words $l,r$ and address randomizer
+$\mathit{kp\_tree}\in\F^{\valKPTREEELEMS}$:
+\[
+\mathrm{node}(l,r;k,m)=\htwo\bigl(\htwo(l,r),
+[\mathrm{DOM\_TREE},k,m,\text{$\mathit{kp\_tree}$},0^{12-3-\valKPTREEELEMS}]\bigr).
+\]
+Here $k\in[0,h_{\rm XMSS})$ is the children's level ($0$ for leaves), and $m$ is the parent's
+index in level $k+1$. The root is the sole node at level $h_{\rm XMSS}$.
+
+\textbf{Verification.} Parse and range-check the signature under Def.~\ref{def:sig}.
+The verifier MUST use the transmitted $\mathit{kp\_seed}$ for the chain and leaf computations
+and MUST NOT re-derive it from $\mathit{kp\_tree}$.
+\begin{enumerate}
+\item For every chain $i$, start at $\sigma_i$ and apply $\mathrm{step}$ for
+      $j=\beta_i,\ldots,w-2$ to recover $e_i$; an empty step range leaves $\sigma_i$ unchanged.
+\item Compute the leaf above; set $x$ to that leaf and $q=\ell$.
+\item For $k=0,\ldots,h_{\rm XMSS}-1$, set $m=\lfloor q/2\rfloor$. If $q$ is even, replace
+      $x$ by $\mathrm{node}(x,\mathit{auth}[k];k,m)$; otherwise replace it by
+      $\mathrm{node}(\mathit{auth}[k],x;k,m)$. Set $q=m$.
+\item Accept iff $x=\mathit{owner}$.
+\end{enumerate}
+
+The wire signature for a fixed key, leaf and digest is deterministic. Key derivation,
+leaf allocation and signer persistence are specified by \walletspec.
+\end{definition}
+
+\chapter{The state tree}
+
+\begin{definition}[State tree]
+$S$ is a fixed-depth binary sparse Merkle tree keyed by slot index. Each occupied slot holds
+one coin commitment; an empty slot holds $\EMPTY$. Equal commitments at different slots
+represent distinct coins. Spending clears the recorded slot.
+\end{definition}
+
+\begin{definition}[Index keying and depth]\label{def:depth}
+The depth is $d_{\rm state}=\valTREEDEPTH$ and $\mathrm{CAPACITY}=2^{d_{\rm state}}=\valCAPACITY$.
+An authentication path has $d_{\rm state}$ sibling Words, leaf-side first. Starting with the leaf value,
+combine with sibling $k$ using $\htwo$: the current node is the left child if bit $k$ of the
+slot index is zero, and the right child otherwise, for $k=0,\ldots,d_{\rm state}-1$.
+The index is a $d_{\rm state}$-bit path, not a field element.
+Registry and nullifier trees use this depth and node hash under
+Def.~\ref{def:bridgeimt}, with leaf formats and keying in
+Defs.~\ref{def:registry} and~\ref{def:nullifierset}.
+\end{definition}
+
+\begin{definition}[Explicit placement]\label{def:placement}
+The body records a slot for every transaction input and output, matured coinbase insert
+and release (Def.~\ref{def:bodygrammar}). Explicit placement applies only to $S$.
+Let $S_{\mathrm{prev}}$ be the parent state with root $R_{\mathrm{prev}}$, and $S_{\mathrm{run}}$
+that state after the preceding operations in P5 order. Every placement MUST satisfy:
+\begin{description}[nosep,leftmargin=1.6em]
+\item[P1 (range).] $0\le i<\mathrm{CAPACITY}$ (\texttt{IndexOutOfRange}).
+\item[P2 (input).] $S_{\mathrm{prev}}[i]=C_{\mathrm{in}}$ (\texttt{InputSlotMismatch}) and
+$i$ has not already been consumed in this block (\texttt{InputSlotConsumed}). Duplicate-input
+checks identify slots, not commitment values. Distinct slots with equal
+commitments MAY both be consumed.
+\item[P3 (insert).] $S_{\mathrm{prev}}[i]=\EMPTY$ and $S_{\mathrm{run}}[i]=\EMPTY$
+(\texttt{OutputSlotOccupied}). An insertion with no eligible slot is invalid.
+\item[P4 (selection).] The producer MAY choose any slot satisfying P1--P3; no allocator
+policy is required by consensus.
+\item[P5 (order).] Apply operations and compute \texttt{executionRoot} (Def.~\ref{def:execroot})
+in this order:
+(1) matured coinbase inserts in ring-pop order, with $\mathit{tx\_index}=0$;
+(2) transactions $k=1,\ldots,n_{\mathrm{tx}}$ in body order, each with input deletions,
+output insertions, then its version-$2$ lock or version-$3$ registration operation;
+(3) all releases in release-section order (Def.~\ref{def:relayedextra}, Rule~\ref{rule:bridgeposition}), each with
+$\mathit{tx\_index}=n_{\mathrm{tx}}$.
+The block's own coinbase enters the ring, not $S$. Commuting writes MAY be reordered only
+if P2/P3 are evaluated as if applied in this order.
+\item[P6 (identity).] Placement is block data and is excluded from $\dig(\mathit{tx})$ and
+$\mathit{txid}$ (Def.~\ref{def:digest}); changing only placement does not change either.
+An input signature authorizes $C_{\mathrm{in}}$, not its slot. If several live slots
+hold the same $C_{\mathrm{in}}$, the same unexpired signed transaction may consume any
+one of them, including in separate inclusions; it never authorizes different outputs.
+\item[P7 (binding).] {\raggedright The \texttt{executionRoot} computation MUST include the recorded slots
+(\texttt{ExecRootMismatch}). Proof-path binding is specified in Def.~\ref{def:blockproof}.\par}
+\item[P8 (reorganization).] After a reorganization the producer MUST choose placement against
+the new parent, not reuse cached slots. Disconnect
+restores consumed leaves at their recorded slots and clears created leaves (Rule~\ref{rule:reorg}).
+\item[P9 (size).] Placement bytes count toward the serialized body size
+(Rule~\ref{rule:bodysize}); fee accounting follows Rules~\ref{rule:validtx}(4) and~\ref{rule:basefee}.
+\end{description}
+\end{definition}
+
+\begin{definition}[Leaf encoding]
+A live leaf is its commitment $C$, without additional hashing. An empty leaf is $\EMPTY$
+(Def.~\ref{def:word}). A new commitment MUST satisfy $C\ne\EMPTY$ (\texttt{CommitmentIsEmpty}).
+\end{definition}
+
+\begin{definition}[Operations]\label{def:ops}
+\begin{align*}
+\Mem(C,i,R) &\Leftrightarrow \text{slot }i\text{ under root }R\text{ holds }C,\\
+\NonMem(i,R) &\Leftrightarrow \text{slot }i\text{ under root }R\text{ holds }\EMPTY,\\
+S.\ins(C)\text{ at }i &: \EMPTY\to C,\\
+S.\del(C)\text{ at }i &: C\to\EMPTY.
+\end{align*}
+Spends MUST prove $\Mem(C,i,R_{\mathrm{prev}})$; inserts MUST prove
+$\NonMem(i,R_{\mathrm{prev}})$ (Rule~\ref{rule:indep}). These are parent-root checks;
+the running state and its root advance by authenticated leaf updates in P5 order, subject to P2/P3.
+Registry and nullifier inserts instead use the two-leaf splices of
+Def.~\ref{def:bridgeimt}.
+\end{definition}
+
+\begin{definition}[Root]\label{def:stateroot}
+$R=\mathrm{root}(S)$, computed by Def.~\ref{def:depth}. The empty-tree root is $z_{d_{\rm state}}$, where
+$z_0=\EMPTY$ and $z_{k+1}=\htwo(z_k,z_k)$. Header and proof bindings are specified in
+Def.~\ref{def:header} and \S\ref{sec:proofs}.
+\end{definition}
+
+\chapter{Transactions}\label{sec:tx}
+
+\begin{definition}[Transaction]\label{def:transaction}
+A transaction contains a version, input and output lists, fee ceiling, expiry height,
+version-specific fields and one signature per input. All versions require
+$1\le n_{\mathrm{in}}\le\MAXIN$; output counts are:
+\begin{center}\begin{tabular}{l l l}
+\toprule
+\texttt{txVersion} & Kind & $n_{\mathrm{out}}$ \\
+\midrule
+1 & ordinary spend & $1,\ldots,\MAXOUT$ \\
+2 & bridge lock & $1$ \\
+3 & bridge registration & $1$ \\
+\bottomrule
+\end{tabular}\end{center}
+{\raggedright
+Here $\MAXIN=\valMAXINPUTS$ and $\MAXOUT=\valMAXOUTPUTS$.
+Coinbase and releases are separate body items, not transactions.\par}
+
+\end{definition}
+
+\begin{definition}[Transaction expiry]\label{def:txexpiry}
+A transaction MUST have $1\le\mathit{expiry\_height}\le A_{\max}$.
+Inclusion at height $h>\mathit{expiry\_height}$ is invalid (\texttt{ExpiredTx}).
+Expiry is signed by Def.~\ref{def:digest}.
+\end{definition}
+
+\begin{definition}[Canonical digest]\label{def:digest}
+$\mathit{txid}=\dig(\mathit{tx})$ is a Word. Let $v=\texttt{txVersion}$,
+$(f_0,f_1)$ be the low/high $16$-bit limbs of $\mathit{fee\_max}$, and $(e_0,e_1)$
+those of $\mathit{expiry\_height}$ (Def.~\ref{def:amounts}).
+
+Let $(N_0,N_1)$ and $(D_0,D_1)$ be the low/high $16$-bit limbs of
+\texttt{network\_id} and \texttt{fork\_id}. The signer uses the pair expected at inclusion;
+validation uses the pair prescribed at the actual inclusion height
+(\mbox{\hyperref[sec:signingdomain]{Transaction signing domain}}). The initial Word is\par
+\[
+\text{$W_0=[\mathrm{DOM\_DIGEST},v,n_{\mathrm{in}},n_{\mathrm{out}},f_0,f_1,e_0,e_1,N_0,N_1,D_0,D_1]$}.
+\]
+Append the following Words, in order:
+\begin{enumerate}
+\item Each input's full commitment, in input order (Def.~\ref{def:commit}).
+\item Each output's full commitment, in output order, except the last output contributes
+      $\htwo(\htwo([\mathrm{DOM\_LAST\_OUTPUT},0^{11}],\mathit{owner}_{\mathrm{last}}),s_{\mathrm{last}})$ instead.
+\item The version-specific suffix:
+\end{enumerate}
+\begin{center}\begin{tabular}{l l}
+\toprule
+Version & Suffix Words, in order \\
+\midrule
+1 & none \\
+2 & $\mathit{mint\_commitment}$, $\mathit{chain\_id}$, $\mathrm{amount\_word}(a_{\mathrm{lock}})$ \\
+3 & $\mathit{chain\_id}$ \\
+\bottomrule
+\end{tabular}\end{center}
+The mint commitment is Def.~\ref{def:mintcommit}; the chain identifier is Def.~\ref{def:registry}.
+For the resulting list $W_0,\ldots,W_{N-1}$, set
+$\dig(\mathit{tx})=\mathrm{fold}(W_0;W_1,\ldots,W_{N-1})$
+(Def.~\ref{def:wordfold}).
+There is no padding or length suffix. $N=1+n_{\mathrm{in}}+n_{\mathrm{out}}$ plus
+$0$, $3$, or $1$ for versions~1, 2, or~3 respectively. The digest signs the fee ceiling,
+not the realized fee, and omits the last output's amount and all placement slots.
+
+\textbf{WOTS+ message expansion.} Let
+\[
+M_i=\Hsh([\dig(\mathit{tx})\Vert\mathrm{DOM\_DIGEST},0^{11}])[i]
+\bmod 2^{16}\quad(i\in[0,16)).
+\]
+Read each permutation output as its canonical field representative. The $128$ message digits are
+lane-major, least-significant base-$4$ digit first within each lane:
+\[
+\beta_j=\bigl\lfloor M_{\lfloor j/8\rfloor}/4^{j\bmod8}\bigr\rfloor\bmod4
+\quad(j\in[0,128)).
+\]
+Append the five checksum digits of Def.~\ref{def:wots}.
+\end{definition}
+
+\begin{definition}[Signature]\label{def:sig}
+Every real input carries one XMSS signature over the shared $\dig(\mathit{tx})$,
+verified against that input's owner by Def.~\ref{def:wots}. Serialize each signature in this order:
+\begin{center}\begin{tabular}{l l}
+\toprule
+Field & Encoding \\
+\midrule
+Chain values $\sigma_0,\ldots,\sigma_{\valWOTSCHAINS-1}$ & $\valWOTSCHAINS$ Words \\
+$\mathit{kp\_seed}$ & $\valKPSEEDELEMS$ field elements, each \texttt{u32} \\
+$\mathit{auth}$ & $\valAUTHNODES$ Words, leaf-side first \\
+$\ell$ & \texttt{u32}, $\ell<\valXMSSCAPACITY$ \\
+$\mathit{kp\_tree}$ & $\valKPTREEELEMS$ field elements, each \texttt{u32} \\
+\bottomrule
+\end{tabular}\end{center}
+The total is $\valSIGBYTES$ bytes. A parser MUST reject a different length, an out-of-range
+leaf index or any non-canonical field element (Def.~\ref{def:word}).
+The signature carries no separate public-key field;
+verification reconstructs the owner root.
+\end{definition}
+
+\section{Canonical wire encoding}\label{sec:txwire}
+The included transaction serialization is its payload-tree leaf (Def.~\ref{def:payload}).
+Fields appear in the order below; all integers are unsigned little-endian.
+\begin{center}\begin{tabular}{l l >{\raggedright\arraybackslash}p{0.46\textwidth}}
+\toprule
+Field & Bytes & Encoding / constraint \\
+\midrule
+\texttt{txVersion} & $1$ & \texttt{u8}, $1$, $2$, or $3$ \\
+\texttt{n\_in}, \texttt{n\_out} & $1$ each & \texttt{u8}; counts as defined above \\
+\texttt{fee\_max} & $8$ & \texttt{u64}, $\le A_{\max}$; signed fee ceiling \\
+\texttt{expiry\_height} & $8$ & \texttt{u64}; Def.~\ref{def:txexpiry} \\
+Version-specific fields & variable & v1: absent; v2: \S\ref{sec:bridgewire}; v3: \S\ref{sec:bridgeregisterwire} \\
+\emph{Per input:} \texttt{amount} & $8$ & \texttt{u64}, $\le A_{\max}$ \\
+\quad \texttt{owner}, \texttt{salt} & $48$ each & Words \\
+\quad \texttt{idx} & $4$ & \texttt{u32}, $<\mathrm{CAPACITY}$; consumed slot (P2) \\
+\quad \texttt{sig\_len}, \texttt{sig} & $4+\valSIGBYTES$ & \texttt{u32} length equal to $\valSIGBYTES$, then the signature bytes of Def.~\ref{def:sig} \\
+\emph{Per output:} \texttt{amount} & $8$ & \texttt{u64}, $\le A_{\max}$ \\
+\quad \texttt{owner}, \texttt{salt} & $48$ each & Words \\
+\quad \texttt{idx} & $4$ & \texttt{u32}, $<\mathrm{CAPACITY}$; inserted slot (P3) \\
+\bottomrule
+\end{tabular}\end{center}
+Input and output records follow their list order. Deserialization MUST reject an unsupported version,
+an invalid count, an out-of-range amount, fee ceiling, expiry or slot, a malformed signature,
+a non-canonical field element, a short buffer or trailing bytes. Version-specific parse requirements
+also apply.
+The producer assigns placement slots at inclusion under
+Def.~\ref{def:placement}~\mbox{P6--P9}.
+
+\paragraph{Unplaced relay form.}\label{sec:unplacedtx}
+Standalone relay and mempool transactions use the same wire layout above; no fields are
+omitted. Wallets emit each input and output \texttt{idx} as four zero bytes. These are
+placeholders, not requests to consume or insert at slot zero. Other in-range values can
+parse, but confer no placement authority; the producer selects and validates all slots
+against the inclusion parent under Def.~\ref{def:placement}.
+
+
+The last output amount is provisional; inclusion follows the floating-output rule below.
+Relay admission is local node policy.\par
+
+\paragraph{Floating output.}
+The producer MUST preserve all signed fields and set only the last output's amount to
+the residual satisfying Rule~\ref{rule:validtx}'s conservation equation at inclusion.
+The resulting transaction MUST satisfy that rule's amount, output-floor and fee-ceiling requirements.\par
+
+Transaction conformance vectors are listed in \S\ref{app:kat}.
+
+\chapter{Bridge}\label{sec:bridging}
+
+\section{Trees}
+
+\begin{definition}[Bridge indexed Merkle trees (IMTs)]\label{def:bridgeimt}
+The registry and nullifier trees use the depth, capacity and node hash of Def.~\ref{def:depth}.
+Each occupied leaf stores a Word key and a successor $(\mathit{next\_index},\mathit{next\_value})$.
+Keys are ordered lexicographically by unsigned limbs, limb~$11$ first; successor value zero
+denotes $+\infty$. Zero is reserved for the sentinel and MUST NOT be inserted as a real key.
+The key is not a slot index.\par
+\noindent At genesis, slot~$0$ holds the tree-specific hashed sentinel with key zero and successor
+$(0,0)$; all other slots are $\EMPTY$. The next index $i_{\rm next}$ is initially $1$.
+Each tree admits at most $\mathrm{CAPACITY}-1$ real entries.\par
+\noindent Insertion of key $v$ requires a predecessor with key $u<v$ and either successor value
+$v_{\rm next}=0$ or $v<v_{\rm next}$. An insertion is invalid if its key already exists
+or $i_{\rm next}\ge\mathrm{CAPACITY}$. The new leaf occupies $i_{\rm next}$ and inherits the predecessor's
+former successor; the predecessor is repointed to $(i_{\rm next},v)$, and $i_{\rm next}$
+increments. Both leaf changes determine the new root. Allocation and insertion proofs
+follow Def.~\ref{def:bridgeallocation}.\par
+\noindent Entries are never deleted on the canonical chain. Disconnect removes the block's appends,
+restores predecessor pointers and rewinds $i_{\rm next}$ (Rule~\ref{rule:reorg}).
+Leaf encodings and permitted in-place updates are defined separately for each tree.\par
+\end{definition}
+
+\begin{definition}[Nullifier set]\label{def:nullifierset}
+The nullifier set follows Def.~\ref{def:bridgeimt}, with root $\mathit{nullifierRoot}$.
+For a release from $\mathit{chain\_id}$ with nullifier $\mathit{nf}$,
+its stored key is
+\[
+v=\htwo(\mathit{chain\_id},\htwo(\mathit{nf},[\mathrm{DOM\_NULLIFIER},0^{11}])).
+\]
+A leaf and its sorted-successor pointer hash as
+\[
+\mathrm{leaf}=\htwo(v,\htwo(\mathit{next\_value},[\mathit{next\_index},0^{11}])).
+\]
+The sentinel uses this leaf formula with $(v,\mathit{next\_value},\mathit{next\_index})=(0,0,0)$.
+Only insertion and predecessor-pointer updates are permitted.
+Implementations MUST reproduce
+\path{conformance/nullifier_kats.json}, including the genesis root.
+\end{definition}
+
+\section{Registry}
+
+\begin{definition}[Bridge registry]\label{def:registry}
+The registry follows Def.~\ref{def:bridgeimt}, with root $\mathit{registryRoot}$
+and one leaf per registered $\mathit{chain\_id}$.
+
+\paragraph{Identity.} For the five Words $(P_0,\ldots,P_4)=\mathrm{enc}(\mathit{params})$
+of Def.~\ref{def:register}, the identity is
+\[
+\text{$\mathit{chain\_id}=\mathrm{fold}([\mathrm{DOM\_CHAIN\_ID},0^{11}];P_0,\ldots,P_4)$}.
+\]
+The parameters are immutable for the lifetime of this identity.
+
+\paragraph{Leaf encoding.} A registered leaf for key $\mathit{chain\_id}$ with successor
+$(\mathit{next\_index},\mathit{next\_value})$ commits $\mathit{anchor\_state}$, a reserved
+monotonicity counter (two $16$-bit limbs $\mathit{mono}_{\mathrm{lo}},\mathit{mono}_{\mathrm{hi}}$),
+$64$-bit $\mathit{balance}$ (four $16$-bit limbs $\mathit{bal}_0,\mathit{bal}_1,\mathit{bal}_2,\mathit{bal}_3$),
+and reserved $\mathit{last\_advance\_height}$
+(two $16$-bit limbs $\mathit{lah}_{\mathrm{lo}},\mathit{lah}_{\mathrm{hi}}$).
+Initialization follows Rule~\ref{rule:bridgeregister}; preservation of the anchor and
+reserved counters follows Rule~\ref{rule:staticanchor}.
+The auxiliary Word $\mathit{aux}$ packs those integer fields; $\mathit{mutable}$
+is the committed mutable payload:
+\[
+\begin{gathered}
+\mathit{aux} := [\,\mathrm{DOM\_REGISTRY},\ \mathit{mono}_{\mathrm{lo}},\ \mathit{mono}_{\mathrm{hi}},\
+\mathit{bal}_0,\mathit{bal}_1,\mathit{bal}_2,\mathit{bal}_3,\ \mathit{lah}_{\mathrm{lo}},\mathit{lah}_{\mathrm{hi}},\ 0^3\,],\\[2pt]
+\mathit{mutable} := \htwo\!\big(\mathit{anchor\_state},\ \mathit{aux}\big),\\[2pt]
+\mathrm{leaf} := \htwo\!\big(\htwo(\mathit{chain\_id},\ \mathit{mutable}),\
+\htwo(\mathit{next\_value},\ [\,\mathit{next\_index},0^{11}\,])\big).
+\end{gathered}
+\]
+where the monotonicity counter is $\mathit{mono}_{\mathrm{lo}}+2^{16}\,\mathit{mono}_{\mathrm{hi}}$,
+$\mathit{balance}=\mathit{bal}_0+2^{16}\,\mathit{bal}_1+2^{32}\,\mathit{bal}_2+2^{48}\,\mathit{bal}_3$,
+and $\mathit{last\_advance\_height}=\mathit{lah}_{\mathrm{lo}}+2^{16}\,\mathit{lah}_{\mathrm{hi}}$
+(each limb MUST lie in $[0,2^{16})$; the $16$-bit limb convention of Def.~\ref{def:amounts}).
+$\mathit{next\_index}$ occupies limb~$0$ of its Word; $\mathit{next\_value}$ is the successor key.
+\paragraph{Reserve updates.} Locks credit and releases debit the
+$64$-bit balance in place, preserving the leaf's key, successor and static-anchor fields
+(Rule~\ref{rule:staticanchor}). A lock credit is valid only if
+$\mathit{balance}+a_{\mathrm{lock}}<2^{64}$, using exact integer arithmetic.
+Release eligibility and debit follow Rule~\ref{rule:bridgein}(0), (3).
+
+\paragraph{Genesis.} The sentinel's $\mathit{anchor\_state}$, counter,
+balance and last-advance height are zero.
+It uses the leaf hash above.
+The resulting genesis root is pinned in \S\ref{app:kat}.
+\end{definition}
+
+\subsection{Static anchors and reserved update machinery}
+The encoded fields $\mathit{mono}$, $\mathit{last\_advance\_height}$,
+$\mathit{recovery\_rule}$ and $\mathit{staleness\_window}$
+are reserved. Their encodings are fixed by Defs.~\ref{def:registry} and~\ref{def:register};
+this rules version defines no anchor-update or recovery operation.
+\begin{consrule}[Static anchor]\label{rule:staticanchor}
+Every permitted operation, including balance updates and registry splices,
+MUST preserve $\mathit{anchor\_state}$, the monotonicity counter and
+$\mathit{last\_advance\_height}$ on every existing registered leaf.
+\end{consrule}
+
+\section{Registration}\label{sec:bridgeregister}
+\begin{definition}[Registration record]\label{def:register}
+A version-$3$ transaction has the funding inputs and single floating output of
+Chapter~\ref{sec:tx}, plus the parameter fields below. It burns \texttt{REGISTRATION\_FEE}
+and inserts one registry entry under Rule~\ref{rule:bridgeregister}.
+
+The canonical hash encoding $\mathrm{enc}(\mathit{params})$ is five Words in Word-index order:
+\begin{center}\small
+\begin{tabular}{@{}l l >{\raggedright\arraybackslash}p{0.48\textwidth}@{}}
+\toprule
+Field & Word / limb & Meaning / requirement \\
+\midrule
+$\mathit{burn\_contract}$ & Word 0 & Wrapped-Specie contract identity bound by each release \\
+$\mathit{anchor\_genesis}$ & Word 1 & Opaque initial anchor; fixed for the entry's lifetime \\
+$\mathit{recovery\_rule}$ & Word 2 & Reserved; $\EMPTY$ denotes $\mathrm{NONE}$ \\
+$\mathit{release\_vk\_commit}$ & Word 3 & Commitment to the verifier-only data of the release wrapper's verifying key (VK), computed below \\
+$\mathit{envelope\_version}$ & Word 4, limb 0 & Selects the frozen release verifier profile (Def.~\ref{def:envelope}) \\
+$\mathit{staleness\_window}$ & Word 4, limb 1 & Reserved \\
+\bottomrule
+\end{tabular}\end{center}
+Word~4 is $[\mathit{envelope\_version},\mathit{staleness\_window},0^{10}]$.
+All five Words are canonical; $\mathit{envelope\_version}$ and $\mathit{staleness\_window}$ are serialized as \texttt{u32}.
+The identity is derived by Def.~\ref{def:registry}.
+
+Reserved-field behavior is specified by Rule~\ref{rule:staticanchor}; all fields remain encoded and committed.
+Compute $\mathit{release\_vk\_commit}$ from the parsed verifier-only data: concatenate
+all constants/sigmas cap hashes in cap-index order (eight field elements each), then the
+eight-element circuit digest. Let $m$ be the cap-hash count and start with
+$A_0=[\mathrm{DOM\_VK\_COMMIT},m,0^{10}]$. Split the concatenation into consecutive
+$12$-element chunks $W_0,\ldots,W_{r-1}$, crossing hash boundaries; zero-pad only the
+final chunk. The commitment is $\mathrm{fold}(A_0;W_0,\ldots,W_{r-1})$.
+\end{definition}
+
+\begin{definition}[Canonical proof envelope]\label{def:envelope}
+Each supported $\mathit{envelope\_version}$ selects one exact release verifier profile
+(\S\ref{sec:verifierprofile}): batch release-proof and VK encodings, common circuit data,
+transcript, FRI parameters and the batch release public-input (PI) layout (Def.~\ref{def:release}).
+At launch, $\mathit{envelope\_version}$ MUST equal $\valEnvelopeVersion$. Supplied proof or VK bytes
+MUST NOT replace the profile's common data or verifier parameters. VK bytes contain only the
+verifier-only data committed by $\mathit{release\_vk\_commit}$ (Def.~\ref{def:register}).
+Proof and VK bytes MUST be in canonical encoding: decoding them and re-encoding the result MUST
+reproduce the input exactly. Bytes with trailing data, or with a field element or hash limb outside
+its canonical range, are invalid even where a permissive decoder would accept them.
+
+Launch release verifier profiles use only an all-zero column of the inner trace's height
+(the dummy preprocessed table), retaining the proof format for AIRs without preprocessed data.
+The eight-element commitment $D_{\rm release}\in\F^8$ for envelope version
+$\valEnvelopeVersion$ is
+\[
+D_{\rm release}=\bigl(\begin{gathered}
+\valDReleaseFirst,\\
+\valDReleaseLast
+\end{gathered}\bigr).
+\]
+These are canonical field elements in public-input order, computed from the dummy
+table under the production profile and exported in \path{node/test/fixtures/release_accept.json}.
+Release verification MUST pin the suffix to this value under Def.~\ref{def:release}.\par
+\end{definition}
+
+\subsection{Wire format and \texttt{chain\_id} derivation}\label{sec:bridgeregisterwire}
+{\raggedright
+After the common prefix through $\mathit{expiry\_height}$ (\S\ref{sec:txwire}), encode the
+$200$-byte parameter blob: Words~0--3 of Def.~\ref{def:register}, then
+$\mathit{envelope\_version}$ and $\mathit{staleness\_window}$ as two \texttt{u32} values.
+Follow it with the common input and output records. The two integers MUST be canonical
+field values because they occupy Word~4 in the hash encoding.\par}
+
+
+Registration parsing requires version~3, exactly one output, canonical fields
+and no truncation or trailing bytes. The identity $\mathit{chain\_id}$ is derived by
+Def.~\ref{def:registry} and is not transmitted separately.\par
+The transaction digest appends it under Def.~\ref{def:digest}.
+Registration indexing uses $\mathit{chain\_id}$; registry vectors are
+\path{conformance/registry_kats.json}.
+
+\subsection{Execution leaf}\label{sec:bridgeregisterexec}
+This transaction's contribution to \texttt{executionRoot} (Def.~\ref{def:execroot}) is
+\[
+\mathrm{leaf}_i = \htwo\!\big([\,5,\mathit{tx\_index},0^{10}\,],\ \htwo(\mathit{chain\_id},\ \mathit{chain\_id})\big).
+\]
+$\mathit{tx\_index}$ is the transaction's $1$-based block-order index (Def.~\ref{def:placement}~P5);
+the ten trailing zeros include the two zero slot limbs.
+
+The operation inserts no coin into $S$. Its registry insertion follows
+Rule~\ref{rule:bridgeregister}, transforming $\mathit{registryRoot}_{\mathrm{prev}}$
+into $\mathit{registryRoot}_{\mathrm{next}}$. This leaf participates in
+$\mathit{executionRoot}$ (Def.~\ref{def:execroot}).\par
+
+\begin{consrule}[Registration]\label{rule:bridgeregister}
+A \texttt{BRIDGE\_REGISTER} transaction (Def.~\ref{def:register}) is valid only if all hold:
+\begin{description}[nosep,leftmargin=2.0em]
+\item[\textbf{(1) Well-formed parameters.}] The parameter blob deserializes exactly
+(\S\ref{sec:bridgeregisterwire}); a malformed or non-canonical blob is invalid
+(\texttt{BridgeRegisterMalformed}).
+\item[\textbf{(2) Envelope conformance.}]$\mathit{envelope\_version}$ identifies a supported profile under Def.~\ref{def:envelope};
+an unsupported version is invalid (\texttt{BridgeRegisterEnvelopeViolation}).
+\item[\textbf{(3) Uniqueness.}] $\mathit{chain\_id}$ is absent from the carried $\mathit{registryRoot}$
+(Def.~\ref{def:registry}); a $\mathit{chain\_id}$ already registered is invalid (\texttt{BridgeRegisterDuplicate}).
+\item[\textbf{(4) Fee.}]{\raggedright The transaction satisfies Rule~\ref{rule:validtx}'s conservation equation with
+$f_{\mathrm{reg}}=\texttt{REGISTRATION\_FEE}$, burned in addition to the ordinary realized
+fee. Its security fee uses the gross input sum under Rule~\ref{rule:secfee}, without
+deducting the registration fee. Its output amount is the residual defined in \S\ref{sec:txwire}.\par}
+\end{description}
+{\raggedright Successful registration inserts the leaf of Def.~\ref{def:registry} with
+$\mathit{balance}=0$, $\mathit{anchor\_state}=\mathit{anchor\_genesis}$,
+monotonicity counter zero and $\mathit{last\_advance\_height}=0$.\par}
+
+The registration is applied against the carried $\mathit{registryRoot}$ only after
+envelope~(2), duplicate~(3) and fee~(4) checks succeed.
+\end{consrule}
+
+\section{Lock}\label{sec:bridge}
+
+\begin{definition}[Bridge-lock transaction]\label{def:bridgelock}
+A version-$2$ transaction moves $a_{\mathrm{lock}}$ into a registered spend layer's reserve.
+It has at least one input and exactly one ordinary floating output
+(Chapter~\ref{sec:tx});
+the lock itself creates no coin in $S$. Minting on the destination spend layer is outside Specie consensus.
+Validation MUST enforce:
+\begin{enumerate}[nosep,leftmargin=1.6em,label=(\roman*)]
+\item $\mathit{chain\_id}$ is registered (\texttt{BridgeLockUnregisteredChain}).
+
+Its reserve increases by exactly $a_{\mathrm{lock}}$, subject to Def.~\ref{def:registry};
+all other entries and its non-balance fields are unchanged.
+\item {\raggedright $\texttt{MIN\_LOCK\_AMOUNT}\le a_{\mathrm{lock}}\le A_{\max}$, where $\texttt{MIN\_LOCK\_AMOUNT}=\valMINLOCKAMOUNT$ units
+(the smallest gross amount satisfying $a-\lfloor 40a/10^4\rfloor\ge\FLOOR$) ensures every minimum-sized lock remains releasable above $\FLOOR$ under Rule~\ref{rule:secfee}'s terminal release-fee rate.\par}
+\item Its single floating output satisfies $\mathit{amount}\ge\FLOOR$ (\texttt{BelowFloor}; Rule~\ref{rule:validtx}(3)).
+\item $\mathit{mint\_commitment}$ equals the derivation in Def.~\ref{def:mintcommit}
+from the carried opening and the credited $\mathit{chain\_id}$.
+\item Rule~\ref{rule:validtx}'s conservation equation holds at the including block's
+base fee, with the signed $a_{\mathrm{lock}}$ and $f_{\mathrm{reg}}=0$.
+The locked amount is reserve value, not a fee.
+\end{enumerate}
+\end{definition}
+
+\begin{definition}[Mint commitment]\label{def:mintcommit}
+For Word values $\mathit{chain\_id}$, $\mathit{dest}$ and $\mathit{nonce}$,
+and a canonical field value $\mathit{mint\_selector}<p$, the mint commitment is
+\[
+\begin{aligned}
+\mathit{token\_struct}&=[\mathrm{DOM\_BRIDGE\_MINT},\text{$\mathit{mint\_selector}$},0^{10}],\\
+\mathit{token\_word}&=\htwo(\mathit{token\_struct},\mathit{chain\_id}),\\
+\mathit{mint\_commitment}&=\htwo(\htwo(\mathit{token\_word},\mathit{dest}),\mathit{nonce}).
+\end{aligned}
+\]
+Consensus does not require nonce uniqueness;
+wallet nonce derivation is specified in \walletspec.
+
+$\mathit{mint\_selector}$ is an opaque selector interpreted by the spend layer's mint-interface specification;
+it is not an asset or reserve key. That specification defines its permitted values and mapping
+to the destination mint interface. Specie keys reserves only by $\mathit{chain\_id}$.\par
+\end{definition}
+
+\subsection{Canonical digest}\label{sec:bridgedigest}
+\noindent The version-$2$ encoding is defined in Def.~\ref{def:digest}.
+For the bindings in \S\ref{sec:bridgebind},
+its suffix Words are $W_{\mathrm{mint}}=\mathit{mint\_commitment}$,
+$W_{\mathrm{chain}}=\mathit{chain\_id}$ and
+$W_{\mathrm{lock}}=\mathit{lock\_word}=\mathrm{amount\_word}(a_{\mathrm{lock}})$.\par
+
+\subsection{Wire format}\label{sec:bridgewire}
+After the common prefix through $\mathit{expiry\_height}$ (\S\ref{sec:txwire}), encode:
+\begin{center}\begin{tabular}{@{}l l l@{}}
+\toprule
+Field & Bytes & Encoding \\
+\midrule
+$\mathit{chain\_id}$ & $48$ & Word \\
+$a_{\mathrm{lock}}$ & $8$ & \texttt{u64}, $\le A_{\max}$ \\
+$\mathit{mint\_selector}$ & $4$ & \texttt{u32}, $<p$ \\
+$\mathit{dest}$ & $48$ & Word \\
+$\mathit{nonce}$ & $48$ & Word \\
+\bottomrule
+\end{tabular}\end{center}
+Then encode the common input and output records. Require version~2 and
+$n_{\mathrm{out}}=1$. Reject missing opening fields, out-of-range integers,
+non-canonical Words, a short buffer or trailing bytes, in addition to the common parse checks.
+The mint commitment is derived, not transmitted.
+Transaction vectors are listed in \S\ref{app:kat}.
+
+\subsection{Execution leaf}\label{sec:bridgeexec}
+The lock's execution leaf is
+\[
+\mathrm{leaf}_i=\htwo([3,\mathit{tx\_index},0^{10}],
+\htwo(\mathit{lock\_word},\mathit{mint\_commitment})).
+\]
+Here $\mathit{tx\_index}$ is the transaction's one-based body index (P5), and
+$\mathit{lock\_word}$ is defined in \S\ref{sec:bridgedigest}. The tag is $3$ and the
+slot limbs are zero (Def.~\ref{def:execroot}). The registry credit is Def.~\ref{def:bridgelock}.
+
+Block-proof bindings are specified in \S\ref{sec:bridgebind}.
+
+\section{Release}\label{sec:bridgein}
+
+A \texttt{BRIDGE\_RELEASE} is a proof-driven block effect, not a transaction.
+One or more releases for the same registered spend layer are authorized together by a
+position-independent batch release proof ($\Pi_{\mathrm{meta}}$). The node verifies each batch
+release proof and applies Rule~\ref{rule:bridgein} sequentially across all releases in block order.
+
+
+\begin{definition}[Release statement and batch release proof]\label{def:release}
+At inclusion height $h$ with era $k=\lfloor h/\texttt{HALVING\_INTERVAL}\rfloor$, a release
+of gross amount $a$ pays a protocol release fee
+\[
+\mathit{release\_fee}(a,h)=\max\!\left(\FFEE,\;\left\lfloor 2\,r_{\mathrm{bps}}[k]\,a / 10^4\right\rfloor\right),
+\qquad
+\mathit{net}=a-\mathit{release\_fee}(a,h),
+\]
+where $r_{\mathrm{bps}}[k]$ is the security-fee schedule of Rule~\ref{rule:secfee}.
+The release fee is paid to the coinbase (Rule~\ref{rule:coinbase}); no dynamic base-fee burn
+applies to releases. The gross and net amounts MUST satisfy
+$\mathit{net}\ge\FLOOR$ (\texttt{BridgeReleaseBelowFee}) and
+$a\le\texttt{MAX\_RELEASE\_AMOUNT}$ (\texttt{BridgeReleaseAmountLimitExceeded}; Table~\ref{tab:consts}).
+Native validation and the composed block proof MUST enforce both bounds.
+
+{\raggedright A batch release proof ($\Pi_{\mathrm{meta}}$) authorizes an ordered sequence of
+$1\le b_{\mathrm{cnt}}\le\texttt{MAX\_BRIDGE\_PROOFS}$ releases
+$(a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$ for $j\in[0,b_{\mathrm{cnt}})$
+on one registered spend layer without binding Specie roots, transaction indices or state-tree slots.
+Define the batch statement digest by the Word fold (Def.~\ref{def:wordfold}):\par}
+\[
+\begin{aligned}
+\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},0^{10}];\\
+&\mathrm{amount\_word}(a_0),\,\mathit{dest\_owner}_0,\,\mathit{nf}_0,\;\ldots,\\
+&\mathrm{amount\_word}(a_{b_{\mathrm{cnt}}-1}),\,\mathit{dest\_owner}_{b_{\mathrm{cnt}}-1},\,\mathit{nf}_{b_{\mathrm{cnt}}-1}\Bigr).
+\end{aligned}
+\]
+
+A batch release proof exposes $49$ statement field elements (four Words and one scalar) in this order:
+\[
+\mathrm{PI}=(\mathit{chain\_id},\;\mathit{anchored\_head},\;\mathit{burn\_contract},\;\mathit{batch\_digest},\;b_{\mathrm{cnt}}).
+\]
+These $49$ statement elements are embedded in the batch witness's $\pi$ bytes using
+\texttt{ProofWithPublicInputs}, the verifier profile's proof-and-public-input encoding.
+The verifier authenticates them using the supplied release wrapper VK checked against the
+registered commitment and the frozen common data under Rule~\ref{rule:bridgein}(1).
+
+Flatten each Word in limb order $0,\ldots,11$ in the four-Word order above, followed by the
+canonical scalar $b_{\mathrm{cnt}}$. Under the release-wrapper interface (\S\ref{sec:verifierprofile}),
+the serialized proof body is followed by an eight-byte little-endian public-input count, then that many
+field elements, each encoded as four little-endian bytes. The batch release wrapper has $49$ statement
+elements followed by $8$ preprocessed-commitment elements. Verification MUST reject a count other than
+$57$; the PI data occupies $228$ bytes.
+
+The proof authenticates all $57$ elements. Native release verification and the chain aggregate
+MUST also require $\mathrm{PI}[49{:}57]=D_{\rm release}$ for the registered envelope
+version (Def.~\ref{def:envelope}). A verified proof failing this equality is invalid
+(\texttt{BridgeReleaseUnboundPI}).\par
+
+Here $\mathit{chain\_id}$, $\mathit{anchored\_head}$ and $\mathit{burn\_contract}$ bind the
+registered spend layer, anchor and contract. For each $j\in[0,b_{\mathrm{cnt}})$, the batch release
+proof MUST establish that a valid remote burn of gross amount $a_j$ for recipient
+$\mathit{dest\_owner}_j$ occurred on that spend layer and contract under $\mathit{anchored\_head}$
+with some remote identifier $\mathit{burn\_id}_j$ satisfying
+\[
+\mathit{nf}_j=\htwo(\mathit{chain\_id},\mathit{burn\_id}_j),
+\]
+and that $\mathit{batch\_digest}$ equals the Word fold above over all $b_{\mathrm{cnt}}$ tuples.
+
+Each release materializes one ordinary coin:
+\[
+\begin{gathered}
+s=\htwo(\mathit{nf},[\mathrm{DOM\_BRIDGE\_SALT},0^{11}]),\\
+\text{$C_{\mathrm{rel}}=C(\mathit{net},\mathit{dest\_owner},s).$}
+\end{gathered}
+\]
+Word and field-element encodings MUST be canonical (Def.~\ref{def:word}).
+The inserted coin MUST have commitment $C_{\mathrm{rel}}$, including the derived salt.
+An ordinary output MAY use the same salt. Validity is Rule~\ref{rule:bridgein};
+the insertion slot and execution leaf are specified in \S\ref{sec:bridgeinexec}.
+The verifier profile fixes the proof-body boundary and parser behavior.
+\end{definition}
+
+
+\subsection{Release proof}\label{sec:bridgeinwire}
+A block's releases are partitioned in order across $0\le m\le\texttt{MAX\_RELEASE\_BATCHES}$
+batch release proofs, each exposing the $57$ public inputs of Def.~\ref{def:release}.
+Each batch proof $\Pi_{\mathrm{meta}}$ is \emph{atomic within a single block}: all $b_{\mathrm{cnt}}$
+burns committed in $\mathit{batch\_digest}$ MUST appear together, contiguously and in their committed
+order in that block's release section. Partial consumption of a batch, dropping or reordering items, or
+splitting one batch across multiple blocks is invalid because it violates the $b_{\mathrm{cnt}}$ and
+$\mathit{batch\_digest}$ bindings of Rule~\ref{rule:bridgein}(1). Consequently, if any single release in
+a batch is ineligible at a given tip (for example, due to a replayed nullifier, insufficient chain
+reserve, or block-capacity limits), the entire batch is ineligible and MUST be excluded or re-proved
+without the conflicting item.
+The release and prunable batch-witness sections are encoded by Def.~\ref{def:relayedextra} and
+committed by Def.~\ref{def:releaseleaf}; the proof interface is specified in \S\ref{sec:proofs}.
+One set of release effects can have different valid batch partitions, proof witnesses and payload roots.
+
+\paragraph{Relayer submission and unplaced relay form.}\label{sec:unplacedrelease}
+{\raggedright Any permissionless off-chain relayer (including a user self-relaying a single burn) MAY
+construct a batch release proof ($\Pi_{\mathrm{meta}}$, Def.~\ref{def:release}) for
+$1\le b_{\mathrm{cnt}}\le\texttt{MAX\_BRIDGE\_PROOFS}$ finalized burns on a registered spend layer and
+broadcast it in unplaced relay form: the ordered tuples
+$(\mathit{chain\_id},a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$ together with the batch witness of
+Def.~\ref{def:relayedextra}, without state-tree slots $\mathit{idx}$. Because $\Pi_{\mathrm{meta}}$ binds
+no Specie roots, transaction indices or state-tree slots, the proof itself remains cryptographically valid
+across competing blocks and reorganizations; however, inclusion eligibility MUST be re-checked against the
+new parent state because a reorganization can remove the spend layer's registration, undo locks that funded
+its reserve or spend one of its nullifiers. Relayer proving and compensation are off-protocol on the source
+spend layer.\par}
+
+{\raggedright At inclusion in a block at height $h$, the block producer MUST verify the batch witness
+natively under Rule~\ref{rule:bridgein}, preserve the wire gross amounts $a_j$, all other proof-bound
+fields and the batch's internal release order, derive each release's $\mathit{release\_fee}(a_j,h)$ and
+$\mathit{net}_j=a_j-\mathit{release\_fee}(a_j,h)$ (Def.~\ref{def:release}), assign each destination slot
+$\mathit{idx}_j$ under Def.~\ref{def:placement} and enforce the block limits of Rule~\ref{rule:bridgeposition}.
+Block production performs no zero-knowledge proving to include a batch release proof; the chain aggregate
+verifies up to $\texttt{MAX\_RELEASE\_BATCHES}$ included batch proofs in-circuit (Def.~\ref{def:chainagg}).
+Relay admission, anti-DoS rate limits, mempool ranking and overlap re-batching are non-consensus node and
+relayer policy (\path{node/specs/BRIDGE-IN-RELAYER.md}).\par}
+
+\subsection{Execution leaf}\label{sec:bridgeinexec}
+This effect's contribution to \texttt{executionRoot} (Def.~\ref{def:execroot}) is
+\[
+\mathrm{leaf}_i=\htwo([\,4,\mathit{tx\_index},\mathit{idx}_{\mathrm{lo}},\mathit{idx}_{\mathrm{hi}},a_{\mathrm{lo}},a_{\mathrm{hi}},0^{6}\,],\ \htwo(C_{\mathrm{rel}},\ \mathit{nf})).
+\]
+$\mathit{tx\_index}=n_{\mathrm{tx}}$ (Def.~\ref{def:placement}~P5).
+$\mathit{idx}=\mathit{idx}_{\mathrm{lo}}+2^{16}\,\mathit{idx}_{\mathrm{hi}}$ is the recorded $S$ slot
+(Def.~\ref{def:placement}; each limb MUST lie in $[0,2^{16})$, Def.~\ref{def:amounts}),
+and $(a_{\mathrm{lo}},a_{\mathrm{hi}})=(a\bmod 2^{16},\lfloor a/2^{16}\rfloor)$ binds the wire gross amount $a$ so the
+block AIR's coinbase release-fee calculation and the batched bridge-block proof's reserve debit and
+$\mathit{batch\_digest}$ agree on the exact gross value even where floor rounding maps two gross values to
+the same $\mathit{net}$.
+The release inserts $C_{\mathrm{rel}}$ at that slot under Def.~\ref{def:placement}~P3.
+
+\begin{consrule}[Release height eligibility]\label{rule:releaseheight}
+A block at height $h\le\mathrm{AGG\_LAG}=\valAGGLAG$ containing any release
+is invalid (\texttt{ReleaseAtRampHeight}).
+At $h>\valAGGLAG$, every included release is subject to Rule~\ref{rule:bridgein}.
+\end{consrule}
+
+\begin{consrule}[Release validity]\label{rule:bridgein}
+A release batch (Def.~\ref{def:release}, Def.~\ref{def:relayedextra}) and each release within it are valid only if all hold:
+\begin{description}[nosep,leftmargin=2.0em]
+\item[\textbf{(0) Registration.}] $\mathit{chain\_id}$ is registered (Def.~\ref{def:registry}; \texttt{NotRegistered}).
+\item[\textbf{(1) Parameter and public-input binding.}] {\raggedright Let $P_0,\ldots,P_4$ be the
+batch witness's five canonical parameter Words, in Def.~\ref{def:register}'s order.
+The identity fold of Def.~\ref{def:registry} satisfies\par}
+\[
+\text{$\mathrm{fold}([\mathrm{DOM\_CHAIN\_ID},0^{11}];P_0,\ldots,P_4)$}
+=\mathit{chain\_id}=\mathit{registered\_leaf.chain\_id},
+\]
+and every release in the batch has $\mathit{release.chain\_id}=\mathit{chain\_id}$.
+
+The values $\mathit{burn\_contract}=P_0$, $\mathit{anchor\_genesis}=P_1$ and
+$\mathit{release\_vk\_commit}=P_3$ are read from this bound opening and from nowhere else, with
+$P_1=\mathit{registered\_leaf.anchor\_state}$ under Rules~\ref{rule:bridgeregister} and~\ref{rule:staticanchor}.
+A batch with a failed parameter or anchor binding is invalid (\texttt{ParamMismatch}).\par
+
+
+The supplied batch proof verifies under the supplied release wrapper VK and frozen envelope
+(Def.~\ref{def:envelope}), and the parsed VK's commitment equals $P_3$.
+Proof/VK decoding or verification failure, or a commitment mismatch, makes the batch
+invalid (\texttt{BridgeReleaseBadProof}).\par
+
+The proof's $\mathit{chain\_id}$ equals the batch's $\mathit{chain\_id}$; its $\mathit{burn\_contract}$
+equals $P_0$; its $\mathit{anchored\_head}$ equals the entry's fixed $\mathit{anchor\_state}$; its
+$b_{\mathrm{cnt}}$ equals the batch's release count in this single block (batch atomicity: all
+$b_{\mathrm{cnt}}$ committed releases MUST be included together in order, with no partial consumption);
+and its $\mathit{batch\_digest}$ equals the Word fold
+of Def.~\ref{def:release} computed directly from the release section's wire gross amounts and fields
+$(a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$, from which each release's $\mathit{release\_fee}(a_j,h)$
+and minted coin amount $\mathit{net}_j=a_j-\mathit{release\_fee}(a_j,h)$ are deterministically derived
+at inclusion height $h$. A verified proof failing any of these equalities is invalid
+(\texttt{BridgeReleaseUnboundPI}).\par
+ Native validation of the body's release-witness section and the chain aggregate MUST both enforce these checks. The block algebraic intermediate representation (AIR)
+binds release effects but does not verify the spend-layer batch proof.
+\item[\textbf{(2) No replay.}]Applied sequentially in block order, each release's key $v$ derived by
+Def.~\ref{def:nullifierset} from $(\mathit{chain\_id},\mathit{nf})$ is absent from the running nullifier tree
+and is inserted by that release. A release whose key already exists in the tree or repeats an earlier release
+in the same block is invalid (\texttt{BridgeReleaseReplayedNullifier}).
+\item[\textbf{(3) Reserve decrement.}]{\raggedright Applied sequentially in block order against the running
+registry balance after this block's registrations and locks (Rule~\ref{rule:transition}), each release satisfies
+$\mathit{balance}[\mathit{chain\_id}]\ge a$ (\texttt{BridgeReleaseReserveUnderflow}) and sets
+$\mathit{balance}'[\mathit{chain\_id}]=\mathit{balance}[\mathit{chain\_id}]-a$;
+all other chains' balances and every $\mathit{anchor\_state}$ are unchanged.\par}
+\end{description}
+\end{consrule}
+
+
+\chapter{Block structure}
+
+\begin{definition}[Block]
+A block consists of a header and the body of Def.~\ref{def:bodygrammar}, including any release
+and witness sections. Coinbase has body index~$0$; transactions have indices $1,\ldots,n_{\mathrm{tx}}$.
+Genesis contents are specified in Chapter~\ref{sec:params}.
+\end{definition}
+
+\section{The block header}
+
+\begin{definition}[Header]\label{def:header}
+The header is exactly $\valHEADERBYTES$ bytes.
+
+From genesis onward, $\texttt{formatVersion}$ MUST equal $\specFormatVersion$ and
+$\texttt{rulesVersion}$ MUST equal $\valRulesVersion$; other values are invalid.\par
+$\texttt{hashPow}$ is derived, not stored (Def.~\ref{def:hdrid}).
+Fields in byte-offset order:
+\begin{center}
+\begin{tabular}{l r c l >{\raggedright\arraybackslash}p{5.0cm}}
+\toprule
+Field & Off. & Size & Type & Semantics \\
+\midrule
+\texttt{formatVersion} & \valOffNVersion     & 4  & uint32 & byte-layout version \\
+\texttt{hashPrevBlock} & \valOffHashPrevBlock & 32 & digest & identifier of the parent header (Def.~\ref{def:hdrid}) \\
+\texttt{payloadRoot}   & \valOffPayloadRoot  & 32 & digest & binds the block payload (Def.~\ref{def:payload}) \\
+\texttt{nTime}         & \valOffNTime        & 4  & uint32 & block timestamp, Unix seconds; median-time-past (MTP-11), Rule~\ref{rule:headervalid}; future-time activation, Rule~\ref{rule:futuretime} \\
+\texttt{nBits}         & \valOffNBits        & 4  & uint32 & difficulty target, compact encoding (Def.~\ref{def:nbits}) \\
+\texttt{nNonce}        & \valOffNNonce       & 4  & uint32 & proof-of-work search space \\
+\texttt{stateRoot}     & \valOffStateRoot    & 48 & word & the new state root $R'$; the prior root is the parent's \texttt{stateRoot} \\
+\texttt{rulesVersion}  & \valOffRulesVersion & 4  & uint32 & consensus rule set and body grammar (Def.~\ref{def:bodygrammar}) \\
+\texttt{extraNonce}    & \valOffExtraNonce   & 8  & uint64 & auxiliary proof-of-work search space \\
+\texttt{ringRoot}      & \valOffRingRoot     & 48 & word & the new coinbase-ring root $Q'$ (Def.~\ref{def:ring}) \\
+\texttt{executionRoot} & \valOffExecutionRoot & 48 & word & bound by the composed block proof (Def.~\ref{def:execroot}) \\
+\texttt{bridgeRoot}    & \valOffBridgeRoot   & 48 & word & bridge trees and this block's bridge-op digest (Def.~\ref{def:bridgeroot}) \\
+\texttt{baseFee}       & \valOffBaseFee      & 8  & uint64 & $b(h)$, from the parent (Rule~\ref{rule:basefee}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The four Word roots MUST satisfy Def.~\ref{def:word}'s canonical encoding.
+The two digest fields are opaque $32$-byte strings.
+The parent header supplies $R_{\mathrm{prev}}$ and $Q_{\mathrm{prev}}$; genesis roots are
+specified in Chapter~\ref{sec:params}. Registry and nullifier roots are committed together with the
+bridge-op digest by $\texttt{bridgeRoot}$ (Def.~\ref{def:bridgeroot}).
+\end{definition}
+
+\begin{definition}[Bridge header commitment]\label{def:bridgeroot}
+\[
+\begin{aligned}
+\mathit{bridgeStateRoot} &= \htwo\!\big(\,\htwo(\mathit{registryRoot},\ \mathit{nullifierRoot}),\ [\,\mathrm{DOM\_BRIDGE\_ROOT},0^{11}\,]\,\big),\\
+\mathit{bridgeRoot} &= \htwo\!\big(\,\mathit{bridgeStateRoot},\ \mathit{bridgeOpDigest}\,\big),
+\end{aligned}
+\]
+$\mathit{bridgeOpDigest}$ is $\mathrm{fold}(0^{12};\cdot)$ over this block's lock,
+release and registration execution leaves in Def.~\ref{def:placement}~P5 order; it is $0^{12}$ if none.
+\end{definition}
+
+\begin{definition}[Header identifier]\label{def:hdrid}
+The header identifier is \texttt{hashPow} (Def.~\ref{def:pow}).
+\texttt{hashPrevBlock} of a child is the parent's \texttt{hashPow}.
+\end{definition}
+
+\section{Payloads}
+
+\begin{definition}[Payload commitment]\label{def:payload}
+\texttt{payloadRoot} is the RFC~6962 Merkle Tree Hash (MTH) over the items' canonical serializations $d_0,\ldots,d_{m-1}$, using SHA-256 with the RFC~6962 leaf and internal-node tags:
+\[
+\begin{aligned}
+\mathrm{MTH}(\{\}) &= \mathrm{SHA256}(\varepsilon), \qquad
+\mathrm{MTH}(\{d\}) = \mathrm{SHA256}(\mathtt{0x00}\Vert d), \\
+\mathrm{MTH}(D) &= \mathrm{SHA256}\bigl(\mathtt{0x01}\Vert \mathrm{MTH}(D[0{:}k_{\rm split}])\Vert \mathrm{MTH}(D[k_{\rm split}{:}m])\bigr) \quad (m>1),
+\end{aligned}
+\]
+Here $\varepsilon$ is empty, $D$ is the ordered list of $m$ items, and $k_{\rm split}$ is the largest
+power of two strictly less than $m$. The tags are single bytes.
+
+For a non-genesis block, the items are, in order:
+\begin{enumerate}[beginpenalty=10000]
+\item Coinbase, when present: \texttt{u8} output count, then each amount (\texttt{u64}) and owner (Word),
+in output order. No salt or placement slot is included.
+\item Matured slots: the \texttt{u32} count $n_{\mathrm{mat}}$, followed by the
+$n_{\mathrm{mat}}$ \texttt{u32} slots in ring-pop order (Def.~\ref{def:bodygrammar}).
+This leaf is present even when $n_{\mathrm{mat}}=0$.
+\item Transactions in body order, each encoded by \S\ref{sec:txwire}.
+\item Releases in body order, each encoded by Def.~\ref{def:releaseleaf}.
+\end{enumerate}
+Genesis is specified by the network-designated header in Chapter~\ref{sec:params}.
+The listed encodings define the leaf bytes; no separate framing leaf is added.
+$\texttt{payloadRoot}$ hashes this item projection, not the whole serialized body.
+Payload vectors are \path{conformance/payload_kats.json}.
+\end{definition}
+
+\begin{definition}[Release leaf]\label{def:releaseleaf}
+For each release and its covering batch witness from Def.~\ref{def:relayedextra}, excluding
+section counts:
+\[
+\mathit{release\_leaf}=\mathrm{encode}(\mathit{release})\Vert
+\mathrm{SHA256}(\mathrm{encode}(\mathit{batch\_witness})).
+\]
+The release record is $156$ bytes and the hash is $32$ bytes. The batch-witness encoding includes
+its release count, both length prefixes, batch proof bytes, VK bytes and five parameter Words.
+Because the payload commitment hashes the witness bytes, nodes MAY prune raw batch-witness bytes
+after aggregate coverage without invalidating \texttt{payloadRoot}.
+The corresponding vector is \texttt{body\_vector\_release} in \path{conformance/payload_kats.json}.
+\end{definition}
+
+\begin{definition}[Relayed-block extra sections (releases and batch witnesses)]\label{def:relayedextra}
+The Release and Release-witness sections share the producer-body encoding
+(Def.~\ref{def:bodygrammar}). They MUST be both absent ($n_{\mathrm{rel}}=0,m=0$) or both present
+with $1\le n_{\mathrm{rel}}\le\texttt{MAX\_BRIDGE\_PROOFS}$ and $1\le m\le\texttt{MAX\_RELEASE\_BATCHES}$;
+anything else is invalid. Each present section is \texttt{u32}-count-prefixed and the parse is exact.
+\begin{description}
+\item[Release section.] \texttt{u32} $\mathit{n\_releases}$, then per release in block order:
+$\mathit{chain\_id}$ (Word) $\Vert$ \texttt{u64} $a$ (gross amount, $\le\texttt{MAX\_RELEASE\_AMOUNT}$) $\Vert$ $\mathit{dest\_owner}$ (Word)
+$\Vert$ $\mathit{nf}$ (Word) $\Vert$ $\mathit{idx}$ (\texttt{u32}, $<\mathrm{CAPACITY}$) --- $156$ bytes each.
+Every node and proof derives $\mathit{release\_fee}(a,h)$ and $\mathit{net}=a-\mathit{release\_fee}(a,h)$
+from the wire gross amount $a$ at authenticated inclusion height $h$ (Def.~\ref{def:release});
+$\mathit{idx}$ is the released coin's slot in $S$ (Def.~\ref{def:placement}~P3).
+
+Release amounts MUST satisfy Def.~\ref{def:release}.\par
+\item[Release-witness section (prunable).] {\raggedright \texttt{u32} batch count $m$ ($1\le m\le\texttt{MAX\_RELEASE\_BATCHES}$),
+then per batch witness in order: \texttt{u32} $b_{\mathrm{cnt}}\ge 1$ $\Vert$ \texttt{u32} $\mathit{proof\_len}$
+($\le \texttt{MAX\_RELEASE\_PROOF\_BYTES}$) $\Vert$ $\pi$ $\Vert$ \texttt{u32} $\mathit{vk\_len}$
+($\le \texttt{MAX\_RELEASE\_VK\_BYTES}$) $\Vert$ $\mathit{vk}$ $\Vert$ the $5$ parameter Words in
+Def.~\ref{def:register}'s order. The batch counts MUST partition the release section exactly:
+$\sum_{r=0}^{m-1} b_{\mathrm{cnt},r}=n_{\mathrm{rel}}$, with batch $r$ covering the contiguous slice of
+$b_{\mathrm{cnt},r}$ releases starting at index $\sum_{q<r} b_{\mathrm{cnt},q}$.
+These are an untrusted opening of the registered identity until Rule~\ref{rule:bridgein}(1)
+checks their fold against the batch's releases and registry key.
+The entire serialized body, including this section, is bounded by Rule~\ref{rule:bodysize}.\par}
+\end{description}
+{\raggedright
+ A conformant codec MUST reproduce the accept/reject results of
+\path{conformance/parse_boundary_kats.json}.\par}
+\end{definition}
+
+\begin{definition}[Producer body grammar (\texttt{rulesVersion}~$\valRulesVersion$)]\label{def:bodygrammar}
+This grammar applies to non-genesis blocks under the header's $\texttt{rulesVersion}$.
+A slot is a \texttt{u32} $<\mathrm{CAPACITY}$ (P1). Serialize these sections in order:
+\begin{description}[nosep,leftmargin=1.6em]
+\item[Coinbase total.] Wire field \texttt{emission}: a \texttt{u64} that MUST equal the
+coinbase total prescribed by Rule~\ref{rule:coinbase}.
+A mismatch makes the body invalid (\texttt{BodyMalformed}).
+\item[Coinbase.] \texttt{u8} $n_{\mathrm{cb}}$ ($1 \le n_{\mathrm{cb}} \le \mathrm{MAXCB}$), then per output
+\texttt{u64} $\mathit{amount}$ $\Vert$ $\mathit{owner}$ (Word); the salt is derived (Rule~\ref{rule:cbsalt}).
+Count and amounts MUST satisfy Rule~\ref{rule:coinbase}.
+Coinbase outputs enter the ring (Def.~\ref{def:ring}); they receive an $S$ slot at maturity (Matured slots, below).
+\item[Matured slots.] \texttt{u32} $n_{\mathrm{mat}}$, then $n_{\mathrm{mat}}$ slots --- the destination slot of
+each coinbase output the ring pops at this height (Def.~\ref{def:ring}), in ring-pop order. The section is
+mandatory even when empty ($n_{\mathrm{mat}}=0$ for $h \le$ the ring size).
+$n_{\mathrm{mat}}$ MUST equal the popped count and be $\le \mathrm{MAXCB}$ (\texttt{MaturedCountMismatch}).
+\item[Transactions.] \texttt{u32} $n_{\mathrm{tx}}$, then each transaction in its canonical wire encoding
+(\S\ref{sec:txwire}), which carries one slot per input and one per output.
+\item[Releases, witnesses.] The trailing sections of Def.~\ref{def:relayedextra}, with their absence and count rules; each release record already includes its destination slot.
+\end{description}
+{\raggedright
+The parse is exact: a short or long body, a missing or out-of-range section, a count over its bound, trailing
+bytes or a non-canonical Word is invalid (\mbox{\texttt{BodyMalformed}}).
+Re-serialization of an accepted body MUST reproduce its bytes exactly.
+Pinned by \path{conformance/producer_body_kats.json}, \path{parse_boundary_kats.json} and
+\path{placement_kats.json}.\par}
+\end{definition}
+
+\begin{consrule}[Serialized body size]\label{rule:bodysize}
+A block whose serialized producer body (Def.~\ref{def:bodygrammar}) exceeds
+$\texttt{MAX\_PAYLOAD}=\valMAXPAYLOAD$ bytes MUST be rejected. Equality is permitted
+by this size rule.
+
+The length includes every byte of every body section, including counts, placement fields,
+releases and witnesses. It excludes the header, outer length prefixes, transport framing
+and separately supplied chain aggregates. It is the serialized byte length, not fee occupancy
+or transaction virtual size.\par
+No dedicated \texttt{BlockReject} ordinal is assigned to this failure; rejection is
+mandatory regardless of the diagnostic representation (\S\ref{sec:reasons}).
+Aggregate objects have their own \texttt{MAX\_AGG\_SIZE} limit (Def.~\ref{def:aggwire}).
+\end{consrule}
+
+\begin{definition}[Block capacity classes]\label{def:capclass}
+Let $N_{\mathrm{sig}}$ be the total number of transaction inputs and define
+\[
+S_{\mathrm{fee}}=n_{\mathrm{cb}}+n_{\mathrm{in}}+n_{\mathrm{out}}+n_{\mathrm{v2}}+n_{\mathrm{v3}}+\text{$n_{\mathrm{rel}}$},
+\qquad
+S_{\mathrm{real}}=S_{\mathrm{fee}}+n_{\mathrm{matured}}.
+\]
+where $n_{\mathrm{cb}}$ is the coinbase output count, $n_{\mathrm{in}}$ and $n_{\mathrm{out}}$ the block's real
+input and output counts, $n_{\mathrm{v2}}$ and $n_{\mathrm{v3}}$ the counts of $\text{$\texttt{txVersion}$}=2$ lock and
+$\text{$\texttt{txVersion}$}=3$ registration transactions, $\text{$n_{\mathrm{rel}}$}$ the release count, and
+$n_{\mathrm{matured}}$ the number of popped coins.
+\[
+L=\max(N_{\mathrm{sig}},\lceil S_{\mathrm{fee}}/\valSEGPERSIG\rceil),\qquad
+L_{\mathrm{cap}}=\max(N_{\mathrm{sig}},\lfloor S_{\mathrm{real}}/\valSEGPERSIG\rfloor+1).
+\]
+The base-fee update uses $L$. Class selection MUST use $L_{\mathrm{cap}}$.
+The selected class MUST be the smallest $c\in\{\valSIGCLASSES\}$ satisfying $c\ge L_{\mathrm{cap}}$.
+If no class fits, the block is invalid (\mbox{\texttt{BlockClassInvalid}}).
+A class-$c$ block wrapper verifies the block AIR proof for capacity class $c$, admitting
+at most $\valSEGPERSIG c-1$ real segments and $c$ signatures.
+A real segment is one non-padding operation counted by $S_{\mathrm{real}}$.
+The class set is pinned by the aggregate verifier artifacts (Def.~\ref{def:aggwire}).
+\end{definition}
+
+\section{Proof of work and difficulty}
+
+\begin{definition}[Difficulty target (\texttt{nBits})]\label{def:nbits}
+For the unsigned $32$-bit compact encoding $n=\texttt{nBits}$, set
+$e=n\gg24$ and $m=n\mathbin{\&}\mathtt{0x007fffff}$. Reject if the sign bit
+$\mathtt{0x00800000}$ is set or $e>32$. Decode using integer arithmetic:
+\[
+\mathrm{CompactDecode}(n)=
+\begin{cases}
+m\gg8(3-e),&e\le3,\\
+m\ll8(e-3),&e>3.
+\end{cases}
+\]
+For $T>0$, define $\mathrm{bitlen}(T)=\lfloor\log_2 T\rfloor+1$.
+The encoding $\mathrm{CompactEncode}(T)$ is:
+\begin{enumerate}[nosep]
+\item Set $n_{\rm bytes}=\lceil\mathrm{bitlen}(T)/8\rceil$.
+\item Set $m=T\ll8(3-n_{\rm bytes})$ if $n_{\rm bytes}\le3$; otherwise $m=T\gg8(n_{\rm bytes}-3)$.
+\item If $m\mathbin{\&}\mathtt{0x00800000}\ne0$, set $m=m\gg8$ and $n_{\rm bytes}=n_{\rm bytes}+1$.
+\item Return $(n_{\rm bytes}\ll24)\mathbin{|}m$.
+\end{enumerate}
+A header MUST have $\texttt{nBits}=\mathrm{CompactEncode}(T(h))$ (Def.~\ref{def:asert})
+and a decoded target $T_{\rm dec}$ satisfying $0<T_{\rm dec}\le\texttt{MAX\_TARGET}$.
+PoW uses $T_{\rm dec}$, not the pre-encoding target $T(h)$.
+\end{definition}
+
+\begin{definition}[PoW digest]\label{def:powdigest}
+Construct a limb sequence from the complete header of Def.~\ref{def:header}:
+\begin{enumerate}[nosep]
+\item Start with $\mathrm{DOM\_POW}$.
+\item Append every header field in wire order. Scalars contribute their $16$-bit limbs,
+least-significant first: two per $32$-bit field and four per $64$-bit field.
+A $32$-byte digest $u$ contributes $u[2i]+2^8u[2i+1]$ for $i=0,\ldots,15$.
+Each Word root contributes its twelve native field limbs; reject non-canonical root limbs
+before evaluating PoW (Def.~\ref{def:word}).
+\item The sequence has $\valPOWLIMBS$ meaningful limbs. Append zeros to
+$\valPOWWORDS\times12$ limbs and split into $\valPOWWORDS$ consecutive Words $W_k$.
+\end{enumerate}
+Set $\mathit{pow\_digest}=\mathrm{fold}(W_0;W_1,\ldots,W_{\valPOWWORDS-1})$.
+Serialize it as a
+$\valPOWDIGESTBYTES$-byte Word. No extra seed or length Word is folded.
+\end{definition}
+
+\begin{definition}[Proof of work]\label{def:pow}
+Let $B$ be the complete $\valHEADERBYTES$-byte header, and $P$ its serialized PoW digest.
+Compute the ordinary, unkeyed $32$-byte BLAKE3 hash:
+\[
+\texttt{hashPow}=\text{$\mathrm{BLAKE3}$}\bigl(
+\mathrm{BE32}(\mathrm{DOM\_POW\_OUTER})\Vert
+\mathrm{LE32}(\valHEADERBYTES)\Vert B\Vert P\bigr).
+\]
+$\mathrm{BE32}$ and $\mathrm{LE32}$ encode a four-byte unsigned integer big-endian and
+little-endian, respectively; the tag is the explicit exception to the default wire byte order.
+A header satisfies PoW if and only if its Word roots have canonical encodings and
+\[
+\sum_{i=0}^{31}\texttt{hashPow}[i]\,2^{8i}\le\mathrm{CompactDecode}(\texttt{nBits}),
+\]
+with a valid target under Def.~\ref{def:nbits}. Genesis uses the same hash and PoW predicate.
+\end{definition}
+
+\begin{definition}[Difficulty adjustment]\label{def:asert}
+The absolutely scheduled exponentially rising targets (ASERT) rule uses $T(h)=\texttt{MAX\_TARGET}$ at heights $0$ and $1$.
+For $h\ge2$, use the parent timestamp $t_{\rm parent}$ and anchor
+$(h_a,t_a,T_a)=(1,t_1,\texttt{MAX\_TARGET})$, where $t_1$ is block~1's own timestamp.
+The interval is $I=\valBLOCKINTERVAL$ seconds and half-life $\lambda=\valASERTHALFLIFE$ seconds.
+Compute the prescribed target by this integer algorithm:
+\begin{enumerate}[nosep,leftmargin=2.2em,label=(\arabic*)]
+\item $e:=((t_{\rm parent}-t_a)-I(h-1-h_a))\,2^{16}\ \mathbf{div}\ \lambda$,
+where signed division truncates toward zero.
+\item $q:=\lfloor e/2^{16}\rfloor$, $f:=e-2^{16}q$; hence $0\le f<2^{16}$.
+\item $F:=2^{16}+\lfloor(195766423245049f+971821376f^2+5127f^3+2^{47})/2^{48}\rfloor$.
+\item $X:=T_aF$ using at least $512$-bit arithmetic; set $q_{\rm shift}=q-16$.
+If $q_{\rm shift}\le0$, set $X:=\lfloor X/2^{-q_{\rm shift}}\rfloor$ (zero when
+$-q_{\rm shift}\ge512$). Otherwise, if $q_{\rm shift}\ge512$ or
+$X>\lfloor\texttt{MAX\_TARGET}/2^{q_{\rm shift}}\rfloor$, set
+$X:=\texttt{MAX\_TARGET}$; in all other cases set $X:=X2^{q_{\rm shift}}$.
+Compare before shifting; implementation-width overflow MUST NOT affect the result.
+\item Return $T(h):=\max(1,\min(X,\texttt{MAX\_TARGET}))$.
+\end{enumerate}
+Set the header's $\texttt{nBits}=\mathrm{CompactEncode}(T(h))$.
+Implementations MUST reproduce \path{conformance/difficulty_kats.json}.
+\end{definition}
+
+\section{Coinbase ring}
+
+\begin{definition}[Coinbase maturity ring]\label{def:ring}
+The ring $G$ is a depth-$d_{\rm ring}$ binary Merkle tree with $2^{d_{\rm ring}}$ slots and root $Q$.
+Depth is a per-network consensus parameter satisfying $1\le d_{\rm ring}\le32$; mainnet uses
+$d_{\rm ring}=\valRINGDEPTH$ ($\valRINGSLOTS$ slots, maturity $\valCOINBASEMATURITY$ blocks).
+Internal nodes use $\htwo$ with the child order of Def.~\ref{def:depth}.
+
+
+The ring-leaf and composed block proof PI layouts fix $\mathrm{MAXCB}=2$.
+A slot holds an ordered list $c_0,\ldots,c_{m-1}$ with $0\le m\le\mathrm{MAXCB}$.
+Its leaf is $\mathrm{ring\_leaf}(c_0,\ldots,c_{m-1})=\htwo(x_0,x_1)$, where
+$x_j=c_j$ for $j<m$ and $x_j=\EMPTY$ otherwise ($j=0,1$).
+Every present commitment MUST differ from $\EMPTY$.
+Genesis has all slots empty, so $Q_{\mathrm{genesis}}=z_{d_{\rm ring}+1}$ under
+Def.~\ref{def:stateroot}'s zero ladder (\S\ref{app:kat}).\par
+
+At height $h\ge1$, pop slot $h\bmod2^{d_{\rm ring}}$, then replace its contents with block $h$'s
+coinbase commitments in output order. For $h\le2^{d_{\rm ring}}$ the popped list is empty;
+otherwise it is block $h-2^{d_{\rm ring}}$'s coinbase. Insert the popped coins into $S$ in that order,
+using the body's matured slots (Def.~\ref{def:bodygrammar}).
+The updated ring root $Q'$ MUST equal the header's $\texttt{ringRoot}$.
+A coinbase created at height $h$ is first spendable at height $h+2^{d_{\rm ring}}+1$, since a coin
+inserted at maturity cannot be spent in the same block (P2).
+\end{definition}
+
+\chapter{Ledger rules}\label{ch:rules}
+
+These rules define the state transition. Reject reasons are listed in \S\ref{sec:reasons}.
+
+\section{Transaction validity}
+
+\begin{consrule}[Per-transaction validity]\label{rule:validtx}
+$\Valid_{\mathit{tx}}(\mathit{tx};R,b,h)$ requires the transaction format and expiry rules
+of \S\ref{sec:tx}, and the following checks against the parent state root $R$ and the
+including header's base fee $b$ at inclusion height $h$:
+\begin{enumerate}[nosep,leftmargin=1.6em]
+\item The transaction's real inputs have distinct slots $i$ satisfying $\Mem(C_{\mathrm{in}},i,R)$.
+\item Every real input's signature verifies against its owner and $\dig(\mathit{tx})$
+(Defs.~\ref{def:wots}, \ref{def:digest}, \ref{def:sig}).
+\item Every real output commitment differs from $\EMPTY$ (\texttt{CommitmentIsEmpty}).
+If there are at least two outputs, or if $\texttt{txVersion}=2$ (Def.~\ref{def:bridgelock}), each amount is at least $\FLOOR$ (\texttt{BelowFloor}).
+All amounts satisfy Def.~\ref{def:amounts}.
+\item\label{def:vsize} The realized fee is
+\[
+\mathit{realized\_fee}=\left\lfloor
+ b\,\mathrm{vsize}(\mathit{tx})/\mathrm{VSIZE\_REF}\right\rfloor
+\]
+Here $\mathrm{vsize}$ is the canonical
+serialized transaction length excluding placement fields, and $\mathrm{VSIZE\_REF}$ is the
+$1$-in/$2$-out reference size.
+
+$\mathit{realized\_fee}+\mathit{sec\_fee}$ MUST NOT exceed $\mathit{fee\_max}$
+(\texttt{FeeCeilingExceeded}).
+Lock amounts and registration burns are outside this ceiling.\par
+\item Conservation holds over real inputs and outputs:
+\[
+\sum a_{\mathrm{in}}-\sum a_{\mathrm{out}}-a_{\mathrm{lock}}-f_{\mathrm{reg}}
+=\mathit{realized\_fee}+\mathit{sec\_fee}.
+\]
+A transaction violating this equality is invalid (\texttt{BadConservation}). Here $a_{\mathrm{lock}}=0$ outside version~2,
+$f_{\mathrm{reg}}=\mathrm{REGISTRATION\_FEE}$ for version~3 and zero otherwise, and
+$\mathit{sec\_fee}$ follows Rule~\ref{rule:secfee}. All sums, differences and fee
+calculations in this rule are exact integer arithmetic, not field arithmetic or unsigned
+wrapping subtraction. Intermediate values are signed and wide enough for the operands and products.
+\end{enumerate}
+Version-specific lock and registration checks also apply. Membership reads only $R$;
+block-wide input uniqueness is Rule~\ref{rule:indep}.
+\end{consrule}
+
+\begin{consrule}[Coinbase salt derivation]\label{rule:cbsalt}
+For coinbase output index $0\le i<n_{\rm cb}\le\mathrm{MAXCB}$ at height $h$, the salt MUST be
+\[
+\htwo\bigl([\,(h\bmod 2^{32})\bmod p,0^{11}\,],\ [\,i,0^{11}\,]\bigr).
+\]
+A different salt is invalid (\texttt{CoinbaseBadSalt}).
+\end{consrule}
+
+\section{Block validity and the state transition}
+
+\begin{consrule}[Header validity]\label{rule:headervalid}
+A header MUST satisfy PoW (Def.~\ref{def:pow}) and the difficulty-target requirements
+of Def.~\ref{def:nbits}.
+At $h>0$, \texttt{hashPrevBlock} MUST identify a valid parent header, and the timestamp
+MUST exceed the median of the
+nearest $\min(h,11)$ ancestor timestamps. Sort ascending and select zero-based index
+$\lfloor n/2\rfloor$ for $n$ timestamps. Genesis has no MTP lower bound.
+Activation additionally requires time eligibility under Rule~\ref{rule:futuretime}.
+\end{consrule}
+
+\begin{consrule}[Future-time activation]\label{rule:futuretime}
+Let $\texttt{MAX\_FUTURE\_BLOCK\_TIME}=7200$ seconds. At local system time
+$t_{\mathrm{now}}$, a block is eligible for activation only if
+$\texttt{nTime}\le t_{\mathrm{now}}+\texttt{MAX\_FUTURE\_BLOCK\_TIME}$. A block exceeding
+this bound may be stored but MUST NOT activate or contribute work to fork choice until it
+becomes eligible. It is not permanently invalid; eligibility changes as local time advances.
+\end{consrule}
+
+\begin{consrule}[Bridge count and transaction position]\label{rule:bridgeposition}
+A block MUST contain at most $\texttt{MAX\_BRIDGE\_PROOFS}=\valMAXBRIDGEPROOFS$ bridge operations in total:
+$n_{\mathrm{v2}}+n_{\mathrm{v3}}+n_{\mathrm{rel}}\le\texttt{MAX\_BRIDGE\_PROOFS}$
+(Table~\ref{tab:consts}), and at most $\texttt{MAX\_RELEASE\_BATCHES}=\valMAXRELEASEBATCHES$ batch release proofs
+(Def.~\ref{def:relayedextra}); exceeding either bound is invalid (\texttt{BridgeProofsOverLimit}).
+All $\texttt{txVersion}{=}2$ lock and $\texttt{txVersion}{=}3$ registration transactions in a block
+MUST form a contiguous suffix of the transaction list: no $\texttt{txVersion}{=}1$ transaction may
+appear after any $\texttt{txVersion}{=}2$ or $\texttt{txVersion}{=}3$ transaction. A block violating
+this suffix order is invalid (\texttt{BridgeTxNotLast}, \S\ref{sec:reasons}).
+Proof enforcement is specified in Def.~\ref{def:blockproof}.
+\end{consrule}
+
+\begin{consrule}[Base-fee update]\label{rule:basefee}
+The header field \texttt{baseFee} is $b(h)$. A header whose \texttt{baseFee} $\ne$ the prescribed value is
+invalid (\texttt{BaseFeeWrong}). Genesis: $b(0)=\FFEE$.
+\[
+B(h) \;=\; \valBODYFRAMINGBYTES \;+\; \valCOINBASEOUTVBYTES\cdot n_{\mathrm{cb}}(h)
+ \;+\; \sum_{\mathit{tx}\in h}\mathrm{vsize}(\mathit{tx}) \;+\; \valRELEASEVBYTES\cdot n_{\mathrm{rel}}(h),
+\]
+where $n_{\mathrm{cb}}(h)$ is this block's coinbase output count, $\mathrm{vsize}(\mathit{tx})$ the fee metric
+of Rule~\ref{rule:validtx}(4), $n_{\mathrm{rel}}(h)$ the release count.
+Release witness bytes are not in $B(h)$.
+$\tau_B = \texttt{TARGET\_PAYLOAD} = \texttt{MAX\_PAYLOAD}/2$.
+$L(h)$ is the congestion load of Def.~\ref{def:capclass};
+$\tau_L = \texttt{TARGET\_LOAD} = \texttt{TOP\_SIG\_CLASS}/2$.
+$(U,\tau)$ is whichever of $(B(h),\tau_B)$ and $(L(h),\tau_L)$ has the larger occupancy ratio $U/\tau$
+(cross-multiplication over integers; ties resolve to bytes).
+$D = \texttt{BASE\_FEE\_MAX\_CHANGE\_DENOM} = 8$.
+Compute, using integer arithmetic with $128$-bit intermediates,
+\[
+c=\begin{cases}
+b(h)+\max\!\left(1,\left\lfloor b(h)(U-\tau)/(\tau D)\right\rfloor\right),&U>\tau,\\
+\text{$b(h)-\max\!\left(1,\left\lfloor b(h)(\tau-U)/(\tau D)\right\rfloor\right)$},&U<\tau,\\
+b(h),&U=\tau,
+\end{cases}
+\]
+\[
+b(h+1)=\min\!\left(\mathrm{BASE\_FEE\_MAX},\max(\FFEE,c)\right).
+\]
+The ceiling is $\mathrm{BASE\_FEE\_MAX}=\valBASEFEEMAX$; clamp the full sum
+before narrowing it.
+
+Full nodes MUST independently recompute the prescribed update and reject a mismatch.
+The base step uses $(b(0),B(0),L(0))=(\FFEE,0,0)$;
+$B(0)=L(0)=0$ are sentinels,
+not metrics of the genesis body.
+Proof bindings are specified in Def.~\ref{def:blockproof}.
+Pinned by \path{conformance/fee_model_kats.json}.
+\end{consrule}
+
+\begin{consrule}[Independence]\label{rule:indep}
+All transactions validate against the same $R_{\mathrm{prev}}$ (the parent header's \texttt{stateRoot}) and
+the including block's base fee $b$:
+\begin{enumerate}[label=(\roman*),nosep]
+\item $\forall\, \mathit{tx} \in \mathit{txs}:\ \Valid_{\mathit{tx}}(\mathit{tx}; R_{\mathrm{prev}}, b,h)$;
+\item the block's recorded input slots satisfy Def.~\ref{def:placement}~P2.
+\end{enumerate}
+\end{consrule}
+
+\begin{consrule}[Block transition]\label{rule:transition}
+Starting from the parent's state, ring, registry and nullifier roots:
+\begin{enumerate}[nosep,leftmargin=1.6em]
+\item Apply the state updates in P5's order: matured coinbase insertion, transactions in
+body order, then released-coin insertion. Enforce P1--P9 (Def.~\ref{def:placement}).
+\item Pop the maturity slot and replace it with this block's coinbase commitments
+(Def.~\ref{def:ring}); the popped list is empty for $h\le 2^{d_{\rm ring}}$.
+\item Apply all bridge operations sequentially in canonical block order (Rule~\ref{rule:bridgeposition}):
+first every $\texttt{txVersion}{=}2$ lock credit and $\texttt{txVersion}{=}3$ registration insert in
+transaction order, then every op-$4$ release debit and chain-separated nullifier-IMT insertion
+(Def.~\ref{def:nullifierset}, Rule~\ref{rule:bridgein}) in release-section order. Each operation reads
+the registry and nullifier roots exiting the preceding operation.
+\end{enumerate}
+For each registered spend layer $c$, applying the block's operations in sequence yields
+net balance update
+\[
+\mathit{balance}'[c]=\mathit{balance}[c]
++\sum_{\text{lock at }c} a_{\mathrm{lock}}
+-\sum_{\text{release at }c} a,
+\]
+subject to every intermediate release satisfying $\mathit{balance}_{\mathrm{cur}}[c]\ge a$
+at its step in the sequence (Rule~\ref{rule:bridgein}(3)).
+The resulting state and ring roots MUST equal \texttt{stateRoot} and \texttt{ringRoot},
+respectively. The resulting registry and nullifier roots, together with this block's
+$\mathit{bridgeOpDigest}$, MUST give \texttt{bridgeRoot} under its header-commitment
+formula (Def.~\ref{def:bridgeroot}).
+\end{consrule}
+
+\begin{consrule}[Coinbase reward]\label{rule:coinbase}
+\[
+\mathrm{value}(\cb)=\emis(h)+\sum_{\mathit{tx}}\mathit{sec\_fee}(\mathit{tx})
++\sum_{\mathit{rel}}\mathit{release\_fee}(a_{\mathit{rel}},h),
+\]
+where $\mathrm{value}(\cb)$ is the sum of this block's coinbase output amounts,
+$h$ is its height and $\mathit{release\_fee}(a_{\mathit{rel}},h)$ is the per-release fee of Def.~\ref{def:release}.
+Under- or over-claiming is invalid (\texttt{CoinbaseWrongEmission}).
+
+Realized transaction fees and registration fees are burned.
+Security fees and release fees are paid to the coinbase.\par
+{\postdisplaypenalty=10000
+\[
+\text{$\displaystyle
+\emis(h) = \texttt{EMISSION\_INITIAL}
+\gg \lfloor h/\texttt{HALVING\_INTERVAL}\rfloor$}
+\]
+(integer floor halving, reaching $0$).\par}
+
+For $h\ge1$, $1\le n_{\mathrm{cb}}\le\mathrm{MAXCB}$
+(\mbox{\texttt{CoinbaseWrongEmission}}). Each coinbase output amount lies in $[0,A_{\max}]$
+and is \FLOOR-exempt. A block whose required coinbase total exceeds $\mathrm{MAXCB}\cdot A_{\max}$
+is invalid (\texttt{CoinbaseWrongEmission}).\par
+\end{consrule}
+
+\begin{consrule}[Security fee]\label{rule:secfee}
+At inclusion height $h$, let $k=\lfloor h/\texttt{HALVING\_INTERVAL}\rfloor$.
+\[
+\mathit{sec\_fee}(\mathit{tx}) \;=\; \big\lfloor\, r_{\mathrm{bps}}[k] \cdot \textstyle\sum_{\real} a_{\mathrm{in}} \,/\, 10^{4}\,\big\rfloor.
+\]
+\[
+\begin{array}{c|rrrrrr}
+k&0,\ldots,6&7&8&9&10&\ge11\\
+\hline
+r_{\mathrm{bps}}[k]&4&12&16&18&19&20
+\end{array}
+\]
+\end{consrule}
+
+\begin{consrule}[Reorganization]\label{rule:reorg}
+Implementations MUST support exact inversion: $\mathrm{disconnect}(\mathit{block})$ restores the precise
+prior state --- all committed roots ($R$, $Q$, $\mathit{registryRoot}$, $\mathit{nullifierRoot}$)
+and the separate off-root append-only next indices $i_{\rm next}$ of the registry and the nullifier set ($S$ carries no allocator
+state: its placement is block data, Def.~\ref{def:placement} P8).
+$\mathrm{connect}(B);\mathrm{disconnect}(B)$
+is a root-exact round trip. A disconnected block's nullifier appends are deleted, its
+predecessors' successor pointers restored, and $i_{\rm next}$ rewound (Def.~\ref{def:bridgeimt}).
+On a reorg the chain aggregate is recomputed for the new tip (\S\ref{sec:proofs}).
+\end{consrule}
+
+
+\section{Activation and fork choice}\label{sec:join}
+
+To activate a block is to connect it to the node's selected active chain and apply its
+state transition; merely storing a header, body or proof is not activation.
+A connectable prefix is a chain prefix without gaps in parent linkage whose blocks
+are available, natively valid, time-eligible under Rule~\ref{rule:futuretime} and covered
+as required by Rule~\ref{rule:aggproof}.
+
+\begin{consrule}[Header--transition consistency]\label{rule:join}
+The prior state root is the parent's \texttt{stateRoot} ($R_{\mathrm{genesis}}$ for genesis).
+The transition MUST produce the roots committed by the header (Rule~\ref{rule:transition}).
+Full nodes MUST re-execute the transition, compare the committed roots and enforce
+all native validity rules. Connecting it to the active chain additionally requires the
+activation precondition in Rule~\ref{rule:aggproof}.
+\end{consrule}
+
+
+\begin{consrule}[Chain height, work and fork choice]\label{rule:forkchoice}
+The greatest valid non-genesis height is
+$\texttt{HIST\_MAX\_HEIGHT}=\valHISTMAXHEIGHT$; a higher block cannot activate under
+this rules version. For a non-genesis block $B$ with decoded target $T_B$, define
+\[
+\mathrm{work}(B)=\left\lfloor\frac{2^{256}}{T_B+1}\right\rfloor,
+\qquad
+\mathrm{cumWork}(B)=\mathrm{cumWork}(\mathrm{parent}(B))+\mathrm{work}(B),
+\]
+with genesis cumulative work zero. Arithmetic is exact and MUST NOT wrap.
+Fork choice compares cumulative work only across connectable prefixes whose activation
+respects Rule~\ref{rule:btcfinality}.
+A node changes its active chain only to a prefix with strictly
+greater cumulative work.
+\end{consrule}
+
+\begin{definition}[Bitcoin anchor]\label{def:btcanchor}
+For the natively validated block at height $H$, let $\mathit{id}_H$ be its $32$-byte
+header identifier (Def.~\ref{def:hdrid}). A Bitcoin anchor is an output script
+\[
+\mathrm{hex}(\mathtt{\valBTCAnchorScriptPrefix})\Vert
+\mathrm{ASCII}(\mathtt{\valBTCAnchorMagic})\Vert
+\mathrm{U8}(\valBTCAnchorVersion)\Vert\mathrm{LE64}(H)\Vert\mathit{id}_H,
+\]
+with no trailing opcode or byte. The first two bytes encode \texttt{OP\_RETURN} and the
+minimal direct push of the $\valBTCAnchorPayloadBytes$-byte payload.
+
+A node accepts an anchor only after it has verified the transaction identifier and Merkle
+inclusion against the greatest-work valid Bitcoin-mainnet header chain and
+\[
+h_{\rm btc,tip}-h_{\rm btc,anchor}+1\ge\valBTCAnchorConfirmations.
+\]
+The node MUST also have the natively validated block at $H$ on its active Specie chain,
+MUST obtain exactly $\mathit{id}_H$ from that block, and its active chain MUST extend to height
+at least $H+\valBTCFinalizationDepth$ (equivalently, at least $\valBTCFinalizationDepth$ validated
+successors of the block at $H$). An anchor that fails any comparison has no effect; one awaiting
+the successor depth is reconsidered as the active chain advances.
+
+\end{definition}
+
+\begin{consrule}[Bitcoin-anchored finality]\label{rule:btcfinality}
+Each node maintains a durable, monotonic \emph{finality floor} $F$, initially zero.
+Accepting a Bitcoin anchor $(H,\mathit{id}_H)$ sets $F:=\max(F,H)$ once every check in
+Def.~\ref{def:btcanchor} succeeds, including the $\valBTCFinalizationDepth$-successor Specie
+depth. Those checks---Bitcoin inclusion and confirmation depth, the active-chain identifier at
+$H$, and the Specie successor depth---are rechecked atomically with respect to chain changes
+before the new floor is persisted. The eligibility is a block-depth rule, not a wall-clock
+observation interval: a catching-up node satisfies it immediately on buried history, a freshly
+mined tip only after the depth accrues, and an anchor still short of the depth remains eligible
+for later reconsideration. The confirmation count starts at one
+for the Bitcoin block containing the anchor.
+A node MUST NOT activate a branch whose fork with its active chain is below $F$; equivalently,
+it MUST NOT disconnect a block at height at most $F$, regardless of the candidate branch's work.
+An anchor may restrict a node's later fork choice but MUST NOT cause it to select a branch,
+validate a block or replace native validation. Missing anchor information does not invalidate
+a block and does not lower $F$.
+\end{consrule}
+
+\begin{consrule}[Aggregate availability]\label{rule:aggproof}
+A block $B$ at height $N>\valAGGLAG$ MUST NOT activate until the node holds a verified
+aggregate for a block $A$ on the same branch with
+$\mathrm{height}(A)\ge N-\valAGGLAG$. Here ``same branch'' means $A=B$, $A$ is an
+ancestor of $B$, or $B$ is an ancestor of $A$; sharing only a common ancestor is insufficient.
+Heights $N\le\valAGGLAG$ are exempt from this coverage requirement.
+
+Activation requires a connectable prefix.
+Headers beyond a connectable prefix may be retained, but their work does not make the
+prefix eligible to displace the active chain.
+An unactivated block may be stored as the parent of a candidate descendant; it cannot
+be skipped when connecting that descendant.
+
+Aggregate production is permissionless and has no designated producer.
+Consensus does not separately compensate an aggregate producer.
+The external aggregate verifier MUST:
+\begin{enumerate}[nosep,leftmargin=1.6em,beginpenalty=10000]
+\item check the framing, size and proof under Def.~\ref{def:aggwire};
+\item bind its public inputs to independently derived chain values: the genesis state
+root and header identifier; $A$'s \texttt{stateRoot}, \texttt{hashPow} and height;
+native cumulative work at $A$; the \texttt{network\_id} of the bound genesis identifier;
+and $\mathrm{root}(F_1)$ recomputed
+from the bound genesis identifier (\S\ref{sec:hist}).
+\end{enumerate}
+The aggregate circuit's additional internal transition and header bindings are specified by
+Def.~\ref{def:chainagg}; they are enforced by the profile-designated verifying key rather
+than supplied again as external verifier arguments.
+
+\paragraph{Deferral and fork choice.}
+Nodes MUST defer activation for missing coverage without marking the block or its
+descendants permanently invalid. There is no native-validation fallback.
+Nodes MUST re-evaluate coverage when a suitable aggregate arrives and for the branch
+considered during fork choice or reorganization. Coverage from an abandoned branch
+counts only where the same-branch condition still holds.\par
+
+Nodes MUST reject malformed, oversized, invalid or incorrectly bound aggregate objects
+using the aggregate diagnostics in \S\ref{sec:reasons}; such an object alone does not
+invalidate the block it names. A local verifier failure establishes neither proof nor block invalidity.\par
+
+\end{consrule}
+
+\section{Reject reasons}\label{sec:reasons}
+The transaction- and block-validation enums \texttt{RejectReason} and \texttt{BlockReject}
+match \path{conformance/consensus_constants.json}; ordinals are append-only and never reused.
+Codec diagnostics are separate.
+\texttt{TxInvalid} carries a \texttt{RejectReason}; other diagnostics have no enum ordinal.
+Reject every validity-rule violation, including failures with no assigned code. Codes
+are not fork-choice inputs; reference-API mappings are informative.
+
+Every vector's accept/reject outcome is normative for its stated check, not necessarily
+whole-block validity. Reasons are informative unless the artifact manifest tags the case
+with a named abstract check and \texttt{reason\_scope: normative}. Tags identify cases by
+JSON pointer and name. This also governs explanations in combined \texttt{expect} fields.
+No total diagnostic precedence is required.
+
+\noindent\begin{minipage}{\linewidth}
+\noindent\textbf{Failures outside the numbered enums.}\par\smallskip
+\begin{center}\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{9cm}@{}}
+\toprule
+Condition & Required handling and diagnostic scope \\
+\midrule
+Bad PoW, prescribed \texttt{nBits} mismatch, MTP violation &
+Reject under Rule~\ref{rule:headervalid}; no additional enum ordinal is assigned here. \\
+Unsupported header version or rules version &
+Reject under Def.~\ref{def:header} and Rule~\ref{rule:join}; no additional enum ordinal is assigned here. \\
+Parent unavailable &
+Do not accept until the parent and required ancestry are available and validated.
+Deferral or parent retrieval is node policy; absence alone does not prove invalidity. \\
+State, ring, bridge or payload root mismatch &
+Reject under Rule~\ref{rule:join} and Def.~\ref{def:payload}.
+\texttt{ExecRootMismatch} names only the execution-root check. \\
+Standalone transaction parse failure &
+Reject before transaction validation (\S\ref{sec:txwire}, Def.~\ref{def:sig}).
+No generic codec-failure ordinal is assigned here. Signature parsing also
+enforces the leaf-index bound. \\
+Registry or nullifier capacity exhausted &
+Reject the insertion at capacity (Def.~\ref{def:bridgeimt}).
+No \texttt{BlockReject} ordinal is assigned. \\
+Body exceeds \texttt{MAX\_PAYLOAD} &
+Reject under Rule~\ref{rule:bodysize}; no additional enum ordinal is assigned here. \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{minipage}
+
+
+\paragraph{Per-transaction codes (\texttt{RejectReason}).}
+\begin{enumerate}[nosep,leftmargin=2em]
+\item[0.] \texttt{None}: success.
+\item[1.] \texttt{MalformedNoInputs}: Def.~\ref{def:transaction}, input-count minimum.
+\item[2.] \texttt{MalformedNoOutputs}: Def.~\ref{def:transaction}, output-count minimum.
+\item[3.] \texttt{MalformedDuplicateInput}: reference-only mapping to \texttt{InputSlotConsumed} within one transaction.
+\item[4.] \texttt{BelowFloor}: Rule~\ref{rule:validtx}(3), output floor.
+\item[5.] \texttt{UnknownInput}: reference-only; an input commitment is absent from the supplied state.
+\item[6.] \texttt{ChainedSpendNotAllowed}: reference-only; spending a slot
+created in this block.
+\item[7.] \texttt{DoubleSpendInBatch}: reference-only mapping to \texttt{InputSlotConsumed}.
+\item[8.] \texttt{DuplicateNewCommitment}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[9.] \texttt{BadConservation}: Rule~\ref{rule:validtx}(5).
+\item[10.] \texttt{AmountOverflow}: \S\ref{sec:txwire}, scalar range bounds.
+\item[11.] \texttt{TooManyInputs}: Def.~\ref{def:transaction}, input-count maximum.
+\item[12.] \texttt{TooManyOutputs}: Def.~\ref{def:transaction}, $\MAXOUT$ bound.
+\item[13.] \texttt{FeeBelowMinimum}: fee-stage diagnostic for the
+surplus after deducting
+the lock amount or registration fee below the
+prescribed $\mathit{realized\_fee}+\mathit{sec\_fee}$; whole-block validity is the exact
+equation in Rule~\ref{rule:validtx}.
+\item[14.] \texttt{FeeCeilingExceeded}: Rule~\ref{rule:validtx}(4), signed ceiling.
+\item[15.] \texttt{BadSignature}: Rule~\ref{rule:validtx}(2).
+\item[16.] \texttt{CommitmentIsEmpty}: a new commitment $C = \EMPTY$.
+\item[17.] \texttt{BridgeLockInvalidOutputs}: Def.~\ref{def:transaction}, version-2 output count.
+\item[18.] \texttt{BridgeLockAmountOutOfRange}: Def.~\ref{def:bridgelock}(ii).
+\item[19.] \texttt{BridgeLockChainIdMismatch}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[20.] \texttt{BridgeLockReserveMismatch}: \S\ref{sec:bridgebind}, B1.
+\item[21.] \texttt{BridgeLockFieldsInV1}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[22.] \texttt{BridgeLockMalformedCommitment}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[23.] \texttt{UnsupportedTxVersion}: Def.~\ref{def:transaction}, supported versions.
+\item[24.] \texttt{ExpiredTx}: Def.~\ref{def:txexpiry}, inclusion beyond the expiry height.
+\item[25.] \texttt{BridgeRegisterInvalidOutputs}: Def.~\ref{def:transaction}, version-3 output count.
+\item[26.] \texttt{BridgeLockUnregisteredChain}: Def.~\ref{def:bridgelock}(i), registration.
+\item[27.] \texttt{IndexOutOfRange}: Def.~\ref{def:placement}~P1.
+\item[28.] \texttt{InputSlotMismatch}: Def.~\ref{def:placement}~P2, parent-state membership.
+\item[29.] \texttt{InputSlotConsumed}: Def.~\ref{def:placement}~P2, input-slot reuse.
+\item[30.] \texttt{OutputSlotOccupied}: Def.~\ref{def:placement}~P3.
+\end{enumerate}
+
+\paragraph{Bridge diagnostics (outside \texttt{RejectReason}).}
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item \texttt{NotRegistered}: Rule~\ref{rule:bridgein}(0), registration.
+\item \texttt{Unregistered}: reference-only mapping to \texttt{NotRegistered}.
+\item \texttt{ParamMismatch}: Rule~\ref{rule:bridgein}(1), parameter or anchor binding.
+\item \texttt{BridgeReleaseBadProof}: Rule~\ref{rule:bridgein}(1), proof/VK decoding, verification or VK commitment.
+\item \texttt{BridgeReleaseUnboundPI}: Rule~\ref{rule:bridgein}(1) and Def.~\ref{def:release}, PI equalities after proof verification.
+\item \texttt{BridgeReleaseReplayedNullifier}: Rule~\ref{rule:bridgein}(2), key uniqueness.
+\item \texttt{BridgeReleaseReserveUnderflow}: Rule~\ref{rule:bridgein}(3), sufficient balance.
+\item \texttt{BridgeReleaseMalformed}: a non-canonical Word in $\mathit{chain\_id}$, $\mathit{dest\_owner}$,
+or $\mathit{nf}$.
+
+\item \texttt{BridgeReleaseAmountOverflow}: reference-only diagnostic for a decoded gross amount $a>A_{\max}$.
+\item \texttt{BridgeReleaseAmountLimitExceeded}: $\texttt{MAX\_RELEASE\_AMOUNT}<a\le A_{\max}$.
+\item \texttt{BridgeReleaseBelowFee}: $\mathit{net}=a-\mathit{release\_fee}(a,h)<\FLOOR$ (Def.~\ref{def:release}).
+\item \texttt{BridgeReleaseBadDerivedCoin}: Def.~\ref{def:release}, derived commitment and salt.
+\item \texttt{AnchorAdvanceInvalid}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item \texttt{BridgeRegisterMalformed}: Rule~\ref{rule:bridgeregister}(1).
+\item \texttt{BridgeRegisterEnvelopeViolation}: Rule~\ref{rule:bridgeregister}(2).
+\item \texttt{BridgeRegisterDuplicate}: Rule~\ref{rule:bridgeregister}(3).
+\item \texttt{BridgeRegisterFeeInsufficient}: reference-only diagnostic.
+Registration fees follow Rule~\ref{rule:bridgeregister}(4).
+\item \texttt{BridgeReleaseInactivePool}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item \texttt{BridgeAnchorRecoveryUnauthorized}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\end{itemize}
+
+\paragraph{Block codes (\texttt{BlockReject}).}
+\begin{enumerate}[nosep,leftmargin=2em]
+\item[0.] \texttt{None}: success.
+\item[1.] \texttt{CoinbaseWrongEmission}: Rule~\ref{rule:coinbase}, count or value.
+\item[2.] \texttt{CoinbaseBelowFloor}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[3.] \texttt{CoinbaseDuplicateCommitment}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[4.] \texttt{InputReusedInBlock}: reference-only mapping to \texttt{InputSlotConsumed}.
+\item[5.] \texttt{TxInvalid}$(\mathit{reason})$: wraps a per-transaction failure.
+\item[6.] \texttt{CoinbaseBadSalt}: Rule~\ref{rule:cbsalt}.
+\item[7.] \texttt{BaseFeeWrong}: Rule~\ref{rule:basefee}.
+\item[8.] \texttt{ReleaseBeforeAggLag}: reserved (Table~\ref{tab:reserveddiagnostics}).
+\item[9.] \texttt{ReleaseAtRampHeight}: Rule~\ref{rule:releaseheight}.
+\item[10.] \texttt{MaturedCountMismatch}: Def.~\ref{def:bodygrammar}, matured count.
+\item[11.] \texttt{ExecRootMismatch}: Def.~\ref{def:execroot} and Rule~\ref{rule:join}, header/body equality.
+\item[12.] \texttt{BodyMalformed}: Def.~\ref{def:bodygrammar}, header-selected parse.
+\item[13.] \texttt{BridgeTxNotLast}: Rule~\ref{rule:bridgeposition}, contiguous bridge-transaction suffix order.
+This reason is reported even if that transaction is also otherwise invalid.
+\end{enumerate}
+
+\begin{table}[ht]\centering\small
+\caption{Reserved diagnostics; enum ordinals MUST NOT be reused.}\label{tab:reserveddiagnostics}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Registry / ordinal & Name & Reason \\
+\midrule
+\texttt{RejectReason} / 8 & \texttt{DuplicateNewCommitment} & Index-keyed state \\
+\texttt{RejectReason} / 19 & \texttt{BridgeLockChainIdMismatch} & Same-field derivation \\
+\texttt{RejectReason} / 21 & \texttt{BridgeLockFieldsInV1} & Version-selected parse \\
+\texttt{RejectReason} / 22 & \texttt{BridgeLockMalformedCommitment} & Canonical parser rejects first \\
+\texttt{BlockReject} / 2 & \texttt{CoinbaseBelowFloor} & Coinbase is floor-exempt \\
+\texttt{BlockReject} / 3 & \texttt{CoinbaseDuplicateCommitment} & Duplicates allowed \\
+\texttt{BlockReject} / 8 & \texttt{ReleaseBeforeAggLag} & Replaced by \texttt{ReleaseAtRampHeight} \\
+Separate diagnostic & \texttt{BridgeChainIdOutOfRange} & Chain IDs are Words \\
+Separate diagnostic & \texttt{BridgeReleaseInactivePool} & No minimum-pool condition \\
+Separate diagnostic & \texttt{AnchorAdvanceInvalid} & No launch encoding \\
+Separate diagnostic & \texttt{BridgeAnchorRecoveryUnauthorized} & No launch encoding \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Aggregate and block-admission diagnostics (a separate registry, not \texttt{BlockReject} ordinals):
+\begin{itemize}[nosep,leftmargin=1.4em,beginpenalty=10000,before={\clubpenalty=10000\widowpenalty=10000}]
+\item \texttt{BridgeProofsOverLimit}: Rule~\ref{rule:bridgeposition}, bridge-operation count or batch release-proof count.
+\item \texttt{MissingAggregate}: no verified same-branch aggregate meeting the coverage floor; defer activation
+(Rule~\ref{rule:aggproof}; heights
+$\le \valAGGLAG$ exempt).
+\item \texttt{AggregateTooLarge}: exceeds $\texttt{MAX\_AGG\_SIZE}$ (Def.~\ref{def:aggwire}); a short or malformed object is invalid
+(\texttt{AggregateInvalid}).
+\item \texttt{AggregateInvalid}: framing, version or decode failure, or verification under the pinned key
+fails.
+\item \texttt{AggregatePiMismatch}: public inputs do not equal the verifier-derived values of
+Rule~\ref{rule:aggproof}(2).
+\item \texttt{BlockClassInvalid}: $L_{\mathrm{cap}}$ exceeds the top capacity class
+(Def.~\ref{def:capclass}); the block is invalid, not merely withheld from relay.
+\end{itemize}
+
+\chapter{Zero-knowledge proving}\label{ch:proving}
+
+\section{Proof-system objects}\label{sec:proofs}
+
+\begin{remark}[Proof coverage]
+Together, the composed block proof and chain aggregate attest
+recorded-slot state transitions, conservation, emission, XMSS
+authorization, execution and bridge effects (reserves, nullifiers and foreign proofs),
+PoW against the declared target and cumulative work.
+
+Native validation remains required by Rule~\ref{rule:join}; aggregate verification
+does not establish ASERT, MTP-11 or $\mathit{payloadRoot}$ validity
+(Def.~\ref{def:asert}, Rule~\ref{rule:headervalid}, Def.~\ref{def:payload}).
+\end{remark}
+
+
+\begin{definition}[Execution root]\label{def:execroot}
+There is one leaf per operation, in P5 order (Def.~\ref{def:placement}).
+For each operation, set $\mathrm{leaf}_i=\htwo(A_i,W_i)$ with
+\[
+A_i=\begin{cases}
+[\,4,\mathit{tx\_index},\mathit{idx}_{\mathrm{lo}},\mathit{idx}_{\mathrm{hi}},a_{\mathrm{lo}},a_{\mathrm{hi}},0^6\,],&\mathit{op\_type}=4\text{ (release; \S\ref{sec:bridgeinexec})},\\
+[\,\mathit{op\_type},\mathit{tx\_index},\mathit{idx}_{\mathrm{lo}},\mathit{idx}_{\mathrm{hi}},0^8\,],&\mathit{op\_type}\in\{0,1,2,3,5\}.
+\end{cases}
+\]
+The slot is $\mathit{idx}_{\mathrm{lo}}+2^{16}\mathit{idx}_{\mathrm{hi}}$, with two
+$16$-bit limbs; both are zero for locks and registrations. For a release ($\mathit{op\_type}=4$),
+$(a_{\mathrm{lo}},a_{\mathrm{hi}})=(a\bmod 2^{16},\lfloor a/2^{16}\rfloor)$ binds its wire gross amount $a$
+in limbs $4$ and $5$ (Def.~\ref{def:relayedextra}). Transaction indices follow P5:
+zero for matured coins, $1$-based for transactions, and $n_{\mathrm{tx}}$ for releases.
+\begin{center}
+\begin{tabular}{@{}rll@{}}
+\toprule
+Tag & Operation & $W_i$ \\
+\midrule
+0 & Input delete & Input commitment \\
+1 & Output insert & Output commitment \\
+2 & Matured coinbase insert & Coin commitment \\
+3 & Lock & $\htwo(\mathit{lock\_word},\mathit{mint\_commitment})$ \\
+4 & Release & $\htwo(C_{\mathrm{rel}},\mathit{nf})$ \\
+5 & Registration & $\htwo(\mathit{chain\_id},\mathit{chain\_id})$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Set $\mathit{executionRoot}=\mathrm{fold}(0^{12};\mathrm{leaf}_0,\ldots,
+\mathrm{leaf}_{|\mathrm{ops}|-1})$ (Def.~\ref{def:wordfold}). There is no padding.\par
+ The same witnessed $(\mathit{op\_type},\mathit{tx\_index},\mathit{idx},C)$ operation records determine
+both $R\to R^\prime$ and $\mathit{executionRoot}$.
+Pinned by \path{conformance/execution_kats.json}.
+\end{definition}
+
+\begin{definition}[Composed block proof]\label{def:blockproof}
+The composed block proof denotes the one-block obligations below, realized by component
+proofs and aggregate-circuit bindings. Together they attest the state transition,
+coinbase accounting and ring transition. It MUST enforce Rule~\ref{rule:bridgeposition}'s count and position limits.
+
+\paragraph{Transaction authorization and effects.}
+Transaction authorization MUST bind the prior state root $R$, the signed digest
+of Def.~\ref{def:digest} and the transaction's realized effects.
+The internal effect summary is
+\[
+\eff=[\,n_{\mathrm{in}},n_{\mathrm{out}},\mathit{fee\_max}_{\mathrm{lo}},
+\mathit{fee\_max}_{\mathrm{hi}}\,]
+\;\Vert\; C_{\mathrm{in}}[0:n_{\mathrm{in}}]
+\;\Vert\; C_{\mathrm{out}}[0:n_{\mathrm{out}}].
+\]
+
+It contains $4+12(n_{\mathrm{in}}+n_{\mathrm{out}})$ field elements, without padding.
+The fee-ceiling limbs use the low/high encoding of Def.~\ref{def:amounts}.\par
+
+The proof MUST connect $\eff$ to Def.~\ref{def:digest}'s version-specific signed data,
+including expiry and bridge suffixes. For the floating output, owner and salt are signed
+and the amount follows Rule~\ref{rule:validtx}. Signature verification MUST use the
+message expanded from that digest.
+For each transaction, the composed block proof MUST establish
+$h\le\mathit{expiry\_height}$ and
+$\mathit{realized\_fee}+\mathit{sec\_fee}\le\mathit{fee\_max}$
+using the authenticated block height $h$ and the limits in the signed digest
+(Def.~\ref{def:txexpiry} and Rule~\ref{rule:validtx}).
+The verifier profile (\S\ref{sec:verifierprofile}) specifies the concrete wrapped-proof interfaces.
+
+In padded circuit representations, real flags MUST form a prefix
+($\mathit{real}_{k+1}\Rightarrow\mathit{real}_k$). Padding has zero amount limbs,
+contributes nothing to conservation and carries no signature. Wire encodings contain
+only real records.
+
+\paragraph{Block AIR public inputs.}
+
+The block AIR has $166$ public inputs in this order. Offsets count field elements;
+intervals are half-open. Words have $12$ limbs; scalar pairs are low/high $16$-bit limbs
+except the componentwise amount sums specified below.
+\begin{center}\small
+\begin{tabular}{@{}rl@{}}
+\toprule
+Offsets & Value \\
+\midrule
+$[0,12)$, $[12,24)$ & Entering and exiting state roots \\
+$[24,26)$ & Block emission $\emis(h)$ (Rule~\ref{rule:coinbase}) \\
+$[26,38)$ & First coinbase commitment \\
+$[38,40)$, $[40,42)$ & Input and output amount sums \\
+$[42,54)$ & Execution root \\
+$[54,66)$ & Input-owner digest \\
+$[66,78)$ & First real input commitment, or zero if none \\
+$[78,90)$ & Input-message digest \\
+$[90,94)$ & Base fee: four LE $16$-bit limbs, upper two zero \\
+$[94,106)$ & Realized-fee digest \\
+$[106,118)$ & First matured commitment, or zero if none \\
+$[118,120)$ & Block height \\
+$[120,132)$ & Bridge-op digest \\
+$[132,144)$, $144$ & Second coinbase commitment and presence bit \\
+$[145,157)$, $157$ & Second matured commitment and presence bit \\
+$158$, $159$ & Current fee occupancy $B(h)$, $L(h)$ \\
+$[160,162)$, $162$, $163$ & Parent base fee, $B(h-1)$, $L(h-1)$ \\
+$[164,166)$ & \texttt{network\_id}: low/high $16$-bit limbs \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Commitment and presence inputs MUST describe the actual coinbase and maturation lists.
+Absent commitments are zero; present commitments are nonzero. Presence bits are boolean,
+and a second commitment is present only if the first is present.\par
+The amount sums add each amount's low and high
+limbs separately in the field, without carrying: input deletes contribute to the input
+sum; transaction outputs and lock amounts contribute to the output sum.
+These sums do not wrap in the field under the capacity-class bound:
+$N_{\rm inputs}\le\texttt{TOP\_SIG\_CLASS}=\valSIGCLASSTOP$, and the number of
+output/lock terms is at most $S_{\rm real}\le\valSEGPERSIG\cdot\valSIGCLASSTOP-1$.
+Each term's limb is at most $2^{16}-1$. The constants MUST satisfy
+\[
+\valSIGCLASSTOP(2^{16}-1)<p,\qquad
+(\valSEGPERSIG\cdot\valSIGCLASSTOP-1)(2^{16}-1)<p.
+\]
+
+
+All folds in this paragraph use initial Word $0^{12}$. In real-input order, the owner
+digest folds the owners and the message digest folds each input's message Word.
+That Word folds $[M_j,0^{11}]$ for the sixteen expanded message groups $M_j$ in
+Def.~\ref{def:digest}, in group order. The fee digest folds
+$\mathrm{amount\_word}(\mathit{realized\_fee})$ once per transaction in body order.
+The bridge-op digest is defined in Def.~\ref{def:bridgeroot}.\par
+
+The network key designated by the verifier profile (\S\ref{sec:verifierprofile}) fixes this layout and the wrapped proof interface. Verifiers
+MUST enforce the count, encodings and bindings of that interface.
+
+The chain aggregate binds $Q\to Q^\prime$ and $\mathit{bridgeRoot}$
+(Def.~\ref{def:chainagg}); they are not block AIR public inputs. Within the aggregate circuit,
+$R'$, $Q'$, $\mathit{executionRoot}$, $\mathit{bridgeRoot}$, $\mathit{baseFee}$,
+the authenticated block height and parent linkage are bound to the header data from which
+$\mathit{id}_{\mathrm{latest}}$ is derived. The external verifier checks the smaller
+independently supplied list in Rule~\ref{rule:aggproof}. The proof MUST bind
+$\texttt{formatVersion}$ and $\texttt{rulesVersion}$ to the profile-designated key.
+
+For every state-tree operation, the authenticated path's index bits MUST
+equal its recorded slot in the \texttt{executionRoot} computation (Def.~\ref{def:placement}~P7).
+
+The composed block proof MUST enforce Rule~\ref{rule:basefee}'s update from authenticated parent
+fee and occupancy values. The chain aggregate MUST bind them to the preceding aggregate's
+values, or to Rule~\ref{rule:basefee}'s prescribed genesis fee and occupancy at the base step. The derived fee MUST equal
+the current header's \texttt{baseFee} and the value used for every transaction's realized
+fee and burn. The composed block proof MUST enforce this block's occupancy metrics; the aggregate
+MUST carry them and the current base fee forward.\par
+
+The aggregate MUST enforce these public-input equalities:
+\begin{enumerate}[nosep,leftmargin=1.7em]
+\item \textbf{Matured coinbase.} The leaf popped from the ring opens to $c_0,\ldots,c_{m-1}$; the proof
+recomputes $\mathrm{ring\_leaf}$ (Def.~\ref{def:ring}) and \textsc{insert}s exactly those $c_j$ into $R$.
+\item \textbf{Ring push.} The pushed leaf equals $\mathrm{ring\_leaf}$ of $\cb_h$'s output commitments.
+\item \textbf{Fee split.} The composed block proof MUST enforce each transaction's realized fee
+and conservation equation (Rule~\ref{rule:validtx}), including lock amounts and registration burns.
+The sum of the $\le\mathrm{MAXCB}$ coinbase outputs (each in $[0,A_{\max}]$, committed by
+$[26,38)$ and $[132,145)$) is enforced internally over un-normalized $16$-bit limb sums with signed
+carry to equal $\emis(h)+\sum_{\mathit{tx}}\mathit{sec\_fee}(\mathit{tx})+\sum_{\mathit{rel}}\mathit{release\_fee}(a_{\mathit{rel}},h)$
+(Rule~\ref{rule:coinbase}), supporting totals up to $\mathrm{MAXCB}\cdot A_{\max}$ (including $A_{\max}+1$)
+while public input $[24,26)$ carries only $\emis(h)$. Each release's gross amount $a$ is bound to both
+this coinbase release-fee sum and the batched bridge-block proof via the release execution leaf
+(\S\ref{sec:bridgeinexec}), with emission and fee schedules evaluated at the authenticated block height $h$.
+\item \textbf{Ring slot.} The ring path's slot $i_{\rm ring}$ satisfies $i_{\rm ring} \equiv h\pmod{2^{d_{\rm ring}}}$ at authenticated block height $h$
+($d_{\rm ring}$ in Def.~\ref{def:ring}).
+\item \textbf{Coinbase salt.} The commitment salt equals the value
+prescribed by Rule~\ref{rule:cbsalt} at that height.
+\item \textbf{Component boundaries.} If the prover splits a block transition into consecutive
+proved segments, each segment's exiting state and ring roots MUST equal the next segment's entering roots. These segments introduce no separate consensus object; mismatched
+boundaries MUST be unsatisfiable.
+\item \textbf{Effect--op equality.} Each transaction's input deletes and output inserts
+MUST match its full commitments in $\eff$, including multiplicity. Its lock or registration
+operation MUST match the version-specific signed fields.
+Placement and order MUST follow Def.~\ref{def:placement}~P5--P7.
+No transaction effect may be omitted and no extra transaction operation added.
+\end{enumerate}
+\end{definition}
+
+\begin{definition}[Bridge-tree allocation proof]\label{def:bridgeallocation}
+The composed block proof MUST establish the predecessor's membership, the new key's non-membership
+and both leaf updates of Def.~\ref{def:bridgeimt}. Let $j$ be the new leaf's slot and $R_1$
+the intermediate root after updating the sorted predecessor's pointer but before writing
+the new leaf. Each insertion proof MUST establish:\par
+
+\begin{enumerate}[nosep,leftmargin=1.6em]
+\item $1\le j<2^{\valTREEDEPTH}$, with the append path's index equal to $j$;
+\item the updated predecessor's $\mathit{next\_index}=j$;
+\item slot $j$ opens to $\EMPTY$ under $R_1$;
+\item slot $j-1$ opens to a non-$\EMPTY$ Word under that same $R_1$.
+\end{enumerate}
+\par
+
+
+The predecessor update's exiting root MUST equal the insertion's entering root. The opening
+of $j-1$ is against $R_1$, not the root before the predecessor update.
+
+For a prefix-filled tree (occupied slots exactly $[0,i_{\rm next})$), these boundary
+openings identify $j=i_{\rm next}$; the native allocator stores $i_{\rm next}$ off-root.\par
+\end{definition}
+
+\subsection{Lock proof bindings}\label{sec:bridgebind}
+For each lock, the composed block proof MUST enforce all of the following:
+\begin{description}[nosep,leftmargin=1.8em]
+\item[\textbf{B1 (registry update).}] The proof establishes membership of the credited $\mathit{chain\_id}$ and enforces exactly
+the update of Def.~\ref{def:bridgelock}, with no $S$ insert for the lock.
+The credited amount equals the signed $a_{\mathrm{lock}}$.
+Ordinary spend and coinbase operations do not modify registry leaves or $\mathit{registryRoot}$.\par
+\item[\textbf{B2 (signature).}] The signature verifies against the complete version-$2$
+$\dig(\mathit{tx})$ of Def.~\ref{def:digest}, including counts, fee ceiling, expiry,
+coin words and suffix. The version and $\mathit{tx\_index}$ agree with the executed transaction.\par
+\item[\textbf{B3 (cross-bindings).}] \leavevmode\par
+\begin{enumerate}[nosep,leftmargin=1.6em,label=(\arabic*)]
+\item The execution leaf's $(\mathit{lock\_word},\mathit{mint\_commitment})$ equal
+      the digest's $(W_{\mathrm{lock}},W_{\mathrm{mint}})$.\par
+\item The wire routing key, digest $W_{\mathrm{chain}}$, key used to derive
+      $\mathit{mint\_commitment}$ and credited registry key are equal.\par
+\item Each lock update connects its entering registry root to its exiting registry root and includes
+      the lock leaf in $\mathit{executionRoot}$ and $\mathit{bridgeOpDigest}$ (Defs.~\ref{def:execroot}
+      and~\ref{def:bridgeroot}). Across the block's ordered bridge operations (Rule~\ref{rule:transition}),
+      each operation's exiting registry and nullifier roots equal the next operation's entering roots;
+      the first operation's entering roots equal the parent block's roots and the last operation's exiting
+      roots equal the block's final roots committed in \texttt{bridgeRoot}.\par
+\end{enumerate}
+\end{description}
+
+
+\section{Chain aggregate and history accumulator}\label{sec:integrated}
+
+\begin{definition}[Chain aggregate]\label{def:chainagg}
+The chain aggregate over the capacity-class wrappers uses the following ordered public inputs. Offsets
+are zero-based field-element offsets; intervals are half-open. A root is a $12$-limb Word;
+an identifier is sixteen little-endian $16$-bit groups of its $32$ bytes.
+\begin{center}\small
+\begin{tabular}{@{}rl@{}}
+\toprule
+Offsets & Value \\
+\midrule
+$[0,12)$ & $R_{\mathrm{genesis}}$ \\
+$[12,24)$ & $R_{\mathrm{latest}}$ \\
+$[24,40)$ & $\mathit{id}_{\mathrm{genesis}}$ \\
+$[40,56)$ & $\mathit{id}_{\mathrm{latest}}$ \\
+$[56,72)$ & Cumulative work, sixteen little-endian $16$-bit limbs \\
+$72$ & Height (number of non-genesis blocks aggregated) \\
+$[73,85)$, $[85,97)$ & $Q_{\mathrm{genesis}}$, $Q_{\mathrm{latest}}$ \\
+$[97,109)$, $[109,121)$ & Initial and latest registry roots \\
+$[121,133)$, $[133,145)$ & Initial and latest nullifier roots \\
+$145$, $146$ & Latest base fee: low and high $16$-bit limbs \\
+$147$, $148$ & Latest fee occupancy $B(h)$ and $L(h)$ (Rule~\ref{rule:basefee}) \\
+$[149,151)$ & \texttt{network\_id}: low/high $16$-bit limbs \\
+$[151,163)$ & $\mathrm{root}(F_1)$, derived from $\mathit{id}_{\mathrm{genesis}}$ and checked by the verifier \\
+$[163,451)$ & History frontier $\mathit{hist\_peaks}_{\mathrm{latest}}$: $24$ Words in increasing peak-index order \\
+$[451,459)$ & Cyclic circuit digest ($8$ field elements) \\
+$[459,587)$ & Constants/sigmas Merkle cap ($16$ hashes of $8$ elements) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The pinned production key has $587$ public inputs (\path{conformance/mainnet/fold_vk.json});
+verifiers MUST enforce that count. The final digest and cap, in cap-index order, MUST
+equal those of the pinned verifying key, in addition to successful proof verification.
+The aggregate circuit binds the network pair to the network identified by
+$\mathit{id}_{\mathrm{genesis}}$ and to each wrapped block AIR's network pair.
+$\mathit{id}=\texttt{hashPow}$ (Def.~\ref{def:hdrid}); history values follow \S\ref{sec:hist}.
+The fee and occupancy fields are carried under Rule~\ref{rule:basefee}.
+
+Each block's entering $(R, Q, \mathit{registryRoot}, \mathit{nullifierRoot})$ MUST equal the
+previous aggregate's latest values; each block's $\texttt{hashPrevBlock}$ MUST equal the previous
+$\mathit{id}_{\mathrm{latest}}$; $\mathit{cum\_work}$ MUST advance by that block's work.
+The base case pins $R_{\mathrm{genesis}}$, $Q_{\mathrm{genesis}}$, the sentinel-initialized registry and nullifier roots (Defs.~\ref{def:registry},
+\ref{def:nullifierset}), and
+$\mathit{id}_{\mathrm{genesis}}$.
+$\mathit{bridgeRoot}_{\mathrm{latest}}$ is derived from the latest bridge state and the tip's
+bridge-op-digest.
+
+When $\mathit{bridgeOpDigest}=0^{12}$ (a block with no bridge operations), the chain aggregate
+constrains $\mathit{registryRoot}_{\mathrm{next}}=\mathit{registryRoot}_{\mathrm{prev}}$ and
+$\mathit{nullifierRoot}_{\mathrm{next}}=\mathit{nullifierRoot}_{\mathrm{prev}}$ directly without
+requiring an identity bridge-aggregate proof. When $\mathit{bridgeOpDigest}\ne 0^{12}$, the chain
+aggregate verifies one batched bridge-block proof that establishes the sequential registry and
+nullifier transitions over all $1\le k\le\texttt{MAX\_BRIDGE\_PROOFS}$ bridge operations
+(Rule~\ref{rule:transition}), binds their leaves to $\mathit{bridgeOpDigest}$
+(Def.~\ref{def:bridgeroot}) and verifies up to $\texttt{MAX\_RELEASE\_BATCHES}$ batch release proofs
+($\Pi_{\mathrm{meta}}$) covering all releases in the block under Rule~\ref{rule:bridgein}(1).
+The branch selector $\mathit{bridge\_sel}=(\mathit{bridgeOpDigest}\ne 0^{12})$ is derived
+deterministically inside the aggregate circuit rather than chosen by the prover; soundness of this
+conditional bypass relies on zero-preimage resistance of the Poseidon2-$w24$ fold
+(Def.~\ref{def:bridgeroot}): no computationally bounded adversary can exhibit a non-empty sequence of
+$k\ge 1$ valid bridge execution leaves whose $12$-limb ($\approx 372$-bit) $\mathit{bridgeOpDigest}$
+equals $0^{12}$.
+
+Per block the aggregate decodes that header's $\texttt{nBits}$, checks
+$\texttt{hashPow}\le$ target and advances cumulative work under
+Rule~\ref{rule:forkchoice}.
+
+The aggregate circuit binds the tip header limbs as specified by
+Def.~\ref{def:blockproof}; Rule~\ref{rule:aggproof} specifies the external verifier inputs.
+\end{definition}
+
+\begin{definition}[Aggregate wire object]\label{def:aggwire}
+The relay object is the chain-aggregate proof (Def.~\ref{def:chainagg}), encoded as
+four ASCII bytes \texttt{SAGG}, one version byte \texttt{0x01}, then the proof bytes.
+
+The complete object MUST be at most $\texttt{MAX\_AGG\_SIZE}=\valMAXAGGSIZE$ bytes.
+Verifiers MUST reject oversized objects before parsing and reject a different magic or version.
+They MUST verify under \path{conformance/mainnet/fold_vk.bin} and check that key's bytes
+against the SHA-256 in \path{conformance/mainnet/fold_vk.json}.
+The proof bytes MUST be in canonical encoding as in Def.~\ref{def:envelope}: decoding and
+re-encoding them MUST reproduce them exactly.\par
+ The aggregate is a separate object, excluded from header preimages and block identifiers;
+it need not accompany each block or be included in block serialization.
+\end{definition}
+
+\subsection{Proof-attested history accumulator}\label{sec:hist}
+The aggregate carries a Poseidon2 Merkle Mountain Range over header identifiers.
+Constants: $\texttt{HIST\_PEAKS} = \valHISTPEAKS$ frontier entries,
+$\texttt{HIST\_MAX\_HEIGHT} = \valHISTMAXHEIGHT$ ($= 2^{24}-2$), and the domain tags
+$\mathrm{DOM\_HIST\_LEAF}$, $\mathrm{DOM\_HIST\_NODE}$, $\mathrm{DOM\_HIST\_BAG}$ (\S\ref{sec:domainsep}).
+Pinned by \path{conformance/history_accumulator_kats.json}.
+
+\begin{definition}[History leaf, node, bagging]\label{def:histleaf}
+For a block identifier $\mathit{id}$ (Def.~\ref{def:hdrid}) let $g_{\mathit{id}}$ be its sixteen little-endian
+$16$-bit groups (bytes $2g, 2g{+}1$ for $g\in[0,16)$). Then
+\[
+\begin{gathered}
+\mathrm{leaf}(\mathit{id}) = \Hsh\big([\mathrm{DOM\_HIST\_LEAF},\ g_{\mathit{id}},\ 0^{7}]\big)[0:12],\\
+\mathrm{node}(l, r) = \htwo\big(\htwo(l,r),[\mathrm{DOM\_HIST\_NODE},0^{11}]\big),\\
+\mathrm{bag}(p, a) = \htwo\big(\htwo(p,a),[\mathrm{DOM\_HIST\_BAG},0^{11}]\big),
+\end{gathered}
+\]
+where $l,r$ are the left and right child Words, $p$ is a peak Word, and $a$ the bagging accumulator.
+\end{definition}
+
+\begin{definition}[Frontier and append]\label{def:histappend}
+$F_n$ has $\texttt{HIST\_PEAKS}$ entries and count $0\le n\le2^{24}-1$.
+Entry $i$ holds a height-$i$ peak iff bit $i$ of $n$ is set; otherwise it is zero.
+Determine occupancy from $n$, never from an entry's value. Leaf $h$ is
+$\mathrm{leaf}(\mathit{id}_h)$, including genesis at $h=0$; thus $F_1$ has only entry~0 occupied.
+
+To append leaf Word $x$:
+\begin{enumerate}[nosep,leftmargin=1.6em]
+\item Reject $n>\texttt{HIST\_MAX\_HEIGHT}$; set $c=x$.
+\item Visit entries $i=0,\ldots,\texttt{HIST\_PEAKS}-1$ using bits of the entering count $n$.
+If bit $i$ is set, set $c=\mathrm{node}(F_n[i],c)$ and clear that entry.
+Otherwise store $c$ in entry $i$ and stop; higher entries remain unchanged.
+\item Reject carry beyond the last entry; increment the count to $n+1$.
+\end{enumerate}
+For $\mathrm{root}(F_n)$, start with $a=[\mathrm{DOM\_HIST\_BAG},n,0^{10}]$.
+Visit occupied entries in descending order, setting $a=\mathrm{bag}(F_n[i],a)$; return $a$.
+\end{definition}
+
+\begin{consrule}[History accumulator step]\label{rule:histappend}
+For block $h$, the aggregate MUST enforce $1\le h\le\texttt{HIST\_MAX\_HEIGHT}$ and
+append $\mathrm{leaf}(\mathit{id}_h)$ to $F_h$ using the aggregate-verified identifier.
+The base step ($h=1$) derives $F_1$ from the genesis identifier; later steps use the
+preceding aggregate's frontier. The aggregate MUST expose $F_{h+1}$ as the latest
+frontier and re-derive $\mathit{hist\_anchor}=\mathrm{root}(F_1)$ from the genesis
+identifier at every step under Rule~\ref{rule:aggproof}.\par
+
+The merge schedule uses height bits $0$ through $23$; bits $24$ through $31$ MUST
+be zero. The height limit is specified in Rule~\ref{rule:forkchoice}.\par
+\end{consrule}
+
+\begin{definition}[History inclusion receipt]\label{def:histproof}
+Receipts are not consensus objects.
+A receipt contains the claimed height $h$, the full header at $h$ and a sibling-Word
+list from leaf level upward. A verifier that accepts receipts MUST apply the following
+checks against a verified aggregate at height $h_{\rm tip}$:
+\begin{enumerate}[nosep,leftmargin=1.6em]
+\item Set $n=h_{\rm tip}+1$ and require $0\le h<n$.
+\item In descending order of occupied entries, assign contiguous leaf intervals of length $2^k$
+to each entry $k$, starting at zero. Select the interval containing $h$; call its start $i_{\rm start}$.
+\item Require exactly $k$ siblings, each a canonical Word. Recompute the identifier from
+the supplied header (Def.~\ref{def:hdrid}) and set $c=\mathrm{leaf}(\mathit{id}_h)$.
+\item At level $\ell=0,\ldots,k-1$, set $c=\mathrm{node}(c,\mathit{path}[\ell])$ if
+bit $\ell$ of $h-i_{\rm start}$ is zero, otherwise $c=\mathrm{node}(\mathit{path}[\ell],c)$.
+\item Require $c=\mathit{hist\_peaks}_{\mathrm{latest}}[k]$ of that verified aggregate.
+\end{enumerate}
+The claimed header is authenticated only if all checks pass. The verifier derives the peak, interval
+and orientation; it MUST NOT accept prover-selected positions. Verification uses the
+authenticated frontier, not a bagged root alone. A receipt is checked against its specific tip.
+\end{definition}
+
+
+\begin{definition}[Verifying key]
+The network definition MUST designate the exact block-proof and chain-aggregate
+verifying-key bytes and their digests under \S\ref{sec:verifierprofile}.
+\end{definition}
+
+\subsection{Verifier profile}\label{sec:verifierprofile}
+This specification adopts the profile in \path{docs/spec/verifier-profile.json} to define proof encodings and
+verification behavior not specified algorithmically here. The profile covers aggregate
+and registered release proofs: parsers, verifier-key formats, Fiat--Shamir transcripts,
+extension fields, width-$16$ Poseidon2, FRI, recursion and public-input bindings.
+It does not replace native block validation or the registry, reserve and nullifier rules.
+
+\paragraph{Designation.}
+{\raggedright
+ Profile version $1$ fixes the source and dependency digests, Rust
+\texttt{nightly-2026-08-16} and the Linux x86-64 reference verifier.
+Release envelope version $\valEnvelopeVersion$ uses the serialized common data in
+\path{docs/spec/verifier-profile/release-common.bin}.
+The production inner FRI parameters are blowup $16$, $57$ queries and $16$ grinding bits;
+outer recursion uses blowup $16$, $54$ queries and $22$ grinding bits with reduction arity $4$.
+Both extension degrees are $8$. The verifier initializes FRI mode $0$ before constructing
+common data or verifying a proof and keeps that mode fixed for its lifetime.\par}
+
+The designated profile MUST identify the immutable source revision including vendored changes,
+locked dependencies, exact build settings and toolchain, verification entry points,
+network VK artifacts and release-envelope common-data artifact.
+Each release verifier profile MUST also designate $D_{\rm release}$ (Def.~\ref{def:envelope}).
+Each artifact MUST have
+an exact byte format and cryptographic digest. The profile MUST fix runtime options that
+change acceptance; developer or test modes MUST NOT substitute for the designated mode.
+Independent implementations MUST reproduce the designated acceptance behavior under the
+same trusted inputs, including parsing behavior. Changes affecting acceptance require
+an explicit consensus-version decision.
+
+Aggregate VK bytes are trusted network configuration. Release VK bytes are untrusted
+verifier-only data checked against the registered commitment and trusted envelope common
+data; they MUST NOT supply the common data themselves. Verifiers MUST use the designated
+profile and key rather than library defaults.
+
+\Needspace{13\baselineskip}
+\section{Security and formal verification}\label{sec:security}
+
+\paragraph{Cryptographic security.}
+The designated recursive proof system targets classical soundness bounded above by
+approximately 124 bits through its commitment hash; the concrete bound and its cryptographic
+assumptions are given in the accompanying soundness analysis [11].
+
+\paragraph{Formal verification.}
+The Lean formalization proves conditional soundness and completeness results
+for the value-relevant consensus model. The companion paper [12] maps the formal results
+to this specification and records their assumptions.
+
+\chapter{Constants}\label{sec:params}
+
+Table~\ref{tab:consts} lists the consensus values. Network-specific parameters are fixed
+by the network definition.
+
+\paragraph{Normative artifact bundle.}
+% SPEC_ARTIFACT_BUNDLE_SHA256: e7b96e6332515ad811112c9ff830c1166122cb38038c102326f4b4ad2a95c651
+Bundle version $5$ has manifest SHA-256
+\begin{center}\small\texttt{e7b96e6332515ad811112c9ff830c1166122cb38038c102326f4b4ad2a95c651}\end{center}
+and is enumerated in \path{docs/spec/spec-artifacts.json}, which records the
+specification, rules and export versions and the exact SHA-256 and byte length of each
+file. The listed files and stated scopes are normative; unlisted files are not.
+The bundle includes \path{conformance/consensus_constants.json}, the generated TeX values, the width-$24$ hash and Bitcoin-anchor profiles, envelope pins and selected
+conformance suites.
+Generated TeX MUST reproduce those source values.
+Vector inputs and expected results constrain only their stated cases.
+
+The conformance suite is export $\valExportVersion$ for specification version
+$\valSpecVersion$ and rules version $\valRulesVersion$. Component cases specify their
+named checks; satisfying one component case does not establish whole-block validity.\par
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{5.4cm}>{\raggedright\arraybackslash}p{8.2cm}@{}}
+\caption{Consensus values.}\label{tab:consts}\\
+\toprule
+Constant & Value \\
+\midrule
+\endfirsthead
+\toprule
+Constant & Value \\
+\midrule
+\endhead
+$\MAXIN$, $\MAXOUT$ & $\valMAXINPUTS$, $\valMAXOUTPUTS$ \\
+$\mathrm{MAXCB}$ & $\valMAXCB$ coinbase outputs; fixed by Def.~\ref{def:ring} \\
+\texttt{MAX\_RELEASE\_PROOF\_BYTES} & $\valMAXRELEASEPROOFBYTES$ bytes \\
+\texttt{MAX\_RELEASE\_VK\_BYTES} & $\valMAXRELEASEVKBYTES$ bytes \\
+\texttt{MAX\_RELEASE\_AMOUNT} & $\valMAXRELEASEAMOUNT$ units, gross \\
+Units per coin; $A_{\max}$ & $\valUNITSPERCOIN$; $\valAMAX$ units \\
+$\FFEE$ & $\valFFEEUNITS$ units; base-fee floor and minimum release-fee floor (Def.~\ref{def:release}) \\
+$\FLOOR$ & $\valFLOORUNITS$ units \\
+\texttt{EMISSION\_INITIAL} & $\valEMISSIONINITIAL$ units \\
+\texttt{HALVING\_INTERVAL} & $\valHALVING$ blocks; emission is zero from era $\valEMISSIONZEROERA$ \\
+Security-fee schedule & Rule~\ref{rule:secfee} \\
+State depth; capacity & $\valTREEDEPTH$; $\valCAPACITY$ slots \\
+Ring depth; maturity & $\valRINGDEPTH$; $\valCOINBASEMATURITY$ blocks (Def.~\ref{def:ring}) \\
+$I$, $\lambda$ & $\valBLOCKINTERVAL$\,s; $\valASERTHALFLIFE$\,s \\
+\texttt{MAX\_TARGET} & $\valMAXTARGET$; compact \texttt{0x\valMAXTARGETCOMPACT} \\
+\texttt{MAX\_PAYLOAD} & $\valMAXPAYLOAD$ bytes \\
+\texttt{TARGET\_PAYLOAD} & $\texttt{MAX\_PAYLOAD}/2$ \\
+Fee occupancy bytes: framing / coinbase output / release &
+$\valBODYFRAMINGBYTES$ / $\valCOINBASEOUTVBYTES$ / $\valRELEASEVBYTES$ \\
+\texttt{SIG\_CLASSES} & $\{\valSIGCLASSES\}$ \\
+\texttt{SEG\_PER\_SIG\_EQUIV} & $\valSEGPERSIG$ (Def.~\ref{def:capclass}) \\
+\texttt{TOP\_SIG\_CLASS} & $\valSIGCLASSTOP$ signatures (largest capacity class) \\
+\texttt{TARGET\_LOAD} & $\texttt{TOP\_SIG\_CLASS}/2$ \\
+\texttt{VSIZE\_REF} & $\valVSIZEREF$ fee-accounted bytes (Rule~\ref{rule:validtx}(4)) \\
+\texttt{BASE\_FEE\_MAX\_CHANGE\_DENOM} & $\valBASEFEEDENOM$ \\
+\texttt{BASE\_FEE\_MAX} & $\valBASEFEEMAX$ units per reference transaction \\
+XMSS height / authentication nodes & $\valXMSSHEIGHT$ / $\valAUTHNODES$ \\
+WOTS base / chains & $\valWOTSW$ / $\valWOTSCHAINS$ \\
+Key randomizer elements: seed / tree & $\valKPSEEDELEMS$ / $\valKPTREEELEMS$ \\
+\texttt{SIG\_BYTES} & $\valSIGBYTES$ bytes \\
+\texttt{AGG\_LAG} & $\valAGGLAG$ blocks \\
+\texttt{MAX\_AGG\_SIZE} & $\valMAXAGGSIZE$ bytes, including framing \\
+\texttt{HIST\_PEAKS}; \texttt{HIST\_MAX\_HEIGHT} & $\valHISTPEAKS$; $\valHISTMAXHEIGHT$ \\
+Derived live-state occupancy at the history limit &
+$\lfloor\valTerminalIssuedUnits/\valFLOORUNITS\rfloor+
+\valMAXCB\cdot\valHISTMAXHEIGHT=\valStateOccupancyBound<\valCAPACITY$
+(margin $\valStateCapacityMargin$ slots); cleared slots are reusable from the following block (P3) \\
+Bitcoin anchor magic / version / payload & \texttt{\valBTCAnchorMagic} / $\valBTCAnchorVersion$ / $\valBTCAnchorPayloadBytes$ bytes \\
+Bitcoin anchor confirmation floor & $\valBTCAnchorConfirmations$ Bitcoin-mainnet confirmations \\
+\texttt{MAX\_BRIDGE\_PROOFS} & $\valMAXBRIDGEPROOFS$ lock, register and release operations per block (Rule~\ref{rule:bridgeposition}) \\
+\texttt{MAX\_RELEASE\_BATCHES} & $\valMAXRELEASEBATCHES$ batch release proofs ($\Pi_{\mathrm{meta}}$) per block (Def.~\ref{def:relayedextra}) \\
+\texttt{MIN\_LOCK\_AMOUNT} & $\valMINLOCKAMOUNT$ units (smallest gross clearing $\FLOOR$ at terminal $40$\,bps; Def.~\ref{def:bridgelock}) \\
+\texttt{REGISTRATION\_FEE} & $\valREGISTRATIONFEE$ units ($\valREGFEEFLOORMULT\times\FLOOR$), burned (Rule~\ref{rule:bridgeregister}) \\
+\texttt{RELEASE\_EPOCH\_CAP} & reserved; \texttt{UNLIMITED} at launch \\
+\bottomrule
+\end{longtable}
+Domain tags are in \S\ref{sec:domainsep}; the release-proof envelope and its FRI
+requirements are in Def.~\ref{def:envelope}. The $1$-in/$2$-out reference transaction
+adds $12$ placement bytes to its fee-accounted size. Total scheduled emission is
+$\valTOTALSUPPLYCOINS$ coins before burns (Rule~\ref{rule:coinbase}).
+
+\paragraph{Genesis and network pins.}
+The network genesis identifier is represented in this publication by the dummy value
+\begin{center}\small\texttt{\valPublicationGenesisId}\end{center}
+The operational genesis header and identifier are not disclosed here.
+The dummy value is illustrative and does not designate a network.\par
+A network definition MUST fix the exact genesis header and identifier, the exact
+\texttt{MAX\_TARGET} and its compact encoding, ring depth and profile-designated verifier-key
+bytes and digests. The genesis timestamp
+is the header's timestamp; the ASERT anchor is defined in Def.~\ref{def:asert}. Different ring depths require their corresponding network keys.
+
+Genesis has height zero, no coinbase, transactions or releases, and no registered spend layers.
+It has no serialized producer body.
+Its parent identifier is $0^{32}$ and its base fee is $\FFEE$.
+Its payload root is the value fixed in the network-designated genesis header.
+Its state and ring are empty. Genesis roots for ring depth $7$ are
+listed in \S\ref{app:kat}. The configured genesis header MUST satisfy the header rules,
+including PoW. Conformance fixture headers do not select a network's genesis.
+
+\paragraph{Transaction signing domain.}\label{sec:signingdomain}
+The network identifiers are $\valMainnetNetworkId$ for mainnet,
+$\valTestnetNetworkId$ for testnet and $\valRegtestNetworkId$ for regtest. Each launch
+schedule contains one entry: $\mathit{fork\_id}=0$, activated at height zero.\par
+ Each network definition MUST fix an unsigned $32$-bit \texttt{network\_id} and a schedule of
+unsigned $32$-bit \texttt{fork\_id} values. Activation heights MUST strictly increase, starting
+at zero; identifiers MUST NOT repeat within the schedule. At inclusion height $h$, the entry
+with greatest activation height $\le h$ applies, including during historical validation and reorgs.
+Networks requiring replay isolation MUST use distinct \texttt{network\_id} values. A fork
+requiring replay isolation MUST activate a distinct signing-domain pair; ordinary upgrades
+preserve the pair. Native signature validation and the composed block proof MUST bind the digest to
+the configured pair at the authenticated block height. Transactions MUST NOT select either value;
+neither is a transaction wire field.
+Transaction identifiers MUST be computed using the signing domain applicable at inclusion.
+A transaction identifier is stable across heights within one signing domain.
+Authorizations for a previous domain do not carry across its replacement.\par
+
+
+\section{Reference values}\label{app:kat}
+A conforming implementation MUST reproduce the cases in the normative artifact bundle, including these suites (paths relative to \texttt{conformance/}):
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Topic & Vector file \\
+\midrule
+Transaction encodings and digests & \path{tx_kats.json} \\
+Registry & \path{registry_kats.json} \\
+Registration envelopes & \path{registration_kats.json} \\
+Payload commitments & \path{payload_kats.json} \\
+Nullifier set & \path{nullifier_kats.json} \\
+Release verification & \path{bridge_release_kats.json} \\
+Difficulty adjustment & \path{difficulty_kats.json} \\
+Execution commitments & \path{execution_kats.json} \\
+Fee model & \path{fee_model_kats.json} \\
+History accumulator & \path{history_accumulator_kats.json} \\
+Producer body & \path{producer_body_kats.json} \\
+Parser boundaries & \path{parse_boundary_kats.json} \\
+Placement & \path{placement_kats.json} \\
+Coinbase & \path{coinbase_kats.json} \\
+\bottomrule
+\end{tabular}
+\end{center}
+Root Words below use display hex: concatenate each canonical limb as eight
+hex digits in limb-index order. This differs from wire encoding, which emits each limb
+as four little-endian bytes (Def.~\ref{def:word}). SHA-256 digests use byte-order hex.
+
+
+{\raggedright The parameter digest $\mathrm{PD}$ is SHA-256 of the width-$24$ profile's
+\texttt{round\_constants.beginning}, \texttt{partial} and \texttt{ending} arrays,
+in that order (Def.~\ref{def:hash}). Each canonical value is encoded as four little-endian
+bytes; full-round arrays use row-major order (rounds before lanes).
+The $215$ constants occupy $860$ bytes.\par}
+
+\begin{center}\begin{tabular}{>{\raggedright\arraybackslash}p{0.32\textwidth} >{\ttfamily\scriptsize\collectcell\seqsplit}p{0.62\textwidth}<{\endcollectcell}}
+\toprule
+Object & Value \\
+\midrule
+Parameter digest $\mathrm{PD}$ & 3e655afa2a31236862dc2b12444a5e9fcf5e723a65cc0d8020503d5536d583a8 \\
+$R_{\mathrm{genesis}} = z_{30}$ (empty depth-$30$ state tree) & 0b0d385d50091c12003c74d130a81da81614843263228c4e42d42ae64908ac2f5fc32e7b371ab14f0c2abd9e34b2270d \\
+$Q_{\mathrm{genesis}} = z_8$ (empty depth-$7$ ring) & 7d4c31d106a60a1731fa077e5db28ce02f25ab6d628bcf68354847186281a3160b83cc2f2df9fd613a4b80a54be0d65c \\
+$\mathit{registryRoot}_{\mathrm{genesis}}$ & 7a975ed46dcd43d43676e0f57791b95a5801d12976e10b3a11398bfb35236c2d46e083be1fac7c610a7ffe583a7ba0ef \\
+$\mathit{nullifierRoot}_{\mathrm{genesis}}$ & 606ef4ca1578f7112398c67e41da155963485e3e54da4d4051c7194c266f0262674692135298f3d73d7252870931ef1d \\
+$\mathit{bridgeRoot}_{\mathrm{genesis}}$ & 57a581620dea46ef77b57718447c51bb6e0b1772377842b60ec3ef292cb66ef008ff5c7f574a11a86b2d04e076b51f0b \\
+\bottomrule
+\end{tabular}\end{center}
+
+\chapter*{References}
+\begin{description}[nosep,leftmargin=2.7em,style=sameline]
+\item[{[1]}] S.~Bradner, \emph{Key words for use in RFCs to Indicate Requirement Levels}, RFC~2119. (Normative: conformance language, \S\ref{sec:reasons} and throughout.)
+\item[{[2]}] NIST, \emph{Secure Hash Standard}, FIPS~180-4. (Normative: SHA-256 in Def.~\ref{def:payload}.)
+\item[{[3]}] \emph{BLAKE3 specification} (O'Connor, Aumasson, Neves, Wilcox-O'Hearn). (Normative external algorithm for Def.~\ref{def:pow}.)
+\item[{[4]}] L.~Grassi, D.~Khovratovich, M.~Schofnegger, \emph{Poseidon2: A Faster Version of the Poseidon Hash Function}, AFRICACRYPT 2023. (Informative origin of the hash, Def.~\ref{def:hash}.)
+\item[{[5]}] Telos Network Plonky3, revision \texttt{cf7bd91}; KoalaBear width-$24$
+Poseidon2 profile and proving substrate. (Profile provenance for Def.~\ref{def:hash};
+the canonical algorithm and vectors are fixed by the normative artifact named there.)
+\item[{[6]}] M.~Toomim, J.~Sechet, \emph{aserti3-2d}. (Informative origin of the difficulty rule; Def.~\ref{def:asert} is the normative formula.)
+\item[{[7]}] A.~H\"ulsing, \emph{W-OTS+ --- Shorter Signatures for Hash-Based Signature Schemes} (AFRICACRYPT 2013); A.~H\"ulsing et al., \emph{RFC 8391 (XMSS)}; NIST \emph{FIPS 205 (SLH-DSA)}. (Informative security references for the Winternitz one-time signature construction, Def.~\ref{def:wots}.)
+\item[{[8]}] B.~Laurie, A.~Langley, E.~Kasper, \emph{Certificate Transparency}, RFC~6962, \S2.1. (Normative only for the SHA-256 Merkle Tree Hash construction in Def.~\ref{def:payload}; not for Certificate Transparency's other protocols.)
+\item[{[9]}] {\raggedright Plonky2, as adapted by the vendored GoldiBear fork in
+\path{prover/fold/vendor/plonky2_goldibear}. (Implementation reference for recursion,
+\S\ref{sec:proofs}; generic upstream Plonky2 does not identify the network's verifier.
+The verifier artifact and configuration are designated under \S\ref{sec:verifierprofile}.)\par}
+\item[{[10]}] Bitcoin Core, commit \texttt{\seqsplit{\valBTCConsensusPin}}.
+(Normative reference for Bitcoin-mainnet header, work and transaction-inclusion verification in
+Def.~\ref{def:btcanchor}; the network is pinned by genesis hash in that definition.)
+\item[{[11]}] {\raggedright The Specie Developers, \emph{Classical and Post-Quantum Soundness of the
+Specie Proof System}, \path{docs/papers/specie-soundness-analysis.pdf}.\par}
+\item[{[12]}] {\raggedright The Specie Developers, \emph{A verified algebraic model of block execution
+in Specie: Conditional soundness and completeness}, \path{docs/papers/specie-block-validity.pdf}.\par}
+\end{description}
+
+\end{document}

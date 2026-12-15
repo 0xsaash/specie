@@ -1,0 +1,22 @@
+# anydel_recurrence gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [2961]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 18 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+((l[2962] * l[2961]) * ((1 - l[2965]) - l[6053]))
+((l[3443] - (lp[1] * (l[2954] + (l[2959] * l[2961])))) - l[4379])
+(FIRST * l[2961])
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[66]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[67]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[68]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[69]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[70]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[71]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[72]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[73]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[74]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[75]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[76]))
+(LAST * ((1 - ((l[2961] + l[2954]) - (l[2961] * l[2954]))) * pub[77]))
+(TRANS * ((1 - lp[3]) * (n[2961] - l[2961])))
+(TRANS * (lp[3] * (n[2961] - ((l[2961] + l[2954]) - (l[2961] * l[2954])))))
+(l[2964] - ((lp[1] * l[2954]) * (1 - l[2961])))

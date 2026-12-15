@@ -1,0 +1,4 @@
+# Ignore the cargo build output directory and backup copies of the lockfile.
+
+/target
+Cargo.lock.bak

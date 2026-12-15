@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Emit formal/Specie/Machines/AnchorSat.lean: the row-0 anchor gates, discharged per column.
+
+113 of the 1332 gate obligations in `ModPremises` have the shape `FIRST * (l C)`: column C is
+zero on row 0, across 112 distinct columns. Since `first r` is 0 off the first row, each reduces to
+`t.main 0 C = 0`, a constraint on the construction: whatever fills column C must put 0 in row 0.
+The generated module states that obligation per column instead of inside 113 gate statements.
+The gate list and columns are parsed from the premise lists, not transcribed.
+"""
+import importlib.util
+import os
+import re
+import glob
+import sys
+import collections
+
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gate_roots as _gate_roots
+
+
+def bundle_gates():
+    """Return the gates a root names other than through a lift list."""
+    return _gate_roots.root_gates()
+
+
+ROOT = os.environ.get("SPECIE_ROOT", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")))
+
+D = os.path.join(ROOT, "formal/Specie")
+
+def _extracted_import(region, _cache={}):
+    """Map a region name to its `import Specie.<pkg>.Extracted<R>` line."""
+    if not _cache:
+        import glob as _g
+        for _f in _g.glob(os.path.join(D, "**", "Extracted*.lean"), recursive=True):
+            _cache[os.path.basename(_f)[:-5]] = os.path.relpath(_f, D)[:-5].replace(os.sep, ".")
+    mod = _cache.get("Extracted" + region)
+    assert mod, ("no module found for region %r -- looked for Extracted%s.lean anywhere under %s; a "
+                 "missing import is a module that will not compile, so this fails rather than emit it"
+                 % (region, region, D))
+    return "import Specie.%s\n" % mod
+
+OUT = os.path.join(D, "Machines/AnchorSat.lean")
+
+spec = importlib.util.spec_from_file_location(
+    "gcb", os.path.join(ROOT, "ci/lean/gen_col_builder.py"))
+gcb = importlib.util.module_from_spec(spec)
+sys.modules["gcb"] = gcb
+spec.loader.exec_module(gcb)
+
+
+BUNDLE_STRUCTS = [("DerivGates", "Machines/DerivedRanges.lean"), ("MatGates", "Machines/MaturationGates.lean"),
+                  ("AccGates", "Machines/AccumulatorRanges.lean"), ("SecAccGates", "Machines/AccumulatorRanges.lean")]
+
+
+
+
+def gate_ids_of_modpremises():
+    file_defs, ns_file = {}, {}
+    for f in glob.glob(os.path.join(D, "**", "*.lean"), recursive=True):
+        lines = open(f).read().splitlines(); dd = {}
+        for i, l in enumerate(lines):
+            if l.startswith("namespace "):
+                ns_file.setdefault(l.split()[1], os.path.basename(f))
+            m = re.match(r"^def ([A-Za-z_][A-Za-z_0-9'_]*)\s*:\s*List Gate\s*:=\s*(.*)$", l)
+            if m:
+                body = m.group(2); j = i + 1
+                while body.count("[") > body.count("]") and j < len(lines):
+                    body += " " + lines[j].strip(); j += 1
+                dd[m.group(1)] = body.strip()
+        if dd:
+            file_defs[os.path.basename(f)] = dd
+
+    def ids(fname, body, seen=0, acc=None):
+        if acc is None: acc = []
+        if seen > 8: return acc
+        for lit in re.findall(r"\[([^\[\]]*)\]", body):
+            for tok in lit.split(","):
+                tok = tok.strip()
+                if tok: acc.append(tok)
+        for tok in re.findall(r"(?<![\w.'])([A-Za-z_][A-Za-z_0-9'_]*)(?![\w.'])",
+                              re.sub(r"\[[^\[\]]*\]", "", body)):
+            if tok in file_defs.get(fname, {}):
+                ids(fname, file_defs[fname][tok], seen + 1, acc)
+        return acc
+
+    src = open(os.path.join(D, "Machines/AuthorizationModP.lean")).read().splitlines()
+    n = next(i for i, l in enumerate(src) if l.startswith("structure ModPremises"))
+    k, sat = n + 1, []
+    while k < len(src):
+        l = src[k]
+        if l.startswith(("structure ", "def ", "theorem ", "end ")): break
+        m = re.match(r"^  ([A-Za-z_][A-Za-z_0-9]*) : (.*)$", l)
+        if m:
+            name, rest = m.group(1), m.group(2); j = k + 1
+            while j < len(src) and src[j].startswith("      ") and not re.match(r"^  [A-Za-z_]", src[j]):
+                rest += " " + src[j].strip(); j += 1
+            if rest.strip().startswith("SatAllModP"): sat.append(rest.strip())
+            k = j; continue
+        k += 1
+    out = []
+    for ty in sat:
+        arg = re.match(r"^SatAllModP t (.+)$", ty).group(1).strip()
+        if arg.startswith("["):
+            out += ids("AuthorizationModP.lean", arg)
+        else:
+            ns, _, dn = arg.rpartition(".")
+            fn = ns_file.get(ns) or ns_file.get("Specie." + ns) or "AuthorizationModP.lean"
+            if dn in file_defs.get(fn, {}):
+                out += ids(fn, file_defs[fn][dn])
+    return sorted(set(out))
+
+
+BODY = re.compile(r"^def (o?gc\d+) \(l n lp np pub_ : Row\) \(FIRST LAST TRANS : Int\) : Int := (.*)$")
+ANCHOR = re.compile(r"^\(FIRST \* \(l (\d+)\)\)$")
+
+HEADER = '''-- THE row 0 ANCHOR GATES, DISCHARGED PER COLUMN. GENERATED by ci/lean/gen_anchor_sat.py -- do not edit.
+--
+-- 113 of the 1332 gate obligations `ModPremises` carries have the shape `FIRST * (l C)`, over 112 distinct
+-- columns. `SatModP` quantifies over every row, but `Trace.first r` is 0 on every row but the first, so each
+-- of those obligations is exactly one fact: `t.main 0 C = 0`.
+--
+-- That is a constraint ON THE CONSTRUCTION, not a free pass. Whatever fills column C must put zero in row 0.
+-- For the column builder's recurrence columns it holds by their base case -- 302 of its 318 recurrence
+-- columns are seeded literally 0 -- and for the others it has to be arranged deliberately. Stating it
+-- per column is the point: 113 gate statements become 112 checkable facts about row 0.
+import Specie.Machines.KoalaLift
+import Specie.Gen.AirColumns
+%%IMPORTS%%
+set_option linter.unusedVariables false
+
+namespace Specie.Machines.AnchorSat
+
+open Specie.Trace Specie.Lift
+
+variable {t : Trace}
+
+/-- **A COLUMN THAT IS ZERO ON ROW 0 SATISFIES ITS ANCHOR GATE.** Off row 0 the selector is zero, so the
+    gate vanishes whatever the column holds; on row 0 the selector is one and the column carries it. -/
+theorem anchor_sat {C : Nat} (h : t.main 0 C = 0) :
+    SatModP t (fun l _ _ _ _ FIRST _ _ => FIRST * l C) := by
+  intro r _
+  rcases Nat.eq_zero_or_pos r with rfl | hpos
+  · simp only [Specie.Trace.first, if_pos rfl, h, mul_zero]
+    simp
+  · have : r ≠ 0 := by omega
+    simp only [Specie.Trace.first, if_neg this, zero_mul]
+    simp
+
+'''
+
+
+def main():
+    bodies = {}
+    for f in glob.glob(os.path.join(D, "**", "*.lean"), recursive=True):
+        ns = None
+        for l in open(f).read().splitlines():
+            if l.startswith("namespace "): ns = l.split()[1]
+            m = BODY.match(l)
+            if m and ns: bodies[ns + "." + m.group(1)] = m.group(2).strip()
+
+    anchors = []
+    for g in sorted(set(gate_ids_of_modpremises()) | set(bundle_gates())):
+        b = bodies.get(g)
+        if b is None: continue
+        m = ANCHOR.match(b)
+        if m:
+            anchors.append((g, int(m.group(1))))
+    assert anchors, "no anchor gates found - the shape or the premise lists moved"
+
+    cols = sorted(set(c for _, c in anchors))
+    regions = sorted(set(g.split(".")[2] for g, _ in anchors))
+    imports = "".join(_extracted_import(rg) for rg in regions)
+    o = [HEADER.replace("%%IMPORTS%%", imports)]
+    o.append("/-- the %d columns the anchor gates name -/\n" % len(cols))
+    o.append("def anchorCols : List Nat :=\n  [%s]\n\n" % ", ".join(str(c) for c in cols))
+    o.append("/-- **the obligation**: every anchored column is zero on row 0 -/\n")
+    o.append("def AnchorsZero (t : Trace) : Prop := ∀ c ∈ anchorCols, t.main 0 c = 0\n\n")
+
+    for g, c in anchors:
+        short = g.replace("Specie.Extracted.", "").replace(".", "_")
+        o.append("theorem sat_%s (h : AnchorsZero t) : SatModP t %s :=\n" % (short, g))
+        o.append("  anchor_sat (h %d (by simp [anchorCols]))\n" % c)
+
+    o.append("\n/-- **NON-VACUITY.** The all-zero main half satisfies the obligation, so the %d theorems\n"
+             "    above are not statements about an empty set. -/\n" % len(anchors))
+    o.append("theorem anchorsZero_satisfiable :\n")
+    o.append("    AnchorsZero { T := 1, main := fun _ _ => 0, pp := fun _ _ => 0, pub_ := fun _ => 0 } :=\n")
+    o.append("  fun _ _ => rfl\n")
+    o.append("\nend Specie.Machines.AnchorSat\n")
+
+    text = "".join(o)
+    open(OUT, "w").write(text)
+    print("wrote %s: %d anchor gates over %d columns (%d lines)"
+          % (OUT, len(anchors), len(cols), text.count("\n")))
+
+
+if __name__ == "__main__":
+    main()

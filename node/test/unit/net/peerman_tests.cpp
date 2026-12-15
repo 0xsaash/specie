@@ -1,0 +1,392 @@
+// Copyright (c) 2024-present The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or https://www.opensource.org/licenses/mit-license.php.
+
+#include <chain.h>
+#include <chainparams.h>
+#include <chainstate/aggregate_relay.h>
+#include <chainstate/release_batch_relay.h>
+#include <consensus/fold/aggregate_verifier.hpp>
+#include <consensus/params.h>
+#include <crypto/sha256.h>
+#include <interfaces/mining.h>
+#include <net_processing.h>
+#include <pow.h>
+#include <primitives/block.h>
+#include <protocol.h>
+#include <sync.h>
+#include <test/util/net.h>
+#include <test/util/setup_common.h>
+#include <tx/release_batch.hpp>
+#include <util/check.h>
+#include <util/time.h>
+#include <validation.h>
+#include <validationinterface.h>
+
+#include <boost/test/unit_test.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+BOOST_FIXTURE_TEST_SUITE(peerman_tests, RegTestingSetup)
+
+static constexpr int64_t NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS = 144;
+
+static void mineBlock(node::NodeContext& node, std::chrono::seconds block_time)
+{
+    auto curr_time = GetTime<std::chrono::seconds>();
+    SetMockTime(block_time);
+    auto mining{interfaces::MakeMining(node)};
+    auto block_template{mining->createNewBlock({}, false)};
+    BOOST_REQUIRE(block_template);
+    CBlock block{block_template->getBlock()};
+    while (!CheckProofOfWork(block.GetHash(), block.nBits, node.chainman->GetConsensus())) ++block.nNonce;
+    block.fChecked = true;
+    SetMockTime(curr_time);
+    Assert(node.chainman->ProcessNewBlock(std::make_shared<const CBlock>(block), true, true, nullptr));
+    node.validation_signals->SyncWithValidationInterfaceQueue();
+}
+
+BOOST_AUTO_TEST_CASE(connections_desirable_service_flags)
+{
+    std::unique_ptr<PeerManager> peerman = PeerManager::make(*m_node.connman, *m_node.addrman, nullptr, *m_node.chainman, *m_node.mempool, *m_node.warnings, {});
+    auto consensus = m_node.chainman->GetParams().GetConsensus();
+
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(ServiceFlags(NODE_NETWORK)) == ServiceFlags(NODE_NETWORK));
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(ServiceFlags(NODE_NETWORK | NODE_WITNESS)) == ServiceFlags(NODE_NETWORK));
+
+    ServiceFlags peer_flags{NODE_NETWORK_LIMITED};
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK));
+
+    auto tip = WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Tip());
+    uint64_t tip_block_time = tip->GetBlockTime();
+    int tip_block_height = tip->nHeight;
+    peerman->SetBestBlock(tip_block_height, std::chrono::seconds{tip_block_time});
+
+    SetMockTime(std::chrono::seconds{tip_block_time + 1});
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK_LIMITED));
+
+    SetMockTime(GetTime<std::chrono::seconds>() + std::chrono::seconds{consensus.nPowTargetSpacing * (NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS - 1)});
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK_LIMITED));
+
+    SetMockTime(GetTime<std::chrono::seconds>() + std::chrono::seconds{consensus.nPowTargetSpacing * 2});
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK));
+
+    m_node.validation_signals->RegisterValidationInterface(peerman.get());
+
+    mineBlock(m_node, std::chrono::seconds{tip_block_time + 1});
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK));
+
+    mineBlock(m_node, GetTime<std::chrono::seconds>());
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK_LIMITED));
+
+    SetMockTime(GetTime<std::chrono::seconds>() + std::chrono::seconds{consensus.nPowTargetSpacing * NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS + 1});
+    BOOST_CHECK(peerman->GetDesirableServiceFlags(peer_flags) == ServiceFlags(NODE_NETWORK));
+}
+
+BOOST_AUTO_TEST_CASE(relbatch_handler_oversized_unsolicited_phase_a_refund)
+{
+    struct StubReleaseRelay final : specie::chainstate::IReleaseBatchRelay {
+        bool submit_return{false};
+        int submit_calls{0};
+        std::vector<uint256> submitted_ids;
+
+        bool ReleaseRelayEnabled() const override { return true; }
+        bool ShouldSkipReleaseBatch(const uint256&) const override { return false; }
+        bool ReadReleaseBatch(const uint256&, std::vector<uint8_t>&) const override { return false; }
+        bool SubmitRelayedReleaseBatch(int64_t, std::span<const uint8_t> raw) override
+        {
+            ++submit_calls;
+            uint256 id;
+            CSHA256().Write(raw.data(), raw.size()).Finalize(id.begin());
+            submitted_ids.push_back(id);
+            return submit_return;
+        }
+    };
+
+    StubReleaseRelay stub;
+    auto connman = std::make_unique<ConnmanTestMsg>(0x1337, 0x1337, *m_node.addrman, *m_node.netgroupman, Params());
+    PeerManager::Options opts{};
+    opts.release_batch_relay = &stub;
+    auto peerman = PeerManager::make(*connman, *m_node.addrman, nullptr, *m_node.chainman, *m_node.mempool, *m_node.warnings, opts);
+
+    CConnman::Options copts;
+    copts.m_msgproc = peerman.get();
+    copts.m_local_services = ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY);
+    copts.nSendBufferMaxSize = 16 * 1024 * 1024;
+    copts.nReceiveFloodSize = 16 * 1024 * 1024;
+    connman->Init(copts);
+
+    NodeId next_id{0};
+    auto add_peer = [&](ServiceFlags svcs) -> CNode& {
+        const NodeId id = next_id++;
+        CAddress addr{LookupNumeric("127.0.0.1", static_cast<uint16_t>(10000 + id)), NODE_NONE};
+        CNode* n = new CNode(
+            id, nullptr, addr, id, 0,
+            CAddress{}, "", ConnectionType::INBOUND, false, 0);
+        connman->AddTestNode(*n);
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        connman->Handshake(*n, true, svcs,
+                           ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY), PROTOCOL_VERSION, true);
+        connman->FlushSendBuffer(*n);
+        return *n;
+    };
+
+    auto push_raw_relbatch = [&](CNode& n, std::vector<uint8_t> raw) {
+        CSerializedNetMsg msg;
+        msg.m_type = NetMsgType::RELBATCH;
+        msg.data = std::move(raw);
+        BOOST_REQUIRE(connman->ReceiveMsgFrom(n, std::move(msg)));
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        connman->ProcessMessagesOnce(n);
+    };
+
+    {
+        // Each oversized relbatch costs 20 and the peer is discouraged at 100: four keep it, the fifth drops it.
+        CNode& p_over = add_peer(ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY));
+        std::vector<uint8_t> big(specie::tx::MAX_RELEASE_BATCH_WIRE_BYTES + 1, 0x42);
+        for (int i = 0; i < 4; ++i) {
+            push_raw_relbatch(p_over, big);
+        }
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            peerman->SendMessages(p_over);
+        }
+        BOOST_CHECK_MESSAGE(!p_over.fDisconnect, "four oversized relbatches (score 80) must not disconnect");
+        push_raw_relbatch(p_over, big);
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            peerman->SendMessages(p_over);
+        }
+        BOOST_CHECK(p_over.fDisconnect);
+        BOOST_CHECK_EQUAL(stub.submit_calls, 0);
+    }
+
+    {
+        CNode& p_unsol = add_peer(ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY));
+        for (int i = 0; i < 4; ++i) {
+            std::vector<uint8_t> small_raw(32, static_cast<uint8_t>(0x10 + i));
+            push_raw_relbatch(p_unsol, std::move(small_raw));
+        }
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            peerman->SendMessages(p_unsol);
+        }
+        BOOST_CHECK_MESSAGE(!p_unsol.fDisconnect, "four unsolicited relbatches (score 80) must not disconnect");
+        push_raw_relbatch(p_unsol, std::vector<uint8_t>(32, 0x14));
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            peerman->SendMessages(p_unsol);
+        }
+        BOOST_CHECK(p_unsol.fDisconnect);
+        BOOST_CHECK_EQUAL(stub.submit_calls, 0);
+    }
+
+    {
+        stub.submit_return = false;
+        std::vector<CNode*> peers;
+        for (int p = 0; p < 4; ++p) {
+            peers.push_back(&add_peer(ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY)));
+        }
+        for (int k = 0; k < 33; ++k) {
+            CNode& peer = *peers[k % 4];
+            std::vector<uint8_t> raw(64, 0);
+            raw[0] = static_cast<uint8_t>(k & 0xFF);
+            raw[1] = static_cast<uint8_t>((k >> 8) & 0xFF);
+            raw[2] = 0xAA;
+            uint256 bid;
+            CSHA256().Write(raw.data(), raw.size()).Finalize(bid.begin());
+
+            BOOST_REQUIRE(connman->ReceiveMsgFrom(peer, NetMsg::Make(NetMsgType::INV, std::vector<CInv>{CInv(MSG_RELEASE_BATCH, bid)})));
+            {
+                LOCK(NetEventsInterface::g_msgproc_mutex);
+                connman->ProcessMessagesOnce(peer);
+            }
+            connman->FlushSendBuffer(peer);
+
+            push_raw_relbatch(peer, std::move(raw));
+            BOOST_CHECK(!peer.fDisconnect);
+        }
+        BOOST_CHECK_EQUAL(stub.submit_calls, 33);
+    }
+
+    {
+        stub.submit_return = true;
+        std::vector<uint256> filler_ids;
+        for (int p = 0; p < 8; ++p) {
+            CNode& pf = add_peer(ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY));
+            for (int j = 0; j < 4; ++j) {
+                std::vector<uint8_t> fraw(64, 0);
+                fraw[0] = static_cast<uint8_t>(0xF0 + p);
+                fraw[1] = static_cast<uint8_t>(j);
+                uint256 fid;
+                CSHA256().Write(fraw.data(), fraw.size()).Finalize(fid.begin());
+                filler_ids.push_back(fid);
+
+                BOOST_REQUIRE(connman->ReceiveMsgFrom(pf, NetMsg::Make(NetMsgType::INV, std::vector<CInv>{CInv(MSG_RELEASE_BATCH, fid)})));
+                {
+                    LOCK(NetEventsInterface::g_msgproc_mutex);
+                    connman->ProcessMessagesOnce(pf);
+                }
+                connman->FlushSendBuffer(pf);
+                push_raw_relbatch(pf, std::move(fraw));
+            }
+        }
+        BOOST_REQUIRE_EQUAL(filler_ids.size(), 32u);
+
+        CNode& p_drop = add_peer(ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY));
+        CNode& p_bak  = add_peer(ServiceFlags(NODE_NETWORK | NODE_RELEASE_RELAY));
+        std::vector<uint8_t> raw(64, 0x77);
+        uint256 bid;
+        CSHA256().Write(raw.data(), raw.size()).Finalize(bid.begin());
+
+        BOOST_REQUIRE(connman->ReceiveMsgFrom(p_drop, NetMsg::Make(NetMsgType::INV, std::vector<CInv>{CInv(MSG_RELEASE_BATCH, bid)})));
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            connman->ProcessMessagesOnce(p_drop);
+        }
+        BOOST_REQUIRE(connman->ReceiveMsgFrom(p_bak, NetMsg::Make(NetMsgType::INV, std::vector<CInv>{CInv(MSG_RELEASE_BATCH, bid)})));
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            connman->ProcessMessagesOnce(p_bak);
+        }
+        connman->FlushSendBuffer(p_drop);
+        connman->FlushSendBuffer(p_bak);
+
+        p_drop.fDisconnect = true;
+        peerman->OnReleaseBatchP2pFinished(filler_ids[0]);
+        connman->FlushSendBuffer(p_bak);
+
+        const int before = stub.submit_calls;
+        push_raw_relbatch(p_bak, std::move(raw));
+        BOOST_CHECK(!p_bak.fDisconnect);
+        BOOST_CHECK_EQUAL(stub.submit_calls, before + 1);
+    }
+
+    connman->ClearTestNodes();
+}
+
+BOOST_AUTO_TEST_CASE(aggproof_unsolicited_flood_and_solicited_verdicts)
+{
+    struct StubAggRelay final : specie::chainstate::IAggregateRelay {
+        bool pull{false};
+        int32_t verify_rc{0};
+        int verify_calls{0};
+        size_t last_size{0};
+
+        bool AggregateRelayEnabled() const override { return true; }
+        bool HasAggregate(const uint256&) const override { return false; }
+        bool ReadAggregate(const uint256&, std::vector<uint8_t>&) const override { return false; }
+        bool ActiveAggregate(uint256&, std::vector<uint8_t>&) const override { return false; }
+        int64_t CoverageHeight() const override { return -1; }
+        int64_t CoverageForAnnouncement(const uint256&) const override { return -1; }
+        bool AggPullTarget(uint256& out_target, int64_t& out_coverage) const override
+        {
+            out_target = uint256::ONE;
+            out_coverage = -1;
+            return pull;
+        }
+        int32_t VerifyAndStoreAggregate(const uint256&, std::span<const uint8_t>) override { return verify_rc; }
+        int32_t VerifyStoreAndNoteAggRound(const uint256&, std::span<const uint8_t> agg, uint64_t,
+                                           const uint256&, int64_t) override
+        {
+            ++verify_calls;
+            last_size = agg.size();
+            return verify_rc;
+        }
+        uint64_t CurrentAggEpoch() const override { return 1; }
+        void NoteAggRoundOutcome(uint64_t, specie::chainstate::AggRoundOutcome) override {}
+    };
+
+    StubAggRelay stub;
+    auto connman = std::make_unique<ConnmanTestMsg>(0x1337, 0x1337, *m_node.addrman, *m_node.netgroupman, Params());
+    PeerManager::Options opts{};
+    opts.aggregate_relay = &stub;
+    auto peerman = PeerManager::make(*connman, *m_node.addrman, nullptr, *m_node.chainman, *m_node.mempool, *m_node.warnings, opts);
+
+    CConnman::Options copts;
+    copts.m_msgproc = peerman.get();
+    copts.m_local_services = ServiceFlags(NODE_NETWORK);
+    copts.nSendBufferMaxSize = 16 * 1024 * 1024;
+    copts.nReceiveFloodSize = 16 * 1024 * 1024;
+    connman->Init(copts);
+
+    NodeId next_id{0};
+    auto add_peer = [&]() -> CNode& {
+        const NodeId id = next_id++;
+        CAddress addr{LookupNumeric("127.0.0.1", static_cast<uint16_t>(20000 + id)), NODE_NONE};
+        CNode* n = new CNode(id, nullptr, addr, id, 0, CAddress{}, "", ConnectionType::INBOUND, false, 0);
+        connman->AddTestNode(*n);
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        connman->Handshake(*n, true, ServiceFlags(NODE_NETWORK), ServiceFlags(NODE_NETWORK), PROTOCOL_VERSION, true);
+        connman->FlushSendBuffer(*n);
+        return *n;
+    };
+    auto push_agg = [&](CNode& n, size_t size) {
+        BOOST_REQUIRE(connman->ReceiveMsgFrom(n, NetMsg::Make(NetMsgType::AGGPROOF, uint256::ONE, std::vector<uint8_t>(size, 0x5a))));
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        connman->ProcessMessagesOnce(n);
+        peerman->SendMessages(n);
+    };
+
+    // Unsolicited aggregates are discarded unverified; the eighth in one window discourages the peer.
+    {
+        stub.pull = false;
+        CNode& p = add_peer();
+        for (int i = 0; i < 7; ++i) push_agg(p, 64);
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "seven unsolicited aggregates must not disconnect");
+        push_agg(p, 64);
+        BOOST_CHECK_MESSAGE(p.fDisconnect, "the eighth unsolicited aggregate must disconnect");
+        BOOST_CHECK_EQUAL(stub.verify_calls, 0);
+    }
+
+    stub.pull = true;
+
+    // A solicited reply over 2 MiB is dropped unverified without blame; exactly 2 MiB is verified.
+    {
+        CNode& p = add_peer();
+        push_agg(p, 2 * 1024 * 1024 + 1);
+        BOOST_CHECK(!p.fDisconnect);
+        BOOST_CHECK_EQUAL(stub.verify_calls, 0);
+
+        CNode& q = add_peer();
+        stub.verify_rc = 0;
+        push_agg(q, 2 * 1024 * 1024);
+        BOOST_CHECK(!q.fDisconnect);
+        BOOST_CHECK_EQUAL(stub.verify_calls, 1);
+        BOOST_CHECK_EQUAL(stub.last_size, size_t{2 * 1024 * 1024});
+    }
+
+    // A missing local verifying key is not the sender's fault.
+    {
+        CNode& p = add_peer();
+        stub.verify_rc = specie::consensus::fold::VK_UNAVAILABLE;
+        push_agg(p, 64);
+        BOOST_CHECK_EQUAL(stub.verify_calls, 2);
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "VK_UNAVAILABLE must not punish the peer");
+    }
+
+    // Any other positive verdict is an invalid aggregate and disconnects on the first offence.
+    {
+        CNode& p = add_peer();
+        stub.verify_rc = 1;
+        push_agg(p, 64);
+        BOOST_CHECK_EQUAL(stub.verify_calls, 3);
+        BOOST_CHECK_MESSAGE(p.fDisconnect, "an invalid solicited aggregate must disconnect");
+    }
+
+    // Already held and unknown-ancestor replies are not punished once.
+    for (const int32_t rc : {specie::chainstate::AGG_ALREADY_HELD, int32_t{-1}}) {
+        CNode& p = add_peer();
+        stub.verify_rc = rc;
+        const int before = stub.verify_calls;
+        push_agg(p, 64);
+        BOOST_CHECK_EQUAL(stub.verify_calls, before + 1);
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "rc " << rc << " must not disconnect");
+    }
+
+    connman->ClearTestNodes();
+}
+
+BOOST_AUTO_TEST_SUITE_END()

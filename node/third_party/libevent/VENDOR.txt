@@ -1,0 +1,4 @@
+VENDORED from https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz
+upstream_tag=release-2.1.13-stable (79ddfb460847999b807cba76d04e73891f29c6ee)
+sha256(tarball)=f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c
+pruned: sample/ test/ (built with EVENT__DISABLE_{OPENSSL,TESTS,SAMPLES,BENCHMARK,REGRESS}=ON, static)

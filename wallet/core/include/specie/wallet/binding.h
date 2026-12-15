@@ -1,0 +1,177 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// The bind-once signer: a stateful oracle over a grow-only map from derivation path to
+// (digest, replay blob), with at most one record per path. It centralizes one-time-key discipline:
+// the map is the persisted form of every signature.
+// Signing is deterministic, so signatures are never stored; they are regenerated on demand.
+// Bindings are write-once and unordered, so merging two maps is set union.
+// Signer rules, with no override: an unbound path is bound durably before sigma is emitted;
+// a bound path with the same digest regenerates the identical sigma;
+// a bound path with a different digest is refused, since re-signing discloses a one-time key.
+
+#ifndef SPECIE_WALLET_BINDING_H
+#define SPECIE_WALLET_BINDING_H
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "specie/wallet/signer.h"
+#include "specie/wallet/leaf_cursor.h"
+#include "specie/wallet/xmss_tree.h"
+#include "specie/wallet/tx.h"
+
+namespace specie::wallet {
+
+// A derivation coordinate (change, index, leaf): (change, index) picks the address tree.
+struct Path {
+  uint32_t change = 0;
+  uint32_t index = 0;
+  uint32_t leaf = 0;
+  bool operator<(const Path& o) const { return std::tie(change, index, leaf) < std::tie(o.change, o.index, o.leaf); }
+  bool operator==(const Path& o) const { return change == o.change && index == o.index && leaf == o.leaf; }
+};
+
+// Frozen data for rebuilding a v1 or v2 (bridge lock) wire; the last output amount is omitted.
+struct ReplayBlob {
+  uint8_t version = 1;
+  uint32_t network_id = 0;
+  uint32_t fork_id = 0;
+  uint64_t fee_max = 0;
+  uint64_t expiry_height = 0;
+  Hash chain_id{};
+  uint64_t a_lock = 0;
+  uint32_t mint_selector = 0;
+  Hash dest{};
+  Hash nonce{};
+  std::vector<Hash> inputs;
+  std::vector<TxOut> outputs;
+
+  std::vector<uint8_t> serialize() const;
+  static std::optional<ReplayBlob> deserialize(const std::vector<uint8_t>& b);
+  bool operator==(const ReplayBlob& o) const;
+};
+
+// One bound path record: the signed digest and the replay blob that reproduces its transaction.
+struct Binding {
+  Msg dig{};
+  ReplayBlob replay;
+};
+
+// Thrown when a path is already bound to a different digest; carries the prior digest.
+struct AlreadyBoundToOther : std::runtime_error {
+  Msg other;
+  explicit AlreadyBoundToOther(const Msg& d)
+      : std::runtime_error("bind_and_sign: path already bound to a different dig (one-time-key reuse refused)"),
+        other(d) {}
+};
+// Thrown by resign when the path has no binding.
+struct Unbound : std::runtime_error {
+  Unbound() : std::runtime_error("resign: path is not bound") {}
+};
+// Thrown when a wire version other than v1 or v2 is presented for binding.
+struct UnbindableVersion : std::runtime_error {
+  UnbindableVersion() : std::runtime_error("bind_and_sign: only v1/v2 wires bind") {}
+};
+// Thrown when a new binding is refused because the vault replica is stale.
+struct StaleFreshness : std::runtime_error {
+  StaleFreshness() : std::runtime_error("bind_and_sign: vault replica is stale (freshness gate)") {}
+};
+
+// Result of checking a binding store against a seed: Match, Foreign, Absent or Unreadable.
+enum class SeedStoreMatch {
+  Match,
+  Foreign,
+  Absent,
+  Unreadable,
+};
+// Non-throwing check of a binding store's seed fingerprint against the seed seed_for derives.
+SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::function<Seed(const Path&)>& seed_for);
+
+// Signer that binds each path to one digest durably before emitting its signature.
+class BindOnceSigner {
+public:
+  // Takes a per-path seed function and the map file (empty means in-memory); loads existing bindings.
+  BindOnceSigner(std::function<Seed(const Path&)> seed_for, std::string store_path);
+
+  // Enables static-address mode: signs leaf p.leaf of an address tree and persists its state.
+  void set_tree_provider(
+      std::function<XmssTree&(uint32_t change, uint32_t index)> tree_for,
+      std::function<void(uint32_t change, uint32_t index, const std::vector<uint8_t>& state)> persist_state);
+
+  // Enrols this device against the vault's leaf-range claims, consulted on every leaf selection.
+  void set_device(std::string device_id, std::function<std::vector<RangeRecord>()> ranges_for);
+
+  // True iff static-address mode is active; the caller then must not choose the leaf.
+  bool static_addressing() const { return bool(tree_for_); }
+
+  // With a device enrolled, a device holding no range for the branch is refused, never given the
+  // whole tree; defaulting to the full range is how two devices pick the same leaf.
+  // Next unconsumed leaf: max of range floor, highest bound leaf plus one, and tree cursor.
+  uint64_t next_leaf_for(uint32_t change, uint32_t index) const;
+
+  // Binds an unbound path before signing, re-signs the same digest, or throws AlreadyBoundToOther.
+  std::vector<uint8_t> bind_and_sign(const Path& p,
+                                     const Msg& dig,
+                                     const ReplayBlob& replay,
+                                     bool freshness_prechecked = false);
+
+  // Regenerates the signature of an existing binding without a freshness check; throws Unbound.
+  std::vector<uint8_t> resign(const Path& p) const;
+
+  // Sets the vault-freshness gate; when it returns false, new bindings are refused.
+  void set_freshness(std::function<bool()> fresh) { fresh_ = std::move(fresh); }
+
+  // Checking freshness per input could flip mid-commit on a block arrival and leave a partial binding.
+  // Evaluates the freshness gate once, so a multi-input batch commits under one decision.
+  bool freshness_ok() const { return !fresh_ || fresh_(); }
+
+  // Sets an external lower bound on consumed leaves, folded into next_leaf_for's maximum.
+  void set_floor_provider(std::function<uint64_t(uint32_t, uint32_t, bool)> f) { floor_for_ = std::move(f); }
+
+  // Returns the bound digest for the exact path, or nullopt.
+  std::optional<Msg> is_bound(const Path& p) const;
+
+  // True iff any leaf of the address (change, index) is bound.
+  bool is_address_used(uint32_t change, uint32_t index) const;
+
+  // Returns the stored replay blob of a bound path, or nullopt.
+  std::optional<ReplayBlob> replay_of(const Path& p) const;
+
+  // Merges vault bindings by set union, keeping existing paths; returns the number added.
+  size_t adopt_bindings(const std::map<Path, Binding>& incoming);
+
+  // Returns a snapshot copy of the binding map, taken under the lock.
+  std::map<Path, Binding> bindings() const;
+  size_t size() const {
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    return map_.size();
+  }
+
+private:
+  std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
+  void persist() const;
+  void load();
+
+  std::function<Seed(const Path&)> seed_for_;
+  std::function<uint64_t(uint32_t, uint32_t, bool)> floor_for_;
+  std::string device_id_;
+  std::function<std::vector<RangeRecord>()> ranges_for_;
+  std::function<XmssTree&(uint32_t, uint32_t)> tree_for_;
+  std::function<void(uint32_t, uint32_t, const std::vector<uint8_t>&)> persist_state_;
+  std::string store_path_;
+  std::map<Path, Binding> map_;
+  std::function<bool()> fresh_;
+  mutable std::map<Path, std::vector<uint8_t>> sig_cache_;
+  mutable std::recursive_mutex mu_;
+};
+
+}
+
+#endif

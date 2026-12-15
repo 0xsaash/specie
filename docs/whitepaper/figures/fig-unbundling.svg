@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 18 960 315" font-family="'Times New Roman', 'Nimbus Roman', 'Liberation Serif', serif">
+  <defs>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="7.5" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8" fill="none" stroke="#111" stroke-width="1.4"/>
+    </marker>
+  </defs>
+  <rect x="20" y="18" width="960" height="315" fill="#fff"/>
+
+  <!-- stage 1: agree on everything -->
+  <text x="168" y="52" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">agree on everything</text>
+  <text x="168" y="80" text-anchor="middle" font-size="20" font-style="italic" fill="#333">Bitcoin</text>
+  <rect x="38" y="98" width="260" height="156" rx="8" fill="none" stroke="#111" stroke-width="1.4"/>
+  <text x="168" y="130" text-anchor="middle" font-size="20" fill="#000">order every transaction</text>
+  <line x1="54" y1="141" x2="282" y2="141" stroke="#333" stroke-width="0.6"/>
+  <text x="168" y="168" text-anchor="middle" font-size="20" fill="#000">validate every transaction</text>
+  <line x1="54" y1="179" x2="282" y2="179" stroke="#333" stroke-width="0.6"/>
+  <text x="168" y="206" text-anchor="middle" font-size="20" fill="#000">store the full history</text>
+  <line x1="54" y1="217" x2="282" y2="217" stroke="#333" stroke-width="0.6"/>
+  <text x="168" y="244" text-anchor="middle" font-size="20" fill="#000">prevent double-spending</text>
+  <text x="168" y="290" text-anchor="middle" font-size="18" font-style="italic" fill="#333">every node re-executes</text>
+  <text x="168" y="314" text-anchor="middle" font-size="18" font-style="italic" fill="#333">everything, forever</text>
+
+  <!-- stage 2: verify each transfer -->
+  <text x="500" y="52" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">verify each transfer</text>
+  <text x="500" y="80" text-anchor="middle" font-size="20" font-style="italic" fill="#333">FastPay</text>
+  <rect x="370" y="98" width="260" height="118" rx="8" fill="none" stroke="#111" stroke-width="1.4"/>
+  <text x="500" y="130" text-anchor="middle" font-size="20" fill="#000">validate every transfer</text>
+  <line x1="386" y1="141" x2="614" y2="141" stroke="#333" stroke-width="0.6"/>
+  <text x="500" y="168" text-anchor="middle" font-size="20" fill="#000">store the full history</text>
+  <line x1="386" y1="179" x2="614" y2="179" stroke="#333" stroke-width="0.6"/>
+  <text x="500" y="206" text-anchor="middle" font-size="20" fill="#000">prevent double-spending</text>
+  <text x="500" y="290" text-anchor="middle" font-size="18" font-style="italic" fill="#333">dropped: global ordering</text>
+  <text x="500" y="314" text-anchor="middle" font-size="18" font-style="italic" fill="#333">between unrelated payments</text>
+
+  <!-- stage 3: attest one fact -->
+  <text x="832" y="52" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">attest one fact</text>
+  <text x="832" y="80" text-anchor="middle" font-size="20" font-style="italic" fill="#333">the uniqueness oracle</text>
+  <rect x="702" y="98" width="260" height="82" rx="8" fill="#2c4a6e" fill-opacity="0.045" stroke="#111" stroke-width="2.2"/>
+  <text x="832" y="130" text-anchor="middle" font-size="20" font-weight="bold" fill="#000">prevent double-spending</text>
+  <line x1="718" y1="141" x2="946" y2="141" stroke="#333" stroke-width="0.6"/>
+  <text x="832" y="168" text-anchor="middle" font-size="18" font-style="italic" fill="#333">&#8220;has this state been spent?&#8221;</text>
+  <text x="832" y="290" text-anchor="middle" font-size="18" font-style="italic" fill="#333">returned to the parties:</text>
+  <text x="832" y="314" text-anchor="middle" font-size="18" font-style="italic" fill="#333">validation, storage and history</text>
+
+  <!-- arrows -->
+  <line x1="306" y1="138" x2="362" y2="138" stroke="#111" stroke-width="1.6" marker-end="url(#ar)"/>
+  <line x1="638" y1="138" x2="694" y2="138" stroke="#111" stroke-width="1.6" marker-end="url(#ar)"/>
+</svg>

@@ -1,0 +1,135 @@
+Security of the Specie Reserve Ledger — Evidence Record
+
+Every figure and parameter in docs/papers/specie-security.tex is derived from
+the current repository sources and checked by the commands below. Commands run
+from the repository root unless noted.
+
+Scope note
+
+  Lean source theorems cited by presence in source:
+    formal/Specie/Machines/SupplyBlock.lean      validHistory_supply
+    formal/Specie/Block/BridgeSequence.lean      releasesStep_no_replay
+    formal/instances/RefChainPayloadBinds.lean   takeTx_rejects_version_zero,
+                                                 takeTx_rejects_version_four
+
+  The full Lean formal audit (ci/formal_audit.sh) and distributed release gates
+  (ci/release.sh) are run separately on the release candidate.
+
+Premise obligations
+
+    python3 -I ci/lean/check_premise_obligations.py
+
+  Exit 3 (CONDITIONAL).
+  - 68 assumption fields tracked; 1 declared externally owed standing obligation
+    (modpremises_supplied_by_production), 46 files binder-checked, 0 drift.
+  - AIR assumption surface: 48 fields assuming 1,345 gates, each identity-pinned
+    or golden-linted against the extracted circuit.
+  - Bundle assumption surface: 5 bundle fields assuming 125 gates, each
+    identity-pinned or golden-linted.
+  - Sibling assumption bundles: 13 structures (81 fields) and 1 inductive
+    (4 constructors) at their pinned counts.
+  - NativeChecks: 21 native predicates in formal/Specie/Block/BlockComposition.lean
+    (bridge premises at the production K = 32 ceiling, with the height-dependent
+    release fee).
+
+Reject reasons and coverage registry
+
+    bash ci/check_reject_channels.sh
+
+  Checks all 45 core ledger enum variants in prover/validity/src/state_machine.rs:
+  - RejectReason: 31 variants (18 circuit, 2 circuit and fold, 4 VK shape,
+    1 VK shape and native, 1 hash assumption, 4 reserved, 1 sentinel).
+  - BlockReject: 14 variants (4 circuit, 3 circuit and fold, 1 circuit and
+    native, 1 VK shape and native, 3 reserved, 2 sentinel/wrapper).
+  - Bridge release and registration checks use separate error enums tracked in
+    docs/security/REJECT-REASON-CHANNELS.md (including BridgeProofsOverLimit
+    for K <= 32 and M_rel <= 4).
+
+  Coverage registry in prover/validity/tests/consensus_coverage.rs:
+  - KNOWN_GAP_REASONS: 0
+  - OBLIGATION_GAPS: 0
+  - SEAM_DISCHARGED: 20
+  - COVERED (extracted-gate implication): 15
+  - UNPROVABLE_BY_CONSTRUCTION: 1 (InputReusedInBlock)
+  - PARTIAL (in-circuit, legs named): 7
+
+Conformance vectors
+
+  conformance/difficulty_kats.json:
+  - 18 retargeting entries in "vectors" (4 distinguishing widened 512-bit
+    arithmetic from 256-bit wrapping).
+  - 12 compact-target entries in "nbits_decode.vectors".
+  - Target interval: 600 seconds.
+
+  Consumer mapping: conformance/KAT-CONSUMERS.md (checked by
+  ci/check_kat_independence.sh).
+
+Designated proof-system parameters and soundness exponents
+
+  Source: docs/spec/verifier-profile.json (source_overlay: []) and
+  prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/circuit_data.rs:
+  - Base field: KoalaBear p = 2,130,706,433 (two-adicity 24).
+  - Extension degree: 8 (inner and outer); hash output: 8 elements.
+  - Inner block FRI: log_blowup 4, num_queries 57, proof_of_work_bits 16.
+  - Aggregate FRI: rate_bits 4, num_query_rounds 54, proof_of_work_bits 22,
+    cap_height 4.
+  - Aggregate circuit: degree_bits 17 (2^17 rows), 587 public inputs,
+    SPECIE_NUM_CHALLENGES = 21.
+  - Release batch wrapper: degree_bits 15 (2^15 rows), 49 statement public
+    inputs, 57 wrapper public inputs, entry point
+    specie_accept_batch_release_stateless.
+
+  Component soundness calculator:
+
+    python3 docs/security/soundness-calc.py
+
+  Verified output (bits):
+  - 8-element commitment/transcript hash: 123.95 classical, 82.64 quantum (BHT).
+  - Inner block FRI (arity 2): 129.83 classical, 64.91 quantum.
+  - Block wrapper FRI (arity 4): 129.68 classical, 64.84 quantum.
+  - Aggregate FRI (arity 4): 129.91 classical, 64.96 quantum.
+  - Release wrapper FRI (2^15, arity 4): 129.97 classical, 64.98 quantum.
+  - 12-element width-24 ledger hash: 185.93 classical collision, 123.95 quantum
+    collision (BHT), 185.93 quantum preimage (Grover).
+
+Consensus, signature, anchoring and admission parameters
+
+  Consensus constants (node/src/consensus/consensus_constants.h,
+  node/consensus/ledger.hpp, conformance/consensus_constants.json):
+  - State capacity: 2^30 slots (depth 30).
+  - Coinbase maturity: 128 blocks (ring depth 7), MAXCB = 2.
+  - FLOOR = 21,000 units (multi-output transactions and v2 lock change).
+  - MIN_LOCK_AMOUNT = 21,084 units (clears FLOOR at terminal 40 bps release fee).
+  - MAX_RELEASE_AMOUNT = 1,000,000,000 units (1,000 coins gross).
+  - REGISTRATION_FEE = 210,000 units (10 * FLOOR, burned).
+  - F_FEE = 2 units; height-dependent release_fee = max(F_FEE,
+    floor(2 * sec_bps(h) * gross / 10000)) (40 to 1,000 bps, paid to coinbase).
+  - MAX_BRIDGE_PROOFS = 32, MAX_RELEASE_BATCHES = 4, AGG_LAG = 6.
+  - TOP_SIG_CLASS = 512, MAX_PAYLOAD = 33,488,896 bytes.
+  - Canonical < p bounds on both envelope_version and staleness_window enforced
+    in prover/validity/src/tx_wire.rs, node/src/tx/transaction.cpp, and
+    node/src/chainstate/bridge_state.cpp.
+
+  Signature scheme (node/consensus/xmss_w24.hpp, node/consensus/wots.hpp):
+  - XMSS height H = 16 (65,536 one-time leaves per owner root).
+  - WOTS+ Winternitz w = 4, 133 chains (128 message + 5 checksum), KP = 5
+    (155-bit per-leaf randomizer), XKP = 4, wire signature 7,192 bytes.
+
+  Bitcoin anchoring (docs/spec/bitcoin-anchor-profile.json,
+  node/src/anchor/anchor.h):
+  - ANCHOR_PAYLOAD_SIZE = 45 bytes (OP_RETURN 0x6a2d, SPCA magic, version 1,
+    uint64 height, 32-byte Specie header identifier).
+  - minimum_confirmations = 6 (Bitcoin), minimum_specie_depth = 6 (Specie).
+
+  Release P2P and admission limits (node/src/p2p/release_relay_scheduler.hpp,
+  node/src/mempool/release_admission.hpp, node/src/mempool/release_mempool.hpp):
+  - FRI token bucket: 5 tokens/s refill, burst 10 tokens.
+  - Inflight solicitations: 32 global, 4 per peer; 30 s timeout, 60 s grace.
+  - Announced map: 256 global, 32 per peer, 4 advertisers per batch.
+  - Verification queues: 32 P2P slots, 4 RPC slots.
+  - Release mempool: 64 resident batches, 1 conflict per nullifier, default min
+    batch fee 100 units; 1,024-entry polarity-separated reject cache.
+
+Build
+
+    cd docs/papers && latexmk -pdf specie-security.tex

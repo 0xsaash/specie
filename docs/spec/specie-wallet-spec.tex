@@ -1,0 +1,952 @@
+\documentclass[11pt]{report}
+
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{needspace}
+\usepackage{seqsplit}
+\usepackage{collcell}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{titlesec}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,hypertexnames=false]{hyperref}
+
+% Straight chapters matching the Specie Data-Structures and Consensus Specification.
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]
+  {\normalfont\LARGE\bfseries}{\thechapter}{0.8em}{}
+\titlespacing*{\chapter}{0pt}{3.5ex plus 1ex minus .2ex}{1.8ex plus .2ex}
+
+\setlength{\emergencystretch}{3em}
+
+% ---------- theorem-style environments ----------
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[chapter]
+\newtheoremstyle{walletrulestyle}
+  {0.8em}{0.8em}%
+  {\normalfont}%
+  {0pt}%
+  {\bfseries}%
+  {.}%
+  {\newline}%
+  {}%
+\theoremstyle{walletrulestyle}
+\newtheorem{walletrule}{Wallet Rule}[chapter]
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+% ---------- notation ----------
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\htwo}{\mathsf{h}_2}
+\newcommand{\dig}{\mathsf{digest}}
+\newcommand{\ser}{\mathrm{ser}}
+\newcommand{\fld}{\mathrm{field}}
+\newcommand{\dw}{\mathrm{dw}}
+\newcommand{\MAXIN}{\texttt{MAX\_INPUTS}}
+\newcommand{\MAXOUT}{\texttt{MAX\_OUTPUTS}}
+\newcommand{\FLOOR}{\texttt{FLOOR}}
+\newcommand{\FFEE}{\texttt{F\_FEE}}
+\newcommand{\consfull}{\emph{Specie Data-Structures and Consensus Specification}}
+\newcommand{\cons}{\emph{Consensus Specification}}
+
+% Consensus constants single-sourced from conformance/consensus_constants.json.
+\input{generated/consts.tex}
+
+\title{\textbf{Specie:\\Wallet Specification}}
+\author{The Specie Developers}
+\date{v1.0 --- 2026-12-13}
+
+\begin{document}
+\sloppy
+\emergencystretch=3em
+\maketitle
+
+\begin{abstract}
+\noindent
+A Specie address is the root of an XMSS Merkle tree over $2^{H}$ one-time WOTS+ leaves ($H = \valXMSSHEIGHT$).
+Each spend consumes one leaf, allowing an address to authorize up to $\valXMSSCAPACITYNUM$ spends while no
+leaf key ever signs more than one distinct message. This document normatively specifies wallet-layer
+behavior for Specie: deterministic key, salt and bridge-nonce derivation from a BIP39 seed; \texttt{bech32m}
+address encoding; the stateful signer interface and write-ahead binding map; encrypted vault replication and
+multi-device leaf-range control; transaction construction under the floating-fee model; the one-time-leaf
+discipline; payment discovery and recovery; and behavioral conformance scenarios. Wallet conventions are not
+consensus rules, but conforming wallets restoring the same seed MUST reproduce identical keys, addresses and
+spendable sets. Consensus signature verification and transaction validity are defined in the \consfull{}
+(\texttt{rulesVersion}~$\valRulesVersion$).
+\end{abstract}
+
+\setcounter{tocdepth}{2}
+{\hypersetup{linkcolor=black}\tableofcontents}
+
+% ============================================================================
+\chapter{Preliminaries}\label{ch:prelim}
+
+\section{Scope and conformance}\label{sec:scope}
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT, RECOMMENDED and MAY have the meanings in BCP~14
+(RFC~2119 and RFC~8174). A conforming wallet reproduces the byte-exact key material, encodings and
+behavioral invariants defined in this specification for every valid seed and derivation path.
+
+Ordinary spends (\texttt{txVersion}~$= 1$) are mandatory for all conforming wallets. Bridge locks
+(\texttt{txVersion}~$= 2$) are an optional capability: a wallet MAY omit new bridge-lock construction, but
+any wallet that constructs version-2 locks MUST satisfy \S\ref{sec:bridgenonce} and \S\ref{sec:bridgelock},
+and any wallet supporting vault recovery MUST support version-2 \texttt{replay\_blob} re-emission
+(\S\ref{sec:binding}) so that restoring a seed with an unconfirmed lock never strands or double-signs it.
+Bridge registrations (\texttt{txVersion}~$= 3$) are out of scope. Owner commitments, WOTS+ chain evaluation,
+XMSS signature wire format and transaction digests $\dig(tx)$ are defined in the \consfull{} (hereafter
+the \cons) and are not redefined here.
+
+\paragraph{Recovery boundary.}
+Specie outputs publish their opening $(\mathit{amount}, \mathit{owner}, \mathit{salt})$ on-chain. A BIP39
+mnemonic paired with a complete historical owner index therefore recovers all spendable and immature coins.
+The seed does not recover per-device signing history---specifically, which one-time leaves have signed
+unconfirmed, orphaned or expired transactions. That history is maintained in the binding map
+(\S\ref{sec:binding}) and replicated in the encrypted vault (\S\ref{sec:vault}); recovery safety is governed
+by Wallet Rule~\ref{wr:restore}.
+
+\section{Notation and basic types}\label{sec:notation}
+Array indices are zero-based. The interval $[a,b)$ contains indices $a,\ldots,b-1$; the slice $x[a:b]$
+contains those entries of $x$. $\Vert$ denotes concatenation. Integers on the wire and in wallet storage
+records are little-endian unless specified otherwise.
+
+\begin{center}
+\begin{tabular}{@{}l >{\raggedright\arraybackslash}p{10.4cm}@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$\F$, $p$ & KoalaBear field $\mathrm{GF}(p)$ with $p = 2^{31}-2^{24}+1 = \texttt{0x7F000001}$ \\
+Word & Ordered vector of $12$ canonical elements of $\F$ ($48$ bytes via $\ser$) \\
+$\htwo$ & Consensus width-24 Poseidon2 two-to-one compression (\cons, Def.\ \emph{Hash}) \\
+$\ser(w)$ & Little-endian serialization of a canonical Word $w$ into $48$ bytes \\
+$\fld(b)$ & Field ingestion of a $4k$-byte string $b$ ($1 \le k \le 12$) into a Word \\
+$\dw(t)$ & Single-word domain tag $[t, 0^{11}]$ for a canonical \texttt{u32} tag $t < p$ \\
+$H$ & Consensus XMSS tree height ($H = \valXMSSHEIGHT$, capacity $2^{H} = \valXMSSCAPACITYNUM$ leaves) \\
+$\ell$ & Zero-based one-time leaf index within an XMSS tree, $\ell \in [0, 2^{H})$ \\
+$\mathit{owner}$ & Address spend key (XMSS Merkle root Word) \\
+$\dig(tx)$, $\sigma$ & Canonical transaction digest Word and $7192$-byte XMSS wire signature \\
+$D$ & Wallet confirmation-depth policy parameter (recommended default $6$) \\
+$W$ & Vault staleness-window policy parameter (reference value $2016$ blocks) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{definition}[Field ingestion and serialization]\label{def:fieldser}
+For a $4k$-byte string $b$ with $1 \le k \le 12$,
+\[
+\fld(b) = \bigl[\operatorname{LE32}(b[4i:4i+4]) \bmod p\bigr]_{i=0}^{k-1} \mathbin\Vert 0^{12-k},
+\]
+where $\operatorname{LE32}$ reads an unsigned little-endian $32$-bit integer. $\ser(w)$ writes the $12$
+limbs of a canonical Word $w$ (every limb $< p$) as $48$ little-endian bytes, satisfying
+$\fld(\ser(w)) = w$. For $k < 12$, $\fld$ is ingest-only and does not round-trip through $\ser$.
+\end{definition}
+
+\section{Domain separation}\label{sec:domainsep}
+Wallet key and auxiliary derivations use seven frozen domain tags, disjoint from every consensus tag:
+\begin{center}
+\begin{tabular}{@{}l l l@{}}
+\toprule
+Tag and value & Mnemonic & Purpose \\
+\midrule
+$\mathrm{DOM\_DRV} = \texttt{0x53445256}$ & \texttt{"SDRV"} & Master seed to address seed (\S\ref{sec:kdf-path}) \\
+$\mathrm{DOM\_WSK} = \texttt{0x57534b30}$ & \texttt{"WSK0"} & Address seed to WOTS+ secret seed (\S\ref{sec:expand}) \\
+$\mathrm{DOM\_WKP} = \texttt{0x574b5030}$ & \texttt{"WKP0"} & Address seed to tree randomizer (\S\ref{sec:expand}) \\
+$\mathrm{DOM\_SALT} = \texttt{0x57534c30}$ & \texttt{"WSL0"} & Legacy single-salt primitive (\S\ref{sec:salt}) \\
+$\mathrm{DOM\_BNCE} = \texttt{0x424e4345}$ & \texttt{"BNCE"} & Deterministic bridge-lock nonce (\S\ref{sec:bridgenonce}) \\
+$\mathrm{DOM\_RSALT} = \texttt{0x52534c30}$ & \texttt{"RSL0"} & Deterministic per-output salt (\S\ref{sec:salt}) \\
+$\mathrm{DOM\_VLT} = \texttt{0x564c5430}$ & \texttt{"VLT0"} & Vault encryption key (\S\ref{sec:vault}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+Each tag is a canonical field element $< p$ placed in limb~$0$ of $\dw(t)$ and hashed as a field element;
+the ASCII string is a mnemonic only. A wallet MUST use these exact numeric values. Tag words are paired
+only with $\mathit{base} = \fld(\mathit{address\_seed})$ or, for $\mathrm{DOM\_VLT}$, with
+$\fld(\mathit{bip39}[32{:}64])$. A wallet MUST NOT define any derivation $\htwo(\mathit{master}, \dw(t))$
+for any $t$.
+
+% ============================================================================
+\chapter{Key, salt and nonce derivation}\label{ch:kdf}
+
+Key material descends deterministically from a $64$-byte BIP39 seed (PBKDF2 over mnemonic and optional
+passphrase per BIP39). Conforming wallets MUST reproduce all derivations in this chapter byte for byte.
+
+\section{BIP39 seed to address seed}\label{sec:kdf-path}
+\begin{definition}[Hierarchical address seed]\label{def:addrseed}
+Given the $64$-byte BIP39 seed $\mathit{bip39}$ and path $(\mathit{account}, \mathit{change}, \mathit{index})$,
+\[
+\begin{aligned}
+\mathit{master} &= \htwo\bigl(\fld(\mathit{bip39}[0{:}32]),\ \fld(\mathit{bip39}[32{:}64])\bigr), \\
+\mathit{address\_seed} &= \htwo\bigl(\mathit{master},\ [\mathrm{DOM\_DRV},\ \mathit{account},\ \mathit{change},\ \mathit{index},\ 0^8]\bigr).
+\end{aligned}
+\]
+\end{definition}
+
+The path axes have the following normative domains:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Axis & Valid range & Meaning \\
+\midrule
+$\mathit{account}$ & $[0, p)$ & Independent sub-wallet \\
+$\mathit{change}$ & $\{0, 1\}$ & $0$: external/receive; $1$: internal/change \\
+$\mathit{index}$ & $[0, p)$ & Address index within the branch \\
+\bottomrule
+\end{tabular}
+\end{center}
+A wallet MUST reject $\mathit{account} \ge p$, $\mathit{index} \ge p$ or $\mathit{change} \notin \{0,1\}$
+rather than reduce modulo $p$. The two $32$-byte seed halves enter via $\fld$ ($k = 8$); this reduction
+modulo $p$ discards approximately $1$ bit per $32$-bit limb ($\approx 16$ of $512$ bits) while yielding a
+$372$-bit canonical Word $\mathit{master}$.
+
+Each address index selects a distinct XMSS tree of $2^{H}$ leaves ($H = \valXMSSHEIGHT$). The signing leaf
+$\ell \in [0, 2^{H})$ is not a derivation-path axis; it is selected at signing time by the leaf cursor
+(Wallet Rule~\ref{wr:cursor}). A full signing coordinate is $(\mathit{account}, \mathit{change},
+\mathit{index}, \ell)$.
+
+\section{Address seed to key material}\label{sec:expand}
+\begin{definition}[Per-address key expansion]\label{def:keyexpand}
+Let $\mathit{address\_seed}$ be serialized as $48$ canonical little-endian bytes and
+$\mathit{base} = \fld(\mathit{address\_seed})$. The address's WOTS+ secret seed and $4$-limb tree
+randomizer are
+\[
+\begin{aligned}
+\mathit{sk\_seed} &= \htwo\bigl(\mathit{base},\ \dw(\mathrm{DOM\_WSK})\bigr), \\
+\mathit{kp\_tree} &= \htwo\bigl(\mathit{base},\ \dw(\mathrm{DOM\_WKP})\bigr)[0{:}4].
+\end{aligned}
+\]
+For each leaf $\ell \in [0, 2^{H})$, consensus (\cons, Def.\ \emph{Owner keys}) derives the $5$-limb
+per-leaf public randomizer and $133$ WOTS+ chain secrets as
+\[
+\mathit{kp\_seed}(\ell) = \htwo\bigl([\mathit{kp\_tree}, 0^8],\ [\ell, 0^{11}]\bigr)[0{:}5],
+\qquad
+\mathit{sk}_\ell[i] = \htwo\bigl(\mathit{sk\_seed},\ [\ell, i, 0^{10}]\bigr),\quad 0 \le i < 133.
+\]
+\end{definition}
+
+The $48$-byte $\mathit{address\_seed}$, $\mathit{master}$ and $\mathit{bip39}$ are spend-key secrets. A
+wallet MUST store them encrypted at rest, hold them in locked memory while active, and MUST NOT display,
+log or transmit them in cleartext.
+
+\section{Output salts}\label{sec:salt}
+A coin commitment binds $(\mathit{amount}, \mathit{owner}, \mathit{salt})$ (\cons, Def.\ \emph{Commitment}).
+Salts are public on-chain once confirmed. Until confirmation, every output's owner and salt MUST remain
+reproducible so the wallet can re-emit the identical $\dig(tx)$ after an orphan (Wallet Rule~\ref{wr:bind}).
+The mandatory \texttt{replay\_blob} (\S\ref{sec:binding}) satisfies this requirement for any salt choice.
+
+\begin{definition}[Deterministic output salt (RECOMMENDED)]\label{def:rsalt}
+For a transaction whose first input is authorized by $\mathit{address\_seed}_0$ at leaf $\ell_0$, the
+deterministic salt for output index $j$ ($0 \le j < n_{\mathrm{out}} \le \valMAXOUTPUTS$, including the
+floating last output) is
+\[
+\mathit{recipient\_salt}[j] = \htwo\bigl(\htwo(\fld(\mathit{address\_seed}_0),\ \dw(\mathrm{DOM\_RSALT})),\ [j, \ell_0, 0^{10}]\bigr).
+\]
+\end{definition}
+
+A wallet SHOULD derive all output salts by Def.~\ref{def:rsalt} so salts remain reproducible under a
+seed-only restore. When using Def.~\ref{def:rsalt}, the wallet MUST use the output's absolute wire index
+$j$, not a recipient-only ordinal.
+
+A wallet MUST NOT derive change salts from the change address's own seed using the legacy primitive
+\[
+\mathit{output\_salt} = \htwo\bigl(\htwo(\fld(\mathit{address\_seed}),\ \dw(\mathrm{DOM\_SALT})),\ [\ell_0, 0^{11}]\bigr),
+\]
+because distinct transactions whose first inputs are fresh addresses ($\ell_0 = 0$) sharing one change
+address would produce identical salts and, for equal change amounts, duplicate coin commitments. Consensus
+permits equal commitments at distinct state-tree slots (\cons, Def.\ \emph{State tree} and Def.\
+\emph{Explicit placement}), so duplicate commitments do not forfeit funds; however, a wallet MUST NOT
+knowingly construct two outputs with identical commitment $C$.
+
+\section{Bridge-lock nonce}\label{sec:bridgenonce}
+A version-2 bridge lock commits to $(\mathit{chain\_id}, \mathit{mint\_selector}, \mathit{dest},
+\mathit{nonce\_word})$ (\cons, Def.\ \emph{Mint commitment}). The fields $\mathit{dest}$ and
+$\mathit{nonce\_word}$ appear in cleartext on the version-2 wire and are needed to open the mint commitment
+on the destination spend layer.
+
+\begin{definition}[Deterministic bridge-lock nonce (MANDATORY)]\label{def:bnce}
+For a version-2 bridge lock whose first input is authorized by $\mathit{address\_seed}_0$ at leaf $\ell_0$,
+\[
+\mathit{nonce\_word} = \htwo\bigl(\htwo(\fld(\mathit{address\_seed}_0),\ \dw(\mathrm{DOM\_BNCE})),\ [\ell_0, 0^{11}]\bigr).
+\]
+\end{definition}
+
+A wallet constructing a version-2 lock MUST derive $\mathit{nonce\_word}$ by Def.~\ref{def:bnce} and MUST
+NOT use random selection or omit $\ell_0$. Because each leaf $\ell_0$ is consumed at most once (Wallet
+Rule~\ref{wr:cursor}), Def.~\ref{def:bnce} guarantees per-lock uniqueness and full recoverability from the
+seed plus on-chain input history without circular dependence on $\dig(tx)$ or $\mathit{mint\_commitment}$.
+
+\section{Conformance test vector}\label{sec:conformance-kdf}
+
+\subsection{Worked example (conformance-pinned)}\label{sec:worked}
+Table~\ref{tab:kat} reproduces pinned fields from \path{wallet_kats.json} for
+$\mathit{bip39} = \texttt{0x11}^{64}$ and path $(\mathit{account}, \mathit{change}, \mathit{index}) =
+(0, 0, 0)$. \emph{Limb} encoding prints each of the $12$ \texttt{u32} limbs in big-endian hex; \emph{ser}
+encoding is $\ser(\cdot)$ (Def.~\ref{def:fieldser}), swapping byte order within each $4$-byte limb (for
+example, \texttt{owner} begins with \texttt{1453c5eb} in limb form and \texttt{ebc55314} in ser form).
+
+\begin{table}[h]
+\centering
+\caption{Normative derivation vector pinned by \texttt{wallet\_kats.json} ($\mathit{bip39} = \texttt{0x11}^{64}$, path $(0,0,0)$).}\label{tab:kat}
+\small
+\begin{tabular}{@{}l l >{\ttfamily\scriptsize\collectcell\seqsplit}p{0.60\textwidth}<{\endcollectcell}@{}}
+\toprule
+\normalfont KAT field & \normalfont Enc. & \normalfont\ttfamily\scriptsize Value \\
+\midrule
+\normalfont\ttfamily address\_seed\_hex & \normalfont ser & 2f9a3a4f181c4235d49deb0d6c29297bf40970318ba823469746024d6d2ca35344c5ed7c7209c862291ea1141d3d1b10 \\
+\normalfont\ttfamily owner & \normalfont limb & 1453c5eb77bc15a86e21d52b50b43a6e4c96ada7513699df4c9b77122d7a0bc35267109a16eef9ad60c0b7023792ba32 \\
+\normalfont\ttfamily owner\_wire\_hex & \normalfont ser & ebc55314a815bc772bd5216e6e3ab450a7ad964cdf99365112779b4cc30b7a2d9a106752adf9ee1602b7c06032ba9237 \\
+\normalfont\ttfamily kp\_tree & \normalfont limb$\times4$ & 1eb05269 61d79f6b 35375d72 4ec39bac \\
+\normalfont\ttfamily leaf\_index & \normalfont u32 & 0 \\
+\normalfont\ttfamily kp\_seed\_leaf & \normalfont limb$\times5$ & 1f939878 58a9cc13 31dc41cd 415e690d 70debb80 \\
+\normalfont\ttfamily leaf\_pk & \normalfont limb & 7d1fc0a13c55e8fc7ccfdf4f13210d18699c8949036bb7f0261e67a5239a1ece7a22985f4c0c0d297d8d4b8a02aa92ae \\
+\normalfont\ttfamily output\_salt & \normalfont limb & 251c1da51e55f92b74e76ecb3138f94f52f0ad0038cef80c1018015120d01230414ac63d1ceda17c690119c57c14700e \\
+\normalfont\ttfamily recipient\_salt & \normalfont limb & 75d196910b767eb67c9b1e5c5c048b571a550da66da8f45e7e4d8b575d8502f971eb27582dfc0d55334a01260970b5d6 \\
+\normalfont\ttfamily recipient\_salt\_1 & \normalfont limb & 1fdaa33a2bc8e2670fc976e85b245e103f22ff0e2d3e187f6cc66c81514a0f5c34078c592da4da1c3a461d3513759f7d \\
+\normalfont\ttfamily vault\_key & \normalfont limb & 4f4427764bcb382f0ea54de51029e4d26f91ca411eedd81e578d32f34b40a12b38fd4ea77d157b6a299a9028521a94f4 \\
+\normalfont\ttfamily nonce\_word & \normalfont limb & 11ccc1205aabb7126d69bd13632ac98d420653315e150c8832cb19fe0f9950e860ee513d502bf2784fca41901b0946c1 \\
+\normalfont\ttfamily address & \normalfont bech32m & spc1a0z4x99gzk78w274y9hxuw452zn6m9jvm7vnv5gjw7d5esct0gke5yr822klnmskq2muqcpjh2frw40entq \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pinned companion vectors}\label{sec:worked-ext}
+A conforming wallet MUST reproduce every field in Table~\ref{tab:kat}, together with the full signature
+vector, \texttt{replay\_blob\_hex}, \texttt{replay\_blob\_bridge\_lock\_hex} and recovery-scan vectors in
+\path{wallet_kats.json}. In Table~\ref{tab:kat}, \texttt{recipient\_salt} and
+\texttt{recipient\_salt\_1} correspond to $j = 0$ and $j = 1$ in Def.~\ref{def:rsalt}.
+
+% ============================================================================
+\chapter{Address encoding}\label{ch:address}
+
+\begin{definition}[Bech32m address encoding]\label{def:bech32m}
+A Specie address is the \texttt{bech32m} encoding (BIP350, checksum constant \texttt{0x2bc830a3}) of
+$\ser(\mathit{owner})$ ($48$ canonical little-endian bytes) with no witness-version byte, using
+$\mathrm{convertbits}(\ser(\mathit{owner}), 8 \to 5, \text{pad})$ ($77$ five-bit data groups plus a
+$6$-character checksum) under a network-specific human-readable prefix (HRP):
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Network & Normative HRP \\
+\midrule
+Mainnet & \texttt{spc} \\
+Testnet & \texttt{tspc} \\
+Regtest & \texttt{rspc} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{definition}
+
+For the worked example of \S\ref{sec:worked}, $\ser(\mathit{owner})$ encodes to
+\begin{center}\small\ttfamily\seqsplit{spc1a0z4x99gzk78w274y9hxuw452zn6m9jvm7vnv5gjw7d5esct0gke5yr822klnmskq2muqcpjh2frw40entq}\end{center}
+on mainnet and \texttt{tspc1\ldots 908tc9} on testnet (pinned as \texttt{address} and
+\texttt{address\_testnet} in \path{wallet_kats.json}).
+
+\paragraph{Decoder validation.}
+An address decoder MUST verify the \texttt{bech32m} checksum and MUST reject an address if any of the
+following fails:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item \emph{HRP match.} The decoded HRP equals the active network's HRP.
+\item \emph{Exact length.} The data part contains exactly $77$ five-bit groups, converting to exactly $48$ bytes.
+\item \emph{Zero padding.} All trailing padding bits in the final $5$-bit group are zero (BIP173/350).
+\item \emph{Canonical limbs.} Interpreted as $12$ little-endian \texttt{u32} limbs, every limb is strictly
+  less than $p$. A decoder MUST NOT reduce non-canonical limbs modulo $p$.
+\end{enumerate}
+
+% ============================================================================
+\chapter{Signer interface and binding map}\label{ch:signer}
+
+\section{Stateful signer interface}\label{sec:signer}
+Wallets MUST sign spends through the stateful XMSS signer interface (\texttt{specie\_signer} C ABI, header
+\path{specie_wallet.h}) rather than selecting arbitrary leaf indices directly. The signer maintains each
+address's leaf cursor inside an opaque handle and exposes no ``sign at arbitrary leaf $\ell$'' operation.
+
+\begin{center}\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.37\textwidth} >{\raggedright\arraybackslash}p{0.55\textwidth}@{}}
+\toprule
+Function & Contract \\
+\midrule
+\texttt{specie\_xmss\_keygen(seed, out\_root, out\_handle)} & Builds the $2^{H}$-leaf XMSS tree from the $48$-byte $\mathit{address\_seed}$; writes the $48$-byte $\mathit{owner}$ root and returns an opaque handle. \\
+\texttt{specie\_xmss\_sign(handle, msg, out\_sig, *len)} & Signs the $48$-byte $\dig(tx)$ using the current leaf, advances the cursor, and writes the $7192$-byte wire signature. Fails if the tree is exhausted. \\
+\texttt{specie\_xmss\_cursor(handle)} & Returns the next unused leaf index (negative on error). \\
+\texttt{specie\_xmss\_skip\_to(handle, leaf)} & Advances the cursor forward to $\ell$ without signing; rejects $\ell$ at or below the cursor or $\ge 2^{H}$. \\
+\texttt{specie\_xmss\_root(handle, out\_root)} & Writes the $48$-byte $\mathit{owner}$ root. \\
+\texttt{specie\_xmss\_state\_save(handle, out, *len)} & Serializes handle state (including secret seed and cursor) for encrypted durable storage. \\
+\texttt{specie\_xmss\_state\_load(state, len, out\_handle)} & Restores a handle strictly; rejects any malformed encoding or height $\neq H$. \\
+\texttt{specie\_xmss\_free(handle)} & Zeroizes and releases a handle. \\
+\texttt{specie\_xmss\_sig\_bytes()}, \texttt{\_height()} & Returns $7192$ and $16$; callers MUST query these rather than hardcode buffer sizes. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The $48$-byte $\mathit{address\_seed}$, expanded WOTS+ keys, and any state serialized by
+\texttt{specie\_xmss\_state\_save} are spend-key material of equal sensitivity; a wallet MUST protect all
+three at rest and in memory and MUST NOT log or export them.
+
+\paragraph{Generic library entry points.}
+The library also exports four stateless functions:
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item \texttt{specie\_sig\_verify(owner, msg, sig, sig\_len)}: verifies a $7192$-byte XMSS signature with
+  exact consensus accept/reject parity (\cons, Def.\ \emph{Owner keys}).
+\item \texttt{specie\_sig\_keygen(seed, out\_owner)}: derives the $48$-byte $\mathit{owner}$ root for
+  address generation and recovery scans.
+\item \texttt{specie\_derive\_seed(bip39, account, change, index, out\_seed)}: computes Def.~\ref{def:addrseed}.
+\item \texttt{specie\_sig\_sign(seed, msg, out\_sig, *len)}: stateless test entry point fixed to leaf~$0$. A
+  wallet MUST NOT call \texttt{specie\_sig\_sign} to authorize any spend; all spends MUST go through the
+  stateful handle interface.
+\end{itemize}
+
+\paragraph{Watch-only wallets.}
+Because $\mathit{owner}$ descends from secret seed material through $\htwo$, Specie has no public
+extended-key (\texttt{xpub}) derivation. A watch-only wallet MUST be provisioned out of band with the
+explicit list of receive and change owners derived by the signing wallet and updated whenever new addresses
+are allocated. Until it receives newly allocated change owners, a watch-only wallet cannot verify that
+change outputs return to the signing wallet.
+
+\section{The signer binding map}\label{sec:binding}
+\begin{definition}[Binding map]\label{def:bindingmap}
+Within an account, a \emph{signing path} is $(\mathit{change}, \mathit{index}, \ell)$. The \emph{binding
+map} is a write-once set of immutable records $(\mathit{path}, \dig, \mathit{replay\_blob})$ containing at
+most one record per signing path.
+\end{definition}
+
+The binding map is the single authoritative record of used leaves; implementations SHOULD NOT maintain a
+separate independent cursor table that can diverge from it. The binding map records only what the signer
+produced, not broadcast or confirmation status; implementations MUST NOT treat it as a transaction ledger.
+
+\paragraph{Next-leaf selection.}
+Within a device's active leaf range $[\mathit{lo}, \mathit{hi})$ (\S\ref{sec:vault}), the next leaf for a
+new binding is
+\[
+\ell_{\mathrm{next}} = \max\Bigl\{\ \text{handle cursor},\ 1 + \max(\text{leaves bound in }[\mathit{lo}, \mathit{hi})),\ \mathit{lo},\ \text{anti-rollback floor}\ \Bigr\},
+\]
+taking the maximum of an empty set as $-1$. The result MUST satisfy $\ell_{\mathrm{next}} < \mathit{hi}$
+and MUST NOT be reduced to resolve a disagreement.
+
+The \emph{anti-rollback floor} is the maximum of: (i)~a durable, strictly monotonic device-local high-water
+leaf counter for the address written before signature release, and (ii)~for a device holding the whole tree
+$[0, 2^{H})$ alone, the count of distinct confirmed transactions that spent from the address. A device
+holding a carved sub-range MUST NOT fold the unscoped on-chain spend count into its sub-range floor.
+
+Reconciliation with the handle cursor obeys two asymmetric rules for any new binding:
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item If $\ell_{\mathrm{next}}$ is ahead of the handle cursor, the signer MUST advance the handle via
+  \texttt{specie\_xmss\_skip\_to} to $\ell_{\mathrm{next}}$ before signing.
+\item If a requested binding targets a leaf behind the handle cursor, the signer MUST refuse (fail closed)
+  and MUST NOT rewind the handle or fabricate a binding.
+\end{itemize}
+Regenerating an already-bound historical leaf (\texttt{resign}) creates no binding and moves no cursor.
+
+\paragraph{Binding operation.}
+On every signing request, the signer MUST enforce unconditionally:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item \emph{Unbound path.} Persist $(\mathit{path}, \dig, \mathit{replay\_blob})$ atomically across an
+  \texttt{fsync}-class durability barrier before emitting $\sigma$, then emit $\sigma$.
+\item \emph{Bound path, identical $\dig$.} Regenerate and emit the byte-identical $\sigma$ (deterministic
+  XMSS signing). No vault freshness check applies (\S\ref{sec:vault}).
+\item \emph{Bound path, different $\dig$.} Refuse with no override.
+\end{enumerate}
+
+Bindings are write-once and MUST be retained in the vault (\S\ref{sec:vault}); a hot signer MAY prune local
+copies of bindings buried beyond any practical reorg horizon. Signatures $\sigma$ MUST NOT be written to
+durable storage; they are regenerated on demand from the seed and bound $\dig$.
+
+\begin{definition}[Replay blob encoding]\label{def:replayblob}
+Every binding carries a \texttt{replay\_blob} containing all fields needed to reconstruct the signed
+transaction wire from on-chain input openings. For \texttt{ver}~$= 1$ (ordinary spend), the little-endian
+byte layout is
+\[
+\begin{gathered}
+\texttt{u8 ver}{=}1 \,\Vert\, \texttt{u32 }\mathit{network\_id} \,\Vert\, \texttt{u32 }\mathit{fork\_id} \,\Vert\,
+\texttt{u64 }\mathit{fee\_max} \,\Vert\, \texttt{u64 } \mathit{expiry\_height} \,\Vert\, \\
+\texttt{u8 } n_{\mathrm{in}} \,\Vert\, n_{\mathrm{in}} \times C_{\mathrm{in}}\,(48) \,\Vert\,
+\texttt{u8 } n_{\mathrm{out}} \,\Vert\,
+\bigl(\mathit{owner}\,(48) \,\Vert\, \mathit{salt}\,(48) \,\Vert\, [\texttt{u64 }\mathit{amount}\text{ if not last}]\bigr)^{n_{\mathrm{out}}}.
+\end{gathered}
+\]
+For \texttt{ver}~$= 2$ (bridge-lock re-emission), the lock opening
+\[
+\mathit{chain\_id}\,(48) \,\Vert\, \texttt{u64 } a_{\mathrm{lock}} \,\Vert\,
+\texttt{u32 }\mathit{mint\_selector} \,\Vert\, \mathit{dest}\,(48) \,\Vert\, \mathit{nonce}\,(48)
+\]
+is inserted immediately between $\mathit{expiry\_height}$ and $n_{\mathrm{in}}$, with the remainder
+unchanged. Words use $\ser(\cdot)$. The floating last output carries no stored amount.
+\end{definition}
+
+The stored $(\mathit{network\_id}, \mathit{fork\_id})$ pair is part of the immutable signing record (wallet
+storage only, not wire fields). Reconstruction MUST recompute $\dig(tx)$ using the stored pair and MUST
+NOT substitute the active network or fork; broadcast requires the stored pair to match the target branch at
+inclusion. A decoder MUST reject any blob with malformed length, trailing bytes, unsupported \texttt{ver},
+non-canonical Word limbs, or any $\mathit{fee\_max}$, $\mathit{expiry\_height}$, $a_{\mathrm{lock}}$ or
+fixed-output $\mathit{amount} > A_{\max} = 2^{32}-1 = \valAMAX$. Both layouts are pinned byte-for-byte in
+\path{wallet_kats.json} (\texttt{replay\_blob\_hex} and \texttt{replay\_blob\_bridge\_lock\_hex}).
+
+\paragraph{Signer oracle interface.}
+\begin{center}\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.34\textwidth} >{\raggedright\arraybackslash}p{0.58\textwidth}@{}}
+\toprule
+Operation & Behavior \\
+\midrule
+\texttt{bind\_and\_sign(path, dig, replay\_blob)} & Returns $\sigma$, or fails with \texttt{AlreadyBoundToOther(dig$'$)} or \texttt{StaleFreshness} (\S\ref{sec:vault}). \\
+\texttt{resign(path)} & Regenerates $\sigma$ from the stored binding, or returns \texttt{Unbound}. Performs no freshness check. \\
+\texttt{is\_bound(path)} & Returns bound $\dig$ or $\bot$. \\
+\texttt{merge(vault\_blob)} & Set-union merge; returns any detected conflicts (\S\ref{sec:vault}). \\
+\bottomrule
+\end{tabular}
+\end{center}
+The interface provides no \texttt{unbind}, delete or seed-enumeration operation. Application layers above
+the signer pass derivation paths, not seeds.
+
+% ============================================================================
+\chapter{Vault replication and multi-device control}\label{ch:vault}
+
+\section{Encrypted vault}\label{sec:vault}
+The \emph{vault} is an authenticated, encrypted container replicating three sections: (i)~the binding map
+(\S\ref{sec:binding}, safety-critical), (ii)~per-device leaf-range claims (\S\ref{sec:ranges},
+safety-critical), and (iii)~optionally, pending address allocations (convenience only).
+
+\begin{definition}[Vault encryption key]\label{def:vaultkey}
+The wallet-global vault key Word is derived from the second $32$-byte half of $\mathit{bip39}$:
+\[
+\mathit{vault\_key} = \htwo\bigl(\fld(\mathit{bip39}[32{:}64]),\ \dw(\mathrm{DOM\_VLT})\bigr),
+\qquad \mathrm{DOM\_VLT} = \texttt{0x564c5430}.
+\]
+\end{definition}
+
+The AEAD algorithm and container framing are implementation-defined; embedded \texttt{replay\_blob} records
+MUST use Def.~\ref{def:replayblob}, and $\mathit{vault\_key}$ is pinned in
+\path{wallet_kats.json}.
+
+\paragraph{Channel trust model.}
+The replication transport requires availability only. Confidentiality and integrity derive from
+$\mathit{vault\_key}$ authenticated encryption; safety against conflicting updates derives from monotonic
+union merge and the freshness gate below.
+
+\section{Merge semantics and freshness gate}\label{sec:freshness}
+\paragraph{Union merge.}
+Merging two vault replicas is pure set union over bindings and leaf-range records: a merge MUST NOT delete
+or overwrite existing records, and non-conflicting records MUST merge even when conflicts exist elsewhere.
+Two bindings for the same signing path with distinct $\dig$ values constitute a \emph{double-sign alarm}:
+the wallet MUST surface the alarm immediately, MUST freeze all coins at the affected owner, and MUST refuse
+all further signing on that path.
+
+\paragraph{Freshness gate.}
+A signer MUST NOT create a new binding unless its vault replica's last successful sync checkpoint is within
+the staleness window $W$, where
+\[
+W \ge \max(\text{mempool-expiry horizon},\ \text{practical reorg window})
+\]
+(reference value $W = 2016$ blocks). Regenerating an existing binding (\texttt{resign}) is exempt from the
+freshness gate so offline replay remains possible. When the gate fails, the signer MUST refuse new bindings
+(\texttt{StaleFreshness}), not merely warn.
+
+Successful-sync accounting depends on enrollment topology:
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item \emph{Multi-device enrollment.} When another device is enrolled on any branch, only an imported
+  replica adopting at least one binding or range record not previously held locally advances the sync
+  checkpoint. Local writes and re-imports of identical bytes do not advance it (though they MAY be retained
+  as backups).
+\item \emph{Sole-device tree.} When a device provably holds $[0, 2^{H})$ alone on every branch, its own
+  durable replica write advances the sync checkpoint, and the gate MUST NOT refuse signing on staleness
+  alone. That checkpoint MUST persist across restarts. A Tier-2 seed-only restored wallet (Wallet
+  Rule~\ref{wr:restore}) retains the multi-device rule until its cool-down completes.
+\item \emph{Monotonicity and initialization.} The sync checkpoint is a block height tracked as the maximum
+  across sources and never moves backward. A newly initialized wallet with no checkpoint MAY grant one
+  initial window of $W$ blocks and MUST persist that window's start height immediately.
+\end{itemize}
+
+\section{Leaf-range claims}\label{sec:ranges}
+Per-device leaf ranges partition signing authority across devices sharing a seed (Wallet
+Rule~\ref{wr:multidevice}). A range claim is a write-once record
+$(\mathit{device\_id}, \mathit{branch}, [\mathit{lo}, \mathit{hi}))$ scoped to a branch (applying uniformly
+to all present and future addresses on that branch).
+
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item \emph{Nesting and effective intervals.} A device may hold multiple records on one branch: an initial
+  whole-tree claim and subsequent sub-range grants nested within the granter's record. Granting a sub-range
+  adds the grantee's record without modifying the granter's record. A device's \emph{effective signing
+  intervals} are each of its records minus any records nested within it; effective intervals across distinct
+  devices MUST be pairwise disjoint. A device signs in the lowest effective interval containing an unused
+  leaf at or above its tree cursor.
+\item \emph{Enrollment.} Range assignment occurs during connected device enrollment and MUST be durably
+  recorded and replicated before signing. A device enrolled in a multi-device wallet MUST NOT sign without a
+  recorded range and MUST NOT default to $[0, 2^{H})$.
+\item \emph{Overlap alarm.} Two records on the same branch that partially overlap (neither nested within
+  the other), or two overlapping records belonging to one device, constitute a range-integrity failure. The
+  wallet MUST complete the union merge, surface the alarm without silently trimming intervals, and freeze
+  signing on the affected branch.
+\item \emph{Range exhaustion.} Reaching $\mathit{hi}$ halts signing for that device on that address until
+  it obtains a fresh disjoint sub-range grant.
+\end{itemize}
+
+% ============================================================================
+\chapter{Transaction construction}\label{ch:txconstruct}
+
+This chapter specifies wallet-side rules for constructing valid version-1 spends (\cons, Rule
+\emph{Per-transaction validity}).
+
+\section{Fee model and floating output}\label{sec:fee}
+Each serialized input occupies
+\[
+\mathit{amount}\,(8) + \mathit{owner}\,(48) + \mathit{salt}\,(48) + \mathit{sig\_len}\,(4) +
+\mathit{sig}\,(\valSIGBYTES) = 7300\text{ bytes},
+\]
+with $\mathit{sig\_len} = \valSIGBYTES$ (little-endian \texttt{u32}). A wallet MUST compute $\mathrm{vsize}$
+excluding state-tree placement fields in exact agreement with consensus (\cons, \S\emph{Canonical wire
+encoding}).
+
+Consensus splits the input-output surplus into a burned congestion fee and a miner-paid security fee:
+\[
+\begin{gathered}
+\textstyle\sum a_{\mathrm{in}} - \sum a_{\mathrm{out}} = \mathit{realized\_fee} + \mathit{sec\_fee}, \\[2pt]
+\mathit{realized\_fee} = \bigl\lfloor b(h)\cdot\mathrm{vsize}/\mathrm{VSIZE\_REF}\bigr\rfloor, \qquad
+\mathit{sec\_fee} = \bigl\lfloor r_{\mathrm{bps}}[k]\cdot\textstyle\sum a_{\mathrm{in}}/10^{4}\bigr\rfloor,
+\end{gathered}
+\]
+where $b(h)$ is the including block's base fee (floor $\texttt{F\_FEE} = \valFFEEUNITS$ units),
+$\mathrm{VSIZE\_REF} = \valVSIZEREF$ is the one-input, two-output reference virtual size, and
+$k = \lfloor h / \texttt{HALVING\_INTERVAL} \rfloor$ is the halving epoch.
+
+The wallet MUST compute $b(h)$ under consensus Rule \emph{Base-fee update}, sign $\mathit{fee\_max}$ as a
+ceiling on $\mathit{realized\_fee} + \mathit{sec\_fee}$ across its intended inclusion heights under the
+active $(\mathit{network\_id}, \mathit{fork\_id})$, and fold $\mathit{fee\_max}$ (never
+$\mathit{realized\_fee}$) into $\dig(tx)$. Inclusion requires
+$\mathit{realized\_fee} + \mathit{sec\_fee} \le \mathit{fee\_max}$ (\texttt{FeeCeilingExceeded}
+otherwise).
+
+\paragraph{Provisional change and transaction tracking.}
+Because consensus pins $\mathit{realized\_fee}$ exactly at inclusion height $h$, the last output's amount
+is realized on-chain as
+\[
+a_{\mathrm{last}} = \textstyle\sum a_{\mathrm{in}} - \sum\mathit{recipients} - \mathit{realized\_fee} - \mathit{sec\_fee},
+\]
+overwriting its fixed $8$-byte wire field without changing $\mathrm{vsize}$. The broadcast last-output
+amount is therefore provisional. A wallet MUST track transactions by $\mathit{txid} := \dig(tx)$, never by
+a hash of serialized wire bytes.
+
+\paragraph{Ordering and exact-amount shapes.}
+Inputs and outputs MUST appear on the wire in the exact order folded into $\dig(tx)$. Output index
+$n_{\mathrm{out}} - 1$ always floats under the consensus tagged last-output word, regardless of owner.
+Therefore:
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item Exact-amount payments require $n_{\mathrm{out}} \ge 2$: $k$ fixed-amount recipients occupy indices
+  $0,\ldots,k-1$ ($k \le \valMAXOUTPUTS - 1$) and floating change occupies index $n_{\mathrm{out}} - 1$.
+\item A single-output transaction ($n_{\mathrm{out}} = 1$) has no fixed-amount output; it sweeps the entire
+  fee-dependent residual $\sum a_{\mathrm{in}} - \mathit{realized\_fee} - \mathit{sec\_fee}$. A wallet MUST
+  NOT use $n_{\mathrm{out}} = 1$ for an exact-amount payment and MAY use it for a sweep only when the
+  floating residual is disclosed to the user.
+\end{itemize}
+
+Coin selection, recipient placement order and $\mathit{fee\_max}$ policy are implementation-defined,
+provided every constructed transaction satisfies all consensus validity rules and preserves deterministic
+internal replay (Wallet Rule~\ref{wr:bind}).
+
+\section{Shape, amount and floor bounds}\label{sec:txbounds}
+A wallet MUST enforce all consensus transaction bounds before signing:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item \emph{Input and output counts.} $1 \le n_{\mathrm{in}} \le \texttt{MAX\_INPUTS} = \valMAXINPUTS$ and
+  $1 \le n_{\mathrm{out}} \le \texttt{MAX\_OUTPUTS} = \valMAXOUTPUTS$.
+\item \emph{Per-output ceiling.} Every output amount satisfies $a_j \le A_{\max} = 2^{32}-1 = \valAMAX$.
+\item \emph{Aggregate output capacity.} Because conservation is exact and every output is bounded by
+  $A_{\max}$,
+  \[
+  \textstyle\sum a_{\mathrm{in}} \le n_{\mathrm{out}}\cdot A_{\max} + \mathit{realized\_fee} + \mathit{sec\_fee}.
+  \]
+  A wallet MUST reject any selection with $\sum a_{\mathrm{in}} > n_{\mathrm{out}}\cdot A_{\max} +
+  \mathit{fee\_max}$ (statically unincludable at every height) and MUST verify that the floating output
+  does not exceed $A_{\max}$ at the minimum total fee across permitted inclusion heights.
+\item \emph{Output floor.} $\FLOOR = \valFLOORUNITS$ units applies to every output of any multi-output
+  version-1 transaction ($n_{\mathrm{out}} \ge 2$) and to the single change output of every version-2 bridge
+  lock (which additionally requires $a_{\mathrm{lock}} \ge \valMINLOCKAMOUNT$). Single-output version-1
+  consolidations ($n_{\mathrm{out}} = 1$) are exempt from $\FLOOR$, allowing recovery of sub-floor coins.
+  For $n_{\mathrm{out}} \ge 2$, a wallet MUST size inputs so that the floating output clears $\FLOOR$ at
+  the signed ceiling:
+  \[
+  \textstyle\sum a_{\mathrm{in}} - \sum\mathit{recipients} - \mathit{fee\_max} \ge \FLOOR.
+  \]
+  Implementations MUST distinguish the output-sizing failure \texttt{BelowFloor} from the fee error
+  \texttt{FeeCeilingExceeded} ($\mathit{realized\_fee} + \mathit{sec\_fee} > \mathit{fee\_max}$). A wallet
+  SHOULD avoid residuals strictly in $(0, \FLOOR)$ through input selection or a separate single-output
+  consolidation.
+\end{enumerate}
+
+\section{Bridge-lock construction (optional)}\label{sec:bridgelock}
+A conforming wallet MAY omit new bridge-lock construction (\texttt{txVersion}~$= 2$). A wallet that
+constructs version-2 bridge locks MUST enforce all of the following before signing:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item \emph{Canonical opening and commitment.} $\mathit{chain\_id}$ and $\mathit{dest}$ MUST be canonical
+  Words (every limb $< p$), and $\mathit{mint\_selector}$ MUST satisfy
+  $0 \le \mathit{mint\_selector} < p$. The wallet MUST derive the consensus mint commitment over
+  $(\mathit{chain\_id}, \mathit{mint\_selector}, \mathit{dest}, \mathit{nonce})$ (\cons, Def.\ \emph{Mint
+  commitment}) and MUST reject any opening whose derived commitment is the all-zero Word. Where connected
+  to a node, the wallet SHOULD verify that $\mathit{chain\_id}$ is registered before signing.
+\item \emph{Deterministic nonce and change salt.} $\mathit{nonce}$ MUST be derived deterministically from
+  the first input's $\mathit{address\_seed}$ and signing leaf index $\ell$ per Def.~\ref{def:bnce};
+  caller-supplied or random nonces MUST NOT be accepted. When the change output pays the wallet itself, its
+  salt SHOULD be derived deterministically via Def.~\ref{def:rsalt} keyed on the first input's
+  $(\mathit{address\_seed}, \ell)$ at output index $0$.
+\item \emph{Shape and fee sizing.} A version-2 lock MUST have $1 \le n_{\mathrm{in}} \le \texttt{MAX\_INPUTS}$
+  and $n_{\mathrm{out}} = 1$ (one floating change output). When sizing $\mathit{fee\_max}$, the wallet MUST
+  include the $104$-byte version-2 wire overhead in $\mathrm{vsize}$ and enforce
+  $\mathit{realized\_fee} + \mathit{sec\_fee} \le \mathit{fee\_max} \le A_{\max}$.
+\item \emph{Lock amount, floor and capacity bounds.} The wallet MUST enforce
+  \[
+  \valMINLOCKAMOUNT \le a_{\mathrm{lock}} \le A_{\max}, \qquad
+  \textstyle\sum a_{\mathrm{in}} - a_{\mathrm{lock}} - \mathit{fee\_max} \ge \FLOOR, \qquad
+  \textstyle\sum a_{\mathrm{in}} - a_{\mathrm{lock}} \le A_{\max},
+  \]
+  ensuring the lock remains releasable above $\FLOOR$, the floating change clears $\FLOOR$ at the signed
+  ceiling, and the floating change cannot exceed $A_{\max}$ even at zero realized fee.
+\item \emph{Domain and write-ahead binding.} The lock MUST be bound and signed under the active
+  $(\mathit{network\_id}, \mathit{fork\_id})$ through the write-ahead binding pipeline (Wallet
+  Rule~\ref{wr:writeahead}) using the version-2 \texttt{replay\_blob} format (Def.~\ref{def:replayblob}).
+\end{enumerate}
+
+\section{Planted outputs and one-shot sweeps}\label{sec:planted}
+Third parties may send arbitrary outputs to any known address. Because consensus identifies inputs by
+state-tree slot (\cons, Def.\ \emph{Explicit placement}) and all inputs of a transaction sign one shared
+$\dig(tx)$, a wallet MAY spend up to $\texttt{MAX\_INPUTS} = \valMAXINPUTS$ coins resting at one owner in a
+single transaction using one leaf (producing identical deterministic WOTS+ signatures without additional
+key disclosure).
+
+\begin{itemize}[nosep,leftmargin=1.4em]
+\item \emph{Sweep selection.} When spending an owner, a wallet SHOULD sweep all coins at that owner that
+  meet confirmation depth $D$ (Wallet Rule~\ref{wr:confirm}) and exceed their marginal input fee, subject
+  to $\valMAXINPUTS$ inputs and the aggregate capacity bound of \S\ref{sec:txbounds}. Coins shallower than
+  $D$ MUST NOT be included.
+\item \emph{Atomicity and batching.} Once signed, a sweep consumes one leaf and obeys Wallet
+  Rule~\ref{wr:bind}. Coins arriving later or exceeding $\valMAXINPUTS$ are swept under a subsequent leaf.
+  A wallet SHOULD batch planted coins rather than sweep individually so $k$ planted coins consume
+  $\lceil k / \valMAXINPUTS \rceil$ leaves rather than $k$.
+\item \emph{Equal commitments.} Consensus permits multiple coins with identical commitment $C$ at distinct
+  slots to be spent together. A wallet tracking coins by commitment alone recovers one instance per distinct
+  $C$; a wallet tracking coins by slot MAY recover all instances and MUST NOT reject distinct-slot inputs
+  solely because their commitments match.
+\end{itemize}
+
+% ============================================================================
+\chapter{One-time leaf discipline}\label{ch:discipline}
+
+Consensus enforces one spend per coin slot but does not detect WOTS+ leaf reuse. Signing two distinct
+messages under the same $(\mathit{owner}, \ell)$ discloses chain material enabling forgery across the
+entire XMSS address (including future receipts). Conforming wallets MUST enforce all rules in this
+chapter.
+
+\begin{walletrule}[Spend binding across reorgs]\label{wr:bind}
+Once a leaf's binding is persisted (\S\ref{sec:binding}), that leaf is permanently committed to its bound
+$\dig(tx)$. A wallet MUST NOT sign a second distinct $\dig(tx)$ under that leaf under any circumstance,
+including after a reorg, expiry, fee change or failure to broadcast. This prohibition spans all networks and
+forks sharing the same owner: leaf allocation and binding-map identity MUST NOT be partitioned by signing
+domain, and a domain mismatch is contingent, never static.
+
+Whether the \emph{input coins} may be re-spent under a fresh leaf depends on whether the bound transaction
+can ever confirm:
+\begin{enumerate}[label=(\alph*),nosep,leftmargin=2.2em]
+\item \emph{Statically invalid (coins MAY move).} A transaction is statically invalid if and only if it
+  violates a chain-independent rule from the closed list: $n_{\mathrm{in}}$ or $n_{\mathrm{out}}$ outside
+  $[1, \valMAXINPUTS]$; an output amount $> A_{\max}$; $\sum a_{\mathrm{in}} > n_{\mathrm{out}}\cdot
+  A_{\max} + \mathit{fee\_max}$; or malformed wire encoding (non-canonical limbs or invalid length). The
+  leaf remains permanently spent, and the input coins MAY be re-spent under a fresh leaf.
+\item \emph{Contingently invalid (coins MUST freeze).} Every other failure---including orphaned inputs,
+  mempool expiry, fee-ceiling exceedance at current height or domain mismatch---is contingent. The wallet
+  MUST freeze the affected inputs and MUST NOT build a competing spend.
+\end{enumerate}
+
+For an orphaned transaction whose inputs remain unspent on the active branch and whose stored signing
+domain applies, the wallet MUST replay the identical signed transaction via \texttt{resign(path)} and
+\texttt{replay\_blob} reconstruction (\S\ref{sec:binding}). A frozen case-(b) transaction MAY be declared
+\emph{practically dead}, releasing its input coins for a new spend under a fresh leaf, only after a
+specific conflicting on-chain block (spending an input or orphaning its funding) is buried at least $D$
+blocks deep (Wallet Rule~\ref{wr:confirm}). Continued absence from the chain or mempools never releases a
+freeze.
+\end{walletrule}
+
+\begin{walletrule}[Confirmation gate]\label{wr:confirm}
+A wallet MUST NOT treat a coin as spendable or sign a spend of it until it is buried at least $D$ blocks
+deep ($D = 6$ RECOMMENDED; wallets SHOULD raise $D$ for high values or low network hashrate). A coinbase
+output additionally requires consensus maturity
+$\mathrm{coinbase\_maturity\_blocks} = \valCOINBASEMATURITY$ (\cons, Def.\ \emph{Coinbase ring}), so its
+minimum spendable depth is $\max(\valCOINBASEMATURITY, D)$.
+\end{walletrule}
+
+\begin{walletrule}[One leaf, one signed message]\label{wr:onetime}
+A wallet MUST sign at most one distinct message $\dig(tx)$ under any $(\mathit{owner}, \ell)$ pair over all
+time. An address MAY be reused across its $2^{H}$ leaves. Multiple inputs of a single transaction share one
+$\dig(tx)$ and MAY share one leaf without additional key disclosure.
+\end{walletrule}
+
+\begin{walletrule}[Monotonic leaf cursor]\label{wr:cursor}
+A wallet MUST maintain a strictly monotonic next-unused-leaf cursor per address. It MUST advance the cursor
+durably before releasing a signature, MUST NOT move the cursor backward, MUST fail closed when cursor state
+is unavailable, and MUST apply the lower bounds of \S\ref{sec:binding} on restore or merge.
+\end{walletrule}
+
+\begin{walletrule}[Multi-device seed use]\label{wr:multidevice}
+A wallet MUST NOT sign concurrently from multiple devices sharing one seed unless both controls hold:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item \emph{Disjoint leaf ranges (key safety).} Each device is enrolled while connected with a disjoint
+  effective leaf interval $[\mathit{lo}, \mathit{hi})$ on the branch, recorded and replicated in the vault
+  (\S\ref{sec:ranges}). Unenrolled devices MUST refuse to sign.
+\item \emph{Shared vault with freshness gate (coin safety).} All devices replicate the binding vault and
+  enforce the freshness gate of \S\ref{sec:freshness} before creating new bindings.
+\end{enumerate}
+A wallet that cannot enforce both controls MUST prohibit concurrent multi-device use of one seed.
+\end{walletrule}
+
+\begin{walletrule}[Address retirement]\label{wr:exhaust}
+Each address authorizes exactly $2^{H} = \valXMSSCAPACITYNUM$ signatures; coins remaining after leaf
+exhaustion are permanently unspendable. A wallet MUST:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item Stop handing out an address for new receipts while a reserve of at least $R$ unused leaves remains.
+\item Size $R \ge \lceil n / \valMAXINPUTS \rceil$ plus headroom for $n$ live coins at the address (fixed
+  $R = 1024$ RECOMMENDED).
+\item Restrict the final $R$ leaves exclusively to sweeping funds out to a fresh address.
+\end{enumerate}
+\end{walletrule}
+
+\begin{walletrule}[No replace-by-fee]\label{wr:rbf}
+Specie has no replace-by-fee. A wallet MUST finalize all transaction terms and select $\mathit{fee\_max}$
+before calling \texttt{bind\_and\_sign}, accounting for base-fee growth (including the integer minimum-$1$
+step per block) and any halving-epoch security-fee step prior to $\mathit{expiry\_height}$. After signing,
+a wallet MUST NOT re-sign the same leaf with a higher $\mathit{fee\_max}$ or altered outputs; only
+identical re-emission (Wallet Rule~\ref{wr:bind}) is permitted. The wallet SHOULD disclose both fee
+components and $\mathit{fee\_max}$ before signing. Unconfirmed floating change has no finalized commitment
+and MUST NOT be spent as an input until confirmed.
+\end{walletrule}
+
+\begin{walletrule}[Used leaves]\label{wr:used}
+A leaf becomes permanently used at the moment its binding is durably written (\S\ref{sec:binding}), prior
+to network broadcast. A wallet MUST NOT discard and re-sign a bound-but-unbroadcast leaf, and MUST reserve
+the input coins of any pending signing request against concurrent transactions. Prior receipt of payments
+does not consume leaves or require retiring an address.
+\end{walletrule}
+
+\begin{walletrule}[Write-ahead binding]\label{wr:writeahead}
+The signer MUST commit $(\mathit{path}, \dig, \mathit{replay\_blob})$ across an \texttt{fsync}-class
+durability barrier before releasing $\sigma$ so the binding survives process or power failure. In-memory
+tracking alone is non-conforming.
+\end{walletrule}
+
+\begin{walletrule}[Two-tier restore safety]\label{wr:restore}
+On any restore, a wallet MUST fence each address's cursor to at least the maximum of any surviving local or
+vault cursor and $1 + \max(\text{observed on-chain leaf indices } \ell)$, refusing any lower cursor.
+Because chain scanning cannot detect unconfirmed, orphaned, expired or cross-domain signatures, recovery
+operates in two tiers:
+\begin{enumerate}[nosep,leftmargin=2.2em]
+\item \emph{Tier 1 (vault available).} Import and \texttt{merge} the vault (\S\ref{sec:vault}), verify the
+  freshness gate (\S\ref{sec:freshness}), quarantine any double-sign conflicts, and \texttt{resign} and
+  rebroadcast any bound-but-unconfirmed transactions whose stored domain applies.
+\item \emph{Tier 2 (vault lost, seed-only).} Treat recovery as a hazardous mode:
+  \begin{enumerate}[label=(\roman*),nosep,leftmargin=2.0em]
+  \item On the initial fence pass of a single-device vault-less restore, advance every touched address's
+    cursor by a safety stride beyond its chain floor ($+1024$ leaves, clamped at $2^{H}-R$; $+64$ leaves
+    within the sweep reserve, preserving at least $16$ sweep leaves), including touched addresses with zero
+    confirmed spends, so expired unconfirmed or unbroadcast transactions just above the on-chain high-water
+    mark are not collided with.
+  \item Before signing any coin, scan reachable mempools and recent blocks for spends of recovered coins
+    and quarantine any coin with an unmatched visible spend until it confirms to depth $D$ or disappears
+    for longer than the cool-down below.
+  \item Do not treat on-chain unspent status as proof of key safety and do not exempt coins by index
+    position. Observe a global first-spend cool-down of at least the network's mempool-expiry and
+    practical-reorg window across the entire recovered set (or hold the delay for every coin not verified
+    across all prior relay paths).
+  \item Prohibit concurrent multi-device signing until both controls of Wallet Rule~\ref{wr:multidevice}
+    are re-established.
+  \end{enumerate}
+\end{enumerate}
+\end{walletrule}
+
+\section{Withheld signatures}\label{sec:withheld}
+After vault loss (Tier-2 restore), an adversary who captured a prior unbroadcast or orphaned signature
+cannot forge until the wallet signs a second distinct message under the same leaf. Because a withheld
+signature does not circulate, neither mempool scanning nor the Tier-2 cool-down detects it. Post-cool-down
+consolidation of a suspect coin MUST be presented to the operator as a bounded race: if a competing
+signature exists, exposure lasts until the consolidation reaches depth $D$. A wallet SHOULD consolidate
+suspect coins with a generous $\mathit{fee\_max}$ during low congestion, monitor mempools for a competing
+spend during the confirmation window, and raise a key-disclosure alarm if one appears.
+
+% ============================================================================
+\chapter{Payment detection and recovery}\label{ch:discovery}
+
+\section{Historical owner index and gap limit}\label{sec:gap-discovery}
+Wallets discover payments by querying derived $\mathit{owner}$ Words against a historical address index.
+The index MUST answer whether an owner has \emph{ever} appeared as an output in chain history (including
+spent outputs), not merely whether it currently holds a live UTXO.
+
+\begin{walletrule}[Dense allocation and gap limit]\label{wr:gap}
+An address is \emph{touched} if it has ever appeared as an output on-chain (\emph{ever-received}), has a
+local or vault binding (\texttt{is\_bound}, \S\ref{sec:binding}), or holds a live local pending allocation;
+during seed-only restore, the predicate reduces to \emph{ever-received}.
+
+A wallet MUST allocate addresses densely on each branch ($\mathit{change} \in \{0, 1\}$): it MUST NOT
+allocate index $n+1$ until index $n$ is retired (Wallet Rule~\ref{wr:exhaust}). During scanning, a wallet
+derives consecutive indices from $\mathit{index} = 0$ and stops at the first untouched address: the gap
+limit MUST be $1$ (pinned as \texttt{kdf.gap\_limit} in \path{wallet_kats.json}). Account
+discovery is out of scope; a single-account wallet uses $\mathit{account} = 0$, and multi-account seeds
+require the account list out of band.
+\end{walletrule}
+
+\section{Recovery-scan conformance and query privacy}\label{sec:recovery-conf}
+The end-to-end recovery scan is normatively pinned by the \texttt{recovery} section of
+\path{wallet_kats.json}: consecutive per-branch derivation, touched-address evaluation,
+stop-at-first-untouched, spent-output exclusion, and separation of immature coinbase outputs
+($\mathit{tip} - \mathit{height} < \valCOINBASEMATURITY$) from the spendable balance. The four pinned
+vectors cover: (i)~\texttt{combined} (maturity and spent exclusion across branches),
+(ii)~\texttt{hole\_stops\_scan} (out-of-order allocation beyond an untouched index is not discovered),
+(iii)~\texttt{signed\_continues\_scan} (a touched address with zero live coins continues the scan), and
+(iv)~\texttt{restore\_quarantine} (a visible pending spend triggers quarantine without altering discovery
+or balance totals). Two conforming wallets restoring the same seed against the same chain MUST produce
+identical spendable sets, spendable balances and immature totals. Discovery does not authorize signing;
+every recovered coin MUST clear Wallet Rule~\ref{wr:restore} first.
+
+\paragraph{Query privacy.}
+Streaming derived owners to an untrusted third-party index discloses the wallet's address cluster. A wallet
+SHOULD query a self-hosted or trusted index, SHOULD batch owner queries, and SHOULD prefer local compact
+block-filter scanning where supported. Under dense allocation, scans issue one query per used address plus
+one per branch; wallets MUST still scan to the first untouched index if servers rate-limit requests.
+
+% ============================================================================
+\appendix
+\chapter{Behavioral conformance scenarios}\label{app:harness}
+
+Binding-map, vault, cursor and restore obligations are behavioral properties verified by scenario testing
+rather than static vectors. Every conforming wallet signer MUST pass all $14$ scenarios in
+Table~\ref{tab:harness}.
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.34\textwidth} >{\raggedright\arraybackslash}p{0.53\textwidth}@{}}
+\caption{Normative behavioral conformance scenarios.}\label{tab:harness}\\
+\toprule
+No. & Condition & Required behavior \\
+\midrule
+\endfirsthead
+\toprule
+No. & Condition & Required behavior (continued) \\
+\midrule
+\endhead
+1 & Crash after binding durability barrier, before $\sigma$ is emitted. & After restart, \texttt{bind\_and\_sign} for the same path and a different $\dig$ returns \texttt{AlreadyBoundToOther}; \texttt{resign} emits the original $\sigma$ (Rule~\ref{wr:writeahead}). \\
+2 & Merge two vaults binding one path to different $\dig$ values. & Double-sign alarm fires, all coins at the affected owner freeze, signing on the path is refused; non-conflicting records still merge (\S\ref{sec:freshness}). \\
+3 & Vault replica older than staleness window $W$. & New bindings fail with \texttt{StaleFreshness}; \texttt{resign} of an existing binding succeeds offline (\S\ref{sec:freshness}). \\
+4 & Tier-1 restore with a bound-but-unconfirmed spend (tested both broadcast and never-broadcast). & Where the stored domain applies, the wallet \texttt{resign}s and rebroadcasts the bound transaction identically in both arms and never builds a new spend (Rule~\ref{wr:restore}). \\
+5 & Tier-2 restore without vault. & Scan-and-quarantine executes, global first-spend cool-down gates every spend, and no index-position exemption is applied (Rule~\ref{wr:restore}). \\
+6 & Reconstruct a broadcast transaction from vault \texttt{replay\_blob} and on-chain input openings. & Reconstructed wire matches the original up to the floating last-output amount with identical $\mathit{txid} = \dig(tx)$ (\S\ref{sec:fee}). \\
+7 & Multi-device wallet holding no leaf-range claim for a branch. & Refuses all signing on that branch without defaulting to $[0, 2^{H})$; after enrollment signs only within $[\mathit{lo}, \mathit{hi})$ and refuses at $\mathit{hi}$ (\S\ref{sec:ranges}). \\
+8 & Merge two vaults with partially overlapping range claims on one branch; merge a nested sub-range grant. & Partial overlap completes union merge, fires range-integrity alarm and freezes branch signing without trimming; a nested grant merges cleanly and narrows the granter's effective interval (\S\ref{sec:ranges}). \\
+9 & Merge a peer's bindings at higher leaves. & Next-leaf computation scans only bindings inside the local device's effective range and does not jump into the peer's range (\S\ref{sec:binding}). \\
+10 & \texttt{specie\_xmss\_skip\_to} called with target ahead, at/below cursor, and $\ge 2^{H}$. & Advances strictly for valid higher targets without signing; rejects all other targets without altering the cursor (\S\ref{sec:signer}). \\
+11 & New binding requested behind handle cursor; \texttt{resign} of an existing binding behind handle cursor. & New binding is refused; \texttt{resign} emits byte-identical $\sigma$ without moving the cursor (\S\ref{sec:binding}). \\
+12 & Statically invalid binding ($\sum a_{\mathrm{in}} > n_{\mathrm{out}} A_{\max} + \mathit{fee\_max}$) versus orphaned binding with removed input. & Static case allows re-spending inputs under a fresh leaf; fee-only overflow at current height remains contingent; orphan stays frozen until a conflicting block is buried $\ge D$ (Rule~\ref{wr:bind}). \\
+13 & Decode a \texttt{replay\_blob} with malformed length, trailing bytes, or $\mathit{fee\_max}$, $\mathit{expiry\_height}$, $a_{\mathrm{lock}}$ or fixed amount $> A_{\max}$. & Rejected at decode without reduction (Def.~\ref{def:replayblob}). \\
+14 & Restore across a network switch or fork activation. & Original digest and signature reconstruct from stored $(\mathit{network\_id}, \mathit{fork\_id})$; broadcast is refused where that domain does not apply; re-signing the same leaf under a new domain is refused; domain switches do not reset leaf cursors or bindings (Rule~\ref{wr:bind}). \\
+\bottomrule
+\end{longtable}
+
+% ============================================================================
+\chapter*{References}
+\addcontentsline{toc}{chapter}{References}
+\begin{description}[nosep,leftmargin=2.7em,style=sameline]
+\item[{[1]}] S.~Bradner, \emph{Key words for use in RFCs to Indicate Requirement Levels}, RFC~2119, and B.~Leiba, \emph{Ambiguity of Uppercase vs Lowercase in RFC~2119 Key Words}, RFC~8174 (BCP~14). (Normative: conformance language throughout.)
+\item[{[2]}] The Specie Developers, \emph{Specie: A Data-Structures and Consensus Specification} (\texttt{rulesVersion}~$\valRulesVersion$). (Normative consensus definitions: Def.\ \emph{Owner keys}, Def.\ \emph{Canonical digest}, Def.\ \emph{Mint commitment}, Def.\ \emph{Explicit placement}, Rule \emph{Per-transaction validity}.)
+\item[{[3]}] M.~Palatinus et al., \emph{BIP39: Mnemonic code for generating deterministic keys}, and P.~Wuille, \emph{BIP350: Bech32m format for v1+ witness addresses}. (Normative where invoked.)
+\item[{[4]}] Specie Wallet Conformance Vectors (\path{wallet_kats.json}). (Normative derivation, \texttt{replay\_blob} and recovery-scan test vectors.)
+\item[{[5]}] The Specie Developers, \emph{Specie Security Properties}. (Informative: wallet derivation separation and bridge-nonce security analysis.)
+\end{description}
+
+\end{document}

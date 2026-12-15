@@ -1,0 +1,100 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Adapts a ChainClient to a RecoveryChainView (for recover(), recovery.h) with one block-body scan.
+//
+// Specie is transparent, so a single pass over every block body yields each output's owner,
+// amount, height and coinbase flag, plus the set of spent commitments; an output is spent if its
+// commitment was later consumed. Spends supply the highest leaf used per owner, and the mempool
+// supplies pending-spend quarantine. Header-only; the including translation unit links the ABI
+// backend that provides specie_commit.
+// All signals come from one node with no cross-validation: a lying or eclipsed node can hide past
+// spends, so callers must not treat an empty fence as proof.
+#ifndef SPECIE_WALLET_RECOVERY_SCAN_H
+#define SPECIE_WALLET_RECOVERY_SCAN_H
+
+#include <map>
+#include <optional>
+#include <set>
+#include <vector>
+
+#include "specie/wallet/abi.h"
+#include "specie/wallet/chain_client.h"
+#include "specie/wallet/recovery.h"
+
+namespace specie::wallet {
+
+// Recovery chain view built from a full block scan and the mempool of one ChainClient.
+class ScanRecoveryView : public RecoveryChainView {
+public:
+  explicit ScanRecoveryView(ChainClient& chain) {
+    const uint64_t count = chain.get_block_count();
+    tip_ = count ? count - 1 : 0;
+    struct Rec {
+      OwnerRoot owner;
+      Out out;
+      Hash commitment;
+    };
+    std::vector<Rec> recs;
+    std::set<Hash> spent;
+    for (uint64_t h = 0; count && h <= tip_; h++) {
+      WBlock b = chain.get_block(h);
+      for (const auto& tx : b.txs) {
+        for (const auto& in : tx.inputs) {
+          spent.insert(in.commitment);
+          if (in.leaf_index) {
+            auto& hi = highest_leaf_[in.owner];
+            if (!hi || *in.leaf_index > *hi)
+              hi = *in.leaf_index;
+          } else {
+            spent_without_leaf_.insert(in.owner);
+          }
+        }
+        for (const auto& o : tx.outputs) {
+          Hash c{};
+          specie_commit(o.amount, o.owner.data(), o.salt.data(), c.data());
+          recs.push_back({o.owner, Out{o.amount, b.height, tx.coinbase, false}, c});
+        }
+      }
+    }
+    for (auto& r : recs) {
+      r.out.spent = spent.count(r.commitment) != 0;
+      by_owner_[r.owner].push_back(r.out);
+    }
+
+    try {
+      std::set<Hash> mempool_spent;
+      for (const auto& mtx : chain.get_mempool())
+        for (const auto& in : mtx.inputs)
+          mempool_spent.insert(in.commitment);
+      for (const auto& r : recs)
+        if (!r.out.spent && mempool_spent.count(r.commitment))
+          pending_owners_.insert(r.owner);
+      // An unavailable mempool is tolerated; the caller's cool-down is then the only quarantine.
+    } catch (...) {
+    }
+  }
+
+  std::vector<Out> received_by(const OwnerRoot& owner) const override {
+    auto it = by_owner_.find(owner);
+    return it == by_owner_.end() ? std::vector<Out>{} : it->second;
+  }
+  bool ever_signed(const OwnerRoot&) const override { return false; }
+  uint64_t tip_height() const override { return tip_; }
+  bool has_pending_spend(const OwnerRoot& owner) const override { return pending_owners_.count(owner) != 0; }
+  bool spent_without_leaf_index(const OwnerRoot& owner) const override { return spent_without_leaf_.count(owner) != 0; }
+  std::optional<uint64_t> highest_leaf_used(const OwnerRoot& owner) const override {
+    auto it = highest_leaf_.find(owner);
+    return it == highest_leaf_.end() ? std::nullopt : it->second;
+  }
+
+private:
+  std::map<OwnerRoot, std::vector<Out>> by_owner_;
+  std::map<OwnerRoot, std::optional<uint64_t>> highest_leaf_;
+  std::set<OwnerRoot> pending_owners_;
+  std::set<OwnerRoot> spent_without_leaf_;
+  uint64_t tip_ = 0;
+};
+
+}
+
+#endif

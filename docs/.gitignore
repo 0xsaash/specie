@@ -1,0 +1,3 @@
+# Ignore rules for the docs tree: build logs (*.log) such as LaTeX output are not tracked.
+
+*.log

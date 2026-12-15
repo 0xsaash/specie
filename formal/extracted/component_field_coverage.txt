@@ -1,0 +1,38 @@
+# Component leaf-field census (SOUNDNESS-ASSURANCE-PLAN 1.2)
+# Every committed leaf FIELD column must be referenced by >= 1 constraint (bound into the leaf hash).
+# A field with 0 refs = a free, forgeable field. Regenerate with EXTRACT_WRITE=1.
+
+== registry_leaf24 (872 constraints) ==
+  chain_id     cols  0..12  min-refs 25
+  anchor       cols 12..24  min-refs 25
+  mono         cols 24..26  min-refs 25
+  balance      cols 26..30  min-refs 25
+  next_value   cols 30..42  min-refs 25
+  next_index   cols 42..43  min-refs 25
+  leaf(output)  cols 43..55  bound
+
+== nullifier_leaf_hash24 (442 constraints) ==
+  v            cols  0..12  min-refs 25
+  next_value   cols 12..24  min-refs 25
+  next_index   cols 24..25  min-refs 25
+  leaf(output)  cols 25..37  bound
+
+== registry_transition24 (562 constraints) ==
+  active       cols   0..1    min-refs 54
+  cnt          cols   1..2    min-refs 3
+  bit          cols   2..3    min-refs 50
+  old_node     cols   3..15   min-refs 5
+  new_node     cols  15..27   min-refs 5
+  sibling      cols  27..39   min-refs 4
+
+== balance_weld24 (217 constraints) ==
+  bal_old_bits cols   0..64   min-refs 2
+  bal_new_bits cols  64..128  min-refs 2
+  amount_bits  cols 128..160  min-refs 2
+  carry        cols 160..164  min-refs 3
+
+== mint_commitment24 (694 constraints) ==
+  chain_id     cols   0..12   min-refs 25
+  mint_selector cols  12..13   min-refs 25
+  dest         cols  13..25   min-refs 25
+  nonce        cols  25..37   min-refs 25

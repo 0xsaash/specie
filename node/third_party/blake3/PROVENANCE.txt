@@ -1,0 +1,8 @@
+Vendored from https://github.com/BLAKE3-team/BLAKE3
+Version: 1.8.5
+Commit:  8aa5145039b972ba30e98e788752d37d14568824
+License: CC0-1.0 OR Apache-2.0 (see LICENSE)
+Subset:  PORTABLE reference C only (blake3.c, blake3_dispatch.c, blake3_portable.c) —
+         no SIMD/asm (compiled with BLAKE3_NO_SSE2/SSE41/AVX2/AVX512, BLAKE3_USE_NEON=0).
+         SIMD variants intentionally omitted (miner-throughput optimization, add later).
+KAT:     test_vectors.json (official), gated by test/unit/consensus/blake3_kat_tests.cpp.

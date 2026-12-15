@@ -1,0 +1,9 @@
+# EVERY NAMED COLUMN of chain_id_fold24's main trace, from the AIR's own constants.
+# Regenerate: EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract
+# Sorted by column. Consecutive entries bound a BLOCK; the last entry is WIDTH.
+FOLD0	0
+FOLD1	215
+FOLD2	430
+FOLD3	645
+FOLD4	860
+WIDTH	1075

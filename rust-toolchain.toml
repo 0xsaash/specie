@@ -1,0 +1,7 @@
+# The Rust compiler for every Cargo workspace in this repository. The prover needs nightly for
+# one unstable feature (`specialization`, in prover/fold/vendor/plonky2_goldibear); the date is
+# pinned so every build uses the same compiler. The reference verifier in
+# docs/spec/verifier-profile.json was built with this toolchain.
+[toolchain]
+channel = "nightly-2026-10-08"
+profile = "minimal"

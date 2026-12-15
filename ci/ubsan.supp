@@ -1,0 +1,4 @@
+# UBSan suppressions for the ASan+UBSan CI lane (ci/node-gate.sh with SPECIE_SANITIZE=1).
+# Entries cover benign undefined behaviour in vendored third-party code only. Specie code must
+# stay clean. This is a runtime, location-based suppressor; node-gate.sh separately disables
+# some UBSan sub-checks globally, so a clean run does not mean every sub-check passed.

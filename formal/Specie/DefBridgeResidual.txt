@@ -1,0 +1,479 @@
+-- THE DEF GATES THIS BRIDGE DOES NOT DISCHARGE.  GENERATED -- do not edit.
+--
+-- Listed so the obligation is visible rather than absent. The largest group reads the next
+-- row under a `pp` guard instead of TRANS: at the cyclic last row it reads row 0, which the
+-- builder's `r+1` statements say nothing about, so a generated bridge there would be unsound.
+--
+--  257  the builder does not prove this column
+--  166  not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   41  the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--    4  the builder's lemma solves the OTHER row of this column -- this gate and the one it proves are different constraints
+--
+--   Specie.Extracted.AcbBind.ogc2  (column 531) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AcbBind.ogc3  (column 532) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Amount.ogc0  (column 0) -- the builder does not prove this column
+--   Specie.Extracted.Amount.ogc1  (column 1) -- the builder does not prove this column
+--   Specie.Extracted.AnyDel.ogc3  (column 2961) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.AuthPath.ogc1  (column 8031) -- the builder does not prove this column
+--   Specie.Extracted.AuthPath.ogc39  (column 8031) -- the builder does not prove this column
+--   Specie.Extracted.AuthPath.ogc40  (column 8033) -- the builder does not prove this column
+--   Specie.Extracted.AuthPath.ogc41  (column 8034) -- the builder does not prove this column
+--   Specie.Extracted.AuthPath.ogc42  (column 8035) -- the builder does not prove this column
+--   Specie.Extracted.AuthPath.ogc43  (column 8036) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc0  (column 1520) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc1  (column 1521) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc10  (column 1530) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc100  (column 1536) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc101  (column 1537) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc102  (column 1538) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc103  (column 1539) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc104  (column 1540) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc105  (column 1541) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc106  (column 1542) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc107  (column 1543) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc11  (column 1531) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc2  (column 1522) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc3  (column 1523) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc4  (column 1524) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc5  (column 1525) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc6  (column 1526) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc60  (column 1293) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc61  (column 1294) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc62  (column 1295) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc63  (column 1296) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc64  (column 1297) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc65  (column 1298) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc66  (column 1299) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc67  (column 1300) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc68  (column 1301) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc69  (column 1302) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc7  (column 1527) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc70  (column 1303) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc71  (column 1304) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc72  (column 1532) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc73  (column 1533) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc74  (column 1534) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc75  (column 1535) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc76  (column 1536) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc77  (column 1537) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc78  (column 1538) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc79  (column 1539) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc8  (column 1528) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc80  (column 1540) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc81  (column 1541) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc82  (column 1542) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc83  (column 1543) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc84  (column 1293) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc85  (column 1294) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc86  (column 1295) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc87  (column 1296) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc88  (column 1297) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc89  (column 1298) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc9  (column 1529) -- the builder does not prove this column
+--   Specie.Extracted.AuthSeam.ogc90  (column 1299) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc91  (column 1300) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc92  (column 1301) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc93  (column 1302) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc94  (column 1303) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc95  (column 1304) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc96  (column 1532) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc97  (column 1533) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc98  (column 1534) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.AuthSeam.ogc99  (column 1535) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BatchMsg.ogc12  (column 7563) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc13  (column 7564) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc14  (column 7565) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc15  (column 7566) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc16  (column 7567) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc17  (column 7568) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc18  (column 7569) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc19  (column 7570) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc20  (column 7571) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc21  (column 7572) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc22  (column 7573) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc23  (column 7574) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BatchMsg.ogc48  (column 8005) -- the builder does not prove this column
+--   Specie.Extracted.BlockLoad.ogc0  (column 5028) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc24  (column 1762) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc25  (column 1763) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc26  (column 1764) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc27  (column 1765) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc28  (column 1766) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc29  (column 1767) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc30  (column 1768) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc31  (column 1769) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc32  (column 1770) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc33  (column 1771) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc34  (column 1772) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc35  (column 1773) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Bridge.ogc36  (column 1989) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc37  (column 1990) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc38  (column 1991) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc39  (column 1992) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc40  (column 1993) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc41  (column 1994) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc42  (column 1995) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc43  (column 1996) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc44  (column 1997) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc45  (column 1998) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc46  (column 1999) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc47  (column 2000) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc48  (column 1989) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc49  (column 1990) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc50  (column 1991) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc51  (column 1992) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc52  (column 1993) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc53  (column 1994) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc54  (column 1995) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc55  (column 1996) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc56  (column 1997) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc57  (column 1998) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc58  (column 1999) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc59  (column 2000) -- the builder does not prove this column
+--   Specie.Extracted.Bridge.ogc60  (column 1762) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc61  (column 1763) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc62  (column 1764) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc63  (column 1765) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc64  (column 1766) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc65  (column 1767) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc66  (column 1768) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc67  (column 1769) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc68  (column 1770) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc69  (column 1771) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc70  (column 1772) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.Bridge.ogc71  (column 1773) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.BridgeOpDigest.ogc12  (column 4381) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc13  (column 4382) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc14  (column 4383) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc15  (column 4384) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc16  (column 4385) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc17  (column 4386) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc18  (column 4387) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc19  (column 4388) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc20  (column 4389) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc21  (column 4390) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc22  (column 4391) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc23  (column 4392) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc24  (column 4381) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc25  (column 4382) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc26  (column 4383) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc27  (column 4384) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc28  (column 4385) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc29  (column 4386) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc30  (column 4387) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc31  (column 4388) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc32  (column 4389) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc33  (column 4390) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc34  (column 4391) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.BridgeOpDigest.ogc35  (column 4392) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.DigFold.ogc24  (column 2989) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc25  (column 2990) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc26  (column 2991) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc27  (column 2992) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc28  (column 2993) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc29  (column 2994) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc30  (column 2995) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc31  (column 2996) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc32  (column 2997) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc33  (column 2998) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc34  (column 2999) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc35  (column 3000) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc36  (column 2989) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc37  (column 2990) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc38  (column 2991) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc39  (column 2992) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc40  (column 2993) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc41  (column 2994) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc42  (column 2995) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc43  (column 2996) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc44  (column 2997) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc45  (column 2998) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc46  (column 2999) -- the builder does not prove this column
+--   Specie.Extracted.DigFold.ogc47  (column 3000) -- the builder does not prove this column
+--   Specie.Extracted.FeeCeilFull.ogc0  (column 3960) -- the builder's lemma solves the OTHER row of this column -- this gate and the one it proves are different constraints
+--   Specie.Extracted.FeeCeilFull.ogc1  (column 3961) -- the builder's lemma solves the OTHER row of this column -- this gate and the one it proves are different constraints
+--   Specie.Extracted.Grouping.ogc26  (column 4373) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.HeadCounts.ogc0  (column 5423) -- the builder's lemma solves the OTHER row of this column -- this gate and the one it proves are different constraints
+--   Specie.Extracted.HeadCounts.ogc1  (column 5424) -- the builder's lemma solves the OTHER row of this column -- this gate and the one it proves are different constraints
+--   Specie.Extracted.HeadCounts.ogc2  (column 4827) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.HeadCounts.ogc3  (column 4828) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LastRowStxe.ogc45  (column 2963) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc0  (column 5396) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc1  (column 5397) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc10  (column 5406) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc11  (column 5407) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc2  (column 5398) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc24  (column 5396) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc25  (column 5397) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc26  (column 5398) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc27  (column 5399) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc28  (column 5400) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc29  (column 5401) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc3  (column 5399) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc30  (column 5402) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc31  (column 5403) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc32  (column 5404) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc33  (column 5405) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc34  (column 5406) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc35  (column 5407) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc36  (column 5396) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc37  (column 5397) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc38  (column 5398) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc39  (column 5399) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc4  (column 5400) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc40  (column 5400) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc41  (column 5401) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc42  (column 5402) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc43  (column 5403) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc44  (column 5404) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc45  (column 5405) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc46  (column 5406) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc47  (column 5407) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc48  (column 5396) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc49  (column 5397) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc5  (column 5401) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc50  (column 5398) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc51  (column 5399) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc52  (column 5400) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc53  (column 5401) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc54  (column 5402) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc55  (column 5403) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc56  (column 5404) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc57  (column 5405) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc58  (column 5406) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc59  (column 5407) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc6  (column 5402) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc60  (column 5408) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc61  (column 5409) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc62  (column 5410) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc63  (column 5411) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc64  (column 5412) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc65  (column 5413) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc66  (column 5414) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc67  (column 5415) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc68  (column 5416) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc69  (column 5417) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc7  (column 5403) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc70  (column 5418) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc71  (column 5419) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.LockContent.ogc72  (column 1759) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc73  (column 1760) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc8  (column 5404) -- the builder does not prove this column
+--   Specie.Extracted.LockContent.ogc9  (column 5405) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc12  (column 1006) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc13  (column 1007) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc14  (column 1008) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc15  (column 1009) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc16  (column 1010) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc17  (column 1011) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc18  (column 1012) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc19  (column 1013) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc20  (column 1014) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc21  (column 1015) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc22  (column 1016) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc23  (column 1017) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc24  (column 1006) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc25  (column 1007) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc26  (column 1008) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc27  (column 1009) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc28  (column 1010) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc29  (column 1011) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc30  (column 1012) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc31  (column 1013) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc32  (column 1014) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc33  (column 1015) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc34  (column 1016) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc35  (column 1017) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc36  (column 1006) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc37  (column 1007) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc38  (column 1008) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc39  (column 1009) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc40  (column 1010) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc41  (column 1011) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc42  (column 1012) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc43  (column 1013) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc44  (column 1014) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc45  (column 1015) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc46  (column 1016) -- the builder does not prove this column
+--   Specie.Extracted.OpDigest.ogc47  (column 1017) -- the builder does not prove this column
+--   Specie.Extracted.OpSelectors.ogc18  (column 4827) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.OpStructure.ogc142  (column 1269) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc143  (column 1270) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc144  (column 1271) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc145  (column 1272) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc146  (column 1273) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc147  (column 1274) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc148  (column 1275) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc149  (column 1276) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc150  (column 1277) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc151  (column 1278) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc152  (column 1279) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc153  (column 1280) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc304  (column 2953) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc305  (column 2954) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc306  (column 2955) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc307  (column 2960) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.OpStructure.ogc308  (column 2961) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.OpStructure.ogc309  (column 2965) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.OpStructure.ogc310  (column 2969) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc311  (column 4374) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc312  (column 4375) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc313  (column 4376) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc314  (column 4608) -- the builder does not prove this column
+--   Specie.Extracted.OpStructure.ogc400  (column 2963) -- the builder does not prove this column
+--   Specie.Extracted.PaddingTail.ogc64  (column 2953) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc10  (column 5391) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc11  (column 5392) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc4  (column 5389) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc5  (column 5390) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc6  (column 5389) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc7  (column 5390) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc8  (column 5391) -- the builder does not prove this column
+--   Specie.Extracted.Placement.ogc9  (column 5392) -- the builder does not prove this column
+--   Specie.Extracted.Rails.ogc24  (column 1030) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc25  (column 1031) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc26  (column 1032) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc27  (column 1033) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc28  (column 1034) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc29  (column 1035) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc30  (column 1036) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc31  (column 1037) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc32  (column 1038) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc33  (column 1039) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc34  (column 1040) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.Rails.ogc35  (column 1041) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.ReleaseFeeAccum.ogc10  (column 6056) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc11  (column 6057) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc12  (column 6058) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc13  (column 6059) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc20  (column 6056) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc21  (column 6057) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc22  (column 6058) -- the builder does not prove this column
+--   Specie.Extracted.ReleaseFeeAccum.ogc23  (column 6059) -- the builder does not prove this column
+--   Specie.Extracted.SlastOut.ogc40  (column 2966) -- the builder does not prove this column
+--   Specie.Extracted.SlastOut.ogc44  (column 2966) -- the builder does not prove this column
+--   Specie.Extracted.SlfHost.ogc1  (column 5422) -- the builder does not prove this column
+--   Specie.Extracted.SlfHost.ogc2  (column 5422) -- the builder does not prove this column
+--   Specie.Extracted.SloSeg.ogc56  (column 3458) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc120  (column 48) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc121  (column 49) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc122  (column 50) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc123  (column 51) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc124  (column 52) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc125  (column 53) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc126  (column 54) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc127  (column 55) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc128  (column 56) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc129  (column 57) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc130  (column 58) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc131  (column 59) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc168  (column 263) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc169  (column 264) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc170  (column 265) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc171  (column 266) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc172  (column 267) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc173  (column 268) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc174  (column 269) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc175  (column 270) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc176  (column 271) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc177  (column 272) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc178  (column 273) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc179  (column 274) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc180  (column 0) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc183  (column 1) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc192  (column 0) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc203  (column 1) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc240  (column 263) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc241  (column 264) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc242  (column 265) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc243  (column 266) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc244  (column 267) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc245  (column 268) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc246  (column 269) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc247  (column 270) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc248  (column 271) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc249  (column 272) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc250  (column 273) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc251  (column 274) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc252  (column 515) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc253  (column 516) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc254  (column 517) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc255  (column 518) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc256  (column 519) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc257  (column 520) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc258  (column 521) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc259  (column 522) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc260  (column 523) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc261  (column 524) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc262  (column 525) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc263  (column 526) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc264  (column 478) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc265  (column 479) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc266  (column 480) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc267  (column 481) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc268  (column 482) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc269  (column 483) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc270  (column 484) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc271  (column 485) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc272  (column 486) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc273  (column 487) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc274  (column 488) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc275  (column 489) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc48  (column 263) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc49  (column 264) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc50  (column 265) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc51  (column 266) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc52  (column 267) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc53  (column 268) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc54  (column 269) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc55  (column 270) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc56  (column 271) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc57  (column 272) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc58  (column 273) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc59  (column 274) -- the builder does not prove this column
+--   Specie.Extracted.StateRail.ogc60  (column 60) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc61  (column 61) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc62  (column 62) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc63  (column 63) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc64  (column 64) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc65  (column 65) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc66  (column 66) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc67  (column 67) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc68  (column 68) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc69  (column 69) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc70  (column 70) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc71  (column 71) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.StateRail.ogc72  (column 515) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc73  (column 516) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc74  (column 517) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc75  (column 518) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc76  (column 519) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc77  (column 520) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc78  (column 521) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc79  (column 522) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc80  (column 523) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc81  (column 524) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc82  (column 525) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.StateRail.ogc83  (column 526) -- the builder's lemma does not prove THIS gate (a second constraint on a column defined by another)
+--   Specie.Extracted.TxEndCount.ogc3  (column 4373) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc0  (column 4828) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc1  (column 4828) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc14  (column 4827) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc15  (column 4828) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc16  (column 527) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc17  (column 528) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc18  (column 529) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc19  (column 530) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc20  (column 538) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc21  (column 539) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc22  (column 540) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc23  (column 541) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc24  (column 527) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc25  (column 528) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc26  (column 529) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxSums.ogc27  (column 530) -- not the equation the builder used to define this column -- another gate determines the same cell and this one is a further constraint
+--   Specie.Extracted.TxVersion.ogc53  (column 4378) -- the builder does not prove this column
+--   Specie.Extracted.TxVersion.ogc54  (column 4380) -- the builder does not prove this column
+--   Specie.Extracted.TxVersion.ogc72  (column 4378) -- the builder does not prove this column
+--   Specie.Extracted.TxVersion.ogc73  (column 4380) -- the builder does not prove this column
+--   Specie.Extracted.TxVersion.ogc75  (column 2963) -- the builder does not prove this column

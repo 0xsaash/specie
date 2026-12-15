@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 35 800 735" font-family="'Times New Roman', 'Nimbus Roman', 'Liberation Serif', serif">
+  <rect x="100" y="35" width="800" height="735" fill="#fff"/>
+
+  <!-- the three sets -->
+  <circle cx="360" cy="290" r="235" fill="#2c4a6e" fill-opacity="0.045" stroke="#111" stroke-width="2"/>
+  <circle cx="640" cy="290" r="235" fill="#2c4a6e" fill-opacity="0.045" stroke="#111" stroke-width="2"/>
+  <circle cx="500" cy="515" r="235" fill="#2c4a6e" fill-opacity="0.045" stroke="#111" stroke-width="2"/>
+
+  <!-- set names -->
+  <text x="282" y="172" text-anchor="middle" font-size="33" font-weight="bold" fill="#000">Privacy</text>
+  <text x="718" y="172" text-anchor="middle" font-size="33" font-weight="bold" fill="#000">Throughput</text>
+  <text x="500" y="700" text-anchor="middle" font-size="33" font-weight="bold" fill="#000">Decentralization</text>
+
+  <!-- privacy + throughput (top lens): centralized -->
+  <text x="500" y="206" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">Centralized</text>
+  <text x="500" y="234" text-anchor="middle" font-size="20" font-style="italic" fill="#333">operator or</text>
+  <text x="500" y="258" text-anchor="middle" font-size="20" font-style="italic" fill="#333">sequencer</text>
+
+  <!-- privacy + decentralization (left lens): shielded chains -->
+  <text x="364" y="432" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">Shielded</text>
+  <text x="364" y="458" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">chains</text>
+  <text x="364" y="486" text-anchor="middle" font-size="20" font-style="italic" fill="#333">Zcash, Monero</text>
+
+  <!-- throughput + decentralization (right lens): transparent chains -->
+  <text x="636" y="432" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">Transparent</text>
+  <text x="636" y="458" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">chains</text>
+  <text x="636" y="486" text-anchor="middle" font-size="20" font-style="italic" fill="#333">Kaspa</text>
+
+  <!-- decentralization only: Bitcoin -->
+  <text x="500" y="592" text-anchor="middle" font-size="25" font-weight="bold" fill="#000">Bitcoin</text>
+  <text x="500" y="622" text-anchor="middle" font-size="21" font-style="italic" fill="#333">public and slow</text>
+
+  <!-- center: empty -->
+  <text x="500" y="346" text-anchor="middle" font-size="21" font-style="italic" fill="#111">no shared</text>
+  <text x="500" y="372" text-anchor="middle" font-size="21" font-style="italic" fill="#111">ledger</text>
+  <text x="500" y="398" text-anchor="middle" font-size="21" font-style="italic" fill="#111">reaches here</text>
+</svg>

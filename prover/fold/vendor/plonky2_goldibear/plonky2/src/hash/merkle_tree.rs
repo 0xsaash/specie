@@ -1,0 +1,408 @@
+#[cfg(not(feature = "std"))]
+use alloc::vec::Vec;
+use core::mem::MaybeUninit;
+use core::slice;
+
+use plonky2_maybe_rayon::*;
+use serde::{Deserialize, Serialize};
+
+use crate::hash::hash_types::RichField;
+use crate::hash::merkle_proofs::MerkleProof;
+use crate::plonk::config::{GenericHashOut, Hasher};
+use crate::util::log2_strict;
+
+/// The Merkle cap of height `h` of a Merkle tree is the `h`-th layer (from the root) of the tree.
+/// It can be used in place of the root to verify Merkle paths, which are `h` elements shorter.
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(bound = "")]
+// TODO: Change H to GenericHashOut<F>, since this only cares about the hash, not the hasher.
+pub struct MerkleCap<F: RichField, H: Hasher<F>>(pub Vec<H::Hash>);
+
+impl<F: RichField, H: Hasher<F>> Default for MerkleCap<F, H> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<F: RichField, H: Hasher<F>> MerkleCap<F, H> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn height(&self) -> usize {
+        log2_strict(self.len())
+    }
+
+    pub fn flatten(&self) -> Vec<F> {
+        self.0.iter().flat_map(|&h| h.to_vec()).collect()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerkleTree<F: RichField, H: Hasher<F>> {
+    /// The data in the leaves of the Merkle tree.
+    pub leaves: Vec<Vec<F>>,
+
+    /// The digests in the tree. Consists of `cap.len()` sub-trees, each corresponding to one
+    /// element in `cap`. Each subtree is contiguous and located at
+    /// `digests[digests.len() / cap.len() * i..digests.len() / cap.len() * (i + 1)]`.
+    /// Within each subtree, siblings are stored next to each other. The layout is,
+    /// left_child_subtree || left_child_digest || right_child_digest || right_child_subtree, where
+    /// left_child_digest and right_child_digest are H::Hash and left_child_subtree and
+    /// right_child_subtree recurse. Observe that the digest of a node is stored by its _parent_.
+    /// Consequently, the digests of the roots are not stored here (they can be found in `cap`).
+    pub digests: Vec<H::Hash>,
+
+    /// The Merkle cap.
+    pub cap: MerkleCap<F, H>,
+}
+
+impl<F: RichField, H: Hasher<F>> Default for MerkleTree<F, H> {
+    fn default() -> Self {
+        Self {
+            leaves: Vec::new(),
+            digests: Vec::new(),
+            cap: MerkleCap::default(),
+        }
+    }
+}
+
+fn capacity_up_to_mut<T>(v: &mut Vec<T>, len: usize) -> &mut [MaybeUninit<T>] {
+    assert!(v.capacity() >= len);
+    let v_ptr = v.as_mut_ptr().cast::<MaybeUninit<T>>();
+    unsafe {
+        // SAFETY: `v_ptr` is a valid pointer to a buffer of length at least `len`. Upon return, the
+        // lifetime will be bound to that of `v`. The underlying memory will not be deallocated as
+        // we hold the sole mutable reference to `v`. The contents of the slice may be
+        // uninitialized, but the `MaybeUninit` makes it safe.
+        slice::from_raw_parts_mut(v_ptr, len)
+    }
+}
+
+fn fill_subtree<F: RichField, H: Hasher<F>>(
+    digests_buf: &mut [MaybeUninit<H::Hash>],
+    leaves: &[Vec<F>],
+) -> H::Hash {
+    assert_eq!(leaves.len(), digests_buf.len() / 2 + 1);
+    if digests_buf.is_empty() {
+        H::hash_or_noop(&leaves[0])
+    } else {
+        // Layout is: left recursive output || left child digest
+        //             || right child digest || right recursive output.
+        // Split `digests_buf` into the two recursive outputs (slices) and two child digests
+        // (references).
+        let (left_digests_buf, right_digests_buf) = digests_buf.split_at_mut(digests_buf.len() / 2);
+        let (left_digest_mem, left_digests_buf) = left_digests_buf.split_last_mut().unwrap();
+        let (right_digest_mem, right_digests_buf) = right_digests_buf.split_first_mut().unwrap();
+        // Split `leaves` between both children.
+        let (left_leaves, right_leaves) = leaves.split_at(leaves.len() / 2);
+
+        let (left_digest, right_digest) = plonky2_maybe_rayon::join(
+            || fill_subtree::<F, H>(left_digests_buf, left_leaves),
+            || fill_subtree::<F, H>(right_digests_buf, right_leaves),
+        );
+
+        left_digest_mem.write(left_digest);
+        right_digest_mem.write(right_digest);
+        H::two_to_one(left_digest, right_digest)
+    }
+}
+
+fn fill_digests_buf<F: RichField, H: Hasher<F>>(
+    digests_buf: &mut [MaybeUninit<H::Hash>],
+    cap_buf: &mut [MaybeUninit<H::Hash>],
+    leaves: &[Vec<F>],
+    cap_height: usize,
+) {
+    // Special case of a tree that's all cap. The usual case will panic because we'll try to split
+    // an empty slice into chunks of `0`. (We would not need this if there was a way to split into
+    // `blah` chunks as opposed to chunks _of_ `blah`.)
+    if digests_buf.is_empty() {
+        debug_assert_eq!(cap_buf.len(), leaves.len());
+        cap_buf
+            .par_iter_mut()
+            .zip(leaves)
+            .for_each(|(cap_buf, leaf)| {
+                cap_buf.write(H::hash_or_noop(leaf));
+            });
+        return;
+    }
+
+    let subtree_digests_len = digests_buf.len() >> cap_height;
+    let subtree_leaves_len = leaves.len() >> cap_height;
+    let digests_chunks = digests_buf.par_chunks_exact_mut(subtree_digests_len);
+    let leaves_chunks = leaves.par_chunks_exact(subtree_leaves_len);
+    assert_eq!(digests_chunks.len(), cap_buf.len());
+    assert_eq!(digests_chunks.len(), leaves_chunks.len());
+    digests_chunks.zip(cap_buf).zip(leaves_chunks).for_each(
+        |((subtree_digests, subtree_cap), subtree_leaves)| {
+            // We have `1 << cap_height` sub-trees, one for each entry in `cap`. They are totally
+            // independent, so we schedule one task for each. `digests_buf` and `leaves` are split
+            // into `1 << cap_height` slices, one for each sub-tree.
+            subtree_cap.write(fill_subtree::<F, H>(subtree_digests, subtree_leaves));
+        },
+    );
+}
+
+impl<F: RichField, H: Hasher<F>> MerkleTree<F, H> {
+    pub fn new(leaves: Vec<Vec<F>>, cap_height: usize) -> Self {
+        let log2_leaves_len = log2_strict(leaves.len());
+        assert!(
+            cap_height <= log2_leaves_len,
+            "cap_height={cap_height} should be at most log2(leaves.len())={log2_leaves_len}"
+        );
+
+        let num_digests = 2 * (leaves.len() - (1 << cap_height));
+
+        #[cfg(feature = "std")]
+        let leaves = if GPU_MERKLE_CB.get().is_some()
+            && std::env::var("SPECIE_GPU_MERKLE").map(|v| v != "0").unwrap_or(true)
+            && core::any::TypeId::of::<F>() == core::any::TypeId::of::<p3_koala_bear::KoalaBear>()
+            && core::mem::size_of::<H::Hash>() == core::mem::size_of::<_GpuHO>()
+            && core::mem::align_of::<H::Hash>() == core::mem::align_of::<_GpuHO>()
+            && core::any::type_name::<H>()
+                == core::any::type_name::<crate::hash::poseidon2_koalabear::Poseidon2KoalaBearHash>()
+            && !leaves.is_empty()
+            && leaves[0].len() > 8
+            && leaves.len() >= 1024
+        {
+            match Self::new_gpu(leaves, cap_height, log2_leaves_len, num_digests, 1 << cap_height) {
+                Ok(tree) => return tree,
+                Err(leaves) => leaves,
+            }
+        } else {
+            leaves
+        };
+
+        let mut digests = Vec::with_capacity(num_digests);
+
+        let len_cap = 1 << cap_height;
+        let mut cap = Vec::with_capacity(len_cap);
+
+        let digests_buf = capacity_up_to_mut(&mut digests, num_digests);
+        let cap_buf = capacity_up_to_mut(&mut cap, len_cap);
+        fill_digests_buf::<F, H>(digests_buf, cap_buf, &leaves[..], cap_height);
+
+        unsafe {
+            // SAFETY: `fill_digests_buf` and `cap` initialized the spare capacity up to
+            // `num_digests` and `len_cap`, resp.
+            digests.set_len(num_digests);
+            cap.set_len(len_cap);
+        }
+
+        Self {
+            leaves,
+            digests,
+            cap: MerkleCap(cap),
+        }
+    }
+
+    pub fn get(&self, i: usize) -> &[F] {
+        &self.leaves[i]
+    }
+
+    /// Create a Merkle proof from a leaf index.
+    pub fn prove(&self, leaf_index: usize) -> MerkleProof<F, H> {
+        let cap_height = log2_strict(self.cap.len());
+        let num_layers = log2_strict(self.leaves.len()) - cap_height;
+        debug_assert_eq!(leaf_index >> (cap_height + num_layers), 0);
+
+        let digest_tree = {
+            let tree_index = leaf_index >> num_layers;
+            let tree_len = self.digests.len() >> cap_height;
+            &self.digests[tree_len * tree_index..tree_len * (tree_index + 1)]
+        };
+
+        // Mask out high bits to get the index within the sub-tree.
+        let mut pair_index = leaf_index & ((1 << num_layers) - 1);
+        let siblings = (0..num_layers)
+            .map(|i| {
+                let parity = pair_index & 1;
+                pair_index >>= 1;
+
+                // The layers' data is interleaved as follows:
+                // [layer 0, layer 1, layer 0, layer 2, layer 0, layer 1, layer 0, layer 3, ...].
+                // Each of the above is a pair of siblings.
+                // `pair_index` is the index of the pair within layer `i`.
+                // The index of that the pair within `digests` is
+                // `pair_index * 2 ** (i + 1) + (2 ** i - 1)`.
+                let siblings_index = (pair_index << (i + 1)) + (1 << i) - 1;
+                // We have an index for the _pair_, but we want the index of the _sibling_.
+                // Double the pair index to get the index of the left sibling. Conditionally add `1`
+                // if we are to retrieve the right sibling.
+                let sibling_index = 2 * siblings_index + (1 - parity);
+                digest_tree[sibling_index]
+            })
+            .collect();
+
+        MerkleProof { siblings }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+    use plonky2_field::types::HasExtension;
+    use plonky2_field::{GOLDILOCKS_EXTENSION_FIELD_DEGREE, GOLDILOCKS_NUM_HASH_OUT_ELTS};
+
+    use super::*;
+    use crate::hash::merkle_proofs::verify_merkle_proof_to_cap;
+    use crate::plonk::config::{GenericConfig, PoseidonGoldilocksConfig};
+
+    fn random_data<F: RichField>(n: usize, k: usize) -> Vec<Vec<F>> {
+        (0..n).map(|_| F::rand_vec(k)).collect()
+    }
+
+    fn verify_all_leaves<
+        F: RichField + HasExtension<D>,
+        C: GenericConfig<D, NUM_HASH_OUT_ELTS, F = F, FE = F::Extension>,
+        const D: usize,
+        const NUM_HASH_OUT_ELTS: usize,
+    >(
+        leaves: Vec<Vec<F>>,
+        cap_height: usize,
+    ) -> Result<()>
+where {
+        let tree = MerkleTree::<F, C::Hasher>::new(leaves.clone(), cap_height);
+        for (i, leaf) in leaves.into_iter().enumerate() {
+            let proof = tree.prove(i);
+            verify_merkle_proof_to_cap(leaf, i, &tree.cap, &proof)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_cap_height_too_big() {
+        const D: usize = GOLDILOCKS_EXTENSION_FIELD_DEGREE;
+        type C = PoseidonGoldilocksConfig;
+        const NUM_HASH_OUT_ELTS: usize = GOLDILOCKS_NUM_HASH_OUT_ELTS;
+        type F = <C as GenericConfig<D, NUM_HASH_OUT_ELTS>>::F;
+
+        let log_n = 8;
+        let cap_height = log_n + 1; // Should panic if `cap_height > len_n`.
+
+        let leaves = random_data::<F>(1 << log_n, 7);
+        let _ = MerkleTree::<F, <C as GenericConfig<D, NUM_HASH_OUT_ELTS>>::Hasher>::new(
+            leaves, cap_height,
+        );
+    }
+
+    #[test]
+    fn test_cap_height_eq_log2_len() -> Result<()> {
+        const D: usize = GOLDILOCKS_EXTENSION_FIELD_DEGREE;
+        type C = PoseidonGoldilocksConfig;
+        const NUM_HASH_OUT_ELTS: usize = GOLDILOCKS_NUM_HASH_OUT_ELTS;
+        type F = <C as GenericConfig<D, NUM_HASH_OUT_ELTS>>::F;
+
+        let log_n = 8;
+        let n = 1 << log_n;
+        let leaves = random_data::<F>(n, 7);
+
+        verify_all_leaves::<F, C, D, NUM_HASH_OUT_ELTS>(leaves, log_n)?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_merkle_trees() -> Result<()> {
+        const D: usize = GOLDILOCKS_EXTENSION_FIELD_DEGREE;
+        type C = PoseidonGoldilocksConfig;
+        const NUM_HASH_OUT_ELTS: usize = GOLDILOCKS_NUM_HASH_OUT_ELTS;
+        type F = <C as GenericConfig<D, NUM_HASH_OUT_ELTS>>::F;
+
+        let log_n = 8;
+        let n = 1 << log_n;
+        let leaves = random_data::<F>(n, 7);
+
+        verify_all_leaves::<F, C, D, NUM_HASH_OUT_ELTS>(leaves, 1)?;
+
+        Ok(())
+    }
+}
+
+#[cfg(feature = "std")]
+use p3_koala_bear::KoalaBear as _GpuKB;
+#[cfg(feature = "std")]
+type _GpuHO = crate::hash::hash_types::HashOut<_GpuKB, 8>;
+
+#[cfg(feature = "std")]
+// SPECIE LOCAL MODIFICATION (PLONKY2-MODIFICATIONS.md #12). Optional GPU computation of Merkle digest layers.
+pub static GPU_MERKLE_CB: std::sync::OnceLock<fn(&[u32], usize, usize) -> Option<Vec<Vec<[u32; 8]>>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(feature = "std")]
+#[inline]
+fn _u32x8_to_kb(a: [u32; 8]) -> [_GpuKB; 8] {
+    core::array::from_fn(|i| <_GpuKB as p3_field::AbstractField>::from_canonical_u32(a[i]))
+}
+
+#[cfg(feature = "std")]
+fn gpu_fill(buf: &mut [_GpuHO], layers: &[Vec<[u32; 8]>], d: usize, lo: usize) {
+    if buf.is_empty() {
+        return;
+    }
+    let half = buf.len() / 2;
+    let (lbuf, rbuf) = buf.split_at_mut(half);
+    let (lchild, lrec) = lbuf.split_last_mut().unwrap();
+    let (rchild, rrec) = rbuf.split_first_mut().unwrap();
+    let mid = lo + (1usize << (d - 1));
+    lchild.elements = _u32x8_to_kb(layers[d - 1][lo >> (d - 1)]);
+    rchild.elements = _u32x8_to_kb(layers[d - 1][mid >> (d - 1)]);
+    gpu_fill(lrec, layers, d - 1, lo);
+    gpu_fill(rrec, layers, d - 1, mid);
+}
+
+#[cfg(feature = "std")]
+impl<F: RichField, H: Hasher<F>> MerkleTree<F, H> {
+    fn new_gpu(
+        leaves: Vec<Vec<F>>,
+        cap_height: usize,
+        log_n: usize,
+        num_digests: usize,
+        len_cap: usize,
+    ) -> Result<Self, Vec<Vec<F>>> {
+        let n = leaves.len();
+        let width = leaves[0].len();
+        let kb: &Vec<Vec<_GpuKB>> =
+            unsafe { &*(&leaves as *const Vec<Vec<F>> as *const Vec<Vec<_GpuKB>>) };
+        let mut flat = vec![0u32; n * width];
+        {
+            use plonky2_maybe_rayon::*;
+            flat.par_chunks_mut(width).enumerate().for_each(|(r, chunk)| {
+                for (c, x) in kb[r].iter().enumerate() {
+                    chunk[c] = p3_field::PrimeField32::as_canonical_u32(x);
+                }
+            });
+        }
+        let cb = GPU_MERKLE_CB.get().expect("GPU_MERKLE_CB not installed");
+        let layers = match cb(&flat, n, width) {
+            Some(l) => l,
+            None => return Err(leaves),
+        };
+        let log_m = log_n - cap_height;
+        let m = n >> cap_height;
+        let sdl = 2 * (m - 1);
+        let zero = _GpuHO { elements: [<_GpuKB as p3_field::AbstractField>::zero(); 8] };
+        let mut digests: Vec<_GpuHO> = vec![zero; num_digests];
+        for i in 0..len_cap {
+            gpu_fill(&mut digests[i * sdl..(i + 1) * sdl], &layers, log_m, i * m);
+        }
+        let cap: Vec<_GpuHO> = (0..len_cap)
+            .map(|i| _GpuHO { elements: _u32x8_to_kb(layers[log_m][i]) })
+            .collect();
+        let digests: Vec<H::Hash> = {
+            let mut d = core::mem::ManuallyDrop::new(digests);
+            unsafe { Vec::from_raw_parts(d.as_mut_ptr() as *mut H::Hash, d.len(), d.capacity()) }
+        };
+        let cap: Vec<H::Hash> = {
+            let mut c = core::mem::ManuallyDrop::new(cap);
+            unsafe { Vec::from_raw_parts(c.as_mut_ptr() as *mut H::Hash, c.len(), c.capacity()) }
+        };
+        Ok(Self { leaves, digests, cap: MerkleCap(cap) })
+    }
+}

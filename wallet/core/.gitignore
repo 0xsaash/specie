@@ -1,0 +1,3 @@
+# Ignore the local CMake build directory of wallet core.
+
+build/

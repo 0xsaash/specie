@@ -1,0 +1,135 @@
+{
+  "profile_version": 1,
+  "profile_id": "specie-v1.7-k32-6f1ca5cae",
+  "source_revision": "see source_tree_objects",
+  "source_tree_objects": {
+    "prover/fold": "6f1ca5cae91e23cb789aef0f7c3abe3e39f2ec89",
+    "prover/validity": "3f2fc5ba6c74d0b2697d95695a3d64f9169fef55",
+    "conformance/mainnet/fold_vk.json": "1d6cdeca80562d5c7467181dc17f08c794242b85",
+    "conformance/regtest/fold_vk.json": "41299f15b0ca5a84e959b26063ca3a9358d46b24"
+  },
+  "source_overlay": [],
+  "dependency_lock": {
+    "path": "prover/fold/Cargo.lock",
+    "bytes": 29059,
+    "sha256": "a8fd286ec2f0be5b29e4ecded9798edebe49a1c75d114e41a2ae72cda66c820b",
+    "format": "Cargo lockfile"
+  },
+  "build": {
+    "toolchain": "nightly-2026-10-08-x86_64-unknown-linux-gnu (pinned by rust-toolchain.toml, selected by cargo +nightly)",
+    "rustc": "1.101.0-nightly",
+    "rustc_commit": "1d81eb4ad9cd207e3e638bd32b17ec4fce8412a6",
+    "cargo": "1.101.0-nightly (f3865b2a4 2026-09-29)",
+    "target": "x86_64-unknown-linux-gnu",
+    "linker": "gcc-13 (Ubuntu 13.4.0-6ubuntu1~22~ppa2) 13.4.0",
+    "libc": "ldd (Ubuntu GLIBC 2.35-0ubuntu3.10) 2.35",
+    "working_directory": "prover/fold",
+    "command": "cargo +nightly build --locked --release -p specie-fold --lib --bin export_verifier_profile",
+    "environment": {
+      "RUSTFLAGS": "-C target-cpu=x86-64 -C linker=gcc-13 --remap-path-prefix=/build/cargo=/cargo",
+      "CARGO_TARGET_DIR": "/build/specie/prover/fold/target"
+    },
+    "binary_build_directory": "/build/specie/prover/fold",
+    "toolchain_selection": "cargo +nightly; compiler identity recorded by rustup run nightly rustc -vV",
+    "base_image": "ubuntu:22.04"
+  },
+  "reference_binary": {
+    "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
+    "bytes": 2638171,
+    "sha256": "d2081eddc8bbb5c2c6ee6d6e7e81b8f37f7b8bebaf5bfa424032dafdaf2a0837",
+    "format": "gzip; ELF shared library, Linux x86-64 C ABI",
+    "uncompressed_bytes": 8957880,
+    "uncompressed_sha256": "edbf2c20940048976c592d39dad6c626e8208ad6eec7150edef46a8dca8c73e1"
+  },
+  "entry_points": {
+    "aggregate": "specie_verify_aggregate",
+    "release": "specie_accept_batch_release_stateless",
+    "receipt": "specie_verify_history_receipt",
+    "mode_setter": "specie_fold_set_fri_mode",
+    "mode_getter": "specie_fold_active_fri_mode"
+  },
+  "runtime": {
+    "fri_mode": 0,
+    "initialization": "Call specie_fold_set_fri_mode(0) before verification or common-data construction; require specie_fold_active_fri_mode() == 0 and prohibit subsequent mode changes.",
+    "inner_fri": {
+      "log_blowup": 4,
+      "num_queries": 57,
+      "proof_of_work_bits": 16
+    },
+    "extension_degree": 8,
+    "hash_output_elements": 8,
+    "inner_extension_degree": 8
+  },
+  "aggregate": {
+    "format": "VerifierCircuitData<KoalaBear, Poseidon2KoalaBearConfig, 8, 8>, SpecieGateSerializer; verifier-only data followed by common data",
+    "public_inputs": 587,
+    "degree_bits": 17,
+    "outer_fri": {
+      "rate_bits": 4,
+      "cap_height": 4,
+      "proof_of_work_bits": 22,
+      "num_query_rounds": 54
+    },
+    "keys": [
+      {
+        "ring_depth": 7,
+        "path": "conformance/mainnet/fold_vk.bin",
+        "bytes": 1525,
+        "sha256": "9582f9fbbe396463a057af81f8cd5ba73fdee5867eaea37ac7074093879998bc",
+        "format": "VerifierCircuitData"
+      },
+      {
+        "ring_depth": 3,
+        "path": "conformance/regtest/fold_vk.bin",
+        "bytes": 1525,
+        "sha256": "73f3a44a8b760bb1d32896fa77a490ea14ce8f811e863146c2659e58239090ef",
+        "format": "VerifierCircuitData"
+      }
+    ],
+    "baked_genesis_network_bindings": {
+      "2": "b6d028952c87197c21a45d829fcf58b6c356c728af29b578b85da5fe3e58deac",
+      "3": "6ce4c35f48c44dbb8d48cb73957b5c8f5c726a3df4adbdd72ca510fe90b26877"
+    },
+    "reduction_strategy": {
+      "kind": "constant_arity_bits",
+      "arity_bits": 2,
+      "final_poly_bits": 5
+    }
+  },
+  "release": {
+    "envelope_version": 1,
+    "common_data": {
+      "path": "docs/spec/verifier-profile/release-common.bin",
+      "bytes": 765,
+      "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073",
+      "format": "CommonCircuitData<KoalaBear, 8, 8>, SpecieGateSerializer"
+    },
+    "proof_format": "ProofWithPublicInputs<KoalaBear, Poseidon2KoalaBearConfig, 8, 8>::from_bytes with designated common data",
+    "vk_format": "VerifierOnlyCircuitData<Poseidon2KoalaBearConfig, 8, 8>::from_bytes",
+    "statement_public_inputs": 49,
+    "wrapper_public_inputs": 57,
+    "degree_bits": 15,
+    "dummy_table": {
+      "rows": 2,
+      "columns": 1,
+      "entries": "all zero"
+    },
+    "d_release": [
+      815330850,
+      581819694,
+      1895071877,
+      952957672,
+      1011016085,
+      558267970,
+      559611622,
+      1927623686
+    ]
+  },
+  "acceptance_scope": "Proof decoding, cryptographic verification and public-input checks at the named entry points. Native block validity, registered trust inputs and network selection are independently required. Local process failure is not an acceptance verdict.",
+  "acceptance_evidence": {
+    "path": "docs/spec/verifier-profile/acceptance.json",
+    "sha256": "8ef92e6b5ec7fd3ef6952b0ccd8293410a21255d4b16b299829397632bcb0ff5",
+    "bytes": 2320,
+    "format": "JSON executed C-ABI cases; informative evidence"
+  }
+}

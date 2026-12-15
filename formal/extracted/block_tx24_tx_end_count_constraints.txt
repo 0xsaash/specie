@@ -1,0 +1,8 @@
+# tx_end_count gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [5024]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 4 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(FIRST * l[5024])
+(TRANS * ((1 - lp[3]) * (n[5024] - l[5024])))
+(TRANS * (lp[3] * ((n[5024] - l[5024]) - l[2963])))
+(lp[8] * ((l[4373] - l[5024]) - l[2963]))

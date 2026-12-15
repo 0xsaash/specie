@@ -1,0 +1,57 @@
+# GATES THE DEFINITION BRIDGE MUST NOT ATTEMPT -- and every entry here says WHY.
+#
+# `gen_def_bridge.py` emits its `linear_combination` proofs UNCHECKED, so a gate it should not have
+# attempted fails a full closure build rather than generation. Gates the generator can judge for itself are
+# not listed here; it derives:
+#   * whether this gate is the equation the builder actually used to define the column (`build()`'s
+#     `used`/`origin`, keyed on the gate BODY, which is what identity pinning keeps stable);
+#   * whether the builder's lemma solves the same ROW of the column;
+#   * for a PAIR column, which has two lemmas `sat_cN` and `sat_cN'`, it tries both.
+#
+# EVERY REMAINING ENTRY IS A GATE ANOTHER MODULE ALREADY PROVES -- `Specie.Machines.HoldSat.lean` owns the hold of a pair
+# column, `Specie.Block.BuiltFromProbe.lean` the other one. Attempting them here would not be unsound, just a second
+# proof of something already in hand, and the bridge cannot do it anyway because it cites `sat_cN` for a
+# gate whose proof lives elsewhere. Check with: for each name, grep `theorem sat_<Region>_<gate>` outside
+# DefBridge*. If that grep comes back empty for an entry, the entry is stale -- delete it and let the
+# compiler decide.
+Specie.Extracted.AnyDel.ogc3
+Specie.Extracted.BatchMsg.ogc12
+Specie.Extracted.BatchMsg.ogc13
+Specie.Extracted.BatchMsg.ogc14
+Specie.Extracted.BatchMsg.ogc15
+Specie.Extracted.BatchMsg.ogc16
+Specie.Extracted.BatchMsg.ogc17
+Specie.Extracted.BatchMsg.ogc18
+Specie.Extracted.BatchMsg.ogc19
+Specie.Extracted.BatchMsg.ogc20
+Specie.Extracted.BatchMsg.ogc21
+Specie.Extracted.BatchMsg.ogc22
+Specie.Extracted.BatchMsg.ogc23
+Specie.Extracted.Bridge.ogc60
+Specie.Extracted.Bridge.ogc61
+Specie.Extracted.Bridge.ogc62
+Specie.Extracted.Bridge.ogc63
+Specie.Extracted.Bridge.ogc64
+Specie.Extracted.Bridge.ogc65
+Specie.Extracted.Bridge.ogc66
+Specie.Extracted.Bridge.ogc67
+Specie.Extracted.Bridge.ogc68
+Specie.Extracted.Bridge.ogc69
+Specie.Extracted.Bridge.ogc70
+Specie.Extracted.Bridge.ogc71
+Specie.Extracted.Grouping.ogc26
+Specie.Extracted.OpStructure.ogc307
+Specie.Extracted.OpStructure.ogc308
+Specie.Extracted.OpStructure.ogc309
+Specie.Extracted.StateRail.ogc72
+Specie.Extracted.StateRail.ogc73
+Specie.Extracted.StateRail.ogc74
+Specie.Extracted.StateRail.ogc75
+Specie.Extracted.StateRail.ogc76
+Specie.Extracted.StateRail.ogc77
+Specie.Extracted.StateRail.ogc78
+Specie.Extracted.StateRail.ogc79
+Specie.Extracted.StateRail.ogc80
+Specie.Extracted.StateRail.ogc81
+Specie.Extracted.StateRail.ogc82
+Specie.Extracted.StateRail.ogc83

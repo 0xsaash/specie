@@ -1,0 +1,4 @@
+# Bitcoin Core RPC import — pinned f0de87f040621468b956f01f526a43a010310501
+# Blob verified against bitcoin/bitcoin at that commit; paths are repo-relative.
+local_path	upstream_path	upstream_blob	local_blob	status
+node/src/rpc/vendored/net.cpp	src/rpc/net.cpp	d9e4289c1567dfaf2c9a91aae0fd9cc4c7447b1c	d9e4289c1567dfaf2c9a91aae0fd9cc4c7447b1c	identical

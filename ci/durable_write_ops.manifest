@@ -1,0 +1,8 @@
+# Functions matched by the direct durable-write scan (see node/specs/DURABLE-WRITE-ORDERING.md).
+# Regenerate with: ci/durable_write_ordering.sh --regen; add a document row for each new entry.
+node/src/chainstate/block_commit.cpp::Connect
+node/src/chainstate/block_commit.cpp::Disconnect
+node/src/chainstate/chainstate_manager.cpp::InvalidateBlock
+node/src/chainstate/coin_state_commit_sink_graft.cpp::OnReconsiderBlock
+node/src/node/node_context.cpp::PersistTxLocations
+node/src/node/node_context.cpp::Startup

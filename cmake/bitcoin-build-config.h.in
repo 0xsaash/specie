@@ -1,0 +1,81 @@
+// Copyright (c) 2023-present The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or https://opensource.org/license/mit/.
+// CMake fills the @VAR@ placeholders (version, client name, copyright) and resolves each
+
+#ifndef BITCOIN_CONFIG_H
+#define BITCOIN_CONFIG_H
+
+#define CLIENT_VERSION_BUILD @CLIENT_VERSION_BUILD@
+
+#define CLIENT_VERSION_IS_RELEASE @CLIENT_VERSION_IS_RELEASE@
+
+#define CLIENT_VERSION_MAJOR @CLIENT_VERSION_MAJOR@
+
+#define CLIENT_VERSION_MINOR @CLIENT_VERSION_MINOR@
+
+/* Copyright holder(s) before %s replacement */
+#define COPYRIGHT_HOLDERS "@COPYRIGHT_HOLDERS@"
+
+/* Copyright holder(s) */
+#define COPYRIGHT_HOLDERS_FINAL "@COPYRIGHT_HOLDERS_FINAL@"
+
+/* Replacement for %s in copyright holders string */
+#define COPYRIGHT_HOLDERS_SUBSTITUTION "@CLIENT_NAME@"
+
+/* Copyright year */
+#define COPYRIGHT_YEAR @COPYRIGHT_YEAR@
+
+#cmakedefine ENABLE_EXTERNAL_SIGNER 1
+
+#cmakedefine ENABLE_TRACING 1
+
+#cmakedefine ENABLE_WALLET 1
+
+#cmakedefine01 HAVE_DECL_FORK
+
+#cmakedefine HAVE_IFADDRS 1
+
+#cmakedefine01 HAVE_DECL_PIPE2
+
+#cmakedefine01 HAVE_DECL_SETSID
+
+#cmakedefine HAVE_FDATASYNC 1
+
+#cmakedefine HAVE_GETENTROPY_RAND 1
+
+#cmakedefine HAVE_GETRANDOM 1
+
+#cmakedefine HAVE_MALLOC_INFO 1
+
+#cmakedefine HAVE_MALLOPT_ARENA_MAX 1
+
+#cmakedefine01 HAVE_O_CLOEXEC
+
+#cmakedefine HAVE_POSIX_FALLOCATE 1
+
+#cmakedefine HAVE_SOCKADDR_UN 1
+
+#cmakedefine HAVE_STRONG_GETAUXVAL 1
+
+#cmakedefine HAVE_SYSCTL 1
+
+#cmakedefine HAVE_SYSCTL_ARND 1
+
+#cmakedefine HAVE_SYSTEM 1
+
+#define CLIENT_BUGREPORT "@CLIENT_BUGREPORT@"
+
+#define CLIENT_NAME "@CLIENT_NAME@"
+
+#define CLIENT_URL "@PROJECT_HOMEPAGE_URL@"
+
+#define CLIENT_VERSION_STRING "@CLIENT_VERSION_STRING@"
+
+#cmakedefine STRERROR_R_CHAR_P 1
+
+#cmakedefine USE_DBUS 1
+
+#cmakedefine USE_QRCODE 1
+
+#endif

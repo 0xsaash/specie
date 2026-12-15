@@ -1,0 +1,19 @@
+# Maps each AIR source file to its primary soundness test(s) for the mutation census.
+# Format: one `air_file | test1[,test2...]` line per AIR. The test is the dedicated pq_w24_<name>
+# soundness suite carrying the adversarial negatives, not the composition or width tests.
+# Lines starting with `#` and blank lines are ignored. Consumed by tools/mutation_census.sh.
+# Entries are ordered cheapest first (ascending constraint count) so the largest sweep runs last.
+
+src/air/registry_leaf24.rs       | pq_w24_registry
+src/air/bridge_release_coin24.rs | pq_w24_bridge_coin
+src/air/nullifier_leaf24.rs      | pq_w24_nullifier
+src/air/poseidon24.rs            | pq_w24_primitives
+src/air/commitment24.rs          | pq_w24_commitment
+src/air/mint_commitment24.rs     | pq_w24_mint
+src/air/membership24.rs          | pq_w24_membership
+src/air/wots_endpoint24.rs       | pq_w24_wots_endpoint
+src/air/wots_pk24.rs             | pq_w24_wots_pk
+src/air/ring24.rs                | pq_w24_ring
+src/air/registry_transition24.rs | pq_w24_registry
+src/air/multi_wots_batch24.rs    | pq_w24_multi_wots
+src/air/block24.rs               | pq_w24_block,pq_w24_block_soundness

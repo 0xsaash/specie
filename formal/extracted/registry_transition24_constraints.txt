@@ -1,0 +1,7 @@
+# registry gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [1]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 3 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(FIRST * (l[1] - l[0]))
+(LAST * (l[1] - 30))
+(TRANS * (n[1] - (l[1] + n[0])))

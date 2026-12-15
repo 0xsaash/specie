@@ -1,0 +1,49 @@
+# Aeneas external axioms: the pinned axiom boundary of formal/wire/**.
+# Regenerate deliberately with: python3 ci/lean/check_axiom_boundary.py --write-pin
+# A diff here means the corpus assumes something new about Rust. That is allowed; it is not
+# allowed to happen unnoticed.
+
+formal/wire/full/FunsExternal_Template.lean	alloc.vec.Vec.is_empty
+formal/wire/full/FunsExternal_Template.lean	core.array.from_fn
+formal/wire/full/FunsExternal_Template.lean	core.iter.traits.iterator.Iterator.all.default
+formal/wire/full/FunsExternal_Template.lean	core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+formal/wire/full/FunsExternal_Template.lean	core.option.Option.Insts.CoreOpsTry_traitTry.branch
+formal/wire/full/FunsExternal_Template.lean	core.result.Result.ok
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreCloneClone.clone
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreCmpPartialEqKoalaBearParameters.eq
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreDefaultDefault.default
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreFmtDebug.fmt
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreHashHash.hash
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.P3_monty_31Data_traitsMontyParameters.MONTY_BITS
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.P3_monty_31Data_traitsMontyParameters.MONTY_MU
+formal/wire/full/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.P3_monty_31Data_traitsMontyParameters.PRIME
+formal/wire/full/FunsExternal_Template.lean	p3_monty_31.data_traits.MontyParameters.MONTY_MASK.default
+formal/wire/full/FunsExternal_Template.lean	p3_monty_31.monty_31.MontyField31.new
+formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_matured
+formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_release_witnesses
+formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_releases
+formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_tx
+formal/wire/full/TypesExternal_Template.lean	p3_monty_31.monty_31.MontyField31
+formal/wire/integration/FunsExternal.lean	tx_wire.parse_matured
+formal/wire/integration/FunsExternal.lean	tx_wire.parse_release_witnesses
+formal/wire/integration/FunsExternal.lean	tx_wire.parse_releases
+formal/wire/integration/FunsExternal.lean	tx_wire.parse_tx
+formal/wire/integration/FunsExternal.lean	tx_wire.word_from_bytes_checked_12
+formal/wire/integration/TypesExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters
+formal/wire/integration/TypesExternal_Template.lean	p3_monty_31.monty_31.MontyField31
+formal/wire/real/FunsExternal_Template.lean	core.array.from_fn
+formal/wire/real/FunsExternal_Template.lean	core.iter.traits.iterator.Iterator.all.default
+formal/wire/real/FunsExternal_Template.lean	core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+formal/wire/real/FunsExternal_Template.lean	core.option.Option.Insts.CoreOpsTry_traitTry.branch
+formal/wire/real/FunsExternal_Template.lean	core.result.Result.ok
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreCloneClone.clone
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreCmpPartialEqKoalaBearParameters.eq
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreDefaultDefault.default
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreFmtDebug.fmt
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.CoreHashHash.hash
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.P3_monty_31Data_traitsMontyParameters.MONTY_BITS
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.P3_monty_31Data_traitsMontyParameters.MONTY_MU
+formal/wire/real/FunsExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters.Insts.P3_monty_31Data_traitsMontyParameters.PRIME
+formal/wire/real/FunsExternal_Template.lean	p3_monty_31.data_traits.MontyParameters.MONTY_MASK.default
+formal/wire/real/FunsExternal_Template.lean	p3_monty_31.monty_31.MontyField31.new
+formal/wire/real/TypesExternal_Template.lean	p3_monty_31.monty_31.MontyField31

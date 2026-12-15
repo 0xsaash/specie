@@ -1,0 +1,11 @@
+{
+  "spec_version": "1.7",
+  "digest_width": 24,
+  "coinbase_salt": [
+    { "height": 1, "index": 0, "salt": "1f004c760f4d6a4368583eed1ec426ff3bb8c78e1a8c1d9a02eb4e363e60459153d29f805bdbd19f1c37f9295163e6b8" },
+    { "height": 2, "index": 0, "salt": "137cbf716902f0a13d8cecc54a3ccc25476da3aa3069358b4119ee1833018d520965939c7635f54f418cb3ea6f93d9ce" },
+    { "height": 2, "index": 1, "salt": "6a47d10543267a447996de5e1bc782b173e9ecc11735f55c62ae59c1759cbbee69ba3abd679268d86fabe25832cccd66" },
+    { "height": 100, "index": 0, "salt": "3c4ef34477c0af9c4fee1c8a630aae1c4fe71a63266d1c3215ee5ec079479e4b737697c65b63d7722aef53ce34a99b08" },
+    { "height": 210000, "index": 0, "salt": "217833dd2b3c3e71310a9d0746f96abb7a21ef00705e29695efaeb6843c65c4d1d28991e5fc58f5c121bcc230e4273a8" }
+  ]
+}

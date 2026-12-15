@@ -1,0 +1,13 @@
+# Manifest of the cuda-dft crate: CUDA kernels for GPU Merkle commitment.
+# It is an optional dependency, built only when a consumer enables its gpu feature.
+
+[package]
+name = "cuda-dft"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+p3-field = { path = "../validity/vendor/plonky3/field" }
+p3-koala-bear = { path = "../validity/vendor/plonky3/koala-bear" }
+p3-matrix = { path = "../validity/vendor/plonky3/matrix" }
+

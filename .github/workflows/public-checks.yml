@@ -1,0 +1,117 @@
+# Public checks that run on GitHub-hosted runners only.
+# Reads the repository and nothing else: no secrets, no write access, safe for fork PRs.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  workflow-lint:
+    name: Workflow syntax (actionlint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned actionlint
+        run: |
+          version="1.7.12"
+          sha256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSLo "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+      - name: Run actionlint
+        run: "$RUNNER_TEMP/actionlint"
+
+  format:
+    name: C/C++ formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned clang-format
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cf"
+          "$RUNNER_TEMP/cf/bin/pip" install --quiet clang-format==21.1.8
+      - name: Check formatting
+        env:
+          CLANG_FORMAT: ${{ runner.temp }}/cf/bin/clang-format
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            FORMAT_BASE="origin/$BASE_REF" bash ci/check_format.sh --changed
+          else
+            bash ci/check_format.sh
+          fi
+
+  source-checks:
+    name: Source, provenance and wallet spec checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: CI scripts, spec citations and conformance stamps
+        run: |
+          bash ci/check_gate_parses.sh
+          bash ci/check_spec_refs.sh
+          python3 ci/check_spec_citations.py
+          python3 ci/check_conformance_stamp.py
+          python3 docs/spec/tools/check_wallet_spec.py
+          python3 docs/spec/tools/check_spec_genesis_roots.py
+      - name: Node tripwires, provenance and generated-header drift
+        run: |
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          bash ci/word_width_tripwire.sh
+          bash ci/durable_write_ordering.sh
+          bash ci/crash_seam_lint.sh
+          bash ci/reorg_effect_matrix.sh
+          python3 provenance/tools/verify_provenance.py check provenance/PROVENANCE-bitcoin-shell.tsv node/src/bitcoin_shell
+          python3 provenance/tools/verify_provenance.py check provenance/PROVENANCE-rpc-net.tsv . --subset
+          python3 provenance/tools/verify_provenance.py check provenance/PROVENANCE-third-party.tsv . --subset
+          python3 cmake/gen_consensus_constants.py conformance/consensus_constants.json "$scratch/consensus_constants.h"
+          diff -q node/src/consensus/consensus_constants.h "$scratch/consensus_constants.h"
+          python3 cmake/gen_fold_vk.py conformance/mainnet/fold_vk.bin conformance/mainnet/fold_vk.json "$scratch/fold_vk.gen.h" \
+            conformance/regtest/fold_vk.bin conformance/regtest/fold_vk.json
+          diff -q node/src/consensus/fold/fold_vk.gen.h "$scratch/fold_vk.gen.h"
+          bash ci/surface_closure.sh
+          bash ci/negative_controls.sh
+      - name: Generated Lean sources runnable and fresh
+        run: bash ci/check_generators_runnable.sh
+      - name: Install TeX Live for wallet spec lint
+        run: bash ci/install_deps.sh docs
+      - name: Lint wallet specification
+        run: bash ci/wallet_spec_lint.sh
+
+  spec-lint:
+    name: Consensus specification lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install TeX Live for spec lint
+        run: bash ci/install_deps.sh docs
+      - name: Lint consensus specification
+        run: bash ci/spec_lint.sh

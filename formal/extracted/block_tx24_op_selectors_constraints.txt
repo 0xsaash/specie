@@ -1,0 +1,27 @@
+# op_selectors gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [2955,2954,2969,4374,4376,4375]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 23 small defining gates below; 308 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+((1 - l[4375]) * l[6056])
+((1 - l[4375]) * l[6057])
+((1 - l[4375]) * l[6058])
+((1 - l[4375]) * l[6059])
+((l[4374] * lp[0]) * l[6052])
+(LAST * (l[2953] * l[2954]))
+(l[2954] * (l[2954] - 1))
+(l[2955] * (l[2955] - 1))
+(l[2956] - (lp[0] * l[2954]))
+(l[2957] - (lp[1] * l[2954]))
+(l[2958] - (lp[1] * l[2955]))
+(l[2962] * (1 - l[2954]))
+(l[2969] * (l[2969] - 1))
+(l[2970] - (lp[1] * l[2969]))
+(l[4374] * (l[4374] - 1))
+(l[4375] * (1 - l[2955]))
+(l[4375] * (l[4375] - 1))
+(l[4376] * (1 - l[2965]))
+(l[4376] * (l[4376] - 1))
+(l[4608] * (1 - l[2955]))
+(lp[6] * (1 - l[2955]))
+(lp[6] * l[2954])
+(lp[7] * (l[4827] - l[2954]))

@@ -1,0 +1,44 @@
+# The wire track's external toolchain: one Aeneas release, pinned. Sourced by
+# ci/provision_wire_deps.sh, which installs it and checks an installation against it.
+#
+# Aeneas publishes only prereleases (continuous nightly builds), so the pin names one of those.
+# The sha256 is the durable part: it identifies the asset whatever upstream later does to the tag.
+# Upstream prunes prerelease assets, so set WIRE_AENEAS_MIRROR to a copy you control and
+# provisioning tries it first.
+
+AENEAS_RELEASE=nightly-2026.10.31-ab34bd2
+AENEAS_ASSET=aeneas-linux-x86_64.tar.gz
+AENEAS_URL=https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.10.31-ab34bd2/aeneas-linux-x86_64.tar.gz
+AENEAS_SHA256=7754a62bb94b63f7b286ada4d7431923984734af036fe7304cdf59ebe54b7ca6
+AENEAS_BYTES=158648594
+
+# The pin covers the pristine Aeneas release only. The project's own Lean modules live in the
+# repo, not in the toolchain tree.
+#
+# AENEAS_BACKEND_SOURCE_SHA256 is a content hash over the backend's `.lean` sources under the
+# release's top-level entries, `.lake` excluded. It describes what is installed, so the gate can
+# check it cheaply and it survives the installer tarball being deleted. The recipe is part of the
+# pin: `sha256sum` hashes each path as well as its content, so changing the `find` arguments changes
+# the value. If you change the recipe, re-derive the value from a pristine install:
+#   cd tools/backends/lean && find $AENEAS_BACKEND_ROOTS -name '*.lean' -not -path '*/.lake/*' -print0 \
+#     | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+# AENEAS_BACKEND_ROOTS lists the release's own top-level entries. Only `.lean` files under these are
+# hashed, so any other file placed in the toolchain tree is reported as an advisory rather than
+# failing the gate; a changed or missing upstream file still fails.
+AENEAS_BACKEND_ROOTS="Aeneas AeneasExtract.lean Aeneas.lean AeneasMeta AeneasMeta.lean ExtractLeanKeywords.lean lakefile.lean"
+
+AENEAS_BACKEND_SOURCE_SHA256=bf646e729acc149376361041e271aa00673f105fc127d995bab632772a82af71
+AENEAS_BACKEND_LEAN_FILES=270
+
+# The toolchains the release expects. A mismatch here can miscompile silently rather than fail.
+AENEAS_RUST_TOOLCHAIN=nightly-2026-09-17
+AENEAS_LEAN_TOOLCHAIN=leanprover/lean4:v4.35.0
+
+# ── the backend's own dependencies ──────────────────────────────────────────────────────────────────
+# The release archive ships the backend's `.lake/build` but not `.lake/packages`, so `Aeneas` cannot
+# elaborate until those are fetched (`unknown module prefix 'Mathlib'`). `lake-manifest.json` pins
+# their revisions and is not covered by the source hash above, so it is pinned here in its own right;
+# `ci/provision_wire_deps.sh --packages` populates the tree with `lake exe cache get`.
+AENEAS_BACKEND_MANIFEST_SHA256=14e04fb0abf42c95
+AENEAS_MATHLIB_REV=56a005855ea1
+AENEAS_BACKEND_PACKAGES="aesop batteries Cli importGraph LeanSearchClient mathlib plausible proofwidgets Qq"

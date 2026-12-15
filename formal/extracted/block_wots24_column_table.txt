@@ -1,0 +1,41 @@
+# THE WOTS EXTENSION of block_tx24's trace, from the AIRs' own constants — NOT hand-typed.
+# Regenerate: EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract extract_grouping_constraints
+# `BlockWotsAir { inner: BlockAir, .. }` appends multi_wots_batch24's columns at block_tx24's
+# WIDTH and the inline XMSS region at XMSS_BASE, so the first 6053 columns ARE block_tx24's
+# and these continue the SAME space. Values are ABSOLUTE. Read together with
+# block_tx24_column_table.txt, the two chains partition 0..WOTS_WIDTH.
+# Names carry MB_ / XM_ tags: a column symbol is a global token.
+MB_A0	6203
+MB_P1	6215
+MB_P2	6430
+MB_P3	6645
+MB_D0	6860
+MB_D1	6861
+MB_E	6862
+MB_LEFT	6874
+MB_KPW	6886
+MB_BPERM	6891
+MB_ESDL	7106
+MB_ESDP	7118
+MB_WACC	7333
+MB_WORD	7334
+MB_TACC	7335
+MB_MACC	7336
+MB_MSP	7348
+MB_MSDL	7563
+MB_MSDP	7575
+MB_CPK	7790
+MB_IS_REAL	8005
+MB_WIDTH	8006
+XM_NODE	8006
+XM_SIB	8018
+XM_BIT	8030
+XM_GIDX	8031
+XM_PIDX	8032
+XM_KPX	8033
+XM_IN	8037
+XM_IPERM	8061
+XM_OPERM	8276
+XM_RSDL	8491
+XM_RSDP	8503
+XM_REGION	8718

@@ -1,0 +1,29 @@
+# The FRI profile the wrap-verifier mutation matrix was last audited at, PINNED.
+#
+# WHY THIS FILE EXISTS. `ci/mutants_fold_wrap.py` is an AUDIT tool, not a merge gate: each
+# row disables one binding in `verify_membership_block_proof_with_pi` and rebuilds the release
+# test binaries, so a full 16-row run is ~30 min — far too slow to run on every change. Its
+# evidence ("every negative isolates its connection; no row SURVIVES") is only as good as the
+# FRI profile it ran at. The DEPLOYED profile is the `config.rs` PROD triple, selected by
+# `SPECIE_FOLD_PROD=1`. If that triple changes (a new degree / blowup / query count) and nobody
+# re-runs the matrix, the recorded PASS silently stops describing the shipped verifier — the
+# negatives could be isolating connections at a profile the chain no longer uses.
+#
+# `ci/check_wrap_matrix_fresh.sh` compares the triple below to the live `config.rs` PROD triple
+# and FAILS if they diverge, forcing a re-audit at the new profile. It is a cheap grep check,
+# safe to run as a gate; it does NOT re-run the matrix.
+#
+# UPDATE THIS FILE ONLY by re-running the matrix at the new profile
+# (`SPECIE_FOLD_PROD=1 python3 ci/mutants_fold_wrap.py` on the Linux canonical runner).
+
+# Deployed FRI profile this evidence was taken at (== config.rs PROD_{LOG_BLOWUP,NUM_QUERIES,POW_BITS}):
+blowup=4
+queries=57
+pow=16
+
+# Provenance of the run (Linux x86_64, the canonical platform):
+head=3762ed25b546ea5b80f1bc8feaab924507487620
+utc=20261125T182143Z
+matrix_sha256=9612b31b95c86dd00b5a35c40d99b4ef7183393b6452705cda1ce7987f6ec3cd
+evidence_hash=76d8361f149422228fa8680e8c8df82e290889f38119372fcc513e594e4a8946
+# Result: 16/16 rows at expected verdict, 0 SURVIVED, baseline passes. subset=false.

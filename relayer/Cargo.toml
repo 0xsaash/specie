@@ -1,0 +1,29 @@
+# Standalone Bridge-IN relayer crate for the specie-relayer daemon.
+# Permissionless and level-triggered: batches source-chain burns into Specie releases.
+# See BRIDGE-IN-RELAYER.md section 8. A batch holds at most 32 burns (MAX_BRIDGE_PROOFS).
+
+[package]
+name = "specie-relayer"
+version = "0.1.0"
+edition = "2021"
+description = "Permissionless level-triggered Bridge-IN relayer daemon for Specie (K=32, M=4 Π_meta batches)"
+
+[lib]
+name = "specie_relayer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "specie-relayer"
+path = "src/main.rs"
+
+[dependencies]
+specie-fold = { path = "../prover/fold/specie-fold" }
+specie-prover = { path = "../prover/validity" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+[profile.test]
+opt-level = 3
+debug-assertions = false

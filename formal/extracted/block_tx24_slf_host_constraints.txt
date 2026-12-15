@@ -1,0 +1,9 @@
+# slf_host gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [5422]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 5 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(LAST * l[5422])
+(TRANS * ((1 - lp[3]) * (n[5422] - l[5422])))
+(TRANS * (lp[3] * ((l[5422] - n[4374]) - n[4376])))
+(l[4379] - (l[5422] * (lp[40] + ((lp[41] + lp[42]) * (1 - l[4380])))))
+(l[5422] * (l[5422] - 1))

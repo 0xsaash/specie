@@ -1,0 +1,105 @@
+import Specie
+/-!
+Axiom audit run by the Lean proof CI: fails if any proof uses `sorry` or a custom axiom.
+It inspects the constant-dependency graph rather than the source text, so comments cannot hide
+anything. Every declaration of every `Specie.*` module (plus this file's own, which holds the
+injected negative controls) is checked; only `propext`, `Classical.choice` and `Quot.sound` are
+allowed. A `sorry` surfaces as `sorryAx`, a custom axiom under its own name. Any hit fails the
+`lean` process with a non-zero exit.
+The audit walks the graph once, in reverse, from each disallowed axiom, which stays linear on the
+~9.5k generated permutation declarations. Each run also compares the fast verdict with
+`collectAxioms` on a bounded sample, so the two cannot silently diverge.
+This is a template: the CI script replaces the `@@NEGATIVE_CONTROL@@` marker before running it.
+-/
+
+open Lean
+
+
+namespace SpecieAudit
+
+def deps (ci : ConstantInfo) : Array Name :=
+  match ci with
+  | .axiomInfo v  => v.type.getUsedConstants
+  | .defnInfo v   => v.type.getUsedConstants ++ v.value.getUsedConstants
+  | .thmInfo v    => v.type.getUsedConstants ++ v.value.getUsedConstants
+  | .opaqueInfo v => v.type.getUsedConstants ++ v.value.getUsedConstants
+  | .quotInfo _   => #[]
+  | .ctorInfo v   => v.type.getUsedConstants
+  | .recInfo v    => v.type.getUsedConstants
+  | .inductInfo v => v.type.getUsedConstants ++ v.ctors.toArray
+
+partial def reaches (rev : Std.HashMap Name (List Name)) (seen : NameSet) (work : Array Name) : NameSet :=
+  if work.isEmpty then seen
+  else
+    let c := work.back!
+    let rest := work.pop
+    let (seen, rest) := (rev.getD c []).foldl (init := (seen, rest)) fun (s, w) p =>
+      if s.contains p then (s, w) else (s.insert p, w.push p)
+    reaches rev seen rest
+
+def allowedAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound]
+
+def inScope (env : Environment) (n : Name) : Option Name :=
+  if n.isInternal then none
+  else match env.getModuleIdxFor? n with
+    | some i => let m := env.header.moduleNames[i.toNat]!; if (`Specie).isPrefixOf m then some m else none
+    | none   => some `_audit
+
+def culprits (env : Environment) : Std.HashMap Name Name := Id.run do
+  let mut rev : Std.HashMap Name (List Name) := {}
+  let mut seeds : Array Name := #[]
+  for (n, ci) in env.constants.toList do
+    match ci with
+    | .axiomInfo _ => if !allowedAxioms.contains n then seeds := seeds.push n
+    | _ => pure ()
+    for m in deps ci do
+      rev := rev.insert m (n :: rev.getD m [])
+  let mut out : Std.HashMap Name Name := {}
+  for ax in seeds do
+    for n in reaches rev (({} : NameSet).insert ax) #[ax] do
+      if !out.contains n then out := out.insert n ax
+  return out
+
+def specieAuditDifferential (cul : Std.HashMap Name Name) : CoreM Unit := do
+  let env ← getEnv
+  let sampled : Array Name := env.constants.toList.foldl (init := #[]) fun acc (n, _) =>
+    if n.isInternal then acc
+    else match env.getModuleIdxFor? n with
+      | none   => acc.push n
+      | some i =>
+        let m := env.header.moduleNames[i.toNat]!
+        if m == `Specie.Machines.Poseidon2Spec || m == `Specie.Gen.GenPerm then acc.push n else acc
+  let mut disagree : Array Name := #[]
+  for n in sampled do
+    let axs ← collectAxioms n
+    let refBad := axs.any fun a => !allowedAxioms.contains a
+    if refBad != cul.contains n then disagree := disagree.push n
+  if disagree.size > 0 then
+    for n in disagree do IO.println s!"  DIFF {n}  fast and collectAxioms disagree"
+    throwError "axiom audit DIFFERENTIAL FAILED: {disagree.size} declaration(s) disagree with collectAxioms"
+  IO.println s!"axiom audit differential OK: {sampled.size} declarations agree with collectAxioms"
+
+def specieAxiomAudit : CoreM Unit := do
+  let env ← getEnv
+  let cul := culprits env
+  let mut checked := 0
+  let mut modules : Std.HashSet Name := {}
+  let mut bad : Array (Name × Name) := #[]
+  for (n, _) in env.constants.toList do
+    match inScope env n with
+    | none => pure ()
+    | some m =>
+      if m != `_audit then modules := modules.insert m
+      checked := checked + 1
+      if let some ax := cul[n]? then bad := bad.push (n, ax)
+  IO.println s!"axiom audit: {checked} declarations across {modules.size} Specie.* modules checked; allowed axioms = {allowedAxioms}"
+  if bad.size > 0 then
+    for (n, ax) in bad do IO.println s!"  BAD  {n}  depends on  {ax}"
+  specieAuditDifferential cul
+  if bad.size > 0 then
+    throwError "axiom audit FAILED: {bad.size} declaration(s) depend on sorryAx / a custom axiom"
+
+end SpecieAudit
+
+@@NEGATIVE_CONTROL@@
+#eval SpecieAudit.specieAxiomAudit

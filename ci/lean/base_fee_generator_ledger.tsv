@@ -1,0 +1,9 @@
+# The SUBJECT COUNTS of the generator-written base-fee modules: how many columns each one
+# names by symbol and how many gate references each one resolves by identity. Held so that a
+# generator change which proves LESS fails as a NARROWING instead of arriving as a byte diff
+# that reads "regenerate and commit it". Fail-closed both ways: a decrease fails outright, an
+# increase needs `--update` because a bigger set may be a DIFFERENT set plus extras.
+# file	symbol_cols	identity_gates
+Specie.Block.BaseFeeNextSeam.lean	0	722
+Specie.Block.ExtractedBaseFeeNextFieldProof.lean	985	1117
+Specie.Block.ExtractedBaseFeeNextProof.lean	657	395

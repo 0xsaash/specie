@@ -1,0 +1,68 @@
+-- THE HOLD GATES THIS MODULE DOES NOT DISCHARGE.  GENERATED -- do not edit.
+--
+--   21  column has no recurrence definition
+--   16  hold guard is not the builder's load guard
+--   12  mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   12  the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--
+--   Specie.Extracted.BatchMsg.ogc48  (column 8005) -- column has no recurrence definition
+--   Specie.Extracted.Bridge.ogc48  (column 1989) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc49  (column 1990) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc50  (column 1991) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc51  (column 1992) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc52  (column 1993) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc53  (column 1994) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc54  (column 1995) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc55  (column 1996) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc56  (column 1997) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc57  (column 1998) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc58  (column 1999) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.Bridge.ogc59  (column 2000) -- mirrored step, but the guard is a SUM: 0/1 needs a threaded one-hot discharge at the construction, which does not exist yet
+--   Specie.Extracted.LockContent.ogc60  (column 5408) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc61  (column 5409) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc62  (column 5410) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc63  (column 5411) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc64  (column 5412) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc65  (column 5413) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc66  (column 5414) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc67  (column 5415) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc68  (column 5416) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc69  (column 5417) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc70  (column 5418) -- hold guard is not the builder's load guard
+--   Specie.Extracted.LockContent.ogc71  (column 5419) -- hold guard is not the builder's load guard
+--   Specie.Extracted.OpStructure.ogc304  (column 2953) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc305  (column 2954) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc306  (column 2955) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc310  (column 2969) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc311  (column 4374) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc312  (column 4375) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc313  (column 4376) -- column has no recurrence definition
+--   Specie.Extracted.OpStructure.ogc314  (column 4608) -- column has no recurrence definition
+--   Specie.Extracted.PaddingTail.ogc64  (column 2953) -- column has no recurrence definition
+--   Specie.Extracted.Placement.ogc6  (column 5389) -- column has no recurrence definition
+--   Specie.Extracted.Placement.ogc7  (column 5390) -- column has no recurrence definition
+--   Specie.Extracted.Placement.ogc8  (column 5391) -- column has no recurrence definition
+--   Specie.Extracted.Placement.ogc9  (column 5392) -- column has no recurrence definition
+--   Specie.Extracted.ReleaseFeeAccum.ogc20  (column 6056) -- hold guard is not the builder's load guard
+--   Specie.Extracted.ReleaseFeeAccum.ogc21  (column 6057) -- hold guard is not the builder's load guard
+--   Specie.Extracted.ReleaseFeeAccum.ogc22  (column 6058) -- hold guard is not the builder's load guard
+--   Specie.Extracted.ReleaseFeeAccum.ogc23  (column 6059) -- hold guard is not the builder's load guard
+--   Specie.Extracted.Sig.ogc12  (column 8491) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc13  (column 8492) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc14  (column 8493) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc15  (column 8494) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc16  (column 8495) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc17  (column 8496) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc18  (column 8497) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc19  (column 8498) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc20  (column 8499) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc21  (column 8500) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc22  (column 8501) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.Sig.ogc23  (column 8502) -- the builder's step is not syntactically `G * load + (1 - G) * prev` for this guard
+--   Specie.Extracted.SlastOut.ogc40  (column 2966) -- column has no recurrence definition
+--   Specie.Extracted.SlfHost.ogc1  (column 5422) -- column has no recurrence definition
+--   Specie.Extracted.SloSeg.ogc56  (column 3458) -- column has no recurrence definition
+--   Specie.Extracted.TxVersion.ogc53  (column 4378) -- column has no recurrence definition
+--   Specie.Extracted.TxVersion.ogc54  (column 4380) -- column has no recurrence definition
+--   Specie.Extracted.TxVersion.ogc72  (column 4378) -- column has no recurrence definition
+--   Specie.Extracted.TxVersion.ogc73  (column 4380) -- column has no recurrence definition

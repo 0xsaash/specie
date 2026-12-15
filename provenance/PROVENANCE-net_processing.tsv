@@ -1,0 +1,6 @@
+# Bitcoin Core fork origins — pinned 27472a542c605df547b957dd947fa301f6efa63a
+# upstream_blob and local_blob record import snapshots, not current local bytes.
+# Compare current code with an explicit pinned checkout using tools/upstream_diff.sh.
+local_path	upstream_path	upstream_blob	local_blob	status
+node/src/p2p/net_processing.cpp	src/net_processing.cpp	50ea62ff05c5fe5d94d6bd7e840180c422b39d6b	0375de297c767e19f3ada6c653ca1ec76e6899f2	FORKED
+node/src/p2p/net_processing.h	src/net_processing.h	4ae48f84e4b9f972b9de21cf0fc58c0e821d5066	4ae48f84e4b9f972b9de21cf0fc58c0e821d5066	FORKED-BASELINE

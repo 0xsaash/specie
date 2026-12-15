@@ -1,0 +1,15 @@
+# chain_id_o13 gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: []. Anchor public inputs: [48,49,50,51,52,53,54,55,56,57,58,59]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 11 small defining gates below; 24 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(pub[48] - 1)
+(pub[50] - 0)
+(pub[51] - 0)
+(pub[52] - 0)
+(pub[53] - 0)
+(pub[54] - 0)
+(pub[55] - 0)
+(pub[56] - 0)
+(pub[57] - 0)
+(pub[58] - 0)
+(pub[59] - 0)

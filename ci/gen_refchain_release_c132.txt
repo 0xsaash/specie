@@ -1,0 +1,297 @@
+
+/-! ### THE TIP AT 132 — THE THIRTY-NINE FIELDS OF A RELEASE BLOCK, OVER A REAL LOCK PARENT
+
+Block 131 (a v2 lock: live registry with reserve `a_lock`, live coins, a change output) is the PARENT: its `ValidBlock` is `valid_block_131` above, and everything block 132's `parent_*` fields ask — the
+state root, the ring root, the bridge root, the body's payload and parse — is answered from block 131's own facts. The block has NO transaction and ONE op-4 release, so the three release fields of
+`ValidBlock` (`releases`, `release_height`, `release_amounts`), the `+ n_releases · F_FEE` term of `cb_emission`, the release leaf in the payload (`152 · releases.length` in `payloadLen`, `releases.length`
+in the capacity load), the released coin in `next_state` / `state_root`, the op-4 leaf in `execution_root` and the reserve debit and nullifier splice in `bridge` / `bridge_root` are all REAL — F1–F4's bodies
+had no release, so every one of them was vacuous there. The statement is over `RefChainReleaseParse.Hrel` (the release-capable `Prim`); `ReleaseAccepted` stays an ABSTRACT hypothesis. -/
+
+def ctx132 (d130 d131 : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness) (cid : Word) (p : RegParams) (a : Int) (mcL : Word) :
+    Context Specie.Protocol.SigVerifyInst.SigWitness RingM Specie.Machines.BridgeModel.BridgeM :=
+  { parent := Specie.RefChainRelease.hdrOf 131,
+    older := (Specie.RefChainRelease.descFrom Specie.RefChainRelease.hdrOf 131).tail,
+    parentBody := Specie.RefChainBlock131Release.tipBodyOf (Specie.RefChainBlock130Release.tipRingNext d130) d131,
+    ring := Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131,
+    bridge := Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL }
+
+theorem ctx132_ancestors (d130 d131 : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness) (cid : Word) (p : RegParams) (a : Int) (mcL : Word) :
+    (ctx132 d130 d131 cid p a mcL).parent :: (ctx132 d130 d131 cid p a mcL).older
+      = Specie.RefChainRelease.descFrom Specie.RefChainRelease.hdrOf 131 :=
+  (Specie.RefChainRelease.descFrom_head Specie.RefChainRelease.hdrOf 131).symm
+
+/-- the header- and body-decidable field inputs at the tip. `occ` is the occupancy of the state entering 132 (block 130's matured coin's slot, block 131's change slot, block 131's matured coin's) -/
+def facts132 (occ : List Nat) (d d131 d130 : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness) : Prop :=
+  (d.coinbase.length = 1
+    ∧ 1 ≤ d.coinbase.length ∧ d.coinbase.length ≤ Specie.RefChainPrim.Qprod.MAXCB)
+  ∧ Specie.RefChainTipRelease.cbLeavesProp d
+  ∧ d.maturedSlots.length
+      = (ringPopM 7 (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) Specie.RefChainTipRelease.tipHeightI).length
+  ∧ Specie.RefChainBlock129.versionPropAt Specie.RefChainTipRelease.tipHdr
+  ∧ Specie.RefChainBlock129.difficultyPropAt Specie.RefChainTipRelease.tipHdr Specie.RefChainTipRelease.parentHdr
+      (Specie.RefChainRelease.descFrom Specie.RefChainRelease.hdrOf 131)
+  ∧ Specie.RefChainBlock129.timePropAt Specie.RefChainTipRelease.tipHdr
+      (Specie.RefChainRelease.descFrom Specie.RefChainRelease.hdrOf 131)
+  ∧ Specie.RefChainTipRelease.baseFeeProp (Specie.RefChainBlock131Release.tipBodyOf (Specie.RefChainBlock130Release.tipRingNext d130) d131)
+  ∧ Specie.RefChainTipRelease.cbAmountsProp (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.RefChainTipRelease.cbEmissionProp (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.RefChainTipRelease.sizeProp (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.RefChainTipRelease.capacityProp (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.RefChainTipRelease.noReuseProp (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.RefChainTipRelease.noDoubleWriteProp (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.RefChainTipRelease.insertsEmptyProp occ (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+  ∧ Specie.Block.PowHeaderRel.digestWord (Specie.RefChainRelease.rawAt 132).payloadRoot
+      = (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod).payloadRoot Specie.RefChainTipRelease.tipWords
+  ∧ Specie.Block.PowHeaderRel.digestWord Specie.RefChainTipRelease.parentRaw.payloadRoot
+      = (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod).payloadRoot Specie.RefChainTipRelease.parentWords
+  ∧ Specie.RefChainRelease.linkOkB 131 = true
+  ∧ Specie.RefChainRelease.chainOkB = true
+
+instance (occ : List Nat) (d d131 d130 : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness) :
+    Decidable (facts132 occ d d131 d130) := by unfold facts132; infer_instance
+
+/-- **THE TIP IS A VALID BLOCK — all thirty-nine fields as ONE STRUCTURE, ONE RELEASE over block 131's lock.** -/
+theorem valid_block_132
+    (ReleaseAccepted : Specie.Machines.BridgeModel.BridgeM → Release → Prop)
+    -- block 130 (the grandparent), block 131 (the PARENT): decodes, outputs, registration, lock
+    (d130 d131 : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness)
+    (oc : Specie.Protocol.Output) (cid : Word) (p : RegParams) (mc0 : Word) (ms0 : Nat)
+    (a : Int) (o : MintOpening) (mcL : Word) (mc1 : Word) (ms1 : Nat)
+    (hd130 : Specie.RefChainBlock130Release.tipDecoded = some d130)
+    (hd131 : Specie.RefChainBlock131Release.tipDecoded = some d131)
+    (hmcx : mcL = Specie.DigEval.wordOfK (Specie.DigEval.mintCommitA Specie.RefChainPrim.Qprod o))
+    -- block 132, the tip
+    (d : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness)
+    (r : Release) (mc2 : Word) (ms2 : Nat) (nfk : Word)
+    (hd : Specie.RefChainTipRelease.tipDecoded = some d)
+    (htx : d.txs = []) (hrel : d.releases = [r])
+    (hmat : (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).matured = [(mc2, ms2)])
+    (hnfk : nfk = Specie.Machines.BridgeModel.nfKey Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r.chain r.nf)
+    (hB : Specie.RefChainTipRelease.tipRelB cid p a r nfk = true)
+    (hRA : ReleaseAccepted (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) r)
+    (F : facts132 [ms0, oc.slot, ms1] d d131 d130)
+    (hamt : Specie.RefChainTipRelease.relAmtProp r) (hh : Specie.RefChainTipRelease.relHeightProp)
+    (hpow : Specie.RefChainTipRelease.powOkB = true)
+    -- the PARENT's (block 131's) own roots, read backwards
+    (hps : powDigestBytesA (Specie.RefChainBlock131Release.tipStateNextRootA ms0 oc.slot ms1 mc0 (Specie.DigEval.commitA oc.coin) mc1)
+           = (Specie.RefChainRelease.rawAt 131).stateRoot)
+    (hrr0 : powDigestBytesA (Specie.RefChainBlock131Release.tipRingNextRootA (Specie.RefChainBlock130Release.tipRingNext d130) d131)
+              = (Specie.RefChainRelease.rawAt 131).ringRoot)
+    (hbr0 : powDigestBytesA (bridgeRootA Specie.RefChainPrim.Qprod
+             (registryRootS Specie.RefChainPrim.Qprod (Specie.RefChainBlock131Release.tipLockOcc cid p a) 30)
+             (nullifierRootS [(0, Specie.Machines.BridgeModel.sentinelNLeaf)] 30)
+             (Specie.RefChainBlock131Release.tipLockDigestA a (Specie.DigEval.mintCommitA Specie.RefChainPrim.Qprod o)))
+           = (Specie.RefChainRelease.rawAt 131).bridgeRoot)
+    -- the tip's own roots
+    (hrr : powDigestBytesA (Specie.RefChainTipRelease.tipRingNextRootA
+             (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+             = (Specie.RefChainRelease.rawAt 132).ringRoot)
+    (hsr : powDigestBytesA (Specie.RefChainTipRelease.tipStateNextRootA ms0 oc.slot ms1 ms2 r.slot mc0 (Specie.DigEval.commitA oc.coin) mc1 mc2
+             (Specie.RefChainTipRelease.relCommitA r.net r.dest (toA12 r.nf))) = (Specie.RefChainRelease.rawAt 132).stateRoot)
+    (hex : powDigestBytesA (Specie.RefChainTipRelease.tipExecA ms2 r.slot r.gross.toNat (toA12 mc2) (Specie.RefChainTipRelease.relCommitA r.net r.dest (toA12 r.nf)) (toA12 r.nf))
+             = (Specie.RefChainRelease.rawAt 132).executionRoot)
+    (hbr : powDigestBytesA (bridgeRootA Specie.RefChainPrim.Qprod
+             (registryRootS Specie.RefChainPrim.Qprod (Specie.RefChainTipRelease.tipRelOcc cid p a r nfk).1 30)
+             (nullifierRootS (Specie.RefChainTipRelease.tipRelOcc cid p a r nfk).2 30) (Specie.RefChainTipRelease.tipRelDigestA r))
+           = (Specie.RefChainRelease.rawAt 132).bridgeRoot) :
+    ValidBlock Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod)
+      (Specie.Block.NativeBlock.NativeVerifyAtMsg Specie.Poseidon2.PZ Specie.Machines.ExpandLiftRaw.EZ)
+      Specie.Block.PowHeaderRel.headerIdOf
+      (Specie.RefChainReleaseParse.decodeCTxRel Specie.RefChainPrim.Qprod Specie.RefChainPrim.H)
+      Specie.Block.PowHeaderRel.powValidOfModel
+      (ringPopM 7) (ringStepM 7) (ringRootM 7 Specie.Poseidon2.PZ)
+      (Specie.Machines.BridgeModel.BridgeStepM Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod))
+      (Specie.Machines.BridgeModel.bridgeRootM Specie.RefChainPrim.Qprod (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod))
+      ReleaseAccepted
+      (ctx132 d130 d131 cid p a mcL)
+      (Specie.RefChainBlock131Release.tipStateNextOf ms0 oc.slot ms1 mc0 (commit Specie.RefChainPrim.H oc.coin) mc1)
+      Specie.RefChainTipRelease.tipHdr
+      (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+      (Specie.RefChainTipRelease.tipStateNextOf ms0 oc.slot ms1 ms2 r.slot mc0 (commit Specie.RefChainPrim.H oc.coin) mc1 mc2
+        (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)))
+      (Specie.RefChainTipRelease.tipRingNext (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+      (Specie.RefChainTipRelease.tipBridgeNext cid p a mcL r nfk) := by
+  obtain ⟨⟨hone, hc1, hc2⟩, hleaf, hlen, hver, hdiff, htime, hbf, hcba, hcbe, hsz, hcap,
+          hnr, hndw, hie, hpay, hppay, hlink, hchain⟩ := F
+  have hrelb : (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).releases = [r] := by
+    show d.releases = [r]; exact hrel
+  have htxb : (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).txs = [] := by
+    show d.txs = []; exact htx
+  have hmcW : mcL = mintCommit Specie.RefChainPrim.Qprod (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod) o :=
+    hmcx.trans (Specie.DigEval.mintCommitW (H := Specie.RefChainPrim.H) rfl Specie.RefChainPrim.Qprod o)
+  have hlH : Holds (Specie.DigEval.mintCommitA Specie.RefChainPrim.Qprod o) mcL := by
+    rw [hmcW]; exact Specie.DigEval.mintCommitA_holds (H := Specie.RefChainPrim.H) rfl Specie.RefChainPrim.Qprod o
+  have hr130 : Specie.RefChainTipRelease.RingEmptyOff (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) :=
+    fun k hk => Specie.RefChainBlock131Release.tipRingNext_leaf_empty _
+      (fun k' hk' => Specie.RefChainBlock130Release.tipRingNext_leaf_empty d130 k' hk') d131 k hk
+  have hr131 : Specie.RefChainBlock131Release.RingEmptyOff (Specie.RefChainBlock130Release.tipRingNext d130) :=
+    fun k hk => Specie.RefChainBlock130Release.tipRingNext_leaf_empty d130 k hk
+  have hocc : ∀ k, k ∉ [ms0, oc.slot, ms1] →
+      Specie.RefChainBlock131Release.tipStateNextOf ms0 oc.slot ms1 mc0 (commit Specie.RefChainPrim.H oc.coin) mc1 k = ZERO :=
+    fun k hk => Specie.RefChainBlock131Release.tipStateNext_empty_off ms0 oc.slot ms1 mc0 _ mc1 k hk
+  have hd131' : Specie.RefChainTipRelease.parentDecoded = some d131 := Specie.RefChainReleaseParse.decodeOfWordsRel_of_tx hd131
+  refine
+    { chain := ?_, covered := ?_, parent_body := ?_, parent_parses := ?_, parent_state := ?_,
+      parent_ring := ?_, parent_bridge := ?_, height := ?_, prev := ?_, version := hver,
+      pow := ?_, difficulty := ?_, time := ?_, base_fee := hbf, parses := ?_, payload := ?_,
+      size := hsz, capacity := hcap, cb_count := ?_, cb_amounts := hcba, cb_emission := hcbe,
+      cb_salt := ?_, cb_leaves := ?_, matured_from_ring := ?_, ring := ?_, ring_root := ?_,
+      txs := ?_, no_reuse := hnr, no_double_write := hndw,
+      inserts_empty := Specie.RefChainTipRelease.insertsEmpty_of_occ _ _ hocc _ hie,
+      releases := ?_, release_height := ?_, release_amounts := ?_, bridge := ?_, bridge_root := ?_,
+      next_state := ?_, state_root := ?_, execution_root := ?_, bridge_count := by
+        apply le_trans (bridgeOpCount_le_lengths _)
+        simp only [htxb, hrelb, List.length_cons, List.length_nil] <;> decide,
+      bridge_position := bridgeTxSuffix_of_last _ ?_ }
+  · show Chain Specie.Block.PowHeaderRel.headerIdOf
+      ((ctx132 d130 d131 cid p a mcL).parent :: (ctx132 d130 d131 cid p a mcL).older)
+    rw [ctx132_ancestors]
+    exact Specie.RefChainRelease.chain_of_chainOkB hchain
+  · show (((ctx132 d130 d131 cid p a mcL).parent :: (ctx132 d130 d131 cid p a mcL).older).getLast?).map Header.height = some 0
+    rw [ctx132_ancestors]
+    exact Specie.RefChainRelease.covered_holds
+  · exact Specie.RefChainTipRelease.tip_parent_body d131
+      (ringPopM 7 (Specie.RefChainBlock130Release.tipRingNext d130) Specie.RefChainBlock131Release.tipHeightI) hppay
+  · exact Specie.RefChainTipRelease.tip_parent_parses d131
+      (ringPopM 7 (Specie.RefChainBlock130Release.tipRingNext d130) Specie.RefChainBlock131Release.tipHeightI) hd131'
+  · exact (Specie.RefChainBlock131Release.tip_state_root ms0 oc.slot ms1 mc0
+      (Specie.DigEval.commitA_holds (H := Specie.RefChainPrim.H) rfl oc.coin) mc1 hps).symm
+  · exact (Specie.RefChainBlock131Release.tip_ring_root _ hr131 d131 hrr0).symm
+  · exact (Specie.RefChainBlock131Release.tip_bridge_root Specie.RefChainPrim.Qprod cid p a hlH hbr0).symm
+  · exact Specie.RefChainTipRelease.tip_height
+  · exact (Specie.RefChainRelease.linked_of_linkOkB 131 hlink).1
+  · exact Specie.RefChainTipRelease.tip_pow_of_powOkB hpow
+  · rw [ctx132_ancestors]; exact hdiff
+  · rw [ctx132_ancestors]; exact htime
+  · exact Specie.RefChainTipRelease.tip_parses _ d hd
+  · exact Specie.RefChainTipRelease.tip_payload _ d hpay
+  · exact Specie.RefChainTipRelease.tip_cb_count _ d hc1 hc2
+  · exact Specie.RefChainTipRelease.tip_cb_salt _ d
+  · exact Specie.RefChainTipRelease.tip_cb_leaves _ d hone hleaf
+  · exact Specie.RefChainTipRelease.tip_matured_from_ring _ d hlen
+  · exact Specie.RefChainTipRelease.tip_ring_step _ d hone
+  · exact Specie.RefChainTipRelease.tip_ring_root _ hr130 d hrr
+  · intro k t ht
+    rw [htxb] at ht
+    simp at ht
+  · exact (Specie.RefChainTipRelease.tip_release_fields _ ReleaseAccepted
+      (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) d r hrel hRA hamt hh).1
+  · exact (Specie.RefChainTipRelease.tip_release_fields _ ReleaseAccepted
+      (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) d r hrel hRA hamt hh).2.1
+  · exact (Specie.RefChainTipRelease.tip_release_fields _ ReleaseAccepted
+      (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) d r hrel hRA hamt hh).2.2
+  · rw [htxb, hrelb]
+    exact Specie.RefChainTipRelease.tip_bridge cid p a mcL r nfk hnfk hB
+  · exact Specie.RefChainTipRelease.tip_bridge_root Specie.RefChainPrim.Qprod cid p a mcL r nfk hbr
+  · exact Specie.RefChainTipRelease.tip_next_state _ _ ms0 oc.slot ms1 mc0 (commit Specie.RefChainPrim.H oc.coin) mc1 d r mc2 ms2 htx hrel hmat rfl
+  · exact Specie.RefChainTipRelease.tip_state_root ms0 oc.slot ms1 ms2 r.slot mc0
+      (Specie.DigEval.commitA_holds (H := Specie.RefChainPrim.H) rfl oc.coin) (Specie.RefChainTipRelease.relCommitA_holds r) mc1 mc2 hsr
+  · exact (Specie.RefChainTipRelease.tip_execution_root ms2 r.slot r.gross.toNat (holds_toA12 mc2) (Specie.RefChainTipRelease.relCommitA_holds r) (holds_toA12 r.nf) hex).trans
+      (Specie.RefChainTipRelease.tip_opTable_fold _ d r mc2 ms2 htx hrel hmat).symm
+  · intro k t hk hv
+    rw [htxb] at hk
+    simp at hk
+
+/-! ### THE `Chained` STEP AT 132 -/
+
+/-- **THE `Chained` STEP AT THE TIP (132).** Over the release-capable `Prim`; the block carries no transaction, so `hinz` and `hsa` are vacuous, and `hrelnz` — the released coin's commitment is not
+    the sentinel — is the one executed comparison on the Array side. -/
+theorem chained_132 (Tgt : Nat)
+    (sc : Specie.Protocol.SupplyLedger.StateCoins) (coins : Specie.Block.BlockComposition.RingCoins)
+    (ReleaseAccepted : Specie.Machines.BridgeModel.BridgeM → Release → Prop)
+    (d130 d131 : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness)
+    (oc : Specie.Protocol.Output) (cid : Word) (p : RegParams) (mc0 : Word) (ms0 : Nat)
+    (a : Int) (o : MintOpening) (mcL : Word) (mc1 : Word) (ms1 : Nat)
+    (hd130 : Specie.RefChainBlock130Release.tipDecoded = some d130)
+    (hd131 : Specie.RefChainBlock131Release.tipDecoded = some d131)
+    (hmcx : mcL = Specie.DigEval.wordOfK (Specie.DigEval.mintCommitA Specie.RefChainPrim.Qprod o))
+    (d : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness)
+    (r : Release) (mc2 : Word) (ms2 : Nat) (nfk : Word)
+    (hd : Specie.RefChainTipRelease.tipDecoded = some d)
+    (htx : d.txs = []) (hrel : d.releases = [r])
+    (hmat : (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).matured = [(mc2, ms2)])
+    (hnfk : nfk = Specie.Machines.BridgeModel.nfKey Specie.RefChainPrim.Qprod (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r.chain r.nf)
+    (hB : Specie.RefChainTipRelease.tipRelB cid p a r nfk = true)
+    (hRA : ReleaseAccepted (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) r)
+    (F : facts132 [ms0, oc.slot, ms1] d d131 d130)
+    (hamt : Specie.RefChainTipRelease.relAmtProp r) (hh : Specie.RefChainTipRelease.relHeightProp)
+    (hpow : Specie.RefChainTipRelease.powOkB = true)
+    (hps : powDigestBytesA (Specie.RefChainBlock131Release.tipStateNextRootA ms0 oc.slot ms1 mc0 (Specie.DigEval.commitA oc.coin) mc1)
+           = (Specie.RefChainRelease.rawAt 131).stateRoot)
+    (hrr0 : powDigestBytesA (Specie.RefChainBlock131Release.tipRingNextRootA (Specie.RefChainBlock130Release.tipRingNext d130) d131)
+              = (Specie.RefChainRelease.rawAt 131).ringRoot)
+    (hbr0 : powDigestBytesA (bridgeRootA Specie.RefChainPrim.Qprod
+             (registryRootS Specie.RefChainPrim.Qprod (Specie.RefChainBlock131Release.tipLockOcc cid p a) 30)
+             (nullifierRootS [(0, Specie.Machines.BridgeModel.sentinelNLeaf)] 30)
+             (Specie.RefChainBlock131Release.tipLockDigestA a (Specie.DigEval.mintCommitA Specie.RefChainPrim.Qprod o)))
+           = (Specie.RefChainRelease.rawAt 131).bridgeRoot)
+    (hrr : powDigestBytesA (Specie.RefChainTipRelease.tipRingNextRootA
+             (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+             = (Specie.RefChainRelease.rawAt 132).ringRoot)
+    (hsr : powDigestBytesA (Specie.RefChainTipRelease.tipStateNextRootA ms0 oc.slot ms1 ms2 r.slot mc0 (Specie.DigEval.commitA oc.coin) mc1 mc2
+             (Specie.RefChainTipRelease.relCommitA r.net r.dest (toA12 r.nf))) = (Specie.RefChainRelease.rawAt 132).stateRoot)
+    (hex : powDigestBytesA (Specie.RefChainTipRelease.tipExecA ms2 r.slot r.gross.toNat (toA12 mc2) (Specie.RefChainTipRelease.relCommitA r.net r.dest (toA12 r.nf)) (toA12 r.nf))
+             = (Specie.RefChainRelease.rawAt 132).executionRoot)
+    (hbr : powDigestBytesA (bridgeRootA Specie.RefChainPrim.Qprod
+             (registryRootS Specie.RefChainPrim.Qprod (Specie.RefChainTipRelease.tipRelOcc cid p a r nfk).1 30)
+             (nullifierRootS (Specie.RefChainTipRelease.tipRelOcc cid p a r nfk).2 30) (Specie.RefChainTipRelease.tipRelDigestA r))
+           = (Specie.RefChainRelease.rawAt 132).bridgeRoot)
+    (hrelc : powDigestBytesA (Specie.RefChainTipRelease.relCommitA r.net r.dest (toA12 r.nf)) ≠ List.replicate 48 0)
+    (hnb : 0 ≤ Specie.RefChainTipRelease.tipHdr.nBits)
+    (hdec : Specie.Machines.PowSpec.targetOfNBits Specie.RefChainTipRelease.tipHdr.nBits.toNat = some Tgt)
+    (hwork : Specie.Machines.WorkSpec.ofGroups Specie.RefChainUniform.workGroups = Specie.Machines.WorkSpec.workFromTarget Tgt)
+    (hacc : Specie.RefChainUniform.accOkB (Specie.RefChainUniform.accGroups 131) Specie.RefChainUniform.workGroups (Specie.RefChainUniform.accGroups 132) 0 0 = true)
+    (hmaxcb : Specie.RefChainPrim.Qprod.MAXCB = 2)
+    (hg132 : Specie.RefChainTipRelease.bodyGateRelB (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d) = true)
+    (hg131 : Specie.RefChainBlock131Release.bodyGateLockB (Specie.RefChainBlock131Release.tipBodyOf (Specie.RefChainBlock130Release.tipRingNext d130) d131) = true) :
+    Specie.Protocol.ChainHistory.Chained 7 Specie.RefChainPrim.Qprod
+      (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod)
+      (Specie.Block.NativeBlock.NativeVerifyAtMsg Specie.Poseidon2.PZ Specie.Machines.ExpandLiftRaw.EZ)
+      Specie.Block.PowHeaderRel.headerIdOf
+      Specie.RefChainReleaseParse.decRel
+      Specie.Block.PowHeaderRel.powValidOfModel
+      (ringRootM 7 Specie.Poseidon2.PZ)
+      (Specie.Machines.BridgeModel.bridgeRootM Specie.RefChainPrim.Qprod
+        (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod))
+      ReleaseAccepted
+      (Specie.RefChainRelease.hdrOf 131)
+      (Specie.RefChainBlock131Release.tipStateNextOf ms0 oc.slot ms1 mc0 (commit Specie.RefChainPrim.H oc.coin) mc1)
+      (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131)
+      (Specie.RefChainBlock131Release.tipBridgeNext cid p a mcL) sc coins
+      (Specie.RefChainUniform.accGroups 131)
+      (Specie.RefChainRelease.hdrOf 132)
+      (Specie.RefChainTipRelease.tipStateNextOf ms0 oc.slot ms1 ms2 r.slot mc0 (commit Specie.RefChainPrim.H oc.coin) mc1 mc2
+        (commit (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) (releaseCoin (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) r)))
+      (Specie.RefChainTipRelease.tipRingNext (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+      (Specie.RefChainTipRelease.tipBridgeNext cid p a mcL r nfk)
+      (Specie.Protocol.SupplyLedger.nextLedger (Specie.RefChainReleaseParse.Hrel Specie.RefChainPrim.Qprod) sc
+        (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d)
+        (Specie.Protocol.SupplyBlock.mpsOf coins
+          (slotOf 7 Specie.RefChainTipRelease.tipHdr.height)
+          (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).matured))
+      (Specie.Block.BlockComposition.coinsNext 7 coins Specie.RefChainTipRelease.tipHdr.height
+        (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).coinbase)
+      (Specie.RefChainUniform.accGroups 132)
+      [(Specie.RefChainRelease.hdrOf 132,
+        Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d, Tgt)] := by
+  have htxb : (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).txs = [] := by
+    show d.txs = []; exact htx
+  have hrelb : (Specie.RefChainTipRelease.tipBodyOf (Specie.RefChainBlock131Release.tipRingNext (Specie.RefChainBlock130Release.tipRingNext d130) d131) d).releases = [r] := by
+    show d.releases = [r]; exact hrel
+  refine Specie.Protocol.ChainHistory.Chained.step rfl rfl rfl
+    (Specie.RefChainTipRelease.toCheckedRel
+      (valid_block_132 ReleaseAccepted d130 d131 oc cid p mc0 ms0 a o mcL mc1 ms1 hd130 hd131 hmcx d r mc2 ms2 nfk hd htx hrel hmat hnfk hB hRA F
+        hamt hh hpow hps hrr0 hbr0 hrr hsr hex hbr) hg132 hg131)
+    hmaxcb ?_ ?_ ?_ ⟨hnb, hdec, hwork, Specie.RefChainUniform.accChain_of_accOkB _ _ _ _ _ hacc⟩
+    (Specie.Protocol.ChainHistory.Chained.nil _ _ _ _ _ _ _)
+  · intro k t htk i hi
+    rw [htxb] at htk
+    simp at htk
+  · intro r' hr'
+    rw [hrelb] at hr'
+    simp only [List.mem_singleton] at hr'
+    subst hr'
+    exact Specie.RefChainTipRelease.tip_rel_commit_ne_zero r' hrelc
+  · intro k t htk
+    rw [htxb] at htk
+    simp at htk

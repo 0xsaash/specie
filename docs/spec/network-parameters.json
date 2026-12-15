@@ -1,0 +1,16 @@
+{
+  "profile_version": 1,
+  "spec_version": "1.7",
+  "max_target_hex": "0000010000000000000000000000000000000000000000000000000000000000",
+  "max_target_compact": "0x1e010000",
+  "signing_network_ids": {
+    "mainnet": 1,
+    "testnet": 2,
+    "regtest": 3
+  },
+  "launch_fork_schedule": [[0, 0]],
+  "publication_genesis": {
+    "identifier_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "role": "dummy publication value; not an operational network pin"
+  }
+}

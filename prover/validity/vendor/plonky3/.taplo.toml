@@ -1,0 +1,21 @@
+[formatting]
+reorder_keys = false
+
+[[rule]]
+keys = ["workspace"]
+
+[rule.formatting]
+reorder_arrays = true
+
+[[rule]]
+keys = ["features"]
+
+[rule.formatting]
+reorder_arrays = true
+
+[[rule]]
+keys = ["dependencies", "dev-dependencies"]
+
+[rule.formatting]
+column_width = 9999
+reorder_keys = true

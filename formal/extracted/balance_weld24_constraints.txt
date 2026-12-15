@@ -1,0 +1,13 @@
+# balance_weld gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [160,161,162,163]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 9 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(((((pub[10] * pub[4]) + ((1 - pub[10]) * pub[0])) + pub[8]) + 0) - (((pub[10] * pub[0]) + ((1 - pub[10]) * pub[4])) + (l[160] * 65536)))
+(((((pub[10] * pub[5]) + ((1 - pub[10]) * pub[1])) + pub[9]) + l[160]) - (((pub[10] * pub[1]) + ((1 - pub[10]) * pub[5])) + (l[161] * 65536)))
+(((((pub[10] * pub[6]) + ((1 - pub[10]) * pub[2])) + 0) + l[161]) - (((pub[10] * pub[2]) + ((1 - pub[10]) * pub[6])) + (l[162] * 65536)))
+(((((pub[10] * pub[7]) + ((1 - pub[10]) * pub[3])) + 0) + l[162]) - (((pub[10] * pub[3]) + ((1 - pub[10]) * pub[7])) + (l[163] * 65536)))
+(l[160] * (l[160] - 1))
+(l[161] * (l[161] - 1))
+(l[162] * (l[162] - 1))
+(l[163] * (l[163] - 1))
+l[163]

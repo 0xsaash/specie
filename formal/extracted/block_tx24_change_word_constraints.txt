@@ -1,0 +1,16 @@
+# change_word gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [3446,3447,3448,3449,3450,3451,3452,3453,3454,3455,3456,3457]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 12 small defining gates below; 24 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(TRANS * ((1 * lp[0]) * (n[3446] - l[12])))
+(TRANS * ((1 * lp[0]) * (n[3447] - l[13])))
+(TRANS * ((1 * lp[0]) * (n[3448] - l[14])))
+(TRANS * ((1 * lp[0]) * (n[3449] - l[15])))
+(TRANS * ((1 * lp[0]) * (n[3450] - l[16])))
+(TRANS * ((1 * lp[0]) * (n[3451] - l[17])))
+(TRANS * ((1 * lp[0]) * (n[3452] - l[18])))
+(TRANS * ((1 * lp[0]) * (n[3453] - l[19])))
+(TRANS * ((1 * lp[0]) * (n[3454] - l[20])))
+(TRANS * ((1 * lp[0]) * (n[3455] - l[21])))
+(TRANS * ((1 * lp[0]) * (n[3456] - l[22])))
+(TRANS * ((1 * lp[0]) * (n[3457] - l[23])))

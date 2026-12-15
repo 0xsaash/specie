@@ -1,0 +1,3 @@
+# CI workflows that run on the project's own machines stay here: in a public repository any pull
+# request could run code on them. The one exported workflow runs only on GitHub-hosted runners.
+

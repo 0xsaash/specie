@@ -1,0 +1,30 @@
+# Cargo manifest for the Specie desktop wallet shell, built on Tauri v2.
+# The shell hosts the TypeScript UI and talks only to specie-walletd over HTTP.
+# On macOS the remembered passphrase is stored in a keychain item with a biometric ACL, so the
+# dependencies are the Security framework bindings. Other platforms use the keyring crate, but
+# biometric storage is disabled there (see src/keychain.rs and src/main.rs).
+
+[package]
+name = "specie-wallet"
+version = "0.1.0"
+edition = "2021"
+description = "Specie desktop wallet shell (Tauri v2). Hosts the TS UI; talks only to specie-walletd."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+
+# macOS binds the keychain item to a user-presence ACL directly, since the cross-platform
+# keyring API cannot express it. macOS is the only platform that offers "remember passphrase".
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+security-framework-sys = "2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = { version = "3", features = ["windows-native", "sync-secret-service"] }

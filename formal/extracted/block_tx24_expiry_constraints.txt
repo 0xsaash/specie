@@ -1,0 +1,9 @@
+# expiry gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
+# Anchor columns: [4156,4157]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
+# 5 small defining gates below; 0 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# Faithful-by-construction: generated from eval, not hand-transcribed.
+(l[3444] * ((((l[2976] - pub[119]) - l[4156]) - ((((((((((((((((0 + (l[4140] * 1)) + (l[4141] * 2)) + (l[4142] * 4)) + (l[4143] * 8)) + (l[4144] * 16)) + (l[4145] * 32)) + (l[4146] * 64)) + (l[4147] * 128)) + (l[4148] * 256)) + (l[4149] * 512)) + (l[4150] * 1024)) + (l[4151] * 2048)) + (l[4152] * 4096)) + (l[4153] * 8192)) + (l[4154] * 16384)) + (l[4155] * 32768))) + (l[4157] * 65536)))
+(l[3444] * (((l[2975] - pub[118]) - ((((((((((((((((0 + (l[4124] * 1)) + (l[4125] * 2)) + (l[4126] * 4)) + (l[4127] * 8)) + (l[4128] * 16)) + (l[4129] * 32)) + (l[4130] * 64)) + (l[4131] * 128)) + (l[4132] * 256)) + (l[4133] * 512)) + (l[4134] * 1024)) + (l[4135] * 2048)) + (l[4136] * 4096)) + (l[4137] * 8192)) + (l[4138] * 16384)) + (l[4139] * 32768))) + (l[4156] * 65536)))
+(l[3444] * l[4157])
+(l[4156] * (l[4156] - 1))
+(l[4157] * (l[4157] - 1))

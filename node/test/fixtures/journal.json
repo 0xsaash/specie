@@ -1,0 +1,13 @@
+{
+  "_comment": "state-model revert journal, deferred-free rule (spec §3). The block spends A,C then creates D,E -> the spends' slots 0,2 are freed only at block COMMIT, so D,E take FRESH slots 3,4 (NOT 0,2); 0,2 are recyclable from the next block. Reverting via the LedgerJournal index-events (exact Fresh/Freed indices) restores S0 EXACTLY (revert_root == r0); reverting via the v3 effects buffer (inverse ops, reverse order) instead re-allocates C@0,A@2 from smallest-free -> wrong_revert_root != r0 = a reorg chain split. The node gates IEngine::Revert against this. Encoding: u32 count LE then per-entry [ev:u8 (0 Fresh,1 Recycled,2 Freed)][index:u64 LE][commitment:48B width-24 Word per-limb LE]; entries in APPLY order, revert processes them in REVERSE.",
+  "spec_version": "1.7",
+  "tree_depth": 30,
+  "commitments": { "A": "6dd51e31664d3b1e74c20dda0637287117fdd7c0087ab57d674ad64279c6bb77531017214a782f73324f211275694d7f", "B": "56b3120a629749e73b1705a82fb5a1de3814980e6818d62a2a19a11e282b97ac33d677c97e66a0806013fd75091cb791", "C": "1f19615f05c297cf7390f3345422c37a2d2e34745c697682251d5c7a397901f54cb6a1c457d8050f31d36ab6215bc919", "D": "5c615d613ec05da96755a352459e93e04623fe7b41a9e4e87813e0ef3e043da32961ff76405e931d09db3d9c302ddd0f", "E": "4b6f95f4738e686759e2906d177e6b095b04ce9f41e330e841f839b84a21f390037e81f066a840802c2974b312aa119e" },
+  "s0": { "_note": "create A,B,C -> A@0,B@1,C@2", "r0": "4919244c0670cfe92e04a0714c4116ee4a8798c328dbbd3b603ef9f81bb5fc9e76316f9c5847f7172912a2673a00345e" },
+  "block": { "_note": "canonical order: spend A,C (Freed 0,2) then create D,E (Fresh 3,4)", "spends": ["A", "C"], "creates": ["D", "E"], "r1": "23369d7e18f48a8c77c649e851657e66408510225598bafb0567f4ee138c14572cd827b32e532c8702a604bb3ae7abd8" },
+  "journal_entries": 4,
+  "journal_hex": "04000000020000000000000000311ed56d1e3b4d66da0dc27471283706c0d7fd177db57a0842d64a6777bbc67921171053732f784a12214f327f4d69750202000000000000005f61191fcf97c20534f390737ac3225474342e2d8276695c7a5c1d25f5017939c4a1b64c0f05d857b66ad33119c95b21000300000000000000615d615ca95dc03e52a35567e0939e457bfe2346e8e4a941efe01378a33d043e76ff61291d935e409c3ddb090fdd2d30000400000000000000f4956f4b67688e736d90e259096b7e179fce045be830e341b839f84190f3214af0817e038040a866b374292c9e11aa12",
+  "revert_root": "4919244c0670cfe92e04a0714c4116ee4a8798c328dbbd3b603ef9f81bb5fc9e76316f9c5847f7172912a2673a00345e",
+  "revert_restores_r0": true,
+  "negative_effects_buffer_revert": { "_note": "the v3 effects-buffer inverse [del E, del D, ins C, ins A] -> {0:C,1:B,2:A}, the WRONG map", "wrong_revert_root": "1558eb7a165a358c2e07c6f41da5174447c9e53813861ec6250062bc6f0c5b0863a1ba9e7ded8ddb6ed47cce6bbd3925", "equals_r0": false }
+}

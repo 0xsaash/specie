@@ -1,0 +1,174 @@
+{
+  "_comment": "Template for node release evidence. Every field records executed evidence, not symbol presence. Validate with: python3 ci/release_record.py validate-node-evidence --file <this>. The placeholders below are rejected on purpose.",
+  "node_repo": "Specie monorepo",
+  "node_commit": "<full 40-hex monorepo commit that executed these tests>",
+  "node_commit_date": "<YYYY-MM-DD>",
+  "produced_utc": "<ISO-8601>",
+  "specie_commit": "<the Specie release commit this evidence was produced against \u2014 must equal the record's source commit>",
+  "vendored": {
+    "export_version": 0,
+    "spec_version": "<x.y>",
+    "fold_vk_sha256_mainnet": "<sha256 from conformance/mainnet/fold_vk.json>",
+    "fold_vk_sha256_regtest": "<sha256 from conformance/regtest/fold_vk.json>"
+  },
+  "conformance_sha256": {
+    "consensus_constants.json": "<sha256 of the vendored file the node's tests READ>",
+    "fee_model_kats.json": "<sha256>",
+    "occupancy_kats.json": "<sha256>",
+    "history_accumulator_kats.json": "<sha256>",
+    "mainnet/aggregate_kats/vectors.json": "<sha256>",
+    "regtest/aggregate_kats/vectors.json": "<sha256>",
+    "placement_kats.json": "<sha256>",
+    "witness_bundle_v1.json": "<sha256>"
+  },
+  "kat_runs": [
+    {
+      "file": "fee_model_kats.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<sha256 of the node's test log>"
+    },
+    {
+      "file": "occupancy_kats.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026>"
+    },
+    {
+      "file": "history_accumulator_kats.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026>"
+    },
+    {
+      "file": "mainnet/aggregate_kats/vectors.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 specie_verify_aggregate rc per case>"
+    },
+    {
+      "file": "regtest/aggregate_kats/vectors.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026>"
+    },
+    {
+      "file": "consensus_constants.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026>"
+    },
+    {
+      "file": "placement_kats.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 the placement replay's log (same run as adoption_runs placement_kats)>"
+    },
+    {
+      "file": "witness_bundle_v1.json",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 the byte-equality run's log (same run as adoption_runs witness_bundle_v3)>"
+    }
+  ],
+  "cap_vectors_executed": [
+    "<names of the fee_model_kats cap_* vectors the node's BaseFeeNext test executed>"
+  ],
+  "adoption_runs": [
+    {
+      "name": "placement_kats",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<sha256 of the node test log: placement_kats.json replayed through validate_placement + ledger_apply_block_placed, every named negative by reject code>"
+    },
+    {
+      "name": "capacity_class_boundaries",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<sha256 of the direct node capacity-class boundary suite>"
+    },
+    {
+      "name": "body_grammar_v2",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 a v1 body rejected at the tip; a v2 coinbase-only block validates + folds>"
+    },
+    {
+      "name": "rules_version_pin",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 a header with rulesVersion != RULES_VERSION rejected at the tip>"
+    },
+    {
+      "name": "witness_bundle_v3",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 witness_bundle.cpp == witness_bundle_v1.json bridge_v3 bytes, all three op tags>"
+    },
+    {
+      "name": "payload_release_leaf",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<sha256 of the node release-leaf assembly and payload-root test>"
+    },
+    {
+      "name": "storage_fault_engine",
+      "passed": 0,
+      "failed": 0,
+      "log_sha256": "<\u2026 make -C state-trees test-indexed_engine_inc_io against the VENDORED engine>"
+    },
+    {
+      "name": "storage_fault_recovery",
+      "passed": 0,
+      "failed": 0,
+      "write_fault_checkpoint": "<'old'|'new' \u2014 which consistent checkpoint the restart recovered from m/meta and reconciled with the block index>",
+      "corruption_outcome": "<must be 'reindex'>",
+      "log_sha256": "<\u2026 the node-level E2E: injected write fault mid-commit \u2192 halt \u2192 restart opens a NEW engine \u2192 reconcile \u2192 resume; injected corruption \u2192 refuse root \u2192 REINDEX>"
+    }
+  ],
+  "receipt_after_reorg": {
+    "network": "regtest",
+    "tip_before": {
+      "height": 0,
+      "id": "<hex>"
+    },
+    "receipts_before": [
+      {
+        "height": 1,
+        "rc": -1,
+        "out_id": "<hex>"
+      }
+    ],
+    "reorg": {
+      "depth": 0,
+      "new_tip": {
+        "height": 0,
+        "id": "<hex>"
+      }
+    },
+    "receipts_after": [
+      {
+        "height": 1,
+        "rc": -1,
+        "out_id": "<hex>"
+      }
+    ],
+    "negatives": [
+      {
+        "case": "height_ge_count",
+        "rc": -1
+      },
+      {
+        "case": "recent_header_old_height",
+        "rc": -1
+      }
+    ],
+    "log_sha256": "<sha256 of the regtest E2E log>"
+  },
+  "layout": "monorepo",
+  "receipt_provenance": {
+    "mode": "<fresh_run or full_gate_capture>",
+    "manifest_file": "<for full_gate_capture: relative path to receipt-run.json>",
+    "manifest_sha256": "<for full_gate_capture: sha256 of receipt-run.json>"
+  }
+}

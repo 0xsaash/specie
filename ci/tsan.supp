@@ -1,0 +1,6 @@
+# ThreadSanitizer suppressions for the TSan CI lane.
+# Entries cover only benign reports: an at-exit thread leak from the vendored connection manager
+# and a known libevent debug-flag race. Specie code must stay clean; keep this list short.
+thread:CConnman::Start
+
+race:event_debug_mode_too_late

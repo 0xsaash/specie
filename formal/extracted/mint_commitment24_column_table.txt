@@ -1,0 +1,11 @@
+# EVERY NAMED COLUMN of mint_commitment24's main trace, from the AIR's own constants.
+# Regenerate: EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract
+# Sorted by column. Consecutive entries bound a BLOCK; the last entry is WIDTH.
+CID	0
+TID	12
+DEST	13
+NONCE	25
+P0	37
+P1	252
+P2	467
+WIDTH	682

@@ -1,0 +1,45 @@
+# DISTINCT LIFT SUBJECTS PER REGION, held by ci/lean/check_lift_subjects.py.
+# A DECREASE is a narrowing: the lift still generates and still compiles while proving
+# strictly less. Regenerate with --update only when the change is intended.
+# columns: region	lift module (under formal/)	distinct subjects
+tx_cap	Specie/Gen/LiftCap.lean	14
+acb_bind	Specie/Gen/LiftAcbBind.lean	2
+amount	Specie/Gen/LiftAmount.lean	34
+anydel	Specie/Gen/LiftAnyDel.lean	4
+auth_path	Specie/Gen/LiftAuthPath.lean	55
+auth_seam	Specie/Gen/LiftAuthSeam.lean	108
+batch_msg	Specie/Gen/LiftBatchMsg.lean	50
+block_load	Specie/Gen/LiftBlockLoad.lean	1
+bridge_opdigest	Specie/Gen/LiftBridgeOpDigest.lean	48
+bridge_welds	Specie/Gen/LiftBridgeWelds.lean	84
+change_word	Specie/Gen/LiftChangeWord.lean	12
+coinbase_carry	Specie/Gen/LiftCoinbaseCarry.lean	12
+conservation	Specie/Gen/LiftCons.lean	2
+dig_fold	Specie/Gen/LiftDigFold.lean	48
+emission	Specie/Gen/LiftEmission.lean	103
+expiry_full	Specie/Gen/LiftExpiryFull.lean	35
+fee_ceiling_full	Specie/Gen/LiftFeeCeilFull.lean	38
+fee_deriv	Specie/Gen/LiftFeeDeriv.lean	33
+floor	Specie/Gen/LiftFloor.lean	5
+fork_domain	Specie/Gen/LiftForkDomain.lean	8
+grouping	Specie/Gen/LiftGrouping.lean	3
+head_counts	Specie/Gen/LiftHeadCounts.lean	6
+lock_content	Specie/Gen/LiftLockContent.lean	74
+lock_floor	Specie/Gen/LiftLockFloor.lean	1
+merkle_rails	Specie/Gen/LiftMerkleRails.lean	48
+op_digest	Specie/Gen/LiftOpDigest.lean	48
+op_selectors	Specie/Gen/LiftOpSelectors.lean	10
+op_structure	Specie/Gen/LiftOpStructure.lean	60
+padding_tail	Specie/Gen/LiftPaddingTail.lean	4
+placement	Specie/Gen/LiftPlacement.lean	17
+salt	Specie/Gen/LiftSalt.lean	12
+sec_accum	Specie/Gen/LiftSecAccum.lean	4
+sec_div	Specie/Gen/LiftSecDiv.lean	1
+sig	Specie/Gen/LiftSig.lean	48
+slastout	Specie/Gen/LiftSlastOut.lean	30
+slf_host	Specie/Gen/LiftSlfHost.lean	5
+slo_seg	Specie/Gen/LiftSloSeg.lean	3
+state_rail	Specie/Gen/LiftStateRail.lean	192
+tx_sums	Specie/Gen/LiftTxSums.lean	18
+tx_version	Specie/Gen/LiftTxVersion.lean	15
+w0_mux	Specie/Gen/LiftW0Mux.lean	12
