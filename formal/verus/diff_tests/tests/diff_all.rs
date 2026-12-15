@@ -45,6 +45,9 @@ use specie_prover::tx_wire::{
     WireInput, WireOutput, WireTx, P, WORD_BYTES,
 };
 use specie_prover::wots_w24::{self, CHAINS, KP as WKP};
+use specie_prover::wallet_kdf::{
+    decode_address, derive_address_seed, encode_address, HRP_MAINNET, HRP_REGTEST, HRP_TESTNET,
+};
 use specie_prover::xmss_sig::{self, XmssSignature, XMSS_SIG_BYTES};
 use specie_prover::xmss_w24::{H as XMSS_H, KP as XKP};
 
@@ -947,4 +950,95 @@ fn diff_12_bridge_release() {
     assert!(!reg.contains(&cid_unreg));
     assert!(FLOOR == 21_000);
     let _ = ROOT_LEN;
+}
+
+// =========================================================================
+// 13. wallet_kdf: Bech32m address bijection, case/checksum/padding rejects, HD path
+// =========================================================================
+#[test]
+fn diff_13_wallet_kdf() {
+    let c = Consts24::frozen();
+    let mut rng = SplitMix64(0xD00D);
+
+    // 1. Round-trip & injectivity across 100 random canonical owners and all 3 HRPs.
+    let mut seen_addrs = BTreeSet::new();
+    for hrp in [HRP_MAINNET, HRP_TESTNET, HRP_REGTEST] {
+        for _ in 0..40 {
+            let owner = rng.next_word12();
+            let addr = encode_address(&owner, hrp);
+            assert_eq!(addr.len(), hrp.len() + 84);
+            assert!(seen_addrs.insert(addr.clone()));
+
+            // Exact lowercase round-trip.
+            let (got_hrp, got_owner) = decode_address(&addr).expect("valid address decodes");
+            assert_eq!(got_hrp, hrp);
+            assert_eq!(got_owner, owner);
+
+            // Pure uppercase decodes identically.
+            let upper = addr.to_ascii_uppercase();
+            let (u_hrp, u_owner) = decode_address(&upper).expect("all-uppercase decodes");
+            assert_eq!(u_hrp, hrp);
+            assert_eq!(u_owner, owner);
+
+            // Mixed case strictly rejected.
+            let mut mixed = addr.clone().into_bytes();
+            mixed[0] = mixed[0].to_ascii_uppercase();
+            assert!(decode_address(&String::from_utf8(mixed).unwrap()).is_none());
+
+            // Any single-character substitution in data/checksum rejected by BIP-350 polymod.
+            let pos = hrp.len() + 1 + ((rng.next_u32() as usize) % 83);
+            let mut flipped = addr.clone().into_bytes();
+            flipped[pos] = if flipped[pos] == b'q' { b'p' } else { b'q' };
+            assert!(decode_address(&String::from_utf8(flipped).unwrap()).is_none());
+        }
+    }
+
+    // 2. Non-zero trailing pad bit (quintet 76 bit 0 == 1) with VALID Bech32m checksum rejected!
+    // Recompute a valid BIP-350 checksum over 77 zero quintets with quintet[76] = 1 (non-zero pad bit).
+    let hrp = HRP_MAINNET;
+    let mut data77 = [0u8; 77];
+    data77[76] = 1u8;
+    let charset = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let polymod = |vals: &[u8]| -> u32 {
+        const GEN: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
+        let mut chk: u32 = 1;
+        for &v in vals {
+            let top = chk >> 25;
+            chk = ((chk & 0x01ff_ffff) << 5) ^ (v as u32);
+            for (i, &g) in GEN.iter().enumerate() {
+                if ((top >> i) & 1) == 1 {
+                    chk ^= g;
+                }
+            }
+        }
+        chk
+    };
+    let mut vals: Vec<u8> = hrp.bytes().map(|b| b >> 5).collect();
+    vals.push(0);
+    vals.extend(hrp.bytes().map(|b| b & 31));
+    vals.extend_from_slice(&data77);
+    vals.extend_from_slice(&[0u8; 6]);
+    let pm = polymod(&vals) ^ 0x2bc8_30a3;
+    let mut malleable = String::from(hrp);
+    malleable.push('1');
+    for &q in &data77 {
+        malleable.push(charset[q as usize] as char);
+    }
+    for i in 0..6 {
+        malleable.push(charset[((pm >> (5 * (5 - i))) & 31) as usize] as char);
+    }
+    assert!(
+        decode_address(&malleable).is_none(),
+        "non-zero trailing pad bit must be rejected even with a valid Bech32m checksum"
+    );
+
+    // 3. HD path determinism and distinctness across (account, change, index).
+    let seed = [0x33u8; 64];
+    let s0 = derive_address_seed(&c, &seed, 0, 0, 0);
+    let s1 = derive_address_seed(&c, &seed, 0, 0, 1);
+    let s2 = derive_address_seed(&c, &seed, 0, 1, 0);
+    let s3 = derive_address_seed(&c, &seed, 1, 0, 0);
+    assert_eq!(s0, derive_address_seed(&c, &seed, 0, 0, 0));
+    let distinct: BTreeSet<[u8; 48]> = [s0, s1, s2, s3].into_iter().collect();
+    assert_eq!(distinct.len(), 4);
 }
