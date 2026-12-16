@@ -863,14 +863,24 @@ Native validation and the composed block proof MUST enforce both bounds.
 $1\le b_{\mathrm{cnt}}\le\texttt{MAX\_BRIDGE\_PROOFS}$ releases
 $(a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$ for $j\in[0,b_{\mathrm{cnt}})$
 on one registered spend layer without binding Specie roots, transaction indices or state-tree slots.
+Each burn names the signing-domain pair it targets (the \texttt{network\_id} and
+\texttt{fork\_id} of \S\ref{sec:signingdomain}); a release is valid only on the side
+whose active pair equals the named domain, so a batch names one domain for all its
+burns. A burn valid before a replay-isolating fork is claimable only on the side that
+keeps the old pair (relayers require advance notice of activation), and a token that
+has been burned cannot be burned again.
 Define the batch statement digest by the Word fold (Def.~\ref{def:wordfold}):\par}
 \[
 \begin{aligned}
-\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},0^{10}];\\
+\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},\mathit{domain},0^{9}];\\
 &\mathrm{amount\_word}(a_0),\,\mathit{dest\_owner}_0,\,\mathit{nf}_0,\;\ldots,\\
-&\mathrm{amount\_word}(a_{b_{\mathrm{cnt}}-1}),\,\mathit{dest\_owner}_{b_{\mathrm{cnt}}-1},\,\mathit{nf}_{b_{\mathrm{cnt}}-1}\Bigr).
+&\mathrm{amount\_word}(a_{b_{\mathrm{cnt}}-1}),\,\mathit{dest\_owner}_{b_{\mathrm{cnt}}-1},\,\mathit{nf}_{b_{\mathrm{cnt}}-1}\Bigr),
 \end{aligned}
 \]
+where $\mathit{domain}$ is the Word carrying the named pair exactly as transaction
+structure Words carry fee and expiry limbs (low limbs first). The batch proof
+generator constrains every burn event's recorded domain to equal the batch domain;
+folding a supplied domain without the per-burn equality is not sufficient.
 
 A batch release proof exposes $49$ statement field elements (four Words and one scalar) in this order:
 \[
@@ -1006,6 +1016,11 @@ $b_{\mathrm{cnt}}$ equals the batch's release count in this single block (batch 
 $b_{\mathrm{cnt}}$ committed releases MUST be included together in order, with no partial consumption);
 and its $\mathit{batch\_digest}$ equals the Word fold
 of Def.~\ref{def:release} computed directly from the release section's wire gross amounts and fields
+\item[\textbf{(2) Domain.}] The batch's $\mathit{domain}$ limb (Def.~\ref{def:release})
+names the signing-domain pair $(\texttt{network\_id},\texttt{fork\_id})$ computed
+from the network's schedule at the release height. Native validation and the composed
+block proof MUST enforce the equality; a batch naming any other pair is invalid
+(\texttt{BridgeReleaseDomainMismatch}).
 $(a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$, from which each release's $\mathit{release\_fee}(a_j,h)$
 and minted coin amount $\mathit{net}_j=a_j-\mathit{release\_fee}(a_j,h)$ are deterministically derived
 at inclusion height $h$. A verified proof failing any of these equalities is invalid
@@ -2401,7 +2416,13 @@ the configured pair at the authenticated block height. Transactions MUST NOT sel
 neither is a transaction wire field.
 Transaction identifiers MUST be computed using the signing domain applicable at inclusion.
 A transaction identifier is stable across heights within one signing domain.
-Authorizations for a previous domain do not carry across its replacement.\par
+Authorizations for a previous domain do not carry across its replacement.
+Releases bind the domain they name in the batch digest (Def.~\ref{def:release}) and
+are accepted only where the active pair equals the named pair
+(Rule~\ref{rule:bridgein}(2)); a burn valid before a replay-isolating activation is
+claimable only on the side that keeps the old pair. A fork that requires replay
+isolation MUST re-register every bridged chain whose remote burn format cannot carry
+the domain, so that such chains' pre-fork burns are inert on the new side.\par
 
 
 \section{Reference values}\label{app:kat}
