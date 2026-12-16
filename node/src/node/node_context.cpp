@@ -469,6 +469,8 @@ bool NodeContext::Startup() {
   m_sink->SetFatalHandler([this](const std::string& what) { EmitFatalError(what); });
   m_sink->SetBridgeRebuilder([this](const ::CBlockIndex& target)
                                  NO_THREAD_SAFETY_ANALYSIS { return RebuildBridgeTo(&target, true); });
+  m_sink->SetBridgeRootVerifier([this](const ::CBlockIndex& target)
+                                    NO_THREAD_SAFETY_ANALYSIS { return BridgeMatchesCommittedRoot(&target); });
   m_sink->SetPayloadReconstructor(
       [this](const ::CBlockIndex& idx, std::vector<uint8_t>& body, std::vector<uint8_t>& effects)
           NO_THREAD_SAFETY_ANALYSIS { return ReconstructConnectPayload(idx, body, effects); });
@@ -849,6 +851,25 @@ bool NodeContext::RebuildBridgeFromChain() {
   return m_chainstate ? RebuildBridgeTo(m_chainstate->ActiveTip()) : false;
 }
 
+bool NodeContext::BridgeMatchesCommittedRoot(const ::CBlockIndex* target) const {
+  AssertLockHeld(::cs_main);
+  if (!m_bridge || !target)
+    return false;
+  specie::tx::Word bd{};
+  if (target->nHeight > 0) {
+    specie::tx::BlockBody bb;
+    int got_h = 0;
+    if (!GetBlockBody(target->GetBlockHash().ToString(), bb, got_h))
+      return false;
+    std::vector<specie::chainstate::TransitionOp> ops;
+    if (!specie::chainstate::BuildBlockOps({}, bb, static_cast<uint64_t>(target->nHeight), ops))
+      return false;
+    bd = specie::chainstate::ComputeBridgeOpDigest(ops);
+  }
+  const specie::tx::Word live = m_bridge->BridgeRoot(bd);
+  return std::memcmp(live.data(), target->bridgeRoot.data(), 48) == 0;
+}
+
 bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_path) {
   AssertLockHeld(::cs_main);
   ++m_bridge_rebuild_count;
@@ -856,6 +877,13 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
     return false;
   if (!target || target->nHeight == 0) {
     m_bridge->Reset();
+    if (target) {
+      const specie::tx::Word genesis_root = m_bridge->BridgeRoot(specie::tx::Word{});
+      if (std::memcmp(genesis_root.data(), target->bridgeRoot.data(), 48) != 0) {
+        LOG_ERROR("bridge rebuild: genesis root does not match committed bridgeRoot");
+        return false;
+      }
+    }
     return true;
   }
 
@@ -866,8 +894,6 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
   std::reverse(chain.begin(), chain.end());
 
   m_bridge->Reset();
-
-  specie::tx::Word target_bd{};
 
   // Match steady-state kSnapshotDepth so post-restart rebuilds bound snapshot RAM identically.
   static constexpr int64_t kMaxPrimedSnapshots = static_cast<int64_t>(specie::chainstate::BridgeState::kSnapshotDepth);
@@ -904,15 +930,29 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
                 h);
       return false;
     }
-    std::vector<specie::chainstate::TransitionOp> bd_ops;
-    if (specie::chainstate::BuildBlockOps({}, bb, height, bd_ops))
-      target_bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
-  }
 
-  const specie::tx::Word rebuilt = m_bridge->BridgeRoot(target_bd);
-  if (std::memcmp(rebuilt.data(), target->bridgeRoot.data(), 48) != 0) {
-    LOG_ERROR("bridge rebuild: replayed root does not match the committed bridgeRoot at height {}", target->nHeight);
-    return false;
+    bool has_bridge_ops = !bb.releases.empty();
+    if (!has_bridge_ops) {
+      for (const auto& t : bb.txs) {
+        if (specie::consensus::BridgeOpsInTx(t) > 0) {
+          has_bridge_ops = true;
+          break;
+        }
+      }
+    }
+    if ((prime_full_path && h >= prime_from) || has_bridge_ops || idx == target) {
+      std::vector<specie::chainstate::TransitionOp> bd_ops;
+      if (!specie::chainstate::BuildBlockOps({}, bb, height, bd_ops)) {
+        LOG_ERROR("bridge rebuild: failed to derive bridge ops at height {}", h);
+        return false;
+      }
+      const specie::tx::Word block_bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
+      const specie::tx::Word rebuilt = m_bridge->BridgeRoot(block_bd);
+      if (std::memcmp(rebuilt.data(), idx->bridgeRoot.data(), 48) != 0) {
+        LOG_ERROR("bridge rebuild: replayed root does not match the committed bridgeRoot at height {}", h);
+        return false;
+      }
+    }
   }
 
   const uint256 target_hash = target->GetBlockHash();

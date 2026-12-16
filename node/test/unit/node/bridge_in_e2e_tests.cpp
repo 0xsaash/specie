@@ -99,9 +99,11 @@ Fixture MakeFundedNode(const char* tag, uint64_t balance) {
   Word owner{};
   owner[0] = 0x11;
   f.node->SetMiningOwner(owner);
-  BOOST_REQUIRE_MESSAGE(f.node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 2),
+  BOOST_REQUIRE_MESSAGE(f.node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 1),
                         "mine through the aggproof gate with the mock producer present");
   f.node->SeedBridgeForTest(f.chain_id, W(0x90), balance);
+  BOOST_REQUIRE_MESSAGE(f.node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 2),
+                        "commit the seeded bridgeRoot in the parent header");
   return f;
 }
 
@@ -1380,6 +1382,8 @@ BOOST_AUTO_TEST_CASE(failed_disconnect_preserves_bridge_and_refuses_subsequent_b
     BOOST_REQUIRE(setup->Startup());
     setup->SetAggproofEnforce(false);
     setup->SetMiningOwner(owner_main);
+    BOOST_REQUIRE(setup->MineTo(parent_h - 1) && setup->Height() == parent_h - 1);
+    setup->SeedBridgeForTest(chain_id, anchor_genesis, start);
     BOOST_REQUIRE(setup->MineTo(parent_h) && setup->Height() == parent_h);
   }
   sfs::copy(dir, dir_fork, sfs::copy_options::recursive);
@@ -1390,7 +1394,6 @@ BOOST_AUTO_TEST_CASE(failed_disconnect_preserves_bridge_and_refuses_subsequent_b
     auto fork = specie::node::NodeContext::Create("regtest", dir_fork);
     BOOST_REQUIRE(fork->Startup());
     fork->SetAggproofEnforce(false);
-    fork->SeedBridgeForTest(chain_id, anchor_genesis, start);
 
     auto a1 = fork->AssembleTemplateBlockBytes(owner_fork);
     BOOST_REQUIRE(a1.has_value());
@@ -1409,7 +1412,6 @@ BOOST_AUTO_TEST_CASE(failed_disconnect_preserves_bridge_and_refuses_subsequent_b
   auto node = specie::node::NodeContext::Create("regtest", dir);
   BOOST_REQUIRE(node->Startup());
   node->SetAggproofEnforce(false);
-  node->SeedBridgeForTest(chain_id, anchor_genesis, start);
   const Word bridge_before = node->BridgeRoot();
 
   specie::tx::BlockRelease r1;

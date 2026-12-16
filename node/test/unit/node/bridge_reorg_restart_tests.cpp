@@ -7,9 +7,13 @@
 // The bridge is a pure function of the connected chain, so the rebuild has a correct answer.
 
 #include <chainstate/block.hpp>
+#include <chainstate/bridge_state.hpp>
 #include <chainstate/chainparams.hpp>
+#include <chainstate/chainstate_manager.hpp>
 #include <consensus/consensus_constants.h>
+#include <kernel/cs_main.h>
 #include <node/node_context.hpp>
+#include <sync.h>
 #include <tx/transaction.hpp>
 
 #include <boost/test/unit_test.hpp>
@@ -94,6 +98,74 @@ BOOST_AUTO_TEST_CASE(a_disconnect_across_a_restart_rebuilds_instead_of_halting) 
       "the bridge root must be unchanged across the disconnect/reconnect round trip — on a chain with no "
       "bridge op that is the empty-registry value at both heights, so this pins the round trip completing "
       "without disturbing the bridge, NOT that state was rebuilt (see bridge_lifecycle_test the lock-end)");
+}
+
+BOOST_AUTO_TEST_CASE(corrupt_retained_snapshot_falls_back_to_rebuild_on_disconnect) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-corrupt-snapshot-fallback";
+  sfs::remove_all(dir);
+
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  node->SetMiningOwner(W(0x11));
+  BOOST_REQUIRE(node->MineTo(3) && node->Height() == 3);
+
+  const Word true_bridge_root = node->BridgeRoot();
+  const auto tip_hash = uint256::FromHex(node->BestBlockHashHex());
+  BOOST_REQUIRE(tip_hash.has_value());
+
+  // Build a syntactically valid snapshot blob describing a different bridge state so Decode
+  // succeeds and only the committed parent bridgeRoot check can catch the mismatch.
+  specie::chainstate::BridgeState bogus;
+  const Word bogus_cid = W(0x99);
+  BOOST_REQUIRE(bogus.RegisterChain(bogus_cid, W(0x88)));
+  BOOST_REQUIRE(bogus.CreditReserve(bogus_cid, 123'456));
+  BOOST_REQUIRE(bogus.BridgeRoot(Word{}) != true_bridge_root);
+  BOOST_REQUIRE(node->ReplaceBridgeSnapshotForTest(3, bogus.EncodeSnapshotBlob()));
+
+  const uint64_t rebuilds_before = node->BridgeRebuildCountForTest();
+  BOOST_CHECK_MESSAGE(node->InvalidateBlock(*tip_hash),
+                      "disconnect must recover via fallback rebuild when the retained snapshot mismatches");
+  BOOST_CHECK(!node->HadFatalError());
+  BOOST_CHECK_EQUAL(node->Height(), 2);
+  BOOST_CHECK_MESSAGE(node->BridgeRebuildCountForTest() > rebuilds_before,
+                      "a mismatched retained snapshot must trigger fallback RebuildBridgeTo");
+  BOOST_CHECK_MESSAGE(node->BridgeRoot() == true_bridge_root,
+                      "live bridge root must match height 2's committed root after fallback rebuild");
+  BOOST_CHECK_EQUAL(node->BridgeBalanceForTest(bogus_cid), 0ULL);
+
+  node.reset();
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(rebuild_aborts_on_intermediate_bridge_root_mismatch) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-rebuild-intermediate-mismatch";
+  sfs::remove_all(dir);
+
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  node->SetMiningOwner(W(0x11));
+  BOOST_REQUIRE(node->MineTo(4) && node->Height() == 4);
+
+  const auto h2_hex = node->BlockHashAtHeightHex(2);
+  BOOST_REQUIRE(h2_hex.has_value());
+  const auto h2_hash = uint256::FromHex(*h2_hex);
+  BOOST_REQUIRE(h2_hash.has_value());
+
+  // Corrupt only intermediate height 2's committed bridgeRoot while leaving target height 4 intact.
+  bool rebuilt = true;
+  {
+    LOCK(::cs_main);
+    ::CBlockIndex* mid = node->Chainstate().BlockManagerForRecovery().LookupBlockIndex(*h2_hash);
+    BOOST_REQUIRE(mid != nullptr);
+    mid->bridgeRoot.begin()[0] ^= 0xFF;
+    rebuilt = node->RebuildBridgeTo(node->Chainstate().ActiveTip(), true);
+  }
+  BOOST_CHECK_MESSAGE(!rebuilt,
+                      "RebuildBridgeTo must abort on an intermediate height's bridgeRoot mismatch, "
+                      "not check only the target height");
+
+  node.reset();
+  sfs::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

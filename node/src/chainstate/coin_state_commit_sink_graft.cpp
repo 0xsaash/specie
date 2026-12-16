@@ -275,10 +275,19 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
     }
   };
 
-  if (m_bridge && !m_bridge->RestoreTo(BlockHashWord(bh))) {
-    if (!m_rebuild_bridge || !m_rebuild_bridge(*parent)) {
-      restore_pre_bridge();
-      return Result::ENGINE_POISONED;
+  if (m_bridge) {
+    bool restored = m_bridge->RestoreTo(BlockHashWord(bh));
+    if (restored && m_verify_bridge_root && !m_verify_bridge_root(*parent)) {
+      LOG_WARN("bridge: restored snapshot for disconnect at height {} does not match parent "
+               "bridgeRoot — rebuilding from chain",
+               height);
+      restored = false;
+    }
+    if (!restored) {
+      if (!m_rebuild_bridge || !m_rebuild_bridge(*parent)) {
+        restore_pre_bridge();
+        return Result::ENGINE_POISONED;
+      }
     }
   }
 

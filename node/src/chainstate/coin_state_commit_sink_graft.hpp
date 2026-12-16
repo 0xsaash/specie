@@ -86,6 +86,10 @@ public:
   // Sets the hook that rebuilds the bridge to a block from the chain when a snapshot is missing.
   void SetBridgeRebuilder(BridgeRebuilder fn) { m_rebuild_bridge = std::move(fn); }
 
+  using BridgeRootVerifier = std::function<bool(const ::CBlockIndex& target)>;
+  // Sets the hook that verifies m_bridge against target's committed bridgeRoot after RestoreTo.
+  void SetBridgeRootVerifier(BridgeRootVerifier fn) { m_verify_bridge_root = std::move(fn); }
+
   // Copies a staged body without consuming it; false if none is staged.
   bool PeekPendingBody(const std::array<uint8_t, 32>& block_hash, std::vector<uint8_t>& out) const {
     auto it = m_pending.find(block_hash);
@@ -116,6 +120,7 @@ private:
   BridgeState* m_bridge{nullptr};
   FatalHandler m_fatal;
   BridgeRebuilder m_rebuild_bridge;
+  BridgeRootVerifier m_verify_bridge_root;
 };
 
 }

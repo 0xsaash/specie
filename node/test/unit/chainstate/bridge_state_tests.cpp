@@ -1436,4 +1436,109 @@ BOOST_AUTO_TEST_CASE(zero_chain_id_lock_and_release_are_rejected_as_not_register
   }
 }
 
+BOOST_AUTO_TEST_CASE(decode_rejects_corrupt_append_counters_and_slot_gaps) {
+  auto put_u64 = [](std::vector<uint8_t>& buf, size_t off, uint64_t v) {
+    for (size_t i = 0; i < 8; ++i)
+      buf[off + i] = static_cast<uint8_t>((v >> (8 * i)) & 0xffu);
+  };
+
+  BridgeState src;
+  const Word cid = FundedChain(src, 0x95, 500'000);
+  {
+    specie::tx::BlockBody bb;
+    AddRel(bb, cid, 100'000, 0x61);
+    BOOST_REQUIRE(src.ApplyBlock(bb, ExactFee, kPostRamp) == BridgeState::ApplyError::Ok);
+  }
+  const std::vector<uint8_t> good = src.EncodeSnapshotBlob();
+
+  // Blob layout: magic(4) + ver(4) + reg.H(8) + reg.n(8) + 2*reg_entry(172) + nul.H(8) + nul.n(8)
+  // + 2*nul_leaf(112) + ...
+  constexpr size_t kRegH = 8;
+  constexpr size_t kRegEntry0 = 24;
+  constexpr size_t kRegEntrySize = 8 + 48 + 48 + 4 + 8 + 8 + 48;
+  constexpr size_t kRegEntry1 = kRegEntry0 + kRegEntrySize;
+  constexpr size_t kNulH = kRegEntry0 + 2 * kRegEntrySize;
+  constexpr size_t kNulLeaf0 = kNulH + 16;
+  constexpr size_t kNulLeafSize = 8 + 48 + 8 + 48;
+  constexpr size_t kNulLeaf1 = kNulLeaf0 + kNulLeafSize;
+  BOOST_REQUIRE(good.size() > kNulLeaf1 + kNulLeafSize);
+
+  {
+    BridgeState dst;
+    BOOST_REQUIRE(dst.LoadSnapshotBlob(good));
+    BOOST_CHECK(dst.BridgeStateRoot() == src.BridgeStateRoot());
+    BOOST_CHECK_EQUAL(dst.Balance(cid), 400'000ULL);
+    BOOST_CHECK(dst.IsNullifierSpent(cid, W(0x61)));
+  }
+
+  for (uint64_t bad_h : {0ULL, 1ULL, 3ULL, (1ULL << 30) + 1ULL}) {
+    auto blob = good;
+    put_u64(blob, kRegH, bad_h);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "corrupt reg.H=" << bad_h << " must fail Decode");
+  }
+  for (uint64_t bad_h : {0ULL, 1ULL, 3ULL, (1ULL << 30) + 1ULL}) {
+    auto blob = good;
+    put_u64(blob, kNulH, bad_h);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "corrupt nul.H=" << bad_h << " must fail Decode");
+  }
+  {
+    auto blob = good;
+    put_u64(blob, kRegEntry1, 2ULL);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "out-of-range registry slot index must fail Decode");
+  }
+  {
+    auto blob = good;
+    blob[kRegEntry0 + 8] ^= 0x01;
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "non-zero registry sentinel key must fail Decode");
+  }
+  {
+    auto blob = good;
+    put_u64(blob, kNulLeaf1, 2ULL);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "out-of-range nullifier slot index must fail Decode");
+  }
+  {
+    auto blob = good;
+    blob[kNulLeaf0 + 8] ^= 0x01;
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "non-zero nullifier sentinel key must fail Decode");
+  }
+
+  // Corrupting reg.H on disk in bridge.dat must cause LoadBound to fail so startup rebuilds.
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-decode-corrupt-h";
+  sfs::remove_all(dir);
+  {
+    BridgeState disk(dir);
+    BOOST_REQUIRE(disk.LoadSnapshotBlob(good));
+    std::array<uint8_t, 32> bh{};
+    bh.fill(0x5A);
+    BOOST_REQUIRE(disk.Persist(7, bh));
+  }
+  const sfs::path f = dir / "bridge.dat";
+  std::vector<uint8_t> raw;
+  {
+    std::ifstream in(f, std::ios::binary);
+    raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  // File header: magic(4) + ver(4) + height(8) + hash(32) + root(48) = 96 bytes before blob.
+  constexpr size_t kFileHdr = 96;
+  BOOST_REQUIRE(raw.size() > kFileHdr + kRegH + 8);
+  put_u64(raw, kFileHdr + kRegH, 1ULL);
+  {
+    std::ofstream out(f, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+  }
+  {
+    BridgeState reloaded(dir);
+    BridgeState::Binding b{};
+    BOOST_CHECK_MESSAGE(!reloaded.LoadBound(b), "corrupt reg.H in bridge.dat must fail LoadBound");
+    BOOST_CHECK(!b.present);
+  }
+  sfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

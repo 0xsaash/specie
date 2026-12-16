@@ -499,6 +499,8 @@ public:
 
   bool RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_path = false) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
+  bool BridgeMatchesCommittedRoot(const ::CBlockIndex* target) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
   std::optional<specie::tx::Word> ProjectedBridgeRoot(const specie::tx::BlockBody& bb,
                                                       uint64_t base_fee,
                                                       uint64_t height) const;

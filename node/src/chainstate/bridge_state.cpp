@@ -382,8 +382,13 @@ bool BridgeState::Decode(std::span<const uint8_t> blob) {
   reg.leaves.clear();
   nul.leaves.clear();
 
+  static constexpr uint64_t kMaxRegistryLeaves = 1ULL << specie_core::RegistryTree::DEPTH;
+  static constexpr uint64_t kMaxNullifierLeaves = 1ULL << specie_core::NullifierTree::DEPTH;
+
   uint64_t n = 0;
   if (!GetU64(f, reg.H) || !GetU64(f, n))
+    return false;
+  if (reg.H < 1 || reg.H > kMaxRegistryLeaves || n != reg.H)
     return false;
   for (uint64_t k = 0; k < n; ++k) {
     uint64_t idx = 0;
@@ -392,17 +397,28 @@ bool BridgeState::Decode(std::span<const uint8_t> blob) {
       return false;
     if (!GetU32(f, e.mono) || !GetU64(f, e.balance) || !GetU64(f, e.next_index) || !GetW(f, e.next_value))
       return false;
+    if (idx >= reg.H || e.next_index >= reg.H || reg.leaves.count(idx) != 0)
+      return false;
     reg.leaves[idx] = e;
   }
+  if (reg.leaves.size() != reg.H || reg.leaves.at(0).chain_id != specie_core::W12ZERO)
+    return false;
+
   if (!GetU64(f, nul.H) || !GetU64(f, n))
+    return false;
+  if (nul.H < 1 || nul.H > kMaxNullifierLeaves || n != nul.H)
     return false;
   for (uint64_t k = 0; k < n; ++k) {
     uint64_t idx = 0;
     specie_core::NullifierTree::Leaf l;
     if (!GetU64(f, idx) || !GetW(f, l.v) || !GetU64(f, l.next_index) || !GetW(f, l.next_value))
       return false;
+    if (idx >= nul.H || l.next_index >= nul.H || nul.leaves.count(idx) != 0)
+      return false;
     nul.leaves[idx] = l;
   }
+  if (nul.leaves.size() != nul.H || nul.leaves.at(0).v != specie_core::W12ZERO)
+    return false;
 
   std::map<Word, RegParams> rw;
   uint64_t nrw = 0;

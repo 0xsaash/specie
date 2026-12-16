@@ -201,9 +201,10 @@ std::vector<uint8_t> SignedTemplate(NodeContext& node, uint8_t version) {
   BOOST_REQUIRE_EQUAL(specie_xmss_keygen(seed.data(), owner.data(), &handle), 1);
   const std::unique_ptr<void, decltype(&specie_xmss_free)> signer(handle, specie_xmss_free);
   node.SetMiningOwner(owner);
-  for (int i = 0; i < 10; ++i)
+  for (int i = 0; i < 9; ++i)
     Mine(node, owner);
   node.SeedBridgeForTest(W(0x33), W(0x90), 2'000'000);
+  Mine(node, owner);
   for (uint64_t i = 1; i <= 2; ++i) {
     SpecieTransaction tx;
     tx.version = i == 1 ? 1 : version;
