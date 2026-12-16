@@ -5,7 +5,7 @@
 # Verus verification runner for relayer/src/wire.rs (RELBATCH unplaced codec)
 # and Word12 canonicality.
 # Checks mechanical constant/formula pins against relayer/src/wire.rs, runs verus --no-cheating,
-# and executes 4 negative mutation controls.
+# and executes 6 negative mutation controls.
 
 set -euo pipefail
 
@@ -29,8 +29,12 @@ verus = pathlib.Path(sys.argv[2]).read_text()
 
 required_prod = [
     "pub const MAX_BRIDGE_PROOFS: usize = 32;",
+    "pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 21;",
+    "pub const MAX_RELEASE_VK_BYTES: usize = 1 << 18;",
     "pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;",
     "if items.is_empty() || items.len() > MAX_BRIDGE_PROOFS {",
+    "if proof.is_empty() || proof.len() > MAX_RELEASE_PROOF_BYTES {",
+    "if vk.is_empty() || vk.len() > MAX_RELEASE_VK_BYTES {",
     "let total = encoded_unplaced_len(items.len(), proof.len(), vk.len())?;",
     ".checked_mul(152)",
     ".and_then(|n| 4usize.checked_add(n))",
@@ -48,7 +52,7 @@ for forbidden in ("assume(", "admit(", "external_body", "assume_specification", 
     if forbidden in verus:
         raise SystemExit(f"ERROR: forbidden trusted directive '{forbidden}' in {sys.argv[2]}")
 
-expected_sha = "4c704e184ca04ecd4b76198833e2dcd90c6b97b02d3a7dec0937f40109bfccf2"
+expected_sha = "18ccd8ccee96c251593a0f04fb06bdb01e12925e0ced8669c8147821824a95aa"
 actual_sha = hashlib.sha256(prod.encode()).hexdigest()
 if actual_sha != expected_sha:
     raise SystemExit(f"ERROR: relayer/src/wire.rs SHA-256 drifted: got {actual_sha}, expected {expected_sha}")
@@ -60,7 +64,7 @@ PY
 echo "== 2. Verus verification (--no-cheating --time) =="
 "$VERUS_BIN" --no-cheating --triggers-mode silent --time "$VERUS_SRC"
 
-echo "== 3. Negative mutation controls (4 mutants, each must fail) =="
+echo "== 3. Negative mutation controls (6 mutants, each must fail) =="
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -92,9 +96,17 @@ run_mutant "drop_batch_count_cap" \
   "if items.len() == 0 || items.len() > MAX_BRIDGE_PROOFS {" \
   "if items.len() == 0 {"
 
-run_mutant "drop_wire_size_cap" \
-  "if total > MAX_RELEASE_BATCH_WIRE_BYTES {" \
-  "if total > MAX_RELEASE_BATCH_WIRE_BYTES + 1 {"
+run_mutant "drop_proof_len_cap" \
+  "if proof_bytes.len() == 0 || proof_bytes.len() > MAX_RELEASE_PROOF_BYTES {" \
+  "if proof_bytes.len() == 0 || proof_bytes.len() > MAX_RELEASE_PROOF_BYTES + 1 {"
+
+run_mutant "drop_vk_len_cap" \
+  "if vk.len() == 0 || vk.len() > MAX_RELEASE_VK_BYTES {" \
+  "if vk.len() == 0 || vk.len() > MAX_RELEASE_VK_BYTES + 1 {"
+
+run_mutant "drop_empty_proof_check" \
+  "if proof_bytes.len() == 0 || proof_bytes.len() > MAX_RELEASE_PROOF_BYTES {" \
+  "if proof_bytes.len() > MAX_RELEASE_PROOF_BYTES {"
 
 run_mutant "drop_trailing_byte_check" \
   "if off != raw.len() {" \

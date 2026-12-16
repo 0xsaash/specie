@@ -11,6 +11,12 @@ use specie_prover::tx_wire::{word_from_bytes_checked_12, word_to_bytes_12, WORD_
 /// Maximum burns in one ReleaseBatch; the engine selects at most this many per proof.
 pub const MAX_BRIDGE_PROOFS: usize = 32;
 
+/// Maximum wrapped proof size in bytes (2 MiB, matching node DeserializeUnplaced).
+pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 21;
+
+/// Maximum verifying-key size in bytes (256 KiB, matching node DeserializeUnplaced).
+pub const MAX_RELEASE_VK_BYTES: usize = 1 << 18;
+
 /// Maximum unplaced ReleaseBatch wire size in bytes (BRIDGE-IN-RELAYER.md section 2.1).
 pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;
 
@@ -45,6 +51,20 @@ pub fn encode_unplaced(
 ) -> Result<Vec<u8>, String> {
     if items.is_empty() || items.len() > MAX_BRIDGE_PROOFS {
         return Err(format!("invalid b_cnt {} (must be in 1..={})", items.len(), MAX_BRIDGE_PROOFS));
+    }
+    if proof.is_empty() || proof.len() > MAX_RELEASE_PROOF_BYTES {
+        return Err(format!(
+            "invalid proof size {} (must be in 1..={})",
+            proof.len(),
+            MAX_RELEASE_PROOF_BYTES
+        ));
+    }
+    if vk.is_empty() || vk.len() > MAX_RELEASE_VK_BYTES {
+        return Err(format!(
+            "invalid vk size {} (must be in 1..={})",
+            vk.len(),
+            MAX_RELEASE_VK_BYTES
+        ));
     }
     let total = encoded_unplaced_len(items.len(), proof.len(), vk.len())?;
     if total > MAX_RELEASE_BATCH_WIRE_BYTES {
@@ -139,18 +159,43 @@ mod tests {
 
     #[test]
     fn batch_count_and_size_bounds() {
+        assert_eq!(MAX_RELEASE_PROOF_BYTES, specie_prover::tx_wire::MAX_RELEASE_PROOF_BYTES);
+        assert_eq!(MAX_RELEASE_VK_BYTES, specie_prover::tx_wire::MAX_RELEASE_VK_BYTES);
         let one = items()[0].clone();
         assert!(encode_unplaced(&[], &[1], &[1], &params()).is_err(), "b_cnt 0 is refused");
         let full = vec![one.clone(); MAX_BRIDGE_PROOFS];
         assert!(encode_unplaced(&full, &[1], &[1], &params()).is_ok(), "b_cnt K encodes");
         let over = vec![one.clone(); MAX_BRIDGE_PROOFS + 1];
         assert!(encode_unplaced(&over, &[1], &[1], &params()).is_err(), "b_cnt K+1 is refused");
+        assert!(encode_unplaced(&[one.clone()], &[], &[1], &params()).is_err(), "empty proof is refused");
+        assert!(encode_unplaced(&[one.clone()], &[1], &[], &params()).is_err(), "empty vk is refused");
+
+        let max_proof = vec![0x11u8; MAX_RELEASE_PROOF_BYTES];
+        assert!(
+            encode_unplaced(&[one.clone()], &max_proof, &[1], &params()).is_ok(),
+            "proof at MAX_RELEASE_PROOF_BYTES encodes"
+        );
+        let over_proof = vec![0x11u8; MAX_RELEASE_PROOF_BYTES + 1];
+        assert!(
+            encode_unplaced(&[one.clone()], &over_proof, &[1], &params()).is_err(),
+            "proof over MAX_RELEASE_PROOF_BYTES is refused"
+        );
+
+        let max_vk = vec![0x22u8; MAX_RELEASE_VK_BYTES];
+        assert!(
+            encode_unplaced(&[one.clone()], &[1], &max_vk, &params()).is_ok(),
+            "vk at MAX_RELEASE_VK_BYTES encodes"
+        );
+        let over_vk = vec![0x22u8; MAX_RELEASE_VK_BYTES + 1];
+        assert!(
+            encode_unplaced(&[one], &[1], &over_vk, &params()).is_err(),
+            "vk over MAX_RELEASE_VK_BYTES is refused"
+        );
+
         assert_eq!(MAX_RELEASE_BATCH_WIRE_BYTES, 2_364_412, "matches the node's pre-parse ceiling");
-        let fixed = 4 + 152 + 4 + 4 + 5 * WORD_BYTES;
-        let fits = vec![0u8; MAX_RELEASE_BATCH_WIRE_BYTES - fixed - 1];
-        assert!(encode_unplaced(&[one.clone()], &fits, &[1], &params()).is_ok(), "exactly at the cap encodes");
-        let big = vec![0u8; MAX_RELEASE_BATCH_WIRE_BYTES - fixed];
-        assert!(encode_unplaced(&[one], &big, &[1], &params()).is_err(), "one byte over the cap is refused");
+        let max_batch = encode_unplaced(&full, &max_proof, &max_vk, &params())
+            .expect("K items with max proof and max vk hits the exact wire ceiling");
+        assert_eq!(max_batch.len(), MAX_RELEASE_BATCH_WIRE_BYTES);
     }
 
     #[test]

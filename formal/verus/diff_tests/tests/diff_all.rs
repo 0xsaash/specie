@@ -52,7 +52,8 @@ use specie_relayer::backend::BurnRecord;
 use specie_relayer::journal::{CachedBatch, RelayerJournal};
 use specie_relayer::wire::{
     compute_batch_id, encode_unplaced, hex_to_word, word_to_hex, UnplacedReleaseItem,
-    MAX_BRIDGE_PROOFS, MAX_RELEASE_BATCH_WIRE_BYTES,
+    MAX_BRIDGE_PROOFS, MAX_RELEASE_BATCH_WIRE_BYTES, MAX_RELEASE_PROOF_BYTES,
+    MAX_RELEASE_VK_BYTES,
 };
 
 struct SplitMix64(u64);
@@ -88,7 +89,7 @@ fn diff_01_relayer_wire() {
     let pws: [Word12; 5] = core::array::from_fn(|_| rng.next_word12());
 
     // Empty and > MAX_BRIDGE_PROOFS rejected.
-    assert!(encode_unplaced(&[], &[], &[], &pws).is_err());
+    assert!(encode_unplaced(&[], &[1], &[1], &pws).is_err());
     let over: Vec<UnplacedReleaseItem> = (0..=MAX_BRIDGE_PROOFS)
         .map(|i| UnplacedReleaseItem {
             chain_id: word_of(1),
@@ -97,7 +98,7 @@ fn diff_01_relayer_wire() {
             nf: word_of(100 + i as u32),
         })
         .collect();
-    assert!(encode_unplaced(&over, &[], &[], &pws).is_err());
+    assert!(encode_unplaced(&over, &[1], &[1], &pws).is_err());
 
     // 1..=32 items match exact Verus total formula and produce distinct batch_ids.
     let mut seen_ids = BTreeSet::new();
@@ -118,18 +119,26 @@ fn diff_01_relayer_wire() {
         assert!(seen_ids.insert(compute_batch_id(&raw)));
     }
 
-    // Exact wire-size cap boundary.
+    // Empty proof/vk, per-field caps, and exact wire-size ceiling.
     let one = vec![UnplacedReleaseItem {
         chain_id: word_of(1),
         gross: 30_000,
         dest: word_of(2),
         nf: word_of(3),
     }];
-    let overhead = 4 + 152 + 4 + 4 + 5 * WORD_BYTES;
-    let exact_proof = vec![0u8; MAX_RELEASE_BATCH_WIRE_BYTES - overhead];
-    assert!(encode_unplaced(&one, &exact_proof, &[], &pws).is_ok());
-    let over_proof = vec![0u8; MAX_RELEASE_BATCH_WIRE_BYTES - overhead + 1];
-    assert!(encode_unplaced(&one, &over_proof, &[], &pws).is_err());
+    assert!(encode_unplaced(&one, &[], &[1], &pws).is_err());
+    assert!(encode_unplaced(&one, &[1], &[], &pws).is_err());
+    let max_proof = vec![0u8; MAX_RELEASE_PROOF_BYTES];
+    assert!(encode_unplaced(&one, &max_proof, &[1], &pws).is_ok());
+    let over_proof = vec![0u8; MAX_RELEASE_PROOF_BYTES + 1];
+    assert!(encode_unplaced(&one, &over_proof, &[1], &pws).is_err());
+    let max_vk = vec![0u8; MAX_RELEASE_VK_BYTES];
+    assert!(encode_unplaced(&one, &[1], &max_vk, &pws).is_ok());
+    let over_vk = vec![0u8; MAX_RELEASE_VK_BYTES + 1];
+    assert!(encode_unplaced(&one, &[1], &over_vk, &pws).is_err());
+    let full = vec![one[0].clone(); MAX_BRIDGE_PROOFS];
+    let max_batch = encode_unplaced(&full, &max_proof, &max_vk, &pws).expect("max batch encodes");
+    assert_eq!(max_batch.len(), MAX_RELEASE_BATCH_WIRE_BYTES);
 
     // Word12 canonicality round-trip & limb == P rejection.
     for _ in 0..100 {

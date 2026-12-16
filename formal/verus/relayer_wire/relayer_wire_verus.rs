@@ -4,9 +4,11 @@
 //! Proves under `verus --no-cheating`:
 //!   1. `word_to_bytes_12` / `word_from_bytes_checked_12` exact 48-byte LE bijectivity and strict
 //!      rejection of any limb >= P (KoalaBear modulus 0x7f00_0001).
-//!   2. `encode_unplaced` panic-freedom, exact output length (`out.len() == total`, discharging
-//!      `debug_assert_eq!(out.len(), total)`), strict acceptance domain (`1 <= items.len() <= 32`
-//!      and `total <= 2_364_412`), and exact byte layout matching `BRIDGE-IN-RELAYER.md` §2.1.
+//!   2. `encode_unplaced` panic-freedom (unconditional, zero preconditions), exact output length
+//!      (`out.len() == total`, discharging `debug_assert_eq!(out.len(), total)`), strict
+//!      acceptance domain (`1 <= items.len() <= 32`, `1 <= proof.len() <= 2 MiB`,
+//!      `1 <= vk.len() <= 256 KiB`, `total <= 2_364_412`), and exact byte layout matching
+//!      `BRIDGE-IN-RELAYER.md` section 2.1.
 //!   3. Lossless round-trip: `decode_unplaced(encode_unplaced(...))` recovers every item, proof,
 //!      VK, and all 5 param words identically.
 //!
@@ -21,9 +23,23 @@ pub const P: u32 = 0x7F00_0001;
 pub const N2: usize = 12;
 pub const WORD_BYTES: usize = 48;
 pub const MAX_BRIDGE_PROOFS: usize = 32;
+pub const MAX_RELEASE_PROOF_BYTES: usize = 2_097_152; // 1 << 21
+pub const MAX_RELEASE_VK_BYTES: usize = 262_144; // 1 << 18
 pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;
 pub const ITEM_BYTES: usize = 152;
 pub const PARAM_WORD_COUNT: usize = 5;
+
+pub proof fn lemma_wire_cap_identity()
+    ensures
+        MAX_RELEASE_PROOF_BYTES == (1usize << 21),
+        MAX_RELEASE_VK_BYTES == (1usize << 18),
+        4 + MAX_BRIDGE_PROOFS * ITEM_BYTES + 4 + MAX_RELEASE_PROOF_BYTES + 4
+            + MAX_RELEASE_VK_BYTES + PARAM_WORD_COUNT * WORD_BYTES
+            == MAX_RELEASE_BATCH_WIRE_BYTES,
+{
+    assert((1usize << 21) == 2_097_152usize) by (bit_vector);
+    assert((1usize << 18) == 262_144usize) by (bit_vector);
+}
 
 pub type Word12 = [u32; 12];
 
@@ -477,6 +493,8 @@ proof fn lemma_encode_params_slice(params: Seq<Word12>, k: int)
 #[derive(PartialEq, Eq)]
 pub enum WireErr {
     InvalidCount,
+    InvalidProofLen,
+    InvalidVkLen,
     ExceedsCap,
     Short,
     Trailing,
@@ -484,35 +502,45 @@ pub enum WireErr {
 }
 
 /// Verified mirror of `relayer/src/wire.rs::encode_unplaced`.
-/// Explicitly records the `usize` addition bound required on `proof.len() + vk.len()` when
-/// computing `total = 4 + items.len() * 152 + 4 + proof.len() + 4 + vk.len() + 5 * WORD_BYTES`.
+/// Per-field caps (`1..=32` items, `1..=2 MiB` proof, `1..=256 KiB` VK) match C++
+/// `DeserializeUnplaced` and guarantee `total <= MAX_RELEASE_BATCH_WIRE_BYTES` without overflow.
 pub fn encode_unplaced(
     items: &[UnplacedReleaseItem],
     proof_bytes: &[u8],
     vk: &[u8],
     param_words: &[Word12; 5],
 ) -> (res: Result<Vec<u8>, WireErr>)
-    requires
-        proof_bytes.len() + vk.len() <= usize::MAX - (4 + MAX_BRIDGE_PROOFS * ITEM_BYTES + 4 + 4 + PARAM_WORD_COUNT * WORD_BYTES),
     ensures
         match res {
             Ok(out) => {
                 &&& 1 <= items.len() <= MAX_BRIDGE_PROOFS
+                &&& 1 <= proof_bytes.len() <= MAX_RELEASE_PROOF_BYTES
+                &&& 1 <= vk.len() <= MAX_RELEASE_VK_BYTES
                 &&& out.len() == 4 + items.len() * ITEM_BYTES + 4 + proof_bytes.len() + 4 + vk.len() + PARAM_WORD_COUNT * WORD_BYTES
                 &&& out.len() <= MAX_RELEASE_BATCH_WIRE_BYTES
                 &&& out@ == encode_unplaced_spec(items@, proof_bytes@, vk@, param_words@)
             }
             Err(WireErr::InvalidCount) => items.len() == 0 || items.len() > MAX_BRIDGE_PROOFS,
-            Err(WireErr::ExceedsCap) => {
+            Err(WireErr::InvalidProofLen) => {
                 &&& 1 <= items.len() <= MAX_BRIDGE_PROOFS
-                &&& 4 + items.len() * ITEM_BYTES + 4 + proof_bytes.len() + 4 + vk.len() + PARAM_WORD_COUNT * WORD_BYTES
-                    > MAX_RELEASE_BATCH_WIRE_BYTES
+                &&& (proof_bytes.len() == 0 || proof_bytes.len() > MAX_RELEASE_PROOF_BYTES)
+            }
+            Err(WireErr::InvalidVkLen) => {
+                &&& 1 <= items.len() <= MAX_BRIDGE_PROOFS
+                &&& 1 <= proof_bytes.len() <= MAX_RELEASE_PROOF_BYTES
+                &&& (vk.len() == 0 || vk.len() > MAX_RELEASE_VK_BYTES)
             }
             Err(_) => false,
         },
 {
     if items.len() == 0 || items.len() > MAX_BRIDGE_PROOFS {
         return Err(WireErr::InvalidCount);
+    }
+    if proof_bytes.len() == 0 || proof_bytes.len() > MAX_RELEASE_PROOF_BYTES {
+        return Err(WireErr::InvalidProofLen);
+    }
+    if vk.len() == 0 || vk.len() > MAX_RELEASE_VK_BYTES {
+        return Err(WireErr::InvalidVkLen);
     }
     let total = 4 + items.len() * 152 + 4 + proof_bytes.len() + 4 + vk.len() + 5 * WORD_BYTES;
     if total > MAX_RELEASE_BATCH_WIRE_BYTES {
@@ -633,6 +661,8 @@ pub fn decode_unplaced(raw: &[u8]) -> (res: Result<DecodedBatch, WireErr>)
             Ok(d) => {
                 &&& raw.len() <= MAX_RELEASE_BATCH_WIRE_BYTES
                 &&& 1 <= d.items.len() <= MAX_BRIDGE_PROOFS
+                &&& 1 <= d.proof_bytes.len() <= MAX_RELEASE_PROOF_BYTES
+                &&& 1 <= d.vk.len() <= MAX_RELEASE_VK_BYTES
                 &&& (forall|k: int| 0 <= k < d.items.len() ==> item_is_canonical(d.items[k]))
                 &&& (forall|k: int| 0 <= k < 5 ==> is_canonical_word(d.param_words[k]))
                 &&& encode_unplaced_spec(d.items@, d.proof_bytes@, d.vk@, d.param_words@) == raw@
@@ -688,6 +718,9 @@ pub fn decode_unplaced(raw: &[u8]) -> (res: Result<DecodedBatch, WireErr>)
     let proof_len = proof_len_u32 as usize;
     let ghost proof_len_off = off;
     off = off + 4;
+    if proof_len == 0 || proof_len > MAX_RELEASE_PROOF_BYTES {
+        return Err(WireErr::InvalidProofLen);
+    }
     if proof_len > raw.len() - off {
         return Err(WireErr::Short);
     }
@@ -713,6 +746,9 @@ pub fn decode_unplaced(raw: &[u8]) -> (res: Result<DecodedBatch, WireErr>)
     let vk_len = vk_len_u32 as usize;
     let ghost vk_len_off = off;
     off = off + 4;
+    if vk_len == 0 || vk_len > MAX_RELEASE_VK_BYTES {
+        return Err(WireErr::InvalidVkLen);
+    }
     if vk_len > raw.len() - off {
         return Err(WireErr::Short);
     }

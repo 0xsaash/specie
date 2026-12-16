@@ -34,14 +34,14 @@ These suites fall into **three distinct assurance tiers**, labeled explicitly in
 | `header_pow/` | `prover/validity/src/header.rs` | **Byte-exact (1 fn: `target_from_nbits`)** + verified model (292B codec, `pow_words`, `nbits_from_target`, `meets_target`) | 86 | 6 / 6 |
 | `difficulty_asert/` | `prover/validity/src/difficulty.rs` | **Byte-exact (1 fn: `cubic_factor`)** + **bound body over model helpers (1 fn: `asert_target`)** + verified model (`U256`/`U512` loops) | 66 | 6 / 6 |
 | `domain_and_order/` | `signing_domain.rs`, `network_pins.rs`, `nullifier_w24.rs`, `ring_w24.rs` | **Byte-exact (5 fns)** + verified model (tables, `word_lt_12`, `fork_id_at_in`) | 47 | 6 / 6 |
-| `relayer_wire/` | `relayer/src/wire.rs` (`RELBATCH`) | **Verified model** (pinned SHA-256 + diff test) | 45 | 4 / 4 |
+| `relayer_wire/` | `relayer/src/wire.rs` (`RELBATCH`) | **Verified model** (pinned SHA-256 + diff test) | 50 | 6 / 6 |
 | `fold_abi/` | `specie-fold/src/{encoding, canonicity, abi}.rs`, `history_w24.rs` | **Verified model** (pinned SHA-256 + diff test) | 35 | 5 / 5 |
 | `tx_wire/` | `prover/validity/src/tx_wire.rs` (`Cur` + 4 tail parsers) | **Verified model** (pinned SHA-256 + diff test) | 115 | 7 / 7 |
 | `history_mmr/` | `prover/validity/src/history_w24.rs` (24-peak MMR) | **Verified model** (pinned SHA-256 + diff test) | 35 | 6 / 6 |
 | `xmss_wots/` | `digest_w24.rs`, `wots_w24.rs`, `xmss_w24.rs`, `sig.rs`, `xmss_sig.rs` | **Verified model** (pinned SHA-256 + diff test) | 60 | 6 / 6 |
 | `state_allocator_journal/` | `indexed_tree_w24.rs::Allocator`, `relayer/src/journal.rs::ingest_burn` | **Verified model** (pinned SHA-256 + diff test) | 29 | 6 / 6 |
 | `bridge_release/` | `prover/validity/src/bridge_release.rs::apply_releases_12` | **Verified model** (pinned SHA-256 + diff test) | 40 | 6 / 6 |
-| **Total** | **13 suites (22 distinct byte-exact fns + 1 bound body over model helpers + verified models)** | **0 trusted directives (`assume`/`admit`/`external`/`axiom`)** | **658 verified, 0 errors** | **76 / 76 killed** |
+| **Total** | **13 suites (22 distinct byte-exact fns + 1 bound body over model helpers + verified models)** | **0 trusted directives (`assume`/`admit`/`external`/`axiom`)** | **663 verified, 0 errors** | **78 / 78 killed** |
 
 ## Running
 
