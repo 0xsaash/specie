@@ -452,6 +452,44 @@ fn bridge_block_air_full_k32_m4_interleaved() {
 }
 
 #[test]
+fn active_lock_requires_a_nonzero_chain_id() {
+    let c = Consts24::frozen();
+    let mut reg = Registry::seeded();
+    // A nonzero limb in the last position is sufficient.
+    let mut cid = ZERO12;
+    cid[11] = F::new(73);
+    reg.register(&cid, &word(42)).unwrap();
+    let reg_in = reg.root(&c);
+    let lock = step_lock(&c, &mut reg, 0, &cid, MIN_LOCK_AMOUNT, 1, word(11), word(12));
+    let witness = |op| BridgeBlockWitness {
+        reg_in, null_in: Nullifier::seeded().root(&c), bd_in: ZERO12,
+        ops: vec![BridgeOpWitness::Lock(op)],
+    };
+    let air = BridgeBlock24Air { c: c.clone() };
+    let (mut trace, pis) = build_trace_and_pis(&c, &witness(lock.clone()));
+    let public = pis.to_vec();
+    p3_uni_stark::check_constraints(&air, &trace, &public);
+    // Mutate only the inverse witness. Every other constraint still has its honest input.
+    trace.values[WIDTH - 1] = F::zero();
+    assert!(std::panic::catch_unwind(|| p3_uni_stark::check_constraints(&air, &trace, &public)).is_err(),
+        "a missing inverse on an active lock must be constraint-rejected");
+
+    let mut zero_lock = lock;
+    zero_lock.entry_old.chain_id = ZERO12;
+    zero_lock.entry_new.chain_id = ZERO12;
+    let (trace, pis) = build_trace_and_pis(&c, &witness(zero_lock));
+    let public = pis.to_vec();
+    assert!(std::panic::catch_unwind(|| p3_uni_stark::check_constraints(&air, &trace, &public)).is_err());
+    // Release-mode proving defers this rejection to verification.
+    #[cfg(not(debug_assertions))]
+    {
+        let cfg = make_config();
+        let proof = prove(&cfg, &air, trace, &public);
+        assert!(verify(&cfg, &air, &proof, &public).is_err());
+    }
+}
+
+#[test]
 fn bridge_block_air_adversarial_negatives() {
     let c = Consts24::frozen();
     let cfg = make_config();

@@ -178,7 +178,8 @@ const BW_C_OUT: usize = BW_C_IN + 1;
 const BW_CC_IN: usize = BW_C_OUT + 1;
 const BW_CC_OUT: usize = BW_CC_IN + 1;
 
-pub const WIDTH: usize = BW_CC_OUT + 1;
+const CHAIN_ID_INV: usize = BW_CC_OUT + 1;
+pub const WIDTH: usize = CHAIN_ID_INV + N2;
 
 
 /// Witness for a single BRIDGE_LOCK (op 3) operation.
@@ -645,6 +646,8 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         let mut bw_cc = 0u32;
         let cap_limbs = u64_to_u16_limbs::<2>(MAX_RELEASE_AMOUNT);
 
+        let inverse_limb = chain_id.iter().position(|limb| *limb != F::zero())
+            .map(|i| (i, chain_id[i].inverse()));
         for r in 0..SEG_ROWS {
             let row_idx = seg * SEG_ROWS + r;
             let base = row_idx * WIDTH;
@@ -689,6 +692,9 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             }
 
             row[CHAIN_ID..CHAIN_ID + N2].copy_from_slice(&chain_id);
+            if let Some((i, inverse)) = inverse_limb {
+                row[CHAIN_ID_INV + i] = inverse;
+            }
             row[ANCHOR..ANCHOR + N2].copy_from_slice(&anchor);
             row[REG_NEXT_VAL..REG_NEXT_VAL + N2].copy_from_slice(&reg_next_val);
             row[LOW_KEY..LOW_KEY + N2].copy_from_slice(&low_key);
@@ -1186,6 +1192,12 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
             .assert_zero(r63.clone() * s_nop.clone() * (one.clone() - n(S_NOP)));
 
         let s_active = one.clone() - s_nop.clone();
+        // Every active chain has a nonzero limb. NOP padding has a zero chain word.
+        let mut chain_dot = AB::Expr::zero();
+        for i in 0..N2 {
+            chain_dot += l(CHAIN_ID + i) * l(CHAIN_ID_INV + i);
+        }
+        builder.assert_eq(chain_dot, s_active.clone());
         let cmp_en = s_reg.clone() + s_rel.clone();
         let bal_en = s_lock.clone() + s_rel.clone();
 

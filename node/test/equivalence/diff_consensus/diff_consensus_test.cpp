@@ -105,6 +105,11 @@ int32_t diff_rust_relbatch_encode(const uint8_t* items_raw,
 
 int32_t diff_rust_history_mmr(const uint8_t* ids32, size_t n_ids, uint8_t* out_root48);
 int32_t diff_rust_nullifier_replay(const uint8_t* ops96, size_t n_ops, uint8_t* out_ok, uint8_t* out_root48);
+uint8_t diff_rust_zero_chain(uint64_t amount,
+                             uint64_t height,
+                             const uint8_t* nf48,
+                             uint8_t* reg_root48,
+                             uint8_t* nul_root48);
 int32_t diff_rust_bridge_release_replay(const uint8_t* reg56,
                                         size_t n_reg,
                                         const uint8_t* pre_nf96,
@@ -497,6 +502,30 @@ void CheckNullifierReplay(Rng& rng, size_t n_ops) {
     Diverge("nullifier_replay", "n_ops=" + std::to_string(n_ops));
 }
 
+void CheckZeroChainId(Rng& rng) {
+  ++g_checks;
+  specie_core::RegistryTree reg;
+  specie_core::NullifierTree nul;
+  const auto reg_before = W12ToBytes(reg.root());
+  const auto nul_before = W12ToBytes(nul.root());
+  const uint64_t amount = 40002 + (rng.u32() % 1000);
+  const uint64_t height = 100 + (rng.u32() % 1000);
+  const auto nf = rng.canon_w12();
+  const auto nf_bytes = W12ToBytes(nf);
+  const auto& zero = specie_core::W12ZERO;
+  if (reg.register_chain(zero, zero) != UINT64_MAX ||
+      reg.credit(zero, amount) != specie_core::RegistryTree::Err::NotRegistered ||
+      specie_core::apply_releases(reg, nul, {{zero, amount, nf}}, height) != specie_core::ReleaseError::NotRegistered)
+    Diverge("zero_chain_cpp", "expected register, lock and release rejection");
+
+  Word48 rust_reg{}, rust_nul{};
+  if (diff_rust_zero_chain(amount, height, nf_bytes.data(), rust_reg.data(), rust_nul.data()) != 7)
+    Diverge("zero_chain_rust", "expected register, lock and release rejection");
+  if (W12ToBytes(reg.root()) != reg_before || rust_reg != reg_before || W12ToBytes(nul.root()) != nul_before ||
+      rust_nul != nul_before)
+    Diverge("zero_chain_roots", "rejection changed registry or nullifier root");
+}
+
 void CheckBridgeReleaseReplay(Rng& rng) {
   ++g_checks;
   size_t n_reg = 1 + (rng.u32() % 3);
@@ -817,6 +846,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     uint64_t seed[2];
     std::memcpy(seed, body, 16);
     Rng rng(seed[0] ^ (seed[1] << 1));
+    CheckZeroChainId(rng);
     CheckBridgeReleaseReplay(rng);
     CheckNullifierReplay(rng, 1 + (seed[1] % 10));
   } else if (mode == 4 && blen >= 16) {
@@ -1102,6 +1132,8 @@ int main(int argc, char** argv) {
         b = static_cast<uint8_t>(rng.u32());
     CheckHistoryMmr(ids);
   }
+
+  CheckZeroChainId(rng);
 
   // 3b. Nullifier tree, bridge_release (with atomic rollbacks), and LedgerState allocator.
   for (uint64_t i = 0; i < 200 * scale; ++i) {
