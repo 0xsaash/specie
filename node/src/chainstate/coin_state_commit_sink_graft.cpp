@@ -261,14 +261,30 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
   const std::span<const uint8_t> parent_hash{parent_bh.data(), 32};
   const std::span<const uint8_t> proot{parent_root.data(), 48};
 
+  // Save the live bridge state before rewinding so any disconnect failure leaves m_bridge aligned
+  // with the still-connected tip instead of stranded at the parent.
+  std::vector<uint8_t> pre_bridge;
+  if (m_bridge)
+    pre_bridge = m_bridge->EncodeSnapshotBlob();
+
+  const auto restore_pre_bridge = [&]() {
+    if (m_bridge && !pre_bridge.empty() && !m_bridge->LoadSnapshotBlob(pre_bridge)) {
+      LOG_WARN("bridge: failed to restore pre-disconnect bridge state after disconnect failure "
+               "at height {}",
+               height);
+    }
+  };
+
   if (m_bridge && !m_bridge->RestoreTo(BlockHashWord(bh))) {
-    if (!m_rebuild_bridge)
+    if (!m_rebuild_bridge || !m_rebuild_bridge(*parent)) {
+      restore_pre_bridge();
       return Result::ENGINE_POISONED;
-    if (!m_rebuild_bridge(*parent))
-      return Result::ENGINE_POISONED;
+    }
   }
 
   const specie::chainstate::CommitResult r = m_commit.Disconnect(height, hash, parent_hash, proot);
+  if (r != specie::chainstate::CommitResult::OK)
+    restore_pre_bridge();
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
   switch (r) {
   case specie::chainstate::CommitResult::OK:

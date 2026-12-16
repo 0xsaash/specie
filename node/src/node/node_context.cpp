@@ -205,6 +205,16 @@ specie::tx::Word NodeContext::BridgeRoot() const {
   return m_bridge->BridgeRoot(specie::tx::Word{});
 }
 
+bool NodeContext::HadFatalError() const {
+  return m_kernel_notifications.HadFatalError() || (m_chainstate && m_chainstate->HadFatalError());
+}
+
+void NodeContext::EmitFatalError(const std::string& msg) {
+  if (m_chainstate)
+    m_chainstate->LatchFatalError();
+  m_kernel_notifications.fatalError(Untranslated(msg));
+}
+
 uint64_t NodeContext::BridgeBalanceForTest(const specie::tx::Word& chain_id) const {
   return m_bridge->Balance(chain_id);
 }
@@ -456,7 +466,7 @@ bool NodeContext::Startup() {
   }
   m_sink = std::make_unique<specie::chainstate::CoinStateCommitSink>(*m_commit, *m_state);
   m_sink->SetBridge(m_bridge.get());
-  m_sink->SetFatalHandler([this](const std::string& what) { m_kernel_notifications.fatalError(Untranslated(what)); });
+  m_sink->SetFatalHandler([this](const std::string& what) { EmitFatalError(what); });
   m_sink->SetBridgeRebuilder([this](const ::CBlockIndex& target)
                                  NO_THREAD_SAFETY_ANALYSIS { return RebuildBridgeTo(&target, true); });
   m_sink->SetPayloadReconstructor(
@@ -1562,6 +1572,8 @@ const std::filesystem::path& NodeContext::Datadir() const {
 
 bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError())
+    return false;
   const ::CBlockIndex* tip = m_chainstate->GetTip();
   if (!tip)
     return false;
@@ -1587,8 +1599,8 @@ bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
   specie::ledger::Word back{};
   if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
     if (!m_state->Reopen())
-      m_kernel_notifications.fatalError(Untranslated(
-          "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
+      EmitFatalError(
+          "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
     return false;
   }
 
@@ -1725,6 +1737,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
 
   {
     LOCK(::cs_main);
+    if (m_chainstate->HadFatalError())
+      return MintOutcome::Failed;
     const ::CBlockIndex* tip = m_chainstate->GetTip();
     if (!tip)
       return MintOutcome::Failed;
@@ -1813,8 +1827,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
     specie::ledger::Word back{};
     if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
       if (!m_state->Reopen())
-        m_kernel_notifications.fatalError(Untranslated(
-            "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
+        EmitFatalError(
+            "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
       return MintOutcome::Failed;
     }
 
@@ -1881,6 +1895,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
 
   {
     LOCK(::cs_main);
+    if (m_chainstate->HadFatalError())
+      return MintOutcome::Failed;
     const ::CBlockIndex* tip = m_chainstate->GetTip();
     if (!tip || tip->GetBlockHash() != tip_hash)
       return MintOutcome::StaleTip;
@@ -2000,6 +2016,8 @@ bool NodeContext::ReconsiderBlock(const uint256& hash) {
 std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const specie::tx::Word& owner,
                                                                         const CoinbaseSplit& split) {
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError())
+    return std::nullopt;
   const ::CBlockIndex* tip = m_chainstate->GetTip();
   if (!tip)
     return std::nullopt;
@@ -2048,8 +2066,8 @@ std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const sp
     specie::ledger::Word back{};
     if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
       if (!m_state->Reopen())
-        m_kernel_notifications.fatalError(Untranslated(
-            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
+        EmitFatalError(
+            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
       return std::nullopt;
     }
   }
@@ -2092,6 +2110,8 @@ std::optional<std::vector<uint8_t>> NodeContext::AssembleTemplateBlockBytesWithR
     const std::vector<specie::tx::ReleaseWitness>& witnesses,
     bool allow_ramp_for_test) {
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError())
+    return std::nullopt;
   const ::CBlockIndex* tip = m_chainstate->GetTip();
   if (!tip)
     return std::nullopt;
@@ -2156,8 +2176,8 @@ std::optional<std::vector<uint8_t>> NodeContext::AssembleTemplateBlockBytesWithR
     specie::ledger::Word back{};
     if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
       if (!m_state->Reopen())
-        m_kernel_notifications.fatalError(Untranslated(
-            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
+        EmitFatalError(
+            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
       return std::nullopt;
     }
   }
@@ -2375,6 +2395,10 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   const std::vector<uint8_t> body(block_bytes.begin() + body_start, block_bytes.end());
 
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError()) {
+    LOG_WARN("SubmitBlock: refusing block submission after a latched fatal error");
+    return O::SYSTEM_ERROR;
+  }
   CBlockHeader h;
   if (!h.Deserialize(hdr.data(), hdr.size()))
     return O::INVALID;
@@ -3390,8 +3414,8 @@ specie::chainstate::PayloadOutcome NodeContext::DeriveCheckedEffects(const ::CBl
   bool io_err = false;
   if (!DeriveV9Transition(index.pprev, static_cast<uint64_t>(index.nHeight), bb, fx, ringRoot, execRoot, &io_err)) {
     if (io_err) {
-      m_kernel_notifications.fatalError(Untranslated(
-          "ring derivation: unreadable ancestor block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+      EmitFatalError(
+          "ring derivation: unreadable ancestor block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
       return PO::LocalIoFault;
     }
     return PO::Mismatch;
@@ -3402,8 +3426,8 @@ specie::chainstate::PayloadOutcome NodeContext::DeriveCheckedEffects(const ::CBl
     bool bf_io_err = false;
     const uint64_t required = RequiredBaseFee(*m_bodies, index.pprev, BaseFeeTarget(), &bf_io_err);
     if (bf_io_err) {
-      m_kernel_notifications.fatalError(Untranslated(
-          "baseFee derivation: unreadable parent block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+      EmitFatalError(
+          "baseFee derivation: unreadable parent block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
       return PO::LocalIoFault;
     }
     if (index.baseFee != required)
@@ -3494,14 +3518,14 @@ specie::chainstate::PayloadOutcome NodeContext::ReconstructConnectPayload(const 
 
   std::vector<uint8_t> b;
   if (!m_bodies->ReadBody(pos, b)) {
-    m_kernel_notifications.fatalError(Untranslated(
-        "connect payload: unreadable OWN block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+    EmitFatalError(
+        "connect payload: unreadable OWN block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
     return PO::LocalIoFault;
   }
   specie::tx::BlockBody bb;
   if (!specie::tx::DeserializeBlockBody(b, bb)) {
-    m_kernel_notifications.fatalError(Untranslated(
-        "connect payload: OWN block body on disk failed to parse — block bodies may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+    EmitFatalError(
+        "connect payload: OWN block body on disk failed to parse — block bodies may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
     return PO::LocalIoFault;
   }
   const PO d = DeriveCheckedEffects(index, bb, effects);

@@ -161,6 +161,11 @@ public:
   // Sets the kernel notifications sink used to halt the app on fatal errors.
   void SetNotifications(kernel::Notifications* notifications) { m_notifications = notifications; }
 
+  // True once a fatal chainstate or state-commit error has been latched.
+  bool HadFatalError() const { return m_fatal_error.load(std::memory_order_acquire); }
+  // Latches the fatal-error state so further chain transitions are refused.
+  void LatchFatalError() { m_fatal_error.store(true, std::memory_order_release); }
+
   // Forces the block-index invariant sweep on or off regardless of chain default.
   void SetCheckBlockIndex(bool enabled) { m_check_block_index_override = enabled; }
 
@@ -274,6 +279,7 @@ private:
   std::optional<bool> m_check_block_index_override;
   std::atomic<IChainSignalSink*> m_signal_sink{nullptr};
   kernel::Notifications* m_notifications{nullptr};
+  std::atomic<bool> m_fatal_error{false};
 
   void EmitFatalError(const std::string& debug_message, const std::string& user_action);
 

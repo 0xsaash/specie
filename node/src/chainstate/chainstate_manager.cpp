@@ -166,6 +166,10 @@ ChainstateManager::ChainstateManager(const uc::ChainParams& params)
 
 bool ChainstateManager::ProcessNewBlockHeader(const ::CBlockHeader& header,
                                               specie::validation::ValidationState& state) {
+  if (HadFatalError()) {
+    state.Error("chainstate halted after fatal error");
+    return false;
+  }
   ::CBlockIndex* pindex = AcceptBlockHeader(header, state);
   if (!pindex) return false;
   TryAddBlockIndexCandidate(pindex);
@@ -203,6 +207,7 @@ bool ChainstateManager::IsNetworkExpired() {
 }
 
 void ChainstateManager::EmitFatalError(const std::string& debug_message, const std::string& user_action) {
+  LatchFatalError();
   if (m_notifications) {
     m_notifications->fatalError(Untranslated(debug_message + " — " + user_action));
   }
@@ -371,6 +376,10 @@ void ChainstateManager::CheckBlockIndex() const {
 
 bool ChainstateManager::ActivateBestChain(::CBlockIndex* pindexMostWork, const ::CBlockIndex* old_tip_override) {
   AssertLockHeld(::cs_main);
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("ActivateBestChain: refusing activation after a latched fatal error");
+    return false;
+  }
   std::vector<PendingNotification> pending_events;
 
   const bool is_initial_download = IsInitialBlockDownload();
@@ -504,6 +513,10 @@ std::optional<ChainstateManager::ActivateResult> ChainstateManager::ConnectFromF
 }
 
 bool ChainstateManager::MarkHeaderFailedOnStructuralReject(const uint256& block_hash) {
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("MarkHeaderFailedOnStructuralReject: refusing after a latched fatal error");
+    return false;
+  }
   ::CBlockIndex* pindex = block_manager_.LookupBlockIndex(block_hash);
   if (!pindex) return true;
   return InvalidBlockFound(pindex);
@@ -528,9 +541,11 @@ bool ChainstateManager::InvalidBlockFound(::CBlockIndex* pindex) {
   InvalidChainFound(heaviest_invalid);
 
   const bool persisted = m_commit_sink->OnInvalidBlock(*pindex);
-  if (!persisted)
+  if (!persisted) {
+    LatchFatalError();
     LOG_CHAIN_ERROR("CRITICAL: InvalidBlockFound could not persist the FAILED mark for {} — aborting invalidation",
                     LogBlock(pindex));
+  }
   return persisted;
 }
 
@@ -662,6 +677,10 @@ const ::CBlockIndex* ChainstateManager::GetBlockAtHeight(int height) const {
 ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pindexNew,
                                                                std::vector<PendingNotification>& events,
                                                                bool is_initial_download) {
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("ConnectTip: refusing connect after a latched fatal error");
+    return ConnectStatus::FATAL;
+  }
   if (!pindexNew) {
     LOG_CHAIN_ERROR("ConnectTip: null block index");
     return ConnectStatus::FATAL;
@@ -728,6 +747,10 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
 }
 
 bool ChainstateManager::DisconnectTip(std::vector<PendingNotification>& events, bool is_initial_download) {
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("DisconnectTip: refusing disconnect after a latched fatal error");
+    return false;
+  }
   ::CBlockIndex* pindexDelete = block_manager_.GetTip();
   assert(pindexDelete);
   assert(pindexDelete->pprev);
@@ -940,6 +963,10 @@ bool ChainstateManager::ContextualCheckBlockHeaderWrapper(const ::CBlockHeader& 
 
 bool ChainstateManager::InvalidateBlock(const uint256& hash) {
   AssertLockHeld(::cs_main);
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("InvalidateBlock: refusing invalidation after a latched fatal error");
+    return false;
+  }
   std::vector<PendingNotification> events;
   const bool is_initial_download = IsInitialBlockDownload();
 
@@ -972,6 +999,7 @@ bool ChainstateManager::InvalidateBlock(const uint256& hash) {
 
   IdxMarkFailed(pindex);
   if (!m_commit_sink->OnInvalidBlock(*pindex)) {
+    LatchFatalError();
     LOG_CHAIN_ERROR("CRITICAL: InvalidateBlock could not persist the FAILED mark for {} — halting before any tip move",
                     hash.ToString());
     return false;
@@ -1044,6 +1072,10 @@ bool ChainstateManager::TestPersistFailedNoDisconnect(const uint256& hash) {
 
 bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
   AssertLockHeld(::cs_main);
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("ReconsiderBlock: refusing reconsider after a latched fatal error");
+    return false;
+  }
   ::CBlockIndex* pindex = block_manager_.LookupBlockIndex(hash);
   if (!pindex) {
     LOG_CHAIN_ERROR("ReconsiderBlock: block {} not found", hash.ToString());
@@ -1056,7 +1088,10 @@ bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
   for (auto& [block_hash, block] : block_manager_.GetMutableBlockIndex()) {
     if (IdxFailed(&block) && block.GetAncestor(nHeight) == pindex) {
       block.nStatus &= ~(BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD);
-      if (!m_commit_sink->OnReconsiderBlock(block)) return false;
+      if (!m_commit_sink->OnReconsiderBlock(block)) {
+        LatchFatalError();
+        return false;
+      }
       TryAddBlockIndexCandidate(&block);
       if (&block == m_best_invalid) m_best_invalid = nullptr;
       reconsidered++;
@@ -1065,7 +1100,10 @@ bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
   for (::CBlockIndex* p = pindex; p != nullptr; p = p->pprev) {
     if (IdxFailed(p)) {
       p->nStatus &= ~(BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD);
-      if (!m_commit_sink->OnReconsiderBlock(*p)) return false;
+      if (!m_commit_sink->OnReconsiderBlock(*p)) {
+        LatchFatalError();
+        return false;
+      }
       TryAddBlockIndexCandidate(p);
       if (p == m_best_invalid) m_best_invalid = nullptr;
     }

@@ -575,27 +575,59 @@ BOOST_AUTO_TEST_CASE(a_counted_bodyless_block_is_dropped_by_selection_never_cond
   BOOST_REQUIRE(bh.Deserialize(sb->data(), CBlockHeader::HEADER_SIZE));
   const uint256 self = bh.GetHash();
 
-  node.Bodies().TestSetFailWrites(true);
-  BOOST_REQUIRE_EQUAL(static_cast<int>(node.SubmitBlock(*sb)), static_cast<int>(Outcome::SYSTEM_ERROR));
-  node.Bodies().TestSetFailWrites(false);
+  {
+    LOCK(::cs_main);
+    specie::validation::ValidationState st;
+    ::CBlockIndex* pi = node.Chainstate().AcceptBlockHeader(bh, st);
+    BOOST_REQUIRE(pi != nullptr);
+    node.Chainstate().ReceivedBlockTransactions(pi, 1);
+    node.Chainstate().AddTipCandidate(pi);
+  }
   BOOST_REQUIRE_EQUAL(node.Height(), 0);
 
-  node.SubmitBlock(*gb);
+  BOOST_REQUIRE_EQUAL(static_cast<int>(node.SubmitBlock(*gb)), static_cast<int>(Outcome::CONNECTED));
   BOOST_REQUIRE_EQUAL(node.Height(), 1);
 
   CBlockHeader gh;
   BOOST_REQUIRE(gh.Deserialize(gb->data(), CBlockHeader::HEADER_SIZE));
-  LOCK(::cs_main);
-  BOOST_REQUIRE_MESSAGE(node.Chainstate().GetTip() && node.Chainstate().GetTip()->GetBlockHash() == gh.GetHash(),
-                        "the healthy sibling is the tip — the bodyless block never displaced it");
-  const ::CBlockIndex* pi = node.Chainstate().LookupBlockIndex(self);
-  BOOST_REQUIRE_MESSAGE(pi != nullptr, "the bodyless block is indexed (it was received)");
-  BOOST_REQUIRE_MESSAGE(
-      pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA),
-      "precondition (non-vacuous): the block is COUNTED (nTx) but genuinely BODYLESS (write faulted)");
-  BOOST_CHECK_MESSAGE(!(pi->nStatus & BLOCK_FAILED_VALID),
-                      "a counted-bodyless block must NEVER be connected as an empty body and durably condemned");
+  {
+    LOCK(::cs_main);
+    BOOST_REQUIRE_MESSAGE(node.Chainstate().GetTip() && node.Chainstate().GetTip()->GetBlockHash() == gh.GetHash(),
+                          "the healthy sibling is the tip — the bodyless block never displaced it");
+    const ::CBlockIndex* pi = node.Chainstate().LookupBlockIndex(self);
+    BOOST_REQUIRE_MESSAGE(pi != nullptr, "the bodyless block is indexed (it was received)");
+    BOOST_REQUIRE_MESSAGE(pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA),
+                          "precondition (non-vacuous): the block is COUNTED (nTx) but genuinely BODYLESS");
+    BOOST_CHECK_MESSAGE(!(pi->nStatus & BLOCK_FAILED_VALID),
+                        "a counted-bodyless block must NEVER be connected as an empty body and durably condemned");
+  }
 
+  // A disk-write failure during SubmitBlock leaves the block counted-bodyless without condemning
+  // it, latches a fatal error, and refuses subsequent submissions on the halted node.
+  const sfs::path io_dir = sfs::temp_directory_path() / "specie-bodyless-tripwire-iofail";
+  sfs::remove_all(io_dir);
+  specie::node::NodeContext io_node(*params, io_dir);
+  BOOST_REQUIRE(io_node.Startup());
+  {
+    LOCK(::cs_main);
+    io_node.Chainstate().TestSetSkipPoWChecks(true);
+  }
+  io_node.Bodies().TestSetFailWrites(true);
+  BOOST_REQUIRE_EQUAL(static_cast<int>(io_node.SubmitBlock(*sb)), static_cast<int>(Outcome::SYSTEM_ERROR));
+  io_node.Bodies().TestSetFailWrites(false);
+  BOOST_CHECK(io_node.HadFatalError());
+  BOOST_CHECK_EQUAL(io_node.Height(), 0);
+  BOOST_CHECK_EQUAL(static_cast<int>(io_node.SubmitBlock(*gb)), static_cast<int>(Outcome::SYSTEM_ERROR));
+  BOOST_CHECK_EQUAL(io_node.Height(), 0);
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* pi = io_node.Chainstate().LookupBlockIndex(self);
+    BOOST_REQUIRE(pi != nullptr);
+    BOOST_CHECK(pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA));
+    BOOST_CHECK(!(pi->nStatus & BLOCK_FAILED_VALID));
+  }
+
+  sfs::remove_all(io_dir);
   sfs::remove_all(dir);
 }
 BOOST_AUTO_TEST_SUITE_END()

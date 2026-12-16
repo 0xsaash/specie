@@ -172,10 +172,13 @@ public:
 
   [[nodiscard]] bool HasSnapshot(const specie::tx::Word& block_hash) const;
 
+  // Returns the encoded current state as a snapshot blob suitable for LoadSnapshotBlob.
+  [[nodiscard]] std::vector<uint8_t> EncodeSnapshotBlob() const { return Encode(); }
+
   // Returns the encoded pre-block snapshot for block_hash without mutating state, or nullopt.
   [[nodiscard]] std::optional<std::vector<uint8_t>> SnapshotBlobFor(const specie::tx::Word& block_hash) const;
 
-  // Loads a snapshot blob produced by SnapshotBlobFor into this (typically scratch) BridgeState.
+  // Loads a snapshot blob produced by SnapshotBlobFor or EncodeSnapshotBlob into this state.
   [[nodiscard]] bool LoadSnapshotBlob(std::span<const uint8_t> blob);
 
   // Overwrites an existing retained snapshot blob for block_hash; test-only.

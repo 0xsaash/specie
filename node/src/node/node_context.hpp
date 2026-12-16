@@ -172,7 +172,7 @@ public:
   bool Startup();
 
   void SetShutdownRequest(std::function<void()> fn) { m_kernel_notifications.SetShutdownRequest(std::move(fn)); }
-  bool HadFatalError() const { return m_kernel_notifications.HadFatalError(); }
+  bool HadFatalError() const;
   void SetFatalForTest(bool f) { m_kernel_notifications.TestSetFatal(f); }
 
   void SetBodyReadFailForTest(bool fail);
@@ -912,6 +912,8 @@ private:
                                                           const std::vector<uint8_t>& pending_body,
                                                           std::vector<uint8_t>& effects)
       EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  void EmitFatalError(const std::string& msg);
 
   std::map<std::string, std::pair<int, specie::tx::BlockBody>> m_blockindex;
   std::deque<std::string> m_index_order;
