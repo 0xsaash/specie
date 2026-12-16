@@ -22,9 +22,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# Deferred by name: ASERT testnet mining can take very long, and the aggregate-proof test needs
-# the production fold verifier, which only the extended lane builds.
-_EXTENDED_NAMED = {"feature_testnet_asert.py", "p2p_aggproof_consensus.py"}
+# Deferred by name: ASERT testnet mining can take very long, the aggregate-proof test needs
+# the production fold verifier, which only the extended lane builds, and the parent base-fee
+# correspondence mines two blocks of over 600 KB (about 11 minutes).
+_EXTENDED_NAMED = {"feature_testnet_asert.py", "p2p_aggproof_consensus.py",
+                   "feature_basefee_parent_correspondence.py"}
 
 # Soaks forced into the standard set. This is the only test that kills the real specied
 # with SIGKILL and checks its startup recovery, so it must not run only on request.

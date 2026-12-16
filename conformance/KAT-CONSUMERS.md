@@ -21,10 +21,10 @@ its listed cases, not all inputs or whole-block validity.
 | `bridge_release_kats` | `check_bridge_release_kats.cpp`: release composition and roots. |
 | `coinbase_kats` | `check_coinbase_kats.cpp`: coinbase salt. |
 | `execution_kats` | `check_exec.cpp` plus `pq_w24_exec_digest_vs_circuit.rs`: operation digest and AIR public inputs. |
-| `fee_model_kats` | `check_fee_model_kats.cpp` plus wallet consumer: fee progression and arithmetic. |
+| `fee_model_kats` | `check_fee_model_kats.cpp` plus wallet consumer: fee progression and arithmetic. The functional tests' specification model `spec_fee_model.py` checks itself against these vectors before use. |
 | `history_accumulator_kats` | `check_history_kats.cpp`: frontier, roots, receipts, and boundary append. |
 | `nullifier_kats` | `check_nullifier_kats.cpp`: indexed tree splice and roots. |
-| `occupancy_kats` | `check_occupancy_kats.cpp` plus `occupancy_equivalence.rs`: payload size, load, and AIR accumulators. |
+| `occupancy_kats` | `check_occupancy_kats.cpp` plus `occupancy_equivalence.rs`: payload size, load, and AIR accumulators. `spec_fee_model.py` checks its occupancy against these vectors before use. |
 | `payload_kats` | `check_payload.cpp`: body leaves and RFC-6962 root. |
 | `placement_kats` | `check_placement_kats.cpp`: placed ledger roots and named rejects. |
 | `registration_kats` | `check_registration_kats.cpp`: envelope, roots, and rejects. |
