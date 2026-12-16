@@ -171,6 +171,26 @@ BOOST_AUTO_TEST_CASE(accept_pipeline_and_mechanics) {
                       "EntryInfo reports declared fee_max + bip125-replaceable=false");
 }
 
+BOOST_AUTO_TEST_CASE(dust_spend_below_minimum_fee_is_rejected) {
+  // Single-output v1 txs are FLOOR-exempt, so 0-unit coins exist in R. Spending one can never
+  // satisfy block-time conservation: the paid fee is sin - sout - extra_out <= sin, which is below
+  // realized(F_FEE) + sec, and realized only grows with the base fee. Admission must reject the
+  // dust spend rather than pool a permanently unminable tx (the ceiling check alone admits it,
+  // because fee_max can be declared above what the inputs can actually pay).
+  CoinState eng;
+  LOCK(::cs_main);
+  Mempool mp(1 << 20, Oracle(eng));
+  const uint64_t fee = static_cast<uint64_t>(specie::consensus::F_FEE_UNITS);
+
+  InsertOpening(eng, 0, Wd(0x20), Wd(0x21));
+  BOOST_CHECK_MESSAGE(mp.Accept(UnsignedTx(0, Wd(0x20), Wd(0x21), 0, fee)) == AcceptResult::REJECT_FEE,
+                      "spending a 0-unit coin is rejected: its inputs can never cover the minimum fee");
+
+  InsertOpening(eng, 50000, Wd(0x22), Wd(0x23));
+  BOOST_CHECK_MESSAGE(mp.Accept(UnsignedTx(50000, Wd(0x22), Wd(0x23), 49000, 1000)) == AcceptResult::REJECT_SIGNATURE,
+                      "a spend whose inputs cover the minimum fee passes the gate (garbage sig -> REJECT_SIGNATURE)");
+}
+
 BOOST_AUTO_TEST_CASE(feerate_ordering) {
   BOOST_CHECK_MESSAGE(Mempool::FeerateLess(100, 1000, 20, 100),
                       "A(fee100/1000B = .10) ranks BELOW B(fee20/100B = .20) despite higher absolute fee");

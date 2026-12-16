@@ -3,8 +3,9 @@
 // Mempool implementation: the accept pipeline, eviction, and template selection.
 // Accept runs cheap checks before expensive ones: structure, conservation/floor/fee bounds, membership
 // in the confirmed coin state, then signatures last. Each admission rule mirrors the block gate, never
-// stricter and never looser, so a pooled tx is always minable and every honest relay is accepted.
-// Conflicts are first-seen-wins; the pool is byte-capped and evicts lowest sec_fee per tx_load.
+// stricter and never looser, so a pooled tx is always minable, provided its inputs can cover the
+// minimum fee: dust spends below it are rejected rather than pooled unminable. Conflicts are
+// first-seen-wins; the pool is byte-capped and evicts lowest sec_fee per tx_load.
 
 #include <mempool/mempool.hpp>
 
@@ -105,6 +106,11 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
                                                   static_cast<uint32_t>(t.inputs.size()),
                                                   static_cast<uint32_t>(t.outputs.size())));
     if (min_realized + sec_fee > fee)
+      return AcceptResult::REJECT_FEE;
+    // The fee actually paid at mine time is sin - sout - extra_out <= sin. If the inputs
+    // cannot cover the minimum fee, block-time conservation can never hold (realized only
+    // grows with the base fee), so reject the dust spends the ceiling check alone admits.
+    if (sin < min_realized + sec_fee)
       return AcceptResult::REJECT_FEE;
   }
   if (t.outputs.size() >= 2)
