@@ -6337,6 +6337,122 @@ theorem c5989_built (fr : Nat → Row) :
     ∀ r, c5989 (M fr pp pub) pp pub r = c5989 fr pp pub r := by
   intro r
   simp only [c5989, M, colfree_2963 fr, c531_built fr, c5864_built fr, c5941_built fr, c6058_built fr, c6060_built fr]
+theorem c5990_built (fr : Nat → Row) :
+    ∀ r, c5990 (M fr pp pub) pp pub r = c5990 fr pp pub r := by
+  intro r
+  simp only [c5990, M]
+theorem c5991_built (fr : Nat → Row) :
+    ∀ r, c5991 (M fr pp pub) pp pub r = c5991 fr pp pub r := by
+  intro r
+  simp only [c5991, M]
+theorem c5992_built (fr : Nat → Row) :
+    ∀ r, c5992 (M fr pp pub) pp pub r = c5992 fr pp pub r := by
+  intro r
+  simp only [c5992, M]
+theorem c5993_built (fr : Nat → Row) :
+    ∀ r, c5993 (M fr pp pub) pp pub r = c5993 fr pp pub r := by
+  intro r
+  simp only [c5993, M]
+theorem c5994_built (fr : Nat → Row) :
+    ∀ r, c5994 (M fr pp pub) pp pub r = c5994 fr pp pub r := by
+  intro r
+  simp only [c5994, M]
+theorem c5995_built (fr : Nat → Row) :
+    ∀ r, c5995 (M fr pp pub) pp pub r = c5995 fr pp pub r := by
+  intro r
+  simp only [c5995, M]
+theorem c5996_built (fr : Nat → Row) :
+    ∀ r, c5996 (M fr pp pub) pp pub r = c5996 fr pp pub r := by
+  intro r
+  simp only [c5996, M]
+theorem c5997_built (fr : Nat → Row) :
+    ∀ r, c5997 (M fr pp pub) pp pub r = c5997 fr pp pub r := by
+  intro r
+  simp only [c5997, M]
+theorem c5998_built (fr : Nat → Row) :
+    ∀ r, c5998 (M fr pp pub) pp pub r = c5998 fr pp pub r := by
+  intro r
+  simp only [c5998, M]
+theorem c5999_built (fr : Nat → Row) :
+    ∀ r, c5999 (M fr pp pub) pp pub r = c5999 fr pp pub r := by
+  intro r
+  simp only [c5999, M]
+theorem c6000_built (fr : Nat → Row) :
+    ∀ r, c6000 (M fr pp pub) pp pub r = c6000 fr pp pub r := by
+  intro r
+  simp only [c6000, M]
+theorem c6001_built (fr : Nat → Row) :
+    ∀ r, c6001 (M fr pp pub) pp pub r = c6001 fr pp pub r := by
+  intro r
+  simp only [c6001, M]
+theorem c6002_built (fr : Nat → Row) :
+    ∀ r, c6002 (M fr pp pub) pp pub r = c6002 fr pp pub r := by
+  intro r
+  simp only [c6002, M]
+theorem c6003_built (fr : Nat → Row) :
+    ∀ r, c6003 (M fr pp pub) pp pub r = c6003 fr pp pub r := by
+  intro r
+  simp only [c6003, M]
+theorem c6004_built (fr : Nat → Row) :
+    ∀ r, c6004 (M fr pp pub) pp pub r = c6004 fr pp pub r := by
+  intro r
+  simp only [c6004, M]
+theorem c6005_built (fr : Nat → Row) :
+    ∀ r, c6005 (M fr pp pub) pp pub r = c6005 fr pp pub r := by
+  intro r
+  simp only [c6005, M]
+theorem c6006_built (fr : Nat → Row) :
+    ∀ r, c6006 (M fr pp pub) pp pub r = c6006 fr pp pub r := by
+  intro r
+  simp only [c6006, M]
+theorem c6007_built (fr : Nat → Row) :
+    ∀ r, c6007 (M fr pp pub) pp pub r = c6007 fr pp pub r := by
+  intro r
+  simp only [c6007, M]
+theorem c6008_built (fr : Nat → Row) :
+    ∀ r, c6008 (M fr pp pub) pp pub r = c6008 fr pp pub r := by
+  intro r
+  simp only [c6008, M]
+theorem c6009_built (fr : Nat → Row) :
+    ∀ r, c6009 (M fr pp pub) pp pub r = c6009 fr pp pub r := by
+  intro r
+  simp only [c6009, M]
+theorem c6010_built (fr : Nat → Row) :
+    ∀ r, c6010 (M fr pp pub) pp pub r = c6010 fr pp pub r := by
+  intro r
+  simp only [c6010, M]
+theorem c6011_built (fr : Nat → Row) :
+    ∀ r, c6011 (M fr pp pub) pp pub r = c6011 fr pp pub r := by
+  intro r
+  simp only [c6011, M]
+theorem c6012_built (fr : Nat → Row) :
+    ∀ r, c6012 (M fr pp pub) pp pub r = c6012 fr pp pub r := by
+  intro r
+  simp only [c6012, M]
+theorem c6013_built (fr : Nat → Row) :
+    ∀ r, c6013 (M fr pp pub) pp pub r = c6013 fr pp pub r := by
+  intro r
+  simp only [c6013, M]
+theorem c6014_built (fr : Nat → Row) :
+    ∀ r, c6014 (M fr pp pub) pp pub r = c6014 fr pp pub r := by
+  intro r
+  simp only [c6014, M]
+theorem c6015_built (fr : Nat → Row) :
+    ∀ r, c6015 (M fr pp pub) pp pub r = c6015 fr pp pub r := by
+  intro r
+  simp only [c6015, M]
+theorem c6016_built (fr : Nat → Row) :
+    ∀ r, c6016 (M fr pp pub) pp pub r = c6016 fr pp pub r := by
+  intro r
+  simp only [c6016, M]
+theorem c6017_built (fr : Nat → Row) :
+    ∀ r, c6017 (M fr pp pub) pp pub r = c6017 fr pp pub r := by
+  intro r
+  simp only [c6017, M]
+theorem c6018_built (fr : Nat → Row) :
+    ∀ r, c6018 (M fr pp pub) pp pub r = c6018 fr pp pub r := by
+  intro r
+  simp only [c6018, M]
 theorem c6051_built (fr : Nat → Row) :
     ∀ r, c6051 (M fr pp pub) pp pub r = c6051 fr pp pub r := by
   intro r
@@ -7280,13 +7396,13 @@ theorem c8502_built (fr : Nat → Row) :
   | zero => rfl
   | succ r ih => simp only [c8502, M, ih, colfree_8005 fr, colfree_8705 fr]
 
-/-- **1422 of 1490 derived columns agree on the construction.**
+/-- **1451 of 1519 derived columns agree on the construction.**
 
     The dispatch-level statement -- `col c (M fr) = col c fr` for an ARBITRARY c -- does not
     follow by rewriting these. At a column the builder does not derive, the right-hand side
     unfolds the dispatch a second time, so the two sides never become syntactically equal
     without knowing which branch `c` takes. Closing it needs a `c notin derivedCols`
-    argument over all 1490 branches, or -- better -- `Built` restated per column, which is how
+    argument over all 1519 branches, or -- better -- `Built` restated per column, which is how
     the gate bridges consume it. Not attempted here rather than left as a false claim. -/
 theorem columns_agree_count : True := trivial
 

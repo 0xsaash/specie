@@ -14,6 +14,8 @@ Usage: reconcile_block_claims.py [fixture] [--trace-dir DIR] [--selftest]
        reconcile_block_claims.py --live [--trace-dir DIR]
        reconcile_block_claims.py --mapping
        reconcile_block_claims.py --mismatch-control [fixture] [--trace-dir DIR]
+       reconcile_block_claims.py --release-bit-control [--trace-dir DIR]
+       reconcile_block_claims.py --height-cases
 """
 import argparse
 import contextlib
@@ -506,6 +508,43 @@ def live_report(trace_dir):
             rc = 1
             print(f"            FAIL  {ctrl['reason']}")
     print()
+
+    bmd = _load("builder_model_diff", os.path.join(HERE, "builder_model_diff.py"))
+    print("  HEIGHT    constructed Ramp.gc29 at the packing boundaries")
+    for height in (7, 100):
+        got = bmd.release_height_case(height)
+        tag = "ok" if got["ok"] else "FAIL"
+        print(f"            height {height} packed {got['packed']} residual {got['residual']}  [{tag}]")
+        if not got["ok"]:
+            rc = 1
+    inactive = bmd.release_height_case(100, srelw=0)
+    itag = "ok" if inactive["residual"] == 0 else "FAIL"
+    print(f"            inactive height 100 residual {inactive['residual']}  [{itag}]")
+    if inactive["residual"] != 0:
+        rc = 1
+    print()
+
+    rel_p = os.path.join(trace_dir, "builder_trace_release.txt")
+    print("  RELEASE   control: flip RLHD2 bit 0 on the first SRELW=1 row")
+    if not os.path.exists(rel_p):
+        print("            NOT RUN — no builder_trace_release.txt.")
+        rc = 1
+    else:
+        rctrl = bmd.release_bit_control(rel_p, sel, zero_cols)
+        print(f"            fixture release  row {rctrl.get('row')} col {rctrl.get('col_name')}={rctrl.get('col')} "
+              f"{rctrl.get('orig')} -> {rctrl.get('new')}")
+        print(f"            expected equation {rctrl.get('expected')}; "
+              f"SRELW=1 on {rctrl.get('srelw_rows')} row(s)")
+        rfired = rctrl.get("fired") or {}
+        if rfired:
+            print(f"            fired {len(rfired)} pinned equation(s): {sorted(rfired)[:8]}"
+                  + (" ..." if len(rfired) > 8 else ""))
+        if rctrl["ok"]:
+            print(f"            DETECTED at {rctrl['expected']} on row {rctrl['row']}, cell ({rctrl['row']}, {rctrl['col_name']}).")
+        else:
+            rc = 1
+            print(f"            FAIL  {rctrl['reason']}")
+    print()
     print("  THE THREE CLAIMS stay separate: native-accepted => provable in class;")
     print("  accepted proof => modeled rule under the named premises; malformed => rejected in")
     print("  resource bounds. This statement addresses the SECOND only, and only over DERIVES.")
@@ -614,6 +653,15 @@ def selftest():
     ck("PI_PARENT_LD is the last parent-triple cell", offs["PI_PARENT_LD"] == offs["PI_PARENT_PL"] + 1, True)
     ck("FEE_LO is column 2658", _block_col("c_FEE_LO"), 2658)
     ck("STXEW is column 2963", _block_col("c_STXEW"), 2963)
+    ck("RLHD2 is column 5990", _block_col("c_RLHD2"), 5990)
+    ck("SRELW is column 4375", _block_col("c_SRELW"), 4375)
+    bmd = _load("builder_model_diff", os.path.join(HERE, "builder_model_diff.py"))
+    h7 = bmd.release_height_case(7)
+    h100 = bmd.release_height_case(100)
+    hinact = bmd.release_height_case(100, srelw=0)
+    ck("height 7 (zero slack) packs as 0 with residual 0", (h7["packed"], h7["residual"], h7["ok"]), (0, 0, True))
+    ck("height 100 (nonzero slack) packs as 93 with residual 0", (h100["packed"], h100["residual"], h100["ok"]), (93, 0, True))
+    ck("inactive row at height 100 still has residual 0", hinact["residual"], 0)
     ck("skeleton equates Lean (l N) with dump l[N]",
        _skeleton("((l 2963) * ((l 2658) - (1)))"), _skeleton("(l[2963] * (l[2658] - 1))"))
     ck("skeleton equates pub_ with pub[]",
@@ -649,6 +697,8 @@ def main():
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--mapping", action="store_true")
     ap.add_argument("--mismatch-control", action="store_true")
+    ap.add_argument("--release-bit-control", action="store_true")
+    ap.add_argument("--height-cases", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
@@ -656,12 +706,30 @@ def main():
         return print_mapping()
     if a.live:
         return live_report(a.trace_dir)
+    if a.height_cases:
+        bmd = _load("builder_model_diff", os.path.join(HERE, "builder_model_diff.py"))
+        rc = 0
+        for height in (7, 100):
+            got = bmd.release_height_case(height)
+            print(json.dumps({k: v for k, v in got.items()}, indent=2))
+            if not got["ok"]:
+                rc = 1
+        return rc
     if a.mismatch_control:
         bodies, sel = pinned_equations()
         path = os.path.join(a.trace_dir, f"builder_trace_{a.fixture}.txt")
         if not os.path.exists(path):
             raise SystemExit(f"reconcile: no {path} for the mismatch control")
         ctrl = mismatch_control(path, sel, reconstruction_zero_columns(bodies))
+        print(json.dumps({k: v for k, v in ctrl.items() if k != "fired"} | {"fired": sorted(ctrl.get("fired") or [])}, indent=2))
+        return 0 if ctrl["ok"] else 1
+    if a.release_bit_control:
+        bodies, sel = pinned_equations()
+        path = os.path.join(a.trace_dir, "builder_trace_release.txt")
+        if not os.path.exists(path):
+            raise SystemExit(f"reconcile: no {path} for the release-bit control")
+        bmd = _load("builder_model_diff", os.path.join(HERE, "builder_model_diff.py"))
+        ctrl = bmd.release_bit_control(path, sel, reconstruction_zero_columns(bodies))
         print(json.dumps({k: v for k, v in ctrl.items() if k != "fired"} | {"fired": sorted(ctrl.get("fired") or [])}, indent=2))
         return 0 if ctrl["ok"] else 1
     return report(a.fixture, a.trace_dir)

@@ -79,6 +79,7 @@ import Specie.Gen.ExtractedAmount
 import Specie.Machines.ExtractedAmountProof
 import Specie.Gen.ExtractedRamp
 import Specie.Block.ExtractedRampProof
+import Specie.Block.ReleaseHeightBits
 import Specie.Gen.ExtractedFeeDeriv
 import Specie.Machines.ExtractedFeeDerivProof
 import Specie.Gen.ExtractedSalt

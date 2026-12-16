@@ -87,6 +87,14 @@ for _k in range(16):
     EXT_DEFS[4124 + _k] = ([3444, 2975, 4156], "fun r => (c3444 free pp pub r) * (%s)" % _bit("free r 2975 - pub 118 + 65536 * c4156 free pp pub r", _k))
     EXT_DEFS[4140 + _k] = ([3444, 2976, 4156, 4157], "fun r => (c3444 free pp pub r) * (%s)" % _bit("free r 2976 - pub 119 - c4156 free pp pub r + 65536 * c4157 free pp pub r", _k))
 _HT = "(pub 118 + 65536 * pub 119)"
+# RLHD2 (c_RLHD2 .. c_RLHD2_28, cols 5990-6018): bits of saturating (height - (AGG_LAG+1)).
+# Rust fills every row from block_height.saturating_sub(AGG_LAG+1) with AGG_LAG = 6
+# (prover/validity/src/air/block_tx24.rs RLHD2 loop). Ramp.gc29 is SRELW-gated packing;
+# ogc0-ogc28 are SRELW-gated booleanity. 29 bits fit slack < 2^29. The first admissible
+# release height is 7; production history capacity HIST_MAX_HEIGHT = 2^24-2 sits inside
+# that width. The block AIR itself does not prove height < 7+2^29.
+for _k in range(29):
+    EXT_DEFS[5990 + _k] = ([], "fun r => if %s < 7 then 0 else ((%s - 7) / %d) %% 2" % (_HT, _HT, 2 ** _k))
 for _e in range(27):
     EXT_DEFS[5766 + _e] = ([], "fun r => if %s / 210000 = %d then 1 else 0" % (_HT, _e))
 EXT_DEFS[5793] = ([], "fun r => if %s < 5670000 then 0 else 1" % _HT)

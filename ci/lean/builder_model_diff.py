@@ -84,17 +84,129 @@ def violated(path, rust, gates, zero_columns):
     return out
 
 
+RLHD2_LO, RLHD2_WIDTH, SRELW_COL = 5990, 29, 4375
+AGG_LAG_PLUS_ONE = 7
+
+
+def constructed_rlhd2_bits(height):
+    """Bits ColBuilder assigns from saturating (height - 7)."""
+    d = max(0, height - AGG_LAG_PLUS_ONE)
+    return [(d >> i) & 1 for i in range(RLHD2_WIDTH)]
+
+
+def release_height_case(height, srelw=1):
+    """Evaluate constructed Ramp.gc29 on one row at a chosen public height.
+
+    Uses ColBuilder columns for RLHD2 (derived from pub 118/119) and a free
+    SRELW cell. Does not copy Rust witness cells.
+    """
+    mo = B.Model(11, T=1)
+    mo.pub[118] = height & 0xFFFF
+    mo.pub[119] = (height >> 16) & 0xFFFF
+    mo.fcache[(0, SRELW_COL)] = srelw
+    bits = [int(mo.C(RLHD2_LO + i, 0)) for i in range(RLHD2_WIDTH)]
+    packed = sum(b * (1 << i) for i, b in enumerate(bits))
+    residual = (srelw * ((height - AGG_LAG_PLUS_ONE) - packed)) % B.P
+    if residual > B.P // 2:
+        residual -= B.P
+    want = constructed_rlhd2_bits(height)
+    return {
+        "height": height,
+        "srelw": srelw,
+        "bits": bits,
+        "want_bits": want,
+        "packed": packed,
+        "want_packed": max(0, height - AGG_LAG_PLUS_ONE) if 0 <= height - AGG_LAG_PLUS_ONE < (1 << RLHD2_WIDTH) else None,
+        "residual": residual,
+        "ok": bits == want and residual == 0,
+    }
+
+
+def release_bit_control(path, gates, zero_columns):
+    """Flip RLHD2 bit 0 on the first SRELW=1 row and report which pinned equations fire."""
+    import tempfile
+    ls = open(path, encoding="utf-8").read().split("\n")
+    hdr = ls[0].split()
+    t, w = int(hdr[0]), int(hdr[1])
+    rows = [ln.split() for ln in ls[2:2 + t]]
+    if len(rows) != t or any(len(r) != w for r in rows):
+        raise SystemExit(f"builder_model_diff: {path} is not a well-formed dump")
+    active = [i for i, r in enumerate(rows) if int(r[SRELW_COL]) == 1]
+    if not active:
+        return {"ok": False, "reason": f"no row has SRELW (col {SRELW_COL}) = 1"}
+    row = active[0]
+    orig = int(rows[row][RLHD2_LO])
+    flipped = 1 - orig if orig in (0, 1) else 0
+    rows[row][RLHD2_LO] = str(flipped)
+    fd, tmp = tempfile.mkstemp(prefix="builder_trace_rlhd2_", suffix=".txt")
+    os.close(fd)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(ls[0] + "\n" + ls[1] + "\n")
+            for r in rows:
+                f.write(" ".join(r) + "\n")
+        rust = violated(tmp, True, gates, zero_columns)
+    finally:
+        os.remove(tmp)
+    expected = "Ramp.gc29"
+    ok = expected in rust
+    return {
+        "ok": ok,
+        "row": row,
+        "col": RLHD2_LO,
+        "col_name": "RLHD2",
+        "orig": orig,
+        "new": flipped,
+        "srelw_rows": len(active),
+        "expected": expected,
+        "fired": rust,
+        "reason": None if ok else f"{expected} did not fire; fired {sorted(rust)}",
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixtures", nargs="+")
+    parser.add_argument("fixtures", nargs="*")
     parser.add_argument("--write-pins", action="store_true")
     parser.add_argument("--trace-dir", default="/tmp", help="directory containing builder_trace_NAME.txt")
+    parser.add_argument("--height-cases", action="store_true",
+                        help="evaluate constructed Ramp.gc29 at height 7 (d=0) and 100 (d=93)")
+    parser.add_argument("--release-bit-control", action="store_true",
+                        help="flip an active RLHD2 bit on builder_trace_release.txt")
     args = parser.parse_args()
     bodies = M.gate_bodies(air="BlockAir")
     gates = block_gates(bodies)
     zero_columns = unsupplied(bodies)
-    print(f"BlockAir: {len(gates)} expression-pinned positional equations per trace")
     rc = 0
+    if args.height_cases:
+        for height in (7, 100):
+            got = release_height_case(height)
+            tag = "ok" if got["ok"] else "FAIL"
+            print(f"height {height}: packed {got['packed']} residual {got['residual']} bits {got['bits'][:8]}... [{tag}]")
+            if not got["ok"]:
+                rc = 1
+                print(f"  want bits {got['want_bits'][:8]}... packed {got['want_packed']}")
+        inactive = release_height_case(100, srelw=0)
+        print(f"inactive height 100: residual {inactive['residual']} [{('ok' if inactive['residual'] == 0 else 'FAIL')}]")
+        if inactive["residual"] != 0:
+            rc = 1
+        return rc
+    if args.release_bit_control:
+        path = os.path.join(args.trace_dir, "builder_trace_release.txt")
+        if not os.path.exists(path):
+            raise SystemExit(f"builder_model_diff: no {path} for the release-bit control")
+        ctrl = release_bit_control(path, gates, zero_columns)
+        print(f"release-bit control: row {ctrl.get('row')} col {ctrl.get('col_name')} "
+              f"{ctrl.get('orig')} -> {ctrl.get('new')}; fired {sorted((ctrl.get('fired') or {}))[:8]}")
+        if ctrl["ok"]:
+            print(f"DETECTED at {ctrl['expected']}")
+        else:
+            rc = 1
+            print(f"FAIL  {ctrl['reason']}")
+        return rc
+    if not args.fixtures:
+        parser.error("fixture name required (or --height-cases / --release-bit-control)")
+    print(f"BlockAir: {len(gates)} expression-pinned positional equations per trace")
     for f in args.fixtures:
         path = os.path.join(args.trace_dir, f"builder_trace_{f}.txt")
         base = violated(path, True, gates, zero_columns)
