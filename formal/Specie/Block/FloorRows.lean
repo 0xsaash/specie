@@ -50,7 +50,7 @@ theorem c2959_const (F : RecFacts H b T segs h n s wired pub rest) (hp : opPreds
 theorem c2959_first (F : RecFacts H b T segs h n s wired pub rest) (q : Nat) (hq : q < segs) :
     Specie.Machines.ColBuilder.c2959 (frOf (witOf s) wired) (Specie.Machines.LayoutJoint.ppAll segs h n) pub (q * h) = ovS (segSpecsOf H b) q := by
   have hw := w_row F q hq
-  simp only [Specie.Machines.ColBuilder.c2959]
+  simp only [Specie.Machines.ColBuilder.c2959, Specie.Machines.ColBuilder.guardedMul_apply]
   have e2955 : frOf (witOf s) wired (q * h) 2955 = if s.pINS (q * h) then 1 else 0 := rfl
   have e4375 : frOf (witOf s) wired (q * h) 4375 = if s.pSRELW (q * h) then 1 else 0 := rfl
   have e4608 : frOf (witOf s) wired (q * h) 4608 = if s.pSCB2 (q * h) then 1 else 0 := by
@@ -75,7 +75,7 @@ theorem c2965_start (F : RecFacts H b T segs h n s wired pub rest) (hp : opPreds
   have hh := F.hh
   have hx : (m + 1) * h = (m * h + (h - 1)) + 1 := by rw [Nat.add_mul, Nat.one_mul]; omega
   rw [hx]
-  simp only [Specie.Machines.ColBuilder.c2965]
+  simp only [Specie.Machines.ColBuilder.c2965, Specie.Machines.ColBuilder.guardedMul_apply]
   rw [pp3_last segs h n (by omega) m hm, one_mul, sub_self, zero_mul, add_zero]
   have hdiv : (m * h + (h - 1)) / h = m := by
     rw [Nat.mul_comm, Nat.mul_add_div (by omega), Nat.div_eq_of_lt (by omega)]; rfl

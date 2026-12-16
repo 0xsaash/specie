@@ -54,7 +54,7 @@ PINS = {
     "formal/kat/accept_vectors.json":
         ("2f5165abc4a2", "8bbb67d1dc35"),
     "node/test/fixtures/release_accept.json":
-        ("ba7a7b8b353b", "8bbb67d1dc35"),
+        ("684b53372b81", "8bbb67d1dc35"),
 }
 
 BASELINE = {}
@@ -309,7 +309,7 @@ def selftest():
     rc = main()
     print("    live run rc=%d  (0 is correct: every stale fixture is pinned and baselined with its "
           "reason, so the gate guards against NEW staleness)" % rc)
-    return 0 if ok else 1
+    return 0 if ok and rc == 0 else 1
 
 
 if __name__ == "__main__":

@@ -119,6 +119,7 @@ theorem prev_closed (segs h n cb m : Nat) (hh : 4 ≤ h) (hcm : cb + m ≤ segs)
       rw [Specie.Machines.EnvOf.pp_3]; simp only [lt_seg h r segs (by omega)]
     unfold c4825
     rw [ih, p3, hM r]
+    simp only [guardedMul_apply]
     by_cases hl : r % h + 1 < h
     · obtain ⟨e1, -⟩ := hs.1 hl
       rw [e1]
@@ -146,6 +147,7 @@ theorem acc_closed (segs h n cb m : Nat) (hh : 4 ≤ h) (hcm : cb + m ≤ segs) 
     rw [ih]
     unfold c2970
     rw [p1, hM r, prev_closed segs h n cb m hh hcm fr pub hM r]
+    simp only [guardedMul_apply]
     by_cases hl : r % h + 1 < h
     · obtain ⟨e1, e2⟩ := hs.1 hl
       rw [e1, e2]

@@ -9,7 +9,11 @@ python3 ci/lean/gen_builder_wired_check.py || exit 1
 rc=0
 for fx in spend lock register; do
   TR=${BUILDER_TRACE_OUT:-${TMPDIR:-/tmp}/builder_trace_$fx.txt}
-  ( cd prover/validity && BUILDER_FIXTURE=$fx BUILDER_TRACE_OUT="$TR" cargo test --release --test builder_trace_dump -- --ignored --nocapture ) 2>&1 | grep -E "^wrote|^error" || exit 1
+  dump=$( cd prover/validity && BUILDER_FIXTURE=$fx BUILDER_TRACE_OUT="$TR" cargo test --release --test builder_trace_dump -- --ignored --nocapture 2>&1 ) || { printf '%s\n' "$dump" >&2; exit 1; }
+  if ! grep -F "wrote $TR: $fx," <<< "$dump"; then
+    printf 'Missing %s trace confirmation in cargo output:\n%s\n' "$fx" "$dump" >&2
+    exit 1
+  fi
   out=$( cd formal && lake env lean --run drivers/BuilderWiredCheck.lean "$TR" | tail -1 ) || exit 1
   echo "$fx: $out"
   grep -Eq '^perm wiring check: [1-9][0-9]* block-rows, 0 blocks differ$' <<< "$out" || rc=1

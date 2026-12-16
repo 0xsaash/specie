@@ -20,10 +20,10 @@ case "${1:-}" in
 esac
 
 PINS=(
-  "formal/kat/txsig_vectors.json|prover/validity/tests/lean_txsig_export.rs|0e85270d32f180fd836a6b34accf9b1b015c2deae4edf711f019e8f4095cb331"
-  "formal/instances/Work24TraceData.lean|prover/validity/tests/w24_trace_export.rs|d8af3351a6669be9f3f5d1933b1dc293191af78331bca618fb19b510ba90edd0"
-  "formal/instances/Work24TraceDataAdmitted.lean|prover/validity/tests/w24_trace_export.rs|d8af3351a6669be9f3f5d1933b1dc293191af78331bca618fb19b510ba90edd0"
-  "formal/instances/RefChainChainFixture.lean|prover/validity/tests/joint_fixture_produce.rs|05d20ac71847aad45e2d065bb16e0a174ad0a670f27b5783b65acf273d44a745"
+  "formal/kat/txsig_vectors.json|prover/validity/tests/lean_txsig_export.rs|3896f4f6d06b8032c7b897edf4b9889a4006ed44b93d2824e1212e0f702793fa"
+  "formal/instances/Work24TraceData.lean|prover/validity/tests/w24_trace_export.rs|66a2d7469e47fce98fd075e7a217e7a4c4c5ea2c76fcef26f0f557749e7d7665"
+  "formal/instances/Work24TraceDataAdmitted.lean|prover/validity/tests/w24_trace_export.rs|66a2d7469e47fce98fd075e7a217e7a4c4c5ea2c76fcef26f0f557749e7d7665"
+  "formal/instances/RefChainChainFixture.lean|prover/validity/tests/joint_fixture_produce.rs|733c9cc6923114a84fae47f572bcc662869e7990f696074af20ae7e661c96280"
 )
 REEXPORTS=(
   "formal/kat/txsig_vectors.json|lean_txsig_export|export_reference_tx_authorization|rewrites|"
