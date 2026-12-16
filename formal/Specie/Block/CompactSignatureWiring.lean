@@ -61,7 +61,12 @@ def validAt (i : Nat) : Op → Bool
 private def nodeTest (i : Nat) : Bool :=
   if i < air.nodes.size ∧ localNode i = true then validAt i (instruction i) else true
 
-set_option maxHeartbeats 128000000 in
+-- On the pinned toolchain, elaboration uses about 248k heartbeats, above the 200k default; the
+-- 2^16 position checks run in the kernel under `decide +kernel` and are not heartbeat-metered.
+-- Plain `decide` exceeds the recursion depth before the heartbeat budget, so the kernel path is
+-- the viable one. The ceiling is headroom over elaboration cost and AIR growth, not the observed
+-- cost.
+set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 8192 in
 private theorem nodesChecked : scan nodeTest 0 16 = true := by
   iterate 8 (all_goals apply scan_join)
