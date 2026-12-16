@@ -1406,4 +1406,34 @@ BOOST_AUTO_TEST_CASE(the_32nd_release_underflowing_rewinds_all_32) {
     BOOST_CHECK(!b.IsNullifierSpent(cid, r.nf));
 }
 
+BOOST_AUTO_TEST_CASE(zero_chain_id_lock_and_release_are_rejected_as_not_registered) {
+  BridgeState b;
+  const Word zero_cid{};
+  const auto root0 = b.BridgeStateRoot();
+  BOOST_CHECK(!b.IsRegistered(zero_cid));
+
+  // A v2 lock targeting the sentinel zero chain_id must be rejected as NotRegistered.
+  {
+    specie::tx::BlockBody bb;
+    bb.coinbase.push_back({50'000'000, W(0x10)});
+    specie::tx::SpecieTransaction lock;
+    lock.version = specie::consensus::TX_VERSION_BRIDGE_LOCK;
+    lock.chain_id = zero_cid;
+    lock.a_lock = specie::consensus::MIN_LOCK_AMOUNT_UNITS;
+    bb.txs.push_back(std::move(lock));
+    BOOST_CHECK(b.ApplyBlock(bb, ExactFee, kPostRamp) == BridgeState::ApplyError::NotRegistered);
+    BOOST_CHECK(b.BridgeStateRoot() == root0);
+  }
+
+  // A post-ramp release targeting zero chain_id must return NotRegistered, never LocalStateMissing.
+  {
+    const auto bb = KReleases(zero_cid, 1, 100'000, {1});
+    RecordingVerifier v;
+    BOOST_CHECK(b.ApplyBlock(bb, ExactFee, kPostRamp, &v, true) == BridgeState::ApplyError::NotRegistered);
+    BOOST_CHECK(v.calls.empty());
+    BOOST_CHECK(b.ApplyBlock(bb, ExactFee, kPostRamp, nullptr, false) == BridgeState::ApplyError::NotRegistered);
+    BOOST_CHECK(b.BridgeStateRoot() == root0);
+  }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

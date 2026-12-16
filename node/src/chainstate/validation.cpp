@@ -23,6 +23,12 @@ bool CheckBlockHeaderFields(const CBlockHeader& header, const chainstate::ChainP
   if (header.nVersion < MIN_BLOCK_VERSION) {
     return state.Invalid(RC::CONSENSUS, "bad-version", "block version too old: " + std::to_string(header.nVersion));
   }
+  if (header.nVersion != BLOCK_FORMAT_VERSION) {
+    return state.Invalid(RC::CONSENSUS,
+                         "bad-version",
+                         "unsupported block version " + std::to_string(header.nVersion) + " (only " +
+                             std::to_string(BLOCK_FORMAT_VERSION) + " is active)");
+  }
 
   // rulesVersion selects the aggregate-proof verification key, so an unknown value must be
   // rejected here, before the PoW work, rather than taken on the header's word.

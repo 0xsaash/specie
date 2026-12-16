@@ -1,23 +1,23 @@
 # node/consensus/export pin manifest — git blob hash of each in-tree consensus artifact.
 # Regenerate only after source, export, and consumer checks: ci/vendor_integrity.sh --regen.
 # The gate verifies git hash-object(<file>) == the recorded hash at this artifact checkpoint.
-node/consensus/bridge_release.hpp	43becfe8af76c6d76be0165adb1ab22e79645e8a
+node/consensus/bridge_release.hpp	157d8ad19059b68e535db250d55fc8031d5e37ba
 node/consensus/exec_root.hpp	d4ace4e12bc6b7c543f940cab56a4f4892934f11
 node/consensus/history_w24.hpp	f37d0cf7e852f45b9c0e895e087455414cbe9a04
 node/consensus/indexed_engine_inc.hpp	da6d703e529749403a54d16a2ba98ad1d8bf93ed
 node/consensus/indexed_engine.hpp	85af7bedd4c9360e118d5afb6b43d5075bb999be
-node/consensus/indexed_ledger.hpp	93cb2dd6eed8b251505e71111034c222b2bf3197
+node/consensus/indexed_ledger.hpp	4c5b197c385e51dae04b09221222a98a93893933
 node/consensus/indexed_merkle.hpp	db0714c8219a9c6223934e3d191d9da0d618e3f6
 node/consensus/indexed_tree.hpp	4ec3d046473c49e19149e128d9bd867308456375
 node/consensus/koalabear.hpp	604bea4c7743e82d7b225048f38ab40bb4f9c26f
-node/consensus/ledger.hpp	b2dc14b43ceacfea1721f4979a1ba08fcad28a4a
+node/consensus/ledger.hpp	7c5962a3436853eb3fd25777ba30d4f943e99aad
 node/consensus/mmr.hpp	b56721b1279ad925157f35ebe21ec3cc4569d3a9
-node/consensus/nullifier_tree.hpp	4fc7717ce704817f352bb0189ce0e1db445a685f
+node/consensus/nullifier_tree.hpp	4f7e5d27955455221795bbe3193a43d5aba9e006
 node/consensus/payload.hpp	0c94b84e5562e419ba9006b610d7d4f665fb38c2
 node/consensus/poseidon2_constants.hpp	81a3f7e3bbf3845c8d44e78f90e0a08ef5b8975e
 node/consensus/poseidon2_w24.hpp	e65bb37f33c1ba8c184de9f6b980fd2881518744
 node/consensus/poseidon2.hpp	a03db638f20fd374546a212471205312bac8e9b9
-node/consensus/registry_tree.hpp	d8a6ac20810c1259d808be489be3a746f815898d
+node/consensus/registry_tree.hpp	5b1d034428317dbdf3f9336fb2adf89703f3a324
 node/consensus/ring.hpp	606c9b38606dd10f03d8a309039da44d15002a25
 node/consensus/signing_domain.hpp	95d33e43a3d333729c706fd928a657a9ad12ea1d
 node/consensus/state_engine.hpp	a75829f3a1973322a8c176d2cfa3a29820ba6aac

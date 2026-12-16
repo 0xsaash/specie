@@ -102,7 +102,7 @@ struct RegistryTree {
   }
   uint64_t index_of(const W& chain_id) const {
     for (auto& kv : leaves)
-      if (kv.second.chain_id == chain_id)
+      if (kv.first != 0 && kv.second.chain_id == chain_id)
         return kv.first;
     return UINT64_MAX;
   }
@@ -120,7 +120,7 @@ struct RegistryTree {
                   "register_chain: non-canonical chain_id limb (>= p) -- consensus input violation");
     SPECIE_ENSURE(is_canonical(anchor_genesis),
                   "register_chain: non-canonical anchor_genesis limb (>= p) -- consensus input violation");
-    if (contains(chain_id))
+    if (chain_id == W{} || contains(chain_id))
       return UINT64_MAX;
     uint64_t low = low_leaf(chain_id);
     SPECIE_ENSURE(low != UINT64_MAX, "register_chain: no low leaf (sentinel missing / unclosed list)");

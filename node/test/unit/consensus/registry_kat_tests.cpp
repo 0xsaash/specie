@@ -258,4 +258,18 @@ BOOST_AUTO_TEST_CASE(chain_id_derivation_matches) {
                       "specie::tx::RegParamsChainId == chain_id_derivation.chain_id (got=" << HexW(cid_limbs) << ")");
 }
 
+BOOST_AUTO_TEST_CASE(sentinel_zero_chain_id_is_not_registered) {
+  RegistryTree r;
+  const W12 zero{};
+  const W12 root0 = r.root();
+
+  BOOST_CHECK_EQUAL(r.index_of(zero), UINT64_MAX);
+  BOOST_CHECK(!r.contains(zero));
+  BOOST_CHECK_EQUAL(r.register_chain(zero, zero), UINT64_MAX);
+  BOOST_CHECK(r.credit(zero, 21084) == RegistryTree::Err::NotRegistered);
+  BOOST_CHECK(r.debit(zero, 1) == RegistryTree::Err::NotRegistered);
+  BOOST_CHECK(r.advance(zero, zero, 1) == RegistryTree::Err::NotRegistered);
+  BOOST_CHECK(r.root() == root0);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

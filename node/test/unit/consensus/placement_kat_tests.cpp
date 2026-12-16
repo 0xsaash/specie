@@ -211,4 +211,27 @@ BOOST_AUTO_TEST_CASE(matured_coinbase_placement_negatives_roll_back) {
   }
 }
 
+BOOST_AUTO_TEST_CASE(spend_at_placed_rejects_empty_commitment) {
+  LedgerState st(30);
+  W12 live{};
+  live[0] = 7;
+  // Place a live coin at slot 1, leaving a hole at slot 0 (h = 2, holes = {[0, 1)}).
+  PlacedLedgerBlock seed;
+  seed.coinbase_matured = {{live, 1}};
+  std::vector<PlacedJournal> j;
+  BOOST_REQUIRE(ledger_apply_block_placed(st, seed, j) == LedgerReject::Ok);
+  const W12 root_before = st.root();
+
+  // Spending W12ZERO at a hole slot (0) or an unallocated slot (5) must return InputSlotMismatch
+  // without aborting or corrupting allocator invariants.
+  for (uint64_t bad_slot : {uint64_t{0}, uint64_t{5}}) {
+    PlacedLedgerBlock bad;
+    bad.txs.push_back({{{W12ZERO, bad_slot}}, {}});
+    std::vector<PlacedJournal> bj;
+    BOOST_CHECK(ledger_apply_block_placed(st, bad, bj) == LedgerReject::InputSlotMismatch);
+    BOOST_CHECK(st.root() == root_before);
+    BOOST_CHECK(st.alloc.holes_canonical());
+  }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

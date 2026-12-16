@@ -639,7 +639,7 @@ inline BlockReject validate_placement(const LedgerState& prev,
       return Reject::InputSlotConsumed;
     if (created.count(i))
       return Reject::InputSlotMismatch;
-    if (prev.tree.get(i) != c)
+    if (c == W12ZERO || prev.tree.get(i) != c)
       return Reject::InputSlotMismatch;
     consumed.insert(i);
     return Reject::None;

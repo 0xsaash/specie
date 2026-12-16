@@ -140,6 +140,15 @@ BOOST_AUTO_TEST_CASE(skip_pow_seam_still_enforces_field_checks) {
   BOOST_CHECK(sv.GetRejectClass() == RC::CONSENSUS);
   BOOST_CHECK_MESSAGE(h.Lookup(bad_v.GetHash()) == nullptr, "a field-rejected header is never indexed");
 
+  ::CBlockHeader bad_v2 = CsmHeader(h.genesis_hash, h.base_time + 600, 13, h.powbits);
+  bad_v2.nVersion = 2;
+  BOOST_REQUIRE(bad_v2.GetHash() != good.GetHash());
+  specie::validation::ValidationState sv2;
+  BOOST_CHECK_MESSAGE(h.csm->AcceptBlockHeader(bad_v2, sv2) == nullptr, "nVersion 2 is rejected even with PoW skipped");
+  BOOST_CHECK_EQUAL(sv2.GetRejectReason(), "bad-version");
+  BOOST_CHECK(sv2.GetRejectClass() == RC::CONSENSUS);
+  BOOST_CHECK_MESSAGE(h.Lookup(bad_v2.GetHash()) == nullptr, "an unsupported-version header is never indexed");
+
   ::CBlockHeader bad_r = CsmHeader(h.genesis_hash, h.base_time + 600, 12, h.powbits);
   bad_r.rulesVersion = static_cast<uint32_t>(specie::consensus::RULES_VERSION + 1);
   BOOST_REQUIRE(bad_r.GetHash() != good.GetHash());

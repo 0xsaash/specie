@@ -78,6 +78,9 @@ struct NullifierTree {
   }
   // Inserts a nullifier and returns its leaf index, or UINT64_MAX if present or the tree is full.
   uint64_t insert(const W& chain_id, const W& nf) {
+    SPECIE_ENSURE(is_canonical(chain_id),
+                  "nullifier insert: non-canonical chain_id limb (>= p) -- consensus input violation");
+    SPECIE_ENSURE(is_canonical(nf), "nullifier insert: non-canonical nf limb (>= p) -- consensus input violation");
     W v = nf_key(chain_id, nf);
     if (contains_key(v))
       return UINT64_MAX;

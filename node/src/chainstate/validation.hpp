@@ -93,6 +93,7 @@ bool CheckBlockHeaderFields(const CBlockHeader& header, const chainstate::ChainP
 static constexpr int64_t MAX_FUTURE_BLOCK_TIME = 2 * 60 * 60;
 
 static constexpr int32_t MIN_BLOCK_VERSION = 1;
+static constexpr int32_t BLOCK_FORMAT_VERSION = 1;
 
 // Sums cumulative work of a header batch; headers with invalid nBits contribute zero.
 arith_uint256 CalculateHeadersWork(const std::vector<CBlockHeader>& headers);

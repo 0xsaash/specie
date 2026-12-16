@@ -515,7 +515,7 @@ inline LedgerReject spend_at(LedgerState& st,
     return LedgerReject::InputSlotConsumed;
   if (created.count(i))
     return LedgerReject::InputSlotMismatch;
-  if (st.tree.get(i) != c)
+  if (c == W12ZERO || st.tree.get(i) != c)
     return LedgerReject::InputSlotMismatch;
   st.tree.remove_at(i);
   map_del(st.map, c, i);

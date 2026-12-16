@@ -1,8 +1,8 @@
 // Bridge-in release core (spec rule:bridgein, rule:transition): the C++ state-mutation layer for a
 // block's op-type-4 releases, composing the registry (balance) and nullifier components.
-// A release is valid against the PRIOR-block registry per chain: the chain is registered and its
-// balance covers the gross debit; a same-block lock does not fund it. Each nullifier is spliced
-// against the carried nullifier root; application is atomic. Mirrors prover/validity/src/bridge_release.rs.
+// A release is validated against the running registry per chain: the chain is registered and its
+// balance covers the gross debit (in block order, so a same-block lock can fund it). Each nullifier
+// is spliced against the carried nullifier root; application is atomic. Mirrors bridge_release.rs.
 // The proof, the dust floor and the per-release cap are checked by the Rust stateless accept C-ABI,
 // and at connect by the aggregate proof (rule:aggproof); none of that is repeated here.
 // Ramp no-op (rule:releaseheight): at height <= AGG_LAG there is no covering aggregate, so a

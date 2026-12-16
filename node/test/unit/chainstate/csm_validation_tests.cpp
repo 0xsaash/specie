@@ -138,6 +138,13 @@ BOOST_AUTO_TEST_CASE(check_block_header_version) {
     BOOST_CHECK(!CheckBlockHeader(h, *params, s));
     BOOST_CHECK_EQUAL(s.GetRejectReason(), "bad-version");
   }
+  for (int32_t bad_v : {2, 7}) {
+    ValidationState s;
+    auto h = MkHeader(1);
+    h.nVersion = bad_v;
+    BOOST_CHECK(!CheckBlockHeader(h, *params, s));
+    BOOST_CHECK_EQUAL(s.GetRejectReason(), "bad-version");
+  }
   {
     ValidationState s;
     auto h = MkHeader(1);
