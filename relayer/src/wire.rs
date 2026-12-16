@@ -23,6 +23,19 @@ pub struct UnplacedReleaseItem {
     pub nf: Word12,
 }
 
+/// Checked encoded byte length of an unplaced ReleaseBatch; rejects usize overflow.
+fn encoded_unplaced_len(item_count: usize, proof_len: usize, vk_len: usize) -> Result<usize, String> {
+    item_count
+        .checked_mul(152)
+        .and_then(|n| 4usize.checked_add(n))
+        .and_then(|n| n.checked_add(4))
+        .and_then(|n| n.checked_add(proof_len))
+        .and_then(|n| n.checked_add(4))
+        .and_then(|n| n.checked_add(vk_len))
+        .and_then(|n| n.checked_add(5 * WORD_BYTES))
+        .ok_or_else(|| "encoded ReleaseBatch size overflows usize".to_string())
+}
+
 /// Encode an unplaced ReleaseBatch into canonical RELBATCH wire bytes.
 pub fn encode_unplaced(
     items: &[UnplacedReleaseItem],
@@ -33,7 +46,7 @@ pub fn encode_unplaced(
     if items.is_empty() || items.len() > MAX_BRIDGE_PROOFS {
         return Err(format!("invalid b_cnt {} (must be in 1..={})", items.len(), MAX_BRIDGE_PROOFS));
     }
-    let total = 4 + items.len() * 152 + 4 + proof.len() + 4 + vk.len() + 5 * WORD_BYTES;
+    let total = encoded_unplaced_len(items.len(), proof.len(), vk.len())?;
     if total > MAX_RELEASE_BATCH_WIRE_BYTES {
         return Err(format!("encoded ReleaseBatch size {} exceeds cap {}", total, MAX_RELEASE_BATCH_WIRE_BYTES));
     }
@@ -138,6 +151,24 @@ mod tests {
         assert!(encode_unplaced(&[one.clone()], &fits, &[1], &params()).is_ok(), "exactly at the cap encodes");
         let big = vec![0u8; MAX_RELEASE_BATCH_WIRE_BYTES - fixed];
         assert!(encode_unplaced(&[one], &big, &[1], &params()).is_err(), "one byte over the cap is refused");
+    }
+
+    #[test]
+    fn encoded_length_overflow_is_rejected() {
+        let fixed = 4 + 152 + 4 + 4 + 5 * WORD_BYTES;
+        assert_eq!(encoded_unplaced_len(1, 0, 0).unwrap(), fixed);
+        assert!(encoded_unplaced_len(1, usize::MAX, 0).is_err(), "proof_len overflow is refused");
+        assert!(encoded_unplaced_len(1, 0, usize::MAX).is_err(), "vk_len overflow is refused");
+        assert!(
+            encoded_unplaced_len(1, usize::MAX / 2, usize::MAX / 2 + 1).is_err(),
+            "combined proof_len + vk_len overflow is refused"
+        );
+        assert!(encoded_unplaced_len(usize::MAX, 0, 0).is_err(), "item_count overflow is refused");
+        // Wraparound past MAX_RELEASE_BATCH_WIRE_BYTES must fail instead of wrapping below cap.
+        assert!(
+            encoded_unplaced_len(1, usize::MAX - fixed + 1, 0).is_err(),
+            "wraparound below the wire cap is refused"
+        );
     }
 
     #[test]

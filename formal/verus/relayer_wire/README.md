@@ -9,7 +9,7 @@ Isolated, zero-trust (`verus --no-cheating`) **verified model** of `relayer/src/
   - Enforced file SHA-256 pin + formula anchors in `verify.sh` (fails on any edit to `relayer/src/wire.rs`).
   - Automated differential test `formal/verus/diff_tests/tests/diff_all.rs::diff_01_relayer_wire` against live `specie_relayer::wire::encode_unplaced`, `compute_batch_id`, `word_to_hex`, and `hex_to_word`.
 - **Caller / enforcement scope:** `relayer/src/wire.rs` is live production code for the `specie-relayer` daemon.
-- **Noted static boundary:** Production `encode_unplaced` in `relayer/src/wire.rs` computes `total = 4 + items.len() * 152 + 4 + proof.len() + 4 + vk.len() + 5 * WORD_BYTES` without `checked_add` (safe for realistic byte slices on 64-bit, while the Verus model checks bounded `proof.len()` / `vk.len()`).
+- **Overflow hardening:** Production `encoded_unplaced_len` in `relayer/src/wire.rs` computes `total` via `checked_mul`/`checked_add`, returning `Err(...)` instead of overflowing `usize` for extreme slice lengths.
 - **Mutant scope:** The 4 negative mutation controls mutate the Verus model and verify specification strength; agreement with production is checked by `diff_01_relayer_wire`.
 
 ## Proved Properties (of the Verified Model)
@@ -28,5 +28,5 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_01_relayer_wi
 ## Recorded Run
 
 - Verus `0.2026.12.13.c2ee748` (Z3 `4.16.0`, Rust `1.100.1-aarch64-apple-darwin`)
-- Enforced SHA-256 pin: `relayer/src/wire.rs`: `efdb4155c43377cd7c8040fb96e698cae93e7d5ac57d5c109704677c53ca1d7a`
+- Enforced SHA-256 pin: `relayer/src/wire.rs`: `4c704e184ca04ecd4b76198833e2dcd90c6b97b02d3a7dec0937f40109bfccf2`
 - Result: `45 verified, 0 errors` (`~3.0 s`), `4/4` model mutants killed, `0` trusted directives.

@@ -31,7 +31,12 @@ required_prod = [
     "pub const MAX_BRIDGE_PROOFS: usize = 32;",
     "pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;",
     "if items.is_empty() || items.len() > MAX_BRIDGE_PROOFS {",
-    "let total = 4 + items.len() * 152 + 4 + proof.len() + 4 + vk.len() + 5 * WORD_BYTES;",
+    "let total = encoded_unplaced_len(items.len(), proof.len(), vk.len())?;",
+    ".checked_mul(152)",
+    ".and_then(|n| 4usize.checked_add(n))",
+    ".and_then(|n| n.checked_add(proof_len))",
+    ".and_then(|n| n.checked_add(vk_len))",
+    ".and_then(|n| n.checked_add(5 * WORD_BYTES))",
     "if total > MAX_RELEASE_BATCH_WIRE_BYTES {",
     "debug_assert_eq!(out.len(), total);",
 ]
@@ -43,7 +48,7 @@ for forbidden in ("assume(", "admit(", "external_body", "assume_specification", 
     if forbidden in verus:
         raise SystemExit(f"ERROR: forbidden trusted directive '{forbidden}' in {sys.argv[2]}")
 
-expected_sha = "efdb4155c43377cd7c8040fb96e698cae93e7d5ac57d5c109704677c53ca1d7a"
+expected_sha = "4c704e184ca04ecd4b76198833e2dcd90c6b97b02d3a7dec0937f40109bfccf2"
 actual_sha = hashlib.sha256(prod.encode()).hexdigest()
 if actual_sha != expected_sha:
     raise SystemExit(f"ERROR: relayer/src/wire.rs SHA-256 drifted: got {actual_sha}, expected {expected_sha}")
