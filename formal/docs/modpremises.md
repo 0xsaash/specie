@@ -34,54 +34,94 @@ fails if a declared field is renamed or removed.
 The lift lemmas (`lift_ogcN`) take `SatModP` as a hypothesis and conclude `Sat` over the integers, so
 lifted gates are assumed in the same way as gates used directly.
 
-## From node acceptance to the bundle
+## From a verified aggregate to the bundle
 
-| Step | Claim | Status |
-|---|---|---|
-| S1 | The node accepted the block, so a proof verified under the deployed key, with public inputs that identify this block's header, body and parent state. | Not formalized. It concerns the node implementation. |
-| S2 | A proof verified under that key, so the trace satisfies the constraint system the key commits to. | The soundness of the proof system. It cannot be proved inside the library, which would be assuming what it checks. |
-| S3 | The key commits to the constraint system in `formal/extracted/`. | Provenance, described below; not a proof. |
-| S4 | That constraint system is satisfied, so every gate in the bundle vanishes. | Checked mechanically. |
+The implication starts when the production verifier accepts a **new aggregate for an indexed
+ancestor**. Native block acceptance can precede aggregate coverage for that block. Four steps
+connect a successful verification to the Lean theorem.
 
-### S4
+### S1. Which chain statement did the node verify?
 
-`check_premise_obligations.py` resolves all 52 fields to their gates and requires each gate to be
-either:
+In the node, `DeriveAggVerifyInputs` reads the ancestor's serialized header, rules version and
+height from the block index. It derives cumulative mined work by subtracting genesis work, reads
+the genesis ID from that chain and supplies the protocol genesis state root.
 
-- **identity-pinned**: a `Specie.Extracted.<Region>.ogcN` alias that the generator resolves by exact
-  expression against the extracted region, failing on no match or on more than one; or
-- **golden-linted**: a hand-written gate whose `-- GOLDEN:` line `ci/lean/check_derived_gates.py`
-  checks against `formal/extracted/block_tx24_all_small_gates.txt`.
+* A verify-only node calls `FoldVerifier::Verify`, which selects the embedded key by the
+  ancestor's rules version and the node's ring depth.
+* A proving node uses `ProverClient::Verify`. In production FRI mode the client checks the
+  daemon key against the node's pin for its configured rules version and ring depth. The daemon
+  uses its initialized key for each request. The request's rules-version field does not select
+  another key. Both paths call the same Rust aggregate verifier.
 
-So no premise assumes anything the AIR does not assert. Gates are referred to by identity, never by
-extraction position, which `ci/lean/check_no_positional_refs.py` enforces; a positional reference
-would silently point at a different gate after a constraint was inserted. The lift subject ledger
-(`ci/lean/lift_subjects.tsv`, checked by `ci/lean/check_lift_subjects.py`) catches a regenerated lift
-that proves fewer subjects than before.
+When verifying or proving, startup checks the embedded key digests. The [verifier profile][profile]
+identifies the two key files and the reference verifier. The depth-seven key lives under
+`conformance/mainnet`. The current baked genesis table binds testnet and regtest and has no
+mainnet genesis entry.
 
-The axiom audit checks that no declaration in `Specie.*` uses `sorryAx` or an axiom outside
-`propext`, `Classical.choice` and `Quot.sound`. Its negative controls confirm it catches a `sorry`,
-an opaque body and an added constructor. The only assumption is the named bundle.
+The Rust entry point `specie_verify_aggregate` checks the cyclic verifier data and verifies the
+proof under the selected key. It compares the authenticated public inputs with the expected genesis
+and tip state roots, genesis and tip header IDs, cumulative work, height and network. With the
+history feature it also checks the genesis history anchor. The [acceptance vectors][vectors]
+exercise the reference binary at both ring depths.
 
-### S3
+The aggregate call receives the header and chain context. The body and immediate parent state
+enter the argument elsewhere. On the parent-known path, `SubmitBlock` derives the execution and
+ring commitments from the body. The recursive step connects the prior state and block ID and
+binds the verified block's execution digest to the header. A formal correspondence still has to
+show that the native inputs, circuit commitments and Lean block denote the same transition.
 
-`ci/rebake.sh` extracts the AIR fingerprint, the Lean model and the census inputs in one stage, so the
-AIR the library reads and the AIR the bake used change together or the fingerprint check fails. The
-fingerprint (`formal/extracted/block_tx24_full_fingerprint.txt`) is computed at Merkle depth 2;
-`prover/validity/tests/fingerprint_depth_invariance.rs` shows the depth-30 AIR used by consensus has
-the same constraint count, node count, preprocessed width and content digest.
+### S2. What follows from successful verification?
 
-`conformance/rebake_provenance.json`, written by `ci/rebake_stamp.sh`, records for the bake behind the
-pinned keys: the source snapshot, the export version, the fingerprint and each network's
-`fold_vk_sha256`. This shows the artifacts came from one source tree. It does not show that the key
-commits to the extracted constraint system; that would need a checked statement comparing the two.
+Inferring a satisfying witness requires cryptographic soundness of the outer recursive proof and
+the inner STARK, including its polynomial commitments and FRI checks, at the deployed parameters.
+It also requires the running verifier to implement the circuit and verification algorithms under
+analysis. The profile pins the build inputs, parameters and reference binary. Replaying a finite
+set of vectors tests that binary on those inputs. These assumptions remain external to the Lean
+theorems. See the [soundness analysis](../../docs/papers/specie-soundness-analysis.pdf).
 
-### S2
+### S3. Which block equations does the recursive circuit check?
 
-S2 is the soundness of the proof system at the deployed parameters, and the correspondence between the
-verifier analysed and the verifier the node runs. It is the subject of the
-[soundness analysis](../../docs/papers/specie-soundness-analysis.pdf) and of review of the vendored
-proving code (`prover/validity/vendor`, `prover/fold/vendor`).
+1. `FoldCore::new` obtains wrapper verifier data and the preprocessed-column commitment for each
+   signature class (128, 256 and 512). In `build_cyclic_ivc_canonicity_classed` the selectors
+   must choose exactly one class. The circuit selects its constants cap and circuit digest,
+   verifies the block wrapper proof, and connects its eight public commitment elements to the
+   selected class's commitment. This binds the fixed column values as well as the wrapper key.
+2. The wrapper builder `real_wots24_ai_ntx` gets ordered symbolic constraints for the depth-30
+   `BlockWotsAir`. Its evaluator emits the wide `BlockAir` equations first, then the signature
+   equations. In `verify_membership_block_proof_with_pi` the wrapper translates the expressions
+   into circuit operations, folds their values with the challenge and constrains the result
+   against the opened quotient. The outer key authenticates this nested verifier circuit.
+3. The extractor records an [ordered fingerprint][fingerprint] for the canonical depth-two
+   `BlockAir`. The fold crate's `inner_air_crosscheck` compares its standalone block AIR with this
+   golden. The validity crate's `fingerprint_depth_invariance` compares selected depth and height
+   configurations. These tests cover expression shape and content. Fixed column values are a
+   separate input to the circuit.
+
+The [rebake record][rebake] links the source snapshot, extraction fingerprint and hashes of both
+outer keys. The `fold_vk_pin` tests rebuild verifier data at the two ring depths and compare it
+with the pins. Neither a key digest nor the block-expression fingerprint proves that every
+accepted nested proof supplies the Lean trace. The remaining step is a checked argument for the
+wrapper's translation and the interpretation of its public inputs, fixed columns and witness rows
+as the trace on which Lean evaluates these gates.
+
+### S4. Which extracted equations does Lean assume?
+
+`check_premise_obligations.py` resolves all 52 `SatAllModP` fields to 1,361 gates. Each gate is
+an identity-pinned alias that the generator resolves by exact expression against its region, or a
+hand-written gate whose golden annotation is checked against the extraction. The checker also
+accounts for 125 gate entries across five other bundle fields. The positional reference guard
+prevents an insertion from silently retargeting a reference. The lift subject
+ledger checks that regeneration preserves the declared subjects.
+
+This inventory checks membership in the extracted equations. Applying it to a particular
+verified aggregate still requires S1–S3. Independently, the axiom audit checks that declarations
+in `Specie.*` use only `propext`, `Classical.choice` and `Quot.sound`. The production implication
+is tracked as the explicit obligation `modpremises_supplied_by_production`.
+
+[profile]: ../../docs/spec/verifier-profile.json
+[vectors]: ../../docs/spec/verifier-profile/acceptance.json
+[fingerprint]: ../extracted/block_tx24_full_fingerprint.txt
+[rebake]: ../../conformance/rebake_provenance.json
 
 ## The audit verdict
 
