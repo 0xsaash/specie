@@ -25,6 +25,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -196,8 +197,13 @@ public:
 
   bool TestDisconnectToHeightNoReactivate(int height) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
-  // Permanently condemns an indexed header whose body failed a structural rule; false on write failure.
+  // Condemns an indexed header or caches an unindexed structural reject; false on write failure.
   [[nodiscard]] bool MarkHeaderFailedOnStructuralReject(const uint256& block_hash) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  // True iff block_hash is in the bounded pre-index structural-reject cache.
+  bool IsPreIndexRejected(const uint256& block_hash) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  static constexpr size_t kMaxPreIndexRejects = 4096;
 
   // Clears failure flags on a block, its descendants and ancestors; false if unknown.
   bool ReconsiderBlock(const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
@@ -215,6 +221,9 @@ public:
   size_t DebugCandidateCount() const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   std::vector<uint256> DebugCandidateHashes() const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   std::size_t DebugStrandSize() const EXCLUSIVE_LOCKS_REQUIRED(::cs_main) { return m_counted_bodyless_strand.size(); }
+  std::size_t DebugPreIndexRejectCount() const EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+    return m_preindex_rejects.size();
+  }
 
   // Runs the version and proof-of-work header checks that need no block index.
   bool CheckHeaderContextFree(const ::CBlockHeader& header, specie::validation::ValidationState& state) const {
@@ -250,9 +259,13 @@ private:
                                                 std::vector<PendingNotification>& events, bool is_initial_download) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   std::function<bool(const ::CBlockIndex&)> coverage_gate_;
   std::function<bool(const ::CBlockIndex&)> anchor_checkpoint_gate_;
+  void RememberPreIndexReject(const uint256& block_hash) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  void ForgetPreIndexReject(const uint256& block_hash) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   std::set<const ::CBlockIndex*> m_reconstruct_failed;
   std::set<const ::CBlockIndex*> m_coverage_stalled;
   std::set<const ::CBlockIndex*> m_admission_matched GUARDED_BY(::cs_main);
+  std::set<uint256> m_preindex_rejects GUARDED_BY(::cs_main);
+  std::deque<uint256> m_preindex_reject_order GUARDED_BY(::cs_main);
 
   ConnectStatus ConnectTip(::CBlockIndex* pindexNew, std::vector<PendingNotification>& events, bool is_initial_download) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   bool DisconnectTip(std::vector<PendingNotification>& events, bool is_initial_download) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);

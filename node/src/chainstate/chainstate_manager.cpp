@@ -99,6 +99,12 @@ ChainstateManager::ChainstateManager(const uc::ChainParams& params)
     return pindex;
   }
 
+  if (IsPreIndexRejected(hash)) {
+    LOG_CHAIN_DEBUG("AcceptBlockHeader: block {} is cached as structurally invalid", hash.ToString());
+    state.Invalid(RC::CACHED_INVALID, "duplicate", "known invalid header re-announced");
+    return nullptr;
+  }
+
   if (!CheckProofOfWork(header, specie::crypto::POWVerifyMode::VERIFY)) {
     state.Invalid(RC::CONSENSUS, "high-hash", "proof of work failed");
     LOG_CHAIN_ERROR("block header {} failed POW check", hash.ToString().substr(0, 16));
@@ -512,13 +518,40 @@ std::optional<ChainstateManager::ActivateResult> ChainstateManager::ConnectFromF
   return std::nullopt;
 }
 
+bool ChainstateManager::IsPreIndexRejected(const uint256& block_hash) const {
+  AssertLockHeld(::cs_main);
+  return m_preindex_rejects.count(block_hash) != 0;
+}
+
+void ChainstateManager::RememberPreIndexReject(const uint256& block_hash) {
+  AssertLockHeld(::cs_main);
+  if (block_hash.IsNull()) return;
+  if (!m_preindex_rejects.insert(block_hash).second) return;
+  m_preindex_reject_order.push_back(block_hash);
+  while (m_preindex_reject_order.size() > kMaxPreIndexRejects) {
+    m_preindex_rejects.erase(m_preindex_reject_order.front());
+    m_preindex_reject_order.pop_front();
+  }
+}
+
+void ChainstateManager::ForgetPreIndexReject(const uint256& block_hash) {
+  AssertLockHeld(::cs_main);
+  if (m_preindex_rejects.erase(block_hash) == 0) return;
+  m_preindex_reject_order.erase(
+      std::remove(m_preindex_reject_order.begin(), m_preindex_reject_order.end(), block_hash),
+      m_preindex_reject_order.end());
+}
+
 bool ChainstateManager::MarkHeaderFailedOnStructuralReject(const uint256& block_hash) {
   if (HadFatalError()) {
     LOG_CHAIN_ERROR("MarkHeaderFailedOnStructuralReject: refusing after a latched fatal error");
     return false;
   }
   ::CBlockIndex* pindex = block_manager_.LookupBlockIndex(block_hash);
-  if (!pindex) return true;
+  if (!pindex) {
+    RememberPreIndexReject(block_hash);
+    return true;
+  }
   return InvalidBlockFound(pindex);
 }
 
@@ -1076,6 +1109,7 @@ bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
     LOG_CHAIN_ERROR("ReconsiderBlock: refusing reconsider after a latched fatal error");
     return false;
   }
+  ForgetPreIndexReject(hash);
   ::CBlockIndex* pindex = block_manager_.LookupBlockIndex(hash);
   if (!pindex) {
     LOG_CHAIN_ERROR("ReconsiderBlock: block {} not found", hash.ToString());

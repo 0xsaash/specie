@@ -590,6 +590,7 @@ public:
 
   uint64_t BodyReadCount() const;
   uint64_t BodyWriteCount() const;
+  uint64_t SubmitSigVerifyCount() const { return m_submit_sig_verify_count.load(std::memory_order_relaxed); }
 
   std::size_t IndexedBlockCount() const;
 
@@ -713,6 +714,7 @@ private:
 
   std::atomic<uint64_t> m_agg_store_epoch{0};
   std::atomic<uint64_t> m_agg_gap_epoch{0};
+  std::atomic<uint64_t> m_submit_sig_verify_count{0};
   mutable uint256 m_agg_active_neg_tip{};
   mutable uint64_t m_agg_active_neg_epoch{0};
   mutable bool m_agg_active_neg_valid{false};

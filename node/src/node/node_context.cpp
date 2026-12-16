@@ -2434,51 +2434,60 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   const std::vector<uint8_t> hdr(block_bytes.begin(), block_bytes.begin() + CBlockHeader::HEADER_SIZE);
   const std::vector<uint8_t> body(block_bytes.begin() + body_start, block_bytes.end());
 
-  LOCK(::cs_main);
-  if (m_chainstate->HadFatalError()) {
-    LOG_WARN("SubmitBlock: refusing block submission after a latched fatal error");
-    return O::SYSTEM_ERROR;
-  }
   CBlockHeader h;
   if (!h.Deserialize(hdr.data(), hdr.size()))
     return O::INVALID;
-  const ::CBlockIndex* old_tip = m_chainstate->GetTip();
-  if (!old_tip)
-    return O::SYSTEM_ERROR;
-  const ::CBlockIndex* parent = m_chainstate->LookupBlockIndex(h.hashPrevBlock);
-  if (!parent)
-    return O::ORPHAN;
-
-  {
-    specie::validation::ValidationState hstate;
-    if (!m_chainstate->CheckHeaderContextFree(h, hstate))
-      return O::INVALID;
-  }
-
   const uint256 self_hash = h.GetHash();
-  if (const ::CBlockIndex* known = m_chainstate->LookupBlockIndex(self_hash)) {
-    if (known->nStatus & BLOCK_FAILED_VALID)
+  uint64_t height = 0;
+  const uint32_t signing_net_id = specie::chainstate::SigningNetworkId(m_params.GetChainType());
+
+  // Cheap header, index, PoW, and reject-cache gates under cs_main before any body work.
+  {
+    LOCK(::cs_main);
+    if (m_chainstate->HadFatalError()) {
+      LOG_WARN("SubmitBlock: refusing block submission after a latched fatal error");
+      return O::SYSTEM_ERROR;
+    }
+    if (!m_chainstate->GetTip())
+      return O::SYSTEM_ERROR;
+    const ::CBlockIndex* parent = m_chainstate->LookupBlockIndex(h.hashPrevBlock);
+    if (!parent)
+      return O::ORPHAN;
+
+    {
+      specie::validation::ValidationState hstate;
+      if (!m_chainstate->CheckHeaderContextFree(h, hstate))
+        return O::INVALID;
+    }
+
+    if (const ::CBlockIndex* known = m_chainstate->LookupBlockIndex(self_hash)) {
+      if (known->nStatus & BLOCK_FAILED_VALID)
+        return O::CACHED_INVALID;
+      if (known->nStatus & BLOCK_HAVE_DATA)
+        return O::ALREADY_HAVE;
+    }
+    if (m_chainstate->IsPreIndexRejected(self_hash))
       return O::CACHED_INVALID;
-    if (known->nStatus & BLOCK_HAVE_DATA)
-      return O::ALREADY_HAVE;
+
+    if (!force_processing && !min_pow_checked)
+      return O::LOW_WORK;
+
+    if (!m_chainstate->TestGetSkipContextualChecks() &&
+        h.nBits != specie::chainstate::GetNextWorkRequired(parent, m_params))
+      return O::INVALID;
+
+    if (static_cast<int64_t>(h.nTime) >
+        GetTime<std::chrono::seconds>().count() + specie::validation::MAX_FUTURE_BLOCK_TIME) {
+      return O::TIME_FUTURE;
+    }
+
+    if (static_cast<int64_t>(h.nTime) <= parent->GetMedianTimePast())
+      return O::INVALID;
+
+    height = static_cast<uint64_t>(parent->nHeight) + 1;
   }
 
-  if (!force_processing && !min_pow_checked)
-    return O::LOW_WORK;
-
-  if (!m_chainstate->TestGetSkipContextualChecks() &&
-      h.nBits != specie::chainstate::GetNextWorkRequired(parent, m_params))
-    return O::INVALID;
-
-  if (static_cast<int64_t>(h.nTime) >
-      GetTime<std::chrono::seconds>().count() + specie::validation::MAX_FUTURE_BLOCK_TIME) {
-    return O::TIME_FUTURE;
-  }
-
-  if (static_cast<int64_t>(h.nTime) <= parent->GetMedianTimePast())
-    return O::INVALID;
-
-  const uint64_t height = static_cast<uint64_t>(parent->nHeight) + 1;
+  // Context-free body decode, payloadRoot hashing, and signature verification run off cs_main.
   specie::tx::BlockBody bb;
   if (!specie::tx::DeserializeBlockBody(body, bb))
     return O::INVALID;
@@ -2487,39 +2496,52 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
     if (std::memcmp(pr.data(), h.payloadRoot.begin(), 32) != 0)
       return O::INVALID;
   }
+
+  bool structural_invalid = false;
   // spec: rule:aggproof
   if (!specie::consensus::BridgeOpsWithinCeiling(bb)) {
+    structural_invalid = true;
+  } else if (!specie::consensus::NoTxAfterBridgeOp(bb)) {
+    structural_invalid = true;
+    // spec: rule:releaseheight
+  } else if (!bb.releases.empty() && height <= specie::consensus::AGG_LAG) {
+    structural_invalid = true;
+    // spec: def:capclass, rule:aggproof
+  } else if (specie::consensus::BlockCapacityClass(specie::consensus::TallyTxShape(bb.txs),
+                                                   bb.coinbase.size(),
+                                                   0,
+                                                   bb.releases.size()) == 0) {
+    structural_invalid = true;
+  } else {
+    m_submit_sig_verify_count.fetch_add(1, std::memory_order_relaxed);
+    if (!specie::tx::VerifyBlockBodySignatures(bb, signing_net_id, height))
+      structural_invalid = true;
+  }
+
+  LOCK(::cs_main);
+  if (m_chainstate->HadFatalError()) {
+    LOG_WARN("SubmitBlock: refusing block submission after a latched fatal error");
+    return O::SYSTEM_ERROR;
+  }
+  const ::CBlockIndex* old_tip = m_chainstate->GetTip();
+  if (!old_tip)
+    return O::SYSTEM_ERROR;
+  if (const ::CBlockIndex* known = m_chainstate->LookupBlockIndex(self_hash)) {
+    if (known->nStatus & BLOCK_FAILED_VALID)
+      return O::CACHED_INVALID;
+    if (known->nStatus & BLOCK_HAVE_DATA)
+      return O::ALREADY_HAVE;
+  }
+  if (m_chainstate->IsPreIndexRejected(self_hash))
+    return O::CACHED_INVALID;
+  if (structural_invalid) {
     if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
       return O::SYSTEM_ERROR;
     return O::INVALID;
   }
-  if (!specie::consensus::NoTxAfterBridgeOp(bb)) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
-  // spec: rule:releaseheight
-  if (!bb.releases.empty() && height <= specie::consensus::AGG_LAG) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
-  // spec: def:capclass, rule:aggproof
-  if (specie::consensus::BlockCapacityClass(specie::consensus::TallyTxShape(bb.txs),
-                                            bb.coinbase.size(),
-                                            0,
-                                            bb.releases.size()) == 0) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
-  if (!specie::tx::VerifyBlockBodySignatures(body,
-                                             specie::chainstate::SigningNetworkId(m_params.GetChainType()),
-                                             height)) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
+  const ::CBlockIndex* parent = m_chainstate->LookupBlockIndex(h.hashPrevBlock);
+  if (!parent)
+    return O::ORPHAN;
   // spec: rule:mmr
   if (parent->HaveNumChainTxs()) {
     bool bf_io_err = false;
