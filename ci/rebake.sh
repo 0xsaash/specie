@@ -12,6 +12,9 @@
 #   --lean          also run the proof lane; record green/red, never block
 #   --require-lean  also run it and fail on red
 #   --full          also run production release acceptance (about 1h20); does not run Lean
+#
+# A circuit update needs only the default run. --full, the Lean lane, check_vk_fresh.sh, the full
+# gate and release.sh are pre-launch checks, run once before a release, not on every circuit change.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 FOLD="prover/fold/specie-fold/Cargo.toml"
@@ -23,7 +26,7 @@ for a in "$@"; do case "$a" in
   --full)         MODE=full ;;
   --lean)         LEAN=record ;;
   --require-lean) LEAN=require ;;
-  -h|--help)      sed -n '2,20p' "$0"; exit 0 ;;
+  -h|--help)      sed -n '2,17p' "$0"; exit 0 ;;
   *) echo "unknown argument '$a' (see --help)"; exit 2 ;;
 esac; done
 T0=$(date +%s); since() { echo "    ($(( $(date +%s) - T0 ))s elapsed)"; }
@@ -201,9 +204,9 @@ echo "  This updates EXPORT_VERSION, conformance fixtures, consts.tex, the spec 
 echo "  bundle, and the vendored-source manifest. Review the printed changelog and spec"
 echo "  digest. The --check mode verifies the generated artifacts."
 echo ""
-echo "  THEN:  ./ci/check_vk_fresh.sh                          must print FRESH"
-echo "         GATE_TIER=full ci/gate.sh                       checks the in-tree prover and node"
-echo "         ci/node_evidence.py --check                     records executed node evidence at this commit"
-echo "         ci/release.sh <tag>                             the VERDICT — separate, ~1 day, never a"
-echo "                                                         precondition of this commit"
+echo "  THEN:  commit, and run GATE_TIER=fast ci/gate.sh       that is all a circuit update needs"
+echo ""
+echo "  PRE-LAUNCH ONLY (once before a release, not per circuit change):"
+echo "         rebake.sh --full --require-lean, ./ci/check_vk_fresh.sh (re-bakes both VKs, ~2 h),"
+echo "         GATE_TIER=full ci/gate.sh, ci/node_evidence.py --check, ci/release.sh <tag>"
 echo ""

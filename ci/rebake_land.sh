@@ -145,9 +145,9 @@ note "     the fingerprint is $(sed -n 's/.*content=\([0-9a-f]*\).*/\1/p' formal
 note "     — if that is unchanged against HEAD this is a FOLD-CIRCUIT-ONLY rotation and no AIR, Lean or"
 note "     mutation row moved. Say which, because the digests alone do not tell the reader."
 note "2. '% SPEC_ARTIFACT_BUNDLE_SHA256' in the spec document."
-note "3. commit the artifact set, then run ci/check_vk_fresh.sh against that clean commit."
-note "   The in-tree node then runs GATE_TIER=full ci/gate.sh and ci/node_evidence.py --check"
-note "   at that same commit; ci/release_record.py validates the combined evidence."
+note "3. commit the artifact set and run GATE_TIER=fast ci/gate.sh; that is all a circuit update needs."
+note "   Pre-launch only: ci/check_vk_fresh.sh, GATE_TIER=full ci/gate.sh, ci/node_evidence.py --check"
+note "   and ci/release_record.py, once at the release commit."
 
 printf '\n'
 if [ "$CHECK" = 1 ]; then
