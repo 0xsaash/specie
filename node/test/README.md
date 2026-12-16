@@ -61,3 +61,9 @@ To check a bridge block against the production regtest proof, set
 `SPECIE_PROVERD` to the built daemon's absolute path and run
 `./build/bridge_real_fold_test` from the repository root. A passing run prints
 the lock height, proof coverage and chain tip, followed by `OK: 0 failure(s)`.
+
+`bridge_chain_replay_test` feeds the canonical register, lock and release chain
+in `formal/kat/chain132_release_vectors.json` to an in-process mainnet node. It
+checks native acceptance, the producer's block bytes, the bridge state and the
+release verifier's trust inputs. It folds nothing: no mainnet genesis is pinned
+in the fold yet.

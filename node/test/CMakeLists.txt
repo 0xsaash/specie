@@ -743,6 +743,31 @@ set_tests_properties(
              ${SPECIE_NPROC})
 
 add_executable(
+  bridge_chain_replay_test
+  ${PROJECT_SOURCE_DIR}/node/test/integration/bridge_chain_replay_test.cpp
+  ${PROJECT_SOURCE_DIR}/node/src/consensus/fold/release_verifier_fold.cpp)
+target_include_directories(
+  bridge_chain_replay_test
+  PRIVATE ${PROJECT_SOURCE_DIR}/node/src
+          ${PROJECT_SOURCE_DIR}/node/src/consensus/fold
+          ${BS_GEN}
+          ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/univalue/include
+          ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/leveldb/include)
+target_link_libraries(bridge_chain_replay_test PRIVATE specie_rpc specie_peerstack
+                                                       specie_signer specie_fold blake3)
+target_compile_options(bridge_chain_replay_test PRIVATE -w -UNDEBUG)
+target_compile_definitions(
+  bridge_chain_replay_test PRIVATE SPECIE_HAVE_FOLD
+                                   SPECIE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_dependencies(bridge_chain_replay_test specie_fold_build
+                 specie_univalue_json_headers)
+add_test(
+  NAME bridge_chain_replay_test
+  COMMAND bridge_chain_replay_test
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(bridge_chain_replay_test PROPERTIES LABELS "slow;release")
+
+add_executable(
   release_accept_kat_test
   ${PROJECT_SOURCE_DIR}/node/test/consensus/release_accept_kat_test.cpp
   ${PROJECT_SOURCE_DIR}/node/src/consensus/fold/release_verifier_fold.cpp)
