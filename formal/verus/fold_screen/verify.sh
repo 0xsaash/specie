@@ -43,8 +43,8 @@ EXPECTED_SHAS = [
     ("screen.rs",        screen, "4ab25e9e460c1f7ccc8660e67fd18a6125e27d34cd5e4d38432e132fad091b30"),
     ("state_machine.rs", sm,     "afa64d4ca290792152ec904073d3b1eecf464177540116a127d2278b7786faea"),
     ("bridge_verify.rs", bv,     "574f7f43d96bdf2ad52a4f2c2b37284cb72a1af406f39cfff73f0175f52d2cd7"),
-    ("tx_wire.rs",       tx,     "9bf3a072b5fc1ab62abb1b8893419e09040e639c83730219307f50ed9261069d"),
-    ("registry_w24.rs",  reg,    "4aa08d1637eaf5366b0aba3ef1f133a219de3470e592eabf8a1de43f980ca41d"),
+    ("tx_wire.rs",       tx,     "63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184"),
+    ("registry_w24.rs",  reg,    "8af676e04448597e21f0bda33832b06d62e0eb34c7cbc0f7927197d8180c9521"),
 ]
 for name, text, expected in EXPECTED_SHAS:
     actual = hashlib.sha256(text.encode()).hexdigest()

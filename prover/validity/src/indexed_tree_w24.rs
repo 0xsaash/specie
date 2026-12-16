@@ -476,7 +476,10 @@ impl Allocator {
     }
 
     pub fn occupied_count(&self) -> u64 {
-        self.h - self.free.len() as u64 - self.holes.iter().map(|(s, e)| e - s).sum::<u64>()
+        self.h
+            - self.free.len() as u64
+            - self.pending.len() as u64
+            - self.holes.iter().map(|(s, e)| e - s).sum::<u64>()
     }
 }
 
@@ -677,7 +680,7 @@ fn spend_at_placed(st: &mut State, c: &Word12, i: u64, consumed: &mut BTreeSet<u
     if i >= CAPACITY { return Err(Reject::IndexOutOfRange); }
     if consumed.contains(&i) { return Err(Reject::InputSlotConsumed); }
     if created.contains(&i) { return Err(Reject::InputSlotMismatch); }
-    if st.tree.get(i) != *c { return Err(Reject::InputSlotMismatch); }
+    if *c == EMPTY || st.tree.get(i) != *c { return Err(Reject::InputSlotMismatch); }
     st.tree.set(i, EMPTY);
     map_del(&mut st.map, &ckey(c), i);
     consumed.insert(i);
@@ -1001,4 +1004,60 @@ pub fn ledger_corpus_string() -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spend_at_placed_rejects_empty_commitment_on_hole_and_unallocated_slot() {
+        let c = Consts24::frozen();
+        let mut st = State::new(c.clone());
+        let coin = corpus_cm(&c, 1);
+
+        // Place a real coin at slot 2 so slots 0..2 are holes and slot 3 is unallocated.
+        let setup = PlacedBlock {
+            coinbase_matured: vec![(coin, 2)],
+            txs: vec![],
+        };
+        apply_block_placed(&mut st, &setup).expect("seed slot 2");
+        let root_before = st.root();
+        let alloc_before = st.alloc.clone();
+
+        for slot in [0u64, 1, 3] {
+            let bad = PlacedBlock {
+                coinbase_matured: vec![],
+                txs: vec![PlacedTx { inputs: vec![(EMPTY, slot)], outputs: vec![] }],
+            };
+            assert_eq!(
+                apply_block_placed(&mut st, &bad),
+                Err(Reject::InputSlotMismatch),
+                "spending EMPTY at empty slot {slot} must reject"
+            );
+            assert_eq!(st.root(), root_before);
+            assert_eq!(st.alloc, alloc_before);
+        }
+    }
+
+    #[test]
+    fn allocator_occupied_count_excludes_pending_frees() {
+        let mut a = Allocator::default();
+        assert_eq!(a.occupied_count(), 0);
+        let e0 = a.allocate().unwrap();
+        let e1 = a.allocate().unwrap();
+        assert_eq!((e0, e1), (Event::Fresh(0), Event::Fresh(1)));
+        assert_eq!(a.occupied_count(), 2);
+
+        a.defer_free(0);
+        assert_eq!(a.occupied_count(), 1, "pending-free slot is no longer occupied");
+        a.commit_frees();
+        assert_eq!(a.occupied_count(), 1, "committed free keeps occupied count unchanged");
+        assert!(a.unfree(0));
+        assert_eq!(a.occupied_count(), 2);
+        a.defer_free(1);
+        assert_eq!(a.occupied_count(), 1);
+        assert!(!a.unfree(1));
+        assert_eq!(a.occupied_count(), 2);
+    }
 }

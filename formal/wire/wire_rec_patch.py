@@ -224,7 +224,7 @@ mod wire_twin_verification {
 }
 '''
 
-PRISTINE_SHA256 = "9bf3a072b5fc1ab62abb1b8893419e09040e639c83730219307f50ed9261069d"
+PRISTINE_SHA256 = "63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184"
 
 p = pathlib.Path(sys.argv[1])
 s = p.read_text()

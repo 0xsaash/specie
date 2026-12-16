@@ -201,9 +201,9 @@ impl Registry {
         unreachable!("indexed MT invariant: the sorted list always covers every key")
     }
 
-    /// Index of the leaf storing `chain_id`, if registered.
+    /// Index of the leaf storing `chain_id`, if registered (skips sentinel leaf 0).
     pub fn index_of(&self, chain_id: &Word12) -> Option<u64> {
-        self.leaves.iter().find(|(_, e)| word_eq_12(&e.chain_id, chain_id)).map(|(&i, _)| i)
+        self.leaves.iter().find(|(i, e)| **i != 0 && word_eq_12(&e.chain_id, chain_id)).map(|(&i, _)| i)
     }
 
     /// True iff `chain_id` is registered.
@@ -221,9 +221,9 @@ impl Registry {
         self.index_of(chain_id).map_or(0, |i| self.leaves[&i].balance)
     }
 
-    /// Splices in a new chain with mono 0 and balance 0; Err if already registered or full.
+    /// Splices in a new chain with mono 0 and balance 0; Err if zero, already registered or full.
     pub fn register(&mut self, chain_id: &Word12, anchor_genesis: &Word12) -> Result<u64, RegistryError> {
-        if self.contains(chain_id) {
+        if word_eq_12(chain_id, &ZERO12) || self.contains(chain_id) {
             return Err(RegistryError::DuplicateRegistration);
         }
         if self.h >= (1u64 << DEPTH) {
@@ -510,5 +510,21 @@ mod tests {
         assert!(!t.contains(&word_of(20)));
         assert_eq!(t.balance(&word_of(30)), 0);
         assert_eq!(t.anchor(&word_of(10)), Some((word_of(0xA0), 0)));
+    }
+
+    #[test]
+    fn sentinel_zero_chain_is_not_registered_and_rejected() {
+        let c = Consts24::frozen();
+        let mut t = Registry::seeded();
+        let root0 = t.root(&c);
+        assert!(!t.contains(&ZERO12));
+        assert_eq!(t.index_of(&ZERO12), None);
+        assert_eq!(t.anchor(&ZERO12), None);
+        assert_eq!(t.balance(&ZERO12), 0);
+        assert_eq!(t.register(&ZERO12, &word_of(1)), Err(RegistryError::DuplicateRegistration));
+        assert_eq!(t.credit(&ZERO12, 100), Err(RegistryError::NotRegistered));
+        assert_eq!(t.debit(&ZERO12, 1), Err(RegistryError::NotRegistered));
+        assert_eq!(t.advance(&ZERO12, &word_of(2), 1), Err(RegistryError::NotRegistered));
+        assert_eq!(t.root(&c), root0, "rejected sentinel operations must leave registry root unchanged");
     }
 }

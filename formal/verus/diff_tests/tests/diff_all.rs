@@ -295,6 +295,21 @@ fn diff_03_tx_wire() {
     assert_eq!(deserialize(&bad_v2), Err(TxError::NonCanonicalWord));
     bad_v2[2] = 2; // n_out = 2 on v2
     assert_eq!(deserialize(&bad_v2), Err(TxError::BridgeLockInvalidOutputs));
+
+    let oversized_sig = WireTx::v1(
+        10,
+        100,
+        vec![WireInput {
+            amount: 100,
+            owner: ZERO12,
+            salt: ZERO12,
+            idx: 0,
+            sig: vec![0x07; specie_prover::state_machine::WIRE_SIG_LEN as usize + 1],
+        }],
+        vec![WireOutput { amount: 90, owner: ZERO12, salt: ZERO12, idx: 1 }],
+    )
+    .serialize();
+    assert_eq!(deserialize(&oversized_sig), Err(TxError::TooLong));
 }
 
 // =========================================================================

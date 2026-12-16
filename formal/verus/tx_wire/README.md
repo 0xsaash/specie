@@ -31,9 +31,9 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_03_tx_wire
 
 - Verus `0.2026.12.13.c2ee748` (Z3 `4.16.0`, Rust `1.100.1-aarch64-apple-darwin`)
 - Enforced SHA-256 pins:
-  - `tx_wire.rs`: `9bf3a072b5fc1ab62abb1b8893419e09040e639c83730219307f50ed9261069d`
+  - `tx_wire.rs`: `63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184`
   - `state_machine.rs`: `afa64d4ca290792152ec904073d3b1eecf464177540116a127d2278b7786faea`
   - `hash.rs`: `e2bb1b786857147c990d1032553baf8fb15061e7171b32a01dfc4b6be988c871`
-  - `indexed_tree_w24.rs`: `312d009d980a0d6fb739921e95a5fb812ba93f25cdb3aeb5e6d73f691043d26c`
-  - `registry_w24.rs`: `4aa08d1637eaf5366b0aba3ef1f133a219de3470e592eabf8a1de43f980ca41d`
-- Result: `114 verified, 0 errors` (`~6.4 s`), `7/7` model mutants killed, `0` trusted directives.
+  - `indexed_tree_w24.rs`: `580b7cabf93b42eeeb695fdec578d2d45b22954ae68e0387338f86e63ac021c7`
+  - `registry_w24.rs`: `8af676e04448597e21f0bda33832b06d62e0eb34c7cbc0f7927197d8180c9521`
+- Result: `115 verified, 0 errors` (`~6.4 s`), `7/7` model mutants killed, `0` trusted directives.

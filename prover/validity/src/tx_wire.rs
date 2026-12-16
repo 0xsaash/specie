@@ -365,6 +365,7 @@ fn parse_tx(c: &mut Cur) -> Result<WireTx, TxError> {
         let idx = c.u32()?;
         if idx as u64 >= crate::indexed_tree_w24::CAPACITY { return Err(TxError::IndexOutOfRange); }
         let sig_len = c.u32()? as usize;
+        if sig_len > crate::state_machine::WIRE_SIG_LEN as usize { return Err(TxError::TooLong); }
         let sig = c.take(sig_len)?.to_vec();
         inputs.push(WireInput { amount, owner, salt, idx, sig });
     }
@@ -403,8 +404,9 @@ fn parse_matured(c: &mut Cur) -> Result<Vec<u32>, TxError> {
 pub fn deserialize_producer_body_v2(bytes: &[u8]) -> Option<(u64, Vec<(u64, Word12)>, Vec<u32>, Vec<WireTx>)> {
     let mut c = Cur { b: bytes, i: 0 };
     let emission = c.u64().ok()?;
-    if emission > A_MAX { return None; }
+    if emission > (crate::state_machine::MAXCB as u64) * A_MAX { return None; }
     let n_cb = c.u8().ok()? as usize;
+    if n_cb == 0 || n_cb > crate::state_machine::MAXCB { return None; }
     let mut coinbase = Vec::with_capacity(n_cb);
     for _ in 0..n_cb {
         let amount = c.u64().ok()?;
@@ -835,6 +837,7 @@ pub fn deserialize_producer_body_batch_v2(
     let emission = c.u64().ok()?;
     if emission > (crate::state_machine::MAXCB as u64) * A_MAX { return None; }
     let n_cb = c.u8().ok()? as usize;
+    if n_cb == 0 || n_cb > crate::state_machine::MAXCB { return None; }
     let mut coinbase = Vec::with_capacity(n_cb);
     for _ in 0..n_cb {
         let amount = c.u64().ok()?;
@@ -1188,5 +1191,49 @@ mod release_codec_tests {
         };
         assert_eq!(UnplacedReleaseBatch::deserialize(&b1.serialize()).unwrap(), b1);
         assert_ne!(b1.batch_id(), b2.batch_id());
+    }
+
+    #[test]
+    fn parse_tx_rejects_oversized_signature() {
+        let mut tx = worked_example();
+        tx.inputs[0].sig = vec![0x07; crate::state_machine::WIRE_SIG_LEN as usize];
+        assert!(deserialize(&tx.serialize()).is_ok(), "WIRE_SIG_LEN signature must parse");
+
+        tx.inputs[0].sig.push(0x07);
+        assert_eq!(
+            deserialize(&tx.serialize()),
+            Err(TxError::TooLong),
+            "sig_len > WIRE_SIG_LEN must reject"
+        );
+    }
+
+    #[test]
+    fn producer_body_v2_and_batch_v2_enforce_coinbase_count_and_emission_cap() {
+        let zero_cb = serialize_producer_body_v2(&[], &[], &[]);
+        assert!(deserialize_producer_body_v2(&zero_cb).is_none(), "n_cb == 0 must reject in v2");
+        assert!(
+            deserialize_producer_body_batch_v2(&zero_cb).is_none(),
+            "n_cb == 0 must reject in batch_v2"
+        );
+
+        let three_cb = serialize_producer_body_v2(&[(1, w(1)), (1, w(2)), (1, w(3))], &[], &[]);
+        assert!(
+            deserialize_producer_body_v2(&three_cb).is_none(),
+            "n_cb == MAXCB + 1 must reject in v2"
+        );
+        assert!(
+            deserialize_producer_body_batch_v2(&three_cb).is_none(),
+            "n_cb == MAXCB + 1 must reject in batch_v2"
+        );
+
+        let two_max = serialize_producer_body_v2(&[(A_MAX, w(1)), (A_MAX, w(2))], &[], &[]);
+        let (em_v2, cb_v2, _, _) =
+            deserialize_producer_body_v2(&two_max).expect("2 * A_MAX must parse in v2");
+        assert_eq!(em_v2, 2 * A_MAX);
+        assert_eq!(cb_v2.len(), 2);
+        let (em_b2, cb_b2, _, _, _, _) =
+            deserialize_producer_body_batch_v2(&two_max).expect("2 * A_MAX must parse in batch_v2");
+        assert_eq!(em_b2, 2 * A_MAX);
+        assert_eq!(cb_b2.len(), 2);
     }
 }

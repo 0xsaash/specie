@@ -44,6 +44,7 @@ pub const F_FEE: u64 = 2;
 pub const A_MAX: u64 = 4_294_967_295; // (1u64 << 32) - 1
 pub const CAPACITY: u64 = 1_073_741_824; // 1u64 << 30
 pub const MAX_BRIDGE_PROOFS: usize = 32;
+pub const WIRE_SIG_LEN: usize = 7192;
 pub const MAX_RELEASE_PROOF_BYTES: usize = 2_097_152; // 1 << 21
 pub const MAX_RELEASE_VK_BYTES: usize = 262_144; // 1 << 18
 
@@ -1162,7 +1163,7 @@ pub open spec fn valid_input(inp: WireInput) -> bool {
     &&& is_canonical_word(inp.owner)
     &&& is_canonical_word(inp.salt)
     &&& (inp.idx as u64) < CAPACITY
-    &&& inp.sig.len() <= u32::MAX as usize
+    &&& inp.sig.len() <= WIRE_SIG_LEN
 }
 
 pub open spec fn valid_output(out: WireOutput) -> bool {
@@ -1553,6 +1554,9 @@ pub fn parse_one_input(c: &mut Cur<'_>) -> (res: Result<WireInput, TxError>)
     let ghost p4 = c.i as int;
     let sig_len_u32 = c.read_u32()?;
     let sig_len = sig_len_u32 as usize;
+    if sig_len > WIRE_SIG_LEN {
+        return Err(TxError::TooLong);
+    }
     let ghost p5 = c.i as int;
     let sig_slice = c.take(sig_len)?;
     let mut sig: Vec<u8> = Vec::new();

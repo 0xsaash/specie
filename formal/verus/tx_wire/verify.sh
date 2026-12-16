@@ -46,6 +46,7 @@ checks = [
         "if version != TX_VERSION && version != TX_VERSION_V2 && version != TX_VERSION_V3 { return Err(TxError::BadVersion); }",
         "if n_out != 1 { return Err(TxError::BridgeLockInvalidOutputs); }",
         "if n_out != 1 { return Err(TxError::RegisterInvalidOutputs); }",
+        "if sig_len > crate::state_machine::WIRE_SIG_LEN as usize { return Err(TxError::TooLong); }",
         "if net > A_MAX - crate::state_machine::F_FEE { return Err(TxError::AmountOverflow); }",
         "if proof_len > MAX_RELEASE_PROOF_BYTES { return Err(TxError::TooLong); }",
         "if vk_len > MAX_RELEASE_VK_BYTES { return Err(TxError::TooLong); }",
@@ -56,6 +57,7 @@ checks = [
         "pub const MAX_INPUTS: usize = 32;",
         "pub const MAX_OUTPUTS: usize = 32;",
         "pub const MAXCB: usize = 2;",
+        "pub const WIRE_SIG_LEN: u64 = 7192;",
     ]),
     ("hash.rs", h, [
         "pub const A_MAX: u64 = (1u64 << 32) - 1;",
@@ -70,11 +72,11 @@ checks = [
 ]
 
 expected_shas = {
-    "tx_wire.rs": "9bf3a072b5fc1ab62abb1b8893419e09040e639c83730219307f50ed9261069d",
+    "tx_wire.rs": "63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184",
     "state_machine.rs": "afa64d4ca290792152ec904073d3b1eecf464177540116a127d2278b7786faea",
     "hash.rs": "e2bb1b786857147c990d1032553baf8fb15061e7171b32a01dfc4b6be988c871",
-    "indexed_tree_w24.rs": "312d009d980a0d6fb739921e95a5fb812ba93f25cdb3aeb5e6d73f691043d26c",
-    "registry_w24.rs": "4aa08d1637eaf5366b0aba3ef1f133a219de3470e592eabf8a1de43f980ca41d",
+    "indexed_tree_w24.rs": "580b7cabf93b42eeeb695fdec578d2d45b22954ae68e0387338f86e63ac021c7",
+    "registry_w24.rs": "8af676e04448597e21f0bda33832b06d62e0eb34c7cbc0f7927197d8180c9521",
 }
 for name, text, required in checks:
     actual = hashlib.sha256(text.encode()).hexdigest()

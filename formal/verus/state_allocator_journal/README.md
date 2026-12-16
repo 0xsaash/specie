@@ -29,6 +29,6 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_11_state_allo
 
 - Verus `0.2026.12.13.c2ee748` (Z3 `4.16.0`, Rust `1.100.1-aarch64-apple-darwin`)
 - Enforced SHA-256 pins:
-  - `indexed_tree_w24.rs`: `312d009d980a0d6fb739921e95a5fb812ba93f25cdb3aeb5e6d73f691043d26c`
+  - `indexed_tree_w24.rs`: `580b7cabf93b42eeeb695fdec578d2d45b22954ae68e0387338f86e63ac021c7`
   - `journal.rs`: `31e0a48352cb36f384a276a8f4da6dfe33c183d9e2c24f5f92f9c995b9ddf5b3`
 - Result: `29 verified, 0 errors` (`~1.73 s`), `6/6` model mutants killed, `0` trusted directives.
