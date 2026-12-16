@@ -459,6 +459,9 @@ def live_report(trace_dir):
             for reason in live_bad:
                 print(f"                         {reason}")
             rc = rc or live_rc
+    print("            class-cap 128/256/512 traces are not dumped (size); HAS2=twocb, HAS2MAT=has2mat.")
+    print("            basefee and sigcls pins exist; those traces are outside this gate.")
+    print("            A nonempty reconstruction pin records a construction gap; it does not assign the cells.")
     print()
 
     mp = mapping_report(sel)
@@ -506,9 +509,11 @@ def live_report(trace_dir):
     print("  THE THREE CLAIMS stay separate: native-accepted => provable in class;")
     print("  accepted proof => modeled rule under the named premises; malformed => rejected in")
     print("  resource bounds. This statement addresses the SECOND only, and only over DERIVES.")
+    print()
     if rc:
-        print()
         print("==== LIVE RECONCILIATION FAILED ====")
+    else:
+        print("==== LIVE RECONCILIATION PASSED ====")
     return rc
 
 
