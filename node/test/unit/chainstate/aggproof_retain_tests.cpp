@@ -1575,4 +1575,73 @@ BOOST_AUTO_TEST_CASE(withheld_mint_stamps_ntx_before_gate_generate_block) {
   AssertWithheldMintStampsNtxThenConnects(*fx.node, LAG, 0);
 }
 
+BOOST_AUTO_TEST_CASE(reconsider_coverage_does_not_reverify_folded_history_and_adopts_verified) {
+  using MintOutcome = specie::node::NodeContext::MintOutcome;
+  F4Fixture fx("specie-aggproof-reconsider-no-reverify");
+  const int LAG = fx.LAG;
+  AcceptingVerifier v;
+  fx.node->SetAggregateVerifier(&v);
+
+  // Simulate producer-stored aggregates written directly to AggStore (without P2P adoption)
+  // across LAG + 1 blocks past the ramp so coverage advances into the second window.
+  const int K = LAG + 1;
+  for (int h = 1; h <= LAG; ++h)
+    fx.store(fx.at(h), {0xAA, static_cast<uint8_t>(h)});
+
+  for (int i = 0; i < K; ++i) {
+    BOOST_REQUIRE(fx.mint() == MintOutcome::Connected);
+    const int cur = fx.node->Height();
+    fx.store(fx.at(cur), {0xAA, static_cast<uint8_t>(cur)});
+  }
+  BOOST_REQUIRE_EQUAL(fx.node->Height(), LAG + K);
+  // Only two window boundary aggregates needed verification (heights LAG and 2*LAG).
+  BOOST_CHECK_LE(v.calls, 2);
+
+  // Repeated ReconsiderCoverage calls must not re-verify historical blocks below the tip.
+  const int calls_before = v.calls;
+  {
+    LOCK(::cs_main);
+    fx.node->Chainstate().ReconsiderCoverage();
+    fx.node->Chainstate().ReconsiderCoverage();
+  }
+  BOOST_CHECK_EQUAL(v.calls, calls_before);
+
+  // Because AggproofVerdict adopted the verified active-branch ancestor into m_agg_active,
+  // AggPullTarget sees current coverage and does not re-pull already-held aggregates.
+  uint256 pull_target;
+  int64_t pull_cov = -1;
+  BOOST_CHECK(!fx.node->AggPullTarget(pull_target, pull_cov));
+}
+
+BOOST_AUTO_TEST_CASE(commit_aggregate_invalidates_verified_memo_and_forces_reverify) {
+  using MintOutcome = specie::node::NodeContext::MintOutcome;
+  F4Fixture fx("specie-aggproof-commit-invalidates-memo");
+  const int LAG = fx.LAG;
+  ScriptedVerifier v;
+  v.rc_by_agg[{0x60, 0x0D}] = 0;
+  v.rc_by_agg[{0xBA, 0xD0}] = 4;
+  fx.node->SetAggregateVerifier(&v);
+
+  // Verify and adopt height 2 so m_agg_verified_ancestors and m_agg_active both record it.
+  const uint256 a2 = fx.at(2);
+  BOOST_REQUIRE_EQUAL(fx.node->VerifyAndStoreAggregate(a2, std::vector<uint8_t>{0x60, 0x0D}), 0);
+  BOOST_REQUIRE_EQUAL(v.seen.size(), 1u);
+
+  // Height LAG + 1 (floor_h = 1 <= 2) connects without re-verifying.
+  BOOST_REQUIRE(fx.mint() == MintOutcome::Connected);
+  BOOST_REQUIRE_EQUAL(fx.node->Height(), LAG + 1);
+  BOOST_CHECK_EQUAL(v.seen.size(), 1u);
+
+  // Overwrite height 2 via CommitAggregate with unverified invalid bytes; this must drop the
+  // memo and cursor entry so AggproofVerdict re-verifies the new bytes instead of vouching.
+  BOOST_REQUIRE(fx.node->CommitAggregate(a2, std::vector<uint8_t>{0xBA, 0xD0}));
+
+  // Height LAG + 2 (floor_h = 2) must re-verify {0xBA, 0xD0}, reject it, and erase the bad entry.
+  BOOST_CHECK(fx.mint() != MintOutcome::Connected);
+  BOOST_CHECK_EQUAL(fx.node->Height(), LAG + 1);
+  BOOST_CHECK_EQUAL(v.seen.size(), 2u);
+  BOOST_CHECK(v.verified({0xBA, 0xD0}));
+  BOOST_CHECK(!fx.has(a2));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

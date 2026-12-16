@@ -263,6 +263,7 @@ private:
   void ForgetPreIndexReject(const uint256& block_hash) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   std::set<const ::CBlockIndex*> m_reconstruct_failed;
   std::set<const ::CBlockIndex*> m_coverage_stalled;
+  std::set<::CBlockIndex*> m_coverage_pending GUARDED_BY(::cs_main);
   std::set<const ::CBlockIndex*> m_admission_matched GUARDED_BY(::cs_main);
   std::set<uint256> m_preindex_rejects GUARDED_BY(::cs_main);
   std::deque<uint256> m_preindex_reject_order GUARDED_BY(::cs_main);

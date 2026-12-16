@@ -725,6 +725,7 @@ bool NodeContext::Startup() {
         continue;
       const int32_t rc = VerifyAggregateForAncestor(idx, agg);
       if (rc == 0) {
+        m_agg_verified_ancestors.insert(idx);
         m_agg_active = idx;
         LOG_INFO("aggproof: restored agg_active from disk at height {} (verified)", idx->nHeight);
         break;
@@ -3598,6 +3599,10 @@ specie::chainstate::PayloadOutcome NodeContext::ReconstructConnectPayload(const 
 }
 
 void NodeContext::SetAggregateVerifier(specie::consensus::fold::AggregateVerifier* v) {
+  {
+    LOCK(::cs_main);
+    m_agg_verified_ancestors.clear();
+  }
   m_agg_verifier = v ? v : (m_owned_verifier ? m_owned_verifier.get() : m_null_verifier.get());
 }
 
@@ -3847,14 +3852,26 @@ NodeContext::AggVerdict NodeContext::AggproofVerdict(const ::CBlockIndex* block,
   std::vector<uint8_t> agg;
   AggVerdict bad = v;
   bool have_bad = false;
+  const ::CBlockIndex* active_tip = m_chainstate ? m_chainstate->ActiveTip() : nullptr;
   for (int64_t h = N - 1; h >= floor_h; --h) {
     const ::CBlockIndex* cand = block->GetAncestor(static_cast<int>(h));
     if (!cand)
       continue;
+    if (m_agg_verified_ancestors.count(cand) && m_agg_store && m_agg_store->Has(cand->GetBlockHash())) {
+      if (OnSameBranch(cand, active_tip))
+        NoteAggregateAdopted(cand);
+      v.a_height = cand->nHeight;
+      v.present = true;
+      v.rc = 0;
+      return v;
+    }
     if (!(m_agg_store && m_agg_store->Read(cand->GetBlockHash(), agg)))
       continue;
     const int32_t rc = VerifyAggregateForAncestor(cand, agg);
     if (rc == 0) {
+      m_agg_verified_ancestors.insert(cand);
+      if (OnSameBranch(cand, active_tip))
+        NoteAggregateAdopted(cand);
       v.a_height = cand->nHeight;
       v.present = true;
       v.rc = 0;
@@ -4121,8 +4138,10 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
       std::vector<uint8_t> held;
       adopt = m_agg_store->Read(ancestor, held) && held == std::vector<uint8_t>(agg.begin(), agg.end());
     }
-    const bool advanced =
-        adopt && NoteAggregateAdopted(m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr);
+    const ::CBlockIndex* adopted_idx = m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr;
+    if (adopt && adopted_idx)
+      m_agg_verified_ancestors.insert(adopted_idx);
+    const bool advanced = adopt && NoteAggregateAdopted(adopted_idx);
     if (m_chainstate && advanced) {
       const ::CBlockIndex* const old_tip = m_chainstate->GetTip();
       m_chainstate->ReconsiderCoverage();
@@ -4150,6 +4169,7 @@ void NodeContext::EraseProvablyBadAggregateAt(const ::CBlockIndex* a) {
   AssertLockHeld(::cs_main);
   if (!m_agg_store || !a)
     return;
+  m_agg_verified_ancestors.erase(a);
   m_agg_store_epoch.fetch_add(1, std::memory_order_relaxed);
   m_agg_gap_epoch.fetch_add(1, std::memory_order_relaxed);
   if (m_agg_store->Erase(a->GetBlockHash()))
@@ -4163,6 +4183,22 @@ bool NodeContext::CommitAggregate(const uint256& id, std::span<const uint8_t> ag
   if (!m_agg_store)
     return false;
   LOCK(::cs_main);
+  if (m_chainstate) {
+    if (const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(id)) {
+      m_agg_verified_ancestors.erase(idx);
+      if (m_agg_active == idx) {
+        m_agg_active = nullptr;
+        for (const ::CBlockIndex* p = idx->pprev; p; p = p->pprev) {
+          if (m_agg_verified_ancestors.count(p)) {
+            m_agg_active = p;
+            break;
+          }
+        }
+      }
+      if (m_agg_acquiring == idx)
+        m_agg_acquiring = nullptr;
+    }
+  }
   RefreshAggEpisode();
   m_agg_store_epoch.fetch_add(1, std::memory_order_relaxed);
   if (!m_agg_store->Write(id, agg))
@@ -4400,7 +4436,30 @@ void NodeContext::ProduceBundleUpTo() {
   m_producer_cursor_height.store(static_cast<int>(new_cov));
 
   if (new_cov > old_cov) {
+    // Verify the highest newly folded aggregate off cs_main before adopting into m_agg_active,
+    // keeping producer coverage and AggPullTarget current without trusting an unverified fold.
+    uint256 top_folded_id;
+    AggVerifyInputs top_in;
+    std::vector<uint8_t> top_agg;
+    bool have_top = false;
+    {
+      LOCK(::cs_main);
+      if (ActiveBlockId(new_cov, top_folded_id) && m_agg_store && m_agg_store->Read(top_folded_id, top_agg)) {
+        if (const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(top_folded_id)) {
+          top_in = DeriveAggVerifyInputs(idx);
+          have_top = true;
+        }
+      }
+    }
+    const bool top_verified = have_top && VerifyAggregateWithInputs(top_in, top_agg) == 0;
+
     LOCK(::cs_main);
+    if (top_verified) {
+      if (const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(top_folded_id)) {
+        m_agg_verified_ancestors.insert(idx);
+        NoteAggregateAdopted(idx);
+      }
+    }
     LOG_INFO("aggproof(prove): coverage advanced {}→{} (+{} block(s) folded) — relaying to peers",
              old_cov,
              new_cov,

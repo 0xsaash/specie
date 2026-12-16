@@ -498,6 +498,8 @@ std::optional<ChainstateManager::ActivateResult> ChainstateManager::ConnectFromF
     const ConnectStatus cs = ConnectTip(*it, events, is_initial_download);
     if (cs == ConnectStatus::CONNECTED) continue;
     if (cs == ConnectStatus::ABORT_UNCOVERED) {
+      m_coverage_pending.insert(*it);
+      m_coverage_pending.insert(newTip);
       if (!was_reorg) return std::nullopt;
       m_coverage_stalled.insert(*it);
       m_coverage_stalled.insert(newTip);
@@ -814,8 +816,13 @@ void ChainstateManager::ReconsiderCoverage() {
   AssertLockHeld(::cs_main);
   m_reconsider_coverage_calls.fetch_add(1, std::memory_order_relaxed);
   if (!coverage_gate_) return;
-  for (auto& entry : block_manager_.GetMutableBlockIndex()) {
-    TryAddBlockIndexCandidate(&entry.second);
+  std::vector<::CBlockIndex*> pending;
+  pending.reserve(m_coverage_pending.size() + m_coverage_stalled.size());
+  for (::CBlockIndex* p : m_coverage_pending) pending.push_back(p);
+  for (const ::CBlockIndex* p : m_coverage_stalled) pending.push_back(const_cast<::CBlockIndex*>(p));
+  m_coverage_pending.clear();
+  for (::CBlockIndex* p : pending) {
+    TryAddBlockIndexCandidate(p);
   }
 }
 
@@ -823,10 +830,14 @@ void ChainstateManager::TryAddBlockIndexCandidate(::CBlockIndex* pindex) {
   AssertLockHeld(::cs_main);
   if (!pindex || !IdxValidTree(pindex) || pindex->nChainWork == arith_uint256(0)) return;
   if (m_commit_sink && !m_commit_sink->HasConnectableBody(*pindex)) return;
-  // spec: rule:aggproof
-  if (coverage_gate_ && !coverage_gate_(*pindex)) return;
   const ::CBlockIndex* tip = block_manager_.GetTip();
   if (tip && CBlockIndexWorkComparator()(pindex, const_cast<::CBlockIndex*>(tip))) return;
+  // spec: rule:aggproof
+  if (coverage_gate_ && !coverage_gate_(*pindex)) {
+    m_coverage_pending.insert(pindex);
+    return;
+  }
+  m_coverage_pending.erase(pindex);
   AddTipCandidate(pindex);
 }
 
@@ -1256,6 +1267,7 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
       if (fFailedChain || fMissingData || fUncovered || fReconstructFailed || fCoverageStalled) {
         if (fFailedChain && (!m_best_invalid || pindexNew->nChainWork > m_best_invalid->nChainWork))
           m_best_invalid = pindexNew;
+        const bool record_coverage_pending = (fUncovered || fCoverageStalled) && !fFailedChain && !fMissingData;
         for (::CBlockIndex* pindexFailed = pindexNew; pindexFailed != pindexTest; pindexFailed = pindexFailed->pprev) {
           if ((fMissingData || fUncovered) && !fFailedChain && pindexFailed->pprev) {
             if (!pindexFailed->pprev->HaveNumChainTxs())
@@ -1263,8 +1275,10 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
             else if (m_commit_sink && !m_commit_sink->HasConnectableBody(*pindexFailed->pprev))
               m_counted_bodyless_strand.insert(std::make_pair(pindexFailed->pprev, pindexFailed));
           }
+          if (record_coverage_pending) m_coverage_pending.insert(pindexFailed);
           active_tip_candidates_.Remove(pindexFailed);
         }
+        if (record_coverage_pending) m_coverage_pending.insert(pindexTest);
         active_tip_candidates_.Remove(pindexTest);
         fInvalidAncestor = true;
         break;
@@ -1282,6 +1296,13 @@ void ChainstateManager::PruneCandidates() {
   for (::CBlockIndex* pindex : active_tip_candidates_.All())
     if (IdxFailed(pindex)) failed.push_back(pindex);
   for (::CBlockIndex* pindex : failed) active_tip_candidates_.Remove(pindex);
+  for (auto it = m_coverage_pending.begin(); it != m_coverage_pending.end();) {
+    ::CBlockIndex* p = *it;
+    if (IdxFailed(p) || (tip && CBlockIndexWorkComparator()(p, const_cast<::CBlockIndex*>(tip))))
+      it = m_coverage_pending.erase(it);
+    else
+      ++it;
+  }
 }
 
 

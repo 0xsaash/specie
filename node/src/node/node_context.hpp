@@ -734,6 +734,7 @@ private:
   mutable const ::CBlockIndex* m_agg_fr_target_idx{nullptr};
   mutable int64_t m_agg_fr_cov{std::numeric_limits<int64_t>::min()};
   int64_t m_agg_local_faults{0};
+  std::set<const ::CBlockIndex*> m_agg_verified_ancestors GUARDED_BY(::cs_main);
   mutable uint256 m_bridge_unapp_tip{};
   mutable std::set<specie::tx::Word> m_bridge_unapp;
   mutable std::deque<specie::tx::Word> m_bridge_unapp_order;

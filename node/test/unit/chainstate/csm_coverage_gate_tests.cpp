@@ -282,4 +282,37 @@ BOOST_AUTO_TEST_CASE(an_uncovered_block_is_not_admitted_as_a_candidate) {
   BOOST_CHECK_MESSAGE(listed, "a coverage re-run admits it once covered");
 }
 
+BOOST_AUTO_TEST_CASE(reconsider_coverage_skips_historical_blocks_below_tip) {
+  CsmHarness h;
+  ::CBlockIndex* tip = h.BuildBranch(h.genesis_hash, h.base_time, 15, 10);
+  h.Activate();
+  BOOST_REQUIRE(h.Tip() == tip);
+
+  bool allow_new = false;
+  int gate_calls = 0;
+  h.csm->SetCoverageGate([&](const ::CBlockIndex&) {
+    ++gate_calls;
+    return allow_new;
+  });
+
+  // With nothing pending coverage, ReconsiderCoverage must not scan historical blocks below tip.
+  h.csm->ReconsiderCoverage();
+  BOOST_CHECK_EQUAL(gate_calls, 0);
+
+  // Add one uncovered extension block; it enters the pending set with a single gate check.
+  ::CBlockIndex* next = h.Accept(CsmHeader(tip->GetBlockHash(), tip->GetBlockTime() + 600, 99, h.powbits));
+  BOOST_REQUIRE(next);
+  BOOST_CHECK_EQUAL(gate_calls, 1);
+  h.Activate();
+  BOOST_CHECK(h.Tip() == tip);
+
+  // Once covered, ReconsiderCoverage checks only the pending block, not the 15 below tip.
+  allow_new = true;
+  gate_calls = 0;
+  h.csm->ReconsiderCoverage();
+  BOOST_CHECK_EQUAL(gate_calls, 1);
+  h.Activate();
+  BOOST_CHECK(h.Tip() == next);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
