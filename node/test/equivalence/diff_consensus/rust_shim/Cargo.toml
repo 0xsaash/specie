@@ -1,0 +1,14 @@
+[package]
+name = "specie-diff-rust-shim"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test-only C-ABI shim exposing unmodified Rust consensus/relayer functions for C++/Rust differential testing."
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+specie-prover = { path = "../../../../../prover/validity" }
+specie-relayer = { path = "../../../../../relayer" }
+p3-field = { path = "../../../../../prover/validity/vendor/plonky3/field" }
