@@ -444,11 +444,12 @@ add_test(
 add_executable(
   bridge_real_fold_test
   ${PROJECT_SOURCE_DIR}/node/test/integration/bridge_real_fold_test.cpp
-  ${PROJECT_SOURCE_DIR}/node/src/consensus/fold/prover_client.cpp)
+  ${PROJECT_SOURCE_DIR}/node/src/consensus/fold/prover_client.cpp
+  ${PROJECT_SOURCE_DIR}/node/src/consensus/fold/release_verifier_fold.cpp)
 target_include_directories(
   bridge_real_fold_test PRIVATE ${PROJECT_SOURCE_DIR}/node/src/consensus/fold)
 target_link_libraries(bridge_real_fold_test PRIVATE specie_rpc specie_peerstack
-                                                    specie_signer blake3)
+                                                    specie_signer specie_fold blake3)
 target_compile_options(bridge_real_fold_test PRIVATE -w -UNDEBUG)
 target_compile_definitions(
   bridge_real_fold_test
