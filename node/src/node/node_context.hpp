@@ -17,6 +17,7 @@
 #include <mempool/mempool.hpp>
 #include <chainstate/block.hpp>
 #include <ledger/i_coin_state.hpp>
+#include <consensus/fold/prover_client.hpp>
 #include <consensus/fold/witness_bundle.hpp>
 #include <consensus/consensus_constants.h>
 #include <anchor/anchor.h>
@@ -474,6 +475,23 @@ public:
   bool WaitForProducerHeight(int target_h, int timeout_ms = 120000);
   void StopProducerThread();
   bool ProducerStopRequested() const { return m_producer_stop.load(); }
+  // Per-height recovery budget for DriveToTarget; must cover a full IPC prove timeout plus respawn.
+  static constexpr int64_t kProducerRetryBudgetSecs =
+      (static_cast<int64_t>(specie::consensus::AGG_LAG) *
+           static_cast<int64_t>(specie::consensus::BLOCK_INTERVAL_SECONDS) >
+       static_cast<int64_t>(specie::consensus::fold::kProveTimeoutSecs) + 600)
+          ? (static_cast<int64_t>(specie::consensus::AGG_LAG) *
+             static_cast<int64_t>(specie::consensus::BLOCK_INTERVAL_SECONDS))
+          : (static_cast<int64_t>(specie::consensus::fold::kProveTimeoutSecs) + 600);
+  static_assert(kProducerRetryBudgetSecs >= specie::consensus::fold::kProveTimeoutSecs,
+                "per-height producer retry budget must cover at least one full IPC prove timeout");
+
+  void SetProducerErrorRetryBaseForTest(std::chrono::milliseconds base) {
+    std::lock_guard<std::mutex> lk(m_producer_wake_mtx);
+    m_producer_error_retry_base = base;
+    m_producer_error_backoff = base;
+  }
+
   int ProducerFailedHeightForTest() const { return m_producer_failed_height.load(); }
   int ProducerCursorHeightForTest() const { return m_producer_cursor_height.load(); }
   uint64_t FrontierRootReplayCountForTest() const { return m_frontier_root_replays; }
@@ -785,6 +803,11 @@ private:
   std::chrono::milliseconds m_coverage_retry_backoff{2000};
   static constexpr std::chrono::milliseconds kCoverageRetryBase{2000};
   static constexpr std::chrono::milliseconds kCoverageRetryMax{60000};
+  bool m_producer_retry_scheduled{false};
+  std::chrono::steady_clock::time_point m_producer_retry_at{};
+  std::chrono::milliseconds m_producer_error_retry_base{5000};
+  std::chrono::milliseconds m_producer_error_backoff{5000};
+  static constexpr std::chrono::milliseconds kProducerErrorRetryMax{300000};
   void ArmCoverageRetry();
   bool RetryWithheldCoverageIfArmed();
   void StartProducerThread();

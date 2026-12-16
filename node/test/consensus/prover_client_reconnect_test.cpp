@@ -471,7 +471,7 @@ int run_stub_daemon(int argc, char** argv) {
     mt = std::thread(stub_main_server_heal, mfd, &never, std::string(mk));
   else
     mt = std::thread(stub_main_server, mfd, &never);
-  std::thread vt(verify_server, vfd, &never);
+  std::thread vt(verify_verdict_server, vfd, &never, 0, std::vector<uint8_t>{0, 0, 0, 0});
   mt.join();
   vt.join();
   return 0;
@@ -1001,6 +1001,65 @@ int main(int argc, char** argv) {
       }
       ::unlink(marker.c_str());
       ::unsetenv("SPC_PC_STUB_BIND_DELAY_MS");
+      ::unsetenv("SPC_PC_STUB_HEAL");
+      ::unsetenv("SPC_PC_STUB_DAEMON");
+      ::unsetenv("SPECIE_PROVERD");
+    }
+  }
+
+  {
+    // Crashed/exited owned daemon must be respawned by ProveBundle (not only on timeout).
+    const std::string cexe = self_exe_path(argv0);
+    if (cexe.empty()) {
+      std::fprintf(stderr, "  (skip crashed-daemon respawn: could not resolve self exe)\n");
+    } else {
+      const std::string marker = "/tmp/spc_pc_crash_" + std::to_string(getpid()) + ".marker";
+      {
+        FILE* f = std::fopen(marker.c_str(), "wb");
+        if (f)
+          std::fclose(f);
+      }
+      ::unsetenv("SPECIE_PROVERD_SOCKET");
+      ::unsetenv("SPC_PC_STUB_BIND_DELAY_MS");
+      ::setenv("SPECIE_PROVERD", cexe.c_str(), 1);
+      ::setenv("SPC_PC_STUB_DAEMON", "1", 1);
+      ::setenv("SPC_PC_STUB_HEAL", marker.c_str(), 1);
+      {
+        ProverClient c(3, 1, 3);
+        CHECK(c.ok(), "crash-respawn: client spawned + attached to healthy stub daemon");
+        if (c.ok()) {
+          const long pid0 = c.daemon_pid();
+          CHECK(pid0 > 0, "crash-respawn: owns a spawned daemon (pid > 0)");
+          std::vector<uint8_t> agg, hdr(292, 0), body, bundle;
+          CHECK(c.ProveBundle({}, hdr, body, bundle, 128, agg) == 0 && !agg.empty(),
+                "crash-respawn: initial ProveBundle succeeds before crash");
+
+          // Kill the owned daemon abruptly so the next call fails with EPIPE/EOF, not timeout.
+          ::kill(static_cast<pid_t>(pid0), SIGKILL);
+          for (int i = 0; i < 40 && ::kill(static_cast<pid_t>(pid0), 0) == 0; ++i)
+            ::usleep(10000);
+
+          agg.clear();
+          const int32_t rc_crash = c.ProveBundle({}, hdr, body, bundle, 128, agg);
+          CHECK(rc_crash == PRODUCER_UNAVAILABLE,
+                "crash-respawn: ProveBundle after crash returns PRODUCER_UNAVAILABLE");
+          const long pid1 = c.daemon_pid();
+          CHECK(pid1 > 0 && pid1 != pid0, "crash-respawn: crashed owned daemon was respawned with a fresh pid");
+
+          agg.clear();
+          const int32_t rc_after = c.ProveBundle({}, hdr, body, bundle, 128, agg);
+          CHECK(rc_after == 0 && !agg.empty(),
+                "crash-respawn: next ProveBundle succeeds immediately against respawned daemon");
+
+          const std::array<uint8_t, 292> vhdr{};
+          const std::array<uint8_t, 32> vcum{}, vgid{};
+          const std::array<uint8_t, 48> vgroot{};
+          const std::vector<uint8_t> vagg(64, 0);
+          const int32_t vrc = c.Verify(1, vhdr, 1, vcum, vgroot, vgid, vagg);
+          CHECK(vrc == 0, "crash-respawn: verify socket reconnects cleanly to respawned daemon");
+        }
+      }
+      ::unlink(marker.c_str());
       ::unsetenv("SPC_PC_STUB_HEAL");
       ::unsetenv("SPC_PC_STUB_DAEMON");
       ::unsetenv("SPECIE_PROVERD");

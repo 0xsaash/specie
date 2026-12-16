@@ -87,7 +87,6 @@ const char* daemon_socket() {
   return nullptr;
 }
 
-constexpr int kProveTimeoutSecs = 1800;
 constexpr int kProveTimeoutMaxSecs = 3 * 3600;
 constexpr int kVerifyTimeoutSecs = 60;
 constexpr int kShutdownGraceSecs = 3;
@@ -303,6 +302,23 @@ long ProverClient::SpawnDaemonProcess() {
 #endif
 
   return pid;
+}
+
+bool ProverClient::IsOwnedDaemonDead() {
+  if (!m_owns_daemon)
+    return false;
+  std::lock_guard<std::mutex> lk(m_pid_mu);
+  if (m_shutting_down.load(std::memory_order_acquire))
+    return false;
+  if (m_pid <= 0)
+    return true;
+  int st = 0;
+  const pid_t w = ::waitpid(static_cast<pid_t>(m_pid), &st, WNOHANG);
+  if (w == static_cast<pid_t>(m_pid) || (w < 0 && errno == ECHILD)) {
+    m_pid = -1;
+    return true;
+  }
+  return false;
 }
 
 void ProverClient::RestartOwnedDaemon(std::chrono::steady_clock::time_point recovery_deadline) {
@@ -683,7 +699,7 @@ int32_t ProverClient::ProveBundle(std::span<const uint8_t> prev_agg,
   int32_t rc = 0;
   bool timed_out = false;
   if (!RequestResilient(m_sock, m_sock_path, p, rc, &out_agg, false, &timed_out)) {
-    if (timed_out)
+    if (timed_out || IsOwnedDaemonDead())
       RestartOwnedDaemon(recovery_deadline);
     return PRODUCER_UNAVAILABLE;
   }

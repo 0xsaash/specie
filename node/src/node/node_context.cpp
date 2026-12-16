@@ -4383,9 +4383,18 @@ void NodeContext::ProducerThreadLoop() {
     {
       std::unique_lock<std::mutex> lk(m_producer_wake_mtx);
       m_producer_idle.store(true);
-      m_producer_wake_cv.wait(lk, [this] { return m_producer_target_set || m_producer_stop.load(); });
-      if (m_producer_stop.load())
-        return;
+      if (m_producer_retry_scheduled) {
+        m_producer_wake_cv.wait_until(lk, m_producer_retry_at, [this] {
+          return m_producer_target_set || m_producer_stop.load();
+        });
+        if (m_producer_stop.load())
+          return;
+        m_producer_retry_scheduled = false;
+      } else {
+        m_producer_wake_cv.wait(lk, [this] { return m_producer_target_set || m_producer_stop.load(); });
+        if (m_producer_stop.load())
+          return;
+      }
       target = m_producer_target_hash;
       m_producer_target_set = false;
       m_producer_idle.store(false);
@@ -4428,8 +4437,7 @@ void NodeContext::ProduceBundleUpTo() {
              reorg_lca);
   const int64_t old_cov = m_producer_env->Cov();
   specie::consensus::fold::DriveTrace trace;
-  constexpr auto kProducerRetryBudget =
-      std::chrono::seconds(specie::consensus::AGG_LAG * specie::consensus::BLOCK_INTERVAL_SECONDS);
+  constexpr auto kProducerRetryBudget = std::chrono::seconds(kProducerRetryBudgetSecs);
   const specie::consensus::fold::DriveResult r =
       specie::consensus::fold::DriveToTarget(*m_producer_env, *m_fold_client, trace, 1000, kProducerRetryBudget);
   const int64_t new_cov = m_producer_env->Cov();
@@ -4521,6 +4529,23 @@ void NodeContext::ProduceBundleUpTo() {
                static_cast<int>(r));
     break;
   }
+  }
+
+  if (new_cov > old_cov || r == specie::consensus::fold::DriveResult::ReachedTarget ||
+      r == specie::consensus::fold::DriveResult::Yielded || r == specie::consensus::fold::DriveResult::Halted) {
+    std::lock_guard<std::mutex> lk(m_producer_wake_mtx);
+    m_producer_error_backoff = m_producer_error_retry_base;
+    m_producer_retry_scheduled = false;
+  }
+
+  if ((r == specie::consensus::fold::DriveResult::SystemError || r == specie::consensus::fold::DriveResult::Stalled) &&
+      new_cov < m_producer_env->Target()) {
+    std::lock_guard<std::mutex> lk(m_producer_wake_mtx);
+    if (!m_producer_stop.load()) {
+      m_producer_retry_at = std::chrono::steady_clock::now() + m_producer_error_backoff;
+      m_producer_retry_scheduled = true;
+      m_producer_error_backoff = std::min(m_producer_error_backoff * 2, kProducerErrorRetryMax);
+    }
   }
 
   if (r == specie::consensus::fold::DriveResult::Yielded && new_cov < m_producer_env->Target()) {
