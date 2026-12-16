@@ -575,6 +575,28 @@ distinguish widened 512-bit arithmetic from wrapping 256-bit
 implementations). Shared vectors are strong boundary checks, not
 proofs of whole-domain implementation equivalence.
 
+At the Rust layer, an isolated on-demand Verus suite
+(\nolinkurl{formal/verus/}; 13~suites, 657~proof obligations, 76~negative
+mutation controls and zero trusted escapes under \texttt{--no-cheating})
+supplements these conformance vectors without adding per-PR CI gates.
+Twenty-two distinct loop-free Rust functions---spanning base-fee
+adjustment (\fld{base_fee_next}), the 21M emission schedule and fee
+rules, the ASERT cubic factor (\fld{cubic_factor}), compact-target
+decoding (\fld{target_from_nbits}), release-verdict codes, signing
+domains and maturity-ring indexing---are mechanically bound verbatim to
+unmodified source bodies under stated preconditions, and
+\fld{asert_target} is bound verbatim over modeled \fld{U256}/\fld{U512}
+helpers. Loop-bearing and stateful modules (\fld{tx_wire},
+\fld{RELBATCH}, C-ABI framing, the 24-peak history MMR, WOTS+/XMSS
+encoding, the state-tree allocator, the relayer journal and
+\fld{apply_releases_12}) are checked as verified models. Enforced
+SHA-256 pins on the production files flag any change to them for
+re-review, and differential tests (\nolinkurl{formal/verus/diff_tests/})
+check \fld{specie-prover}, \fld{specie-fold} and \fld{specie-relayer}
+against reference oracles that mirror the models. This suite covers Rust code
+and models only; C++ consensus enforcement and circuit-to-key provenance
+remain governed by the boundary obligations above.
+
 \subsection{Open security obligations}
 Seven concrete obligations remain open (summarized in
 Appendix~\ref{app:open}):

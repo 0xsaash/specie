@@ -610,6 +610,21 @@ debits the reserve and records the nullifier to prevent a second
 withdrawal. The sole premise for release acceptance is that the foreign
 burn proof verifies under the identified key for the stated burn.
 
+Separate from the Lean kernel development and the Aeneas body decoder,
+an on-demand Verus suite (\nolinkurl{formal/verus/}) checks arithmetic
+safety and invariants on the Rust reference and fold code under
+\texttt{--no-cheating} with zero trusted escapes. Twenty-two distinct
+loop-free Rust functions---including \fld{base_fee_next},
+\fld{cubic_factor}, \fld{target_from_nbits}, \fld{emission} and the
+release-fee and domain helpers---are mechanically bound verbatim to
+their unmodified source bodies, and \fld{asert_target} is bound verbatim
+over modeled \fld{U256}/\fld{U512} limb helpers; the remaining
+loop-bearing codecs and state transitions are checked as verified models,
+with SHA-256 pins that flag any change to the production files for
+re-review and differential tests of the Rust crates against reference
+oracles that mirror the models. Cross-tool equivalence between Verus specifications and Lean
+definitions is reviewed rather than machine-checked.
+
 \section{Findings from witness construction}\label{sec:findings}
 \subsection{Bridge transactions}
 The completeness proof exposed three omissions in the formal ledger

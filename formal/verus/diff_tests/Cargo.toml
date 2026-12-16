@@ -1,0 +1,13 @@
+[package]
+name = "specie-verus-diff-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Isolated differential tests cross-checking formal/verus models against production specie-prover, specie-fold, and specie-relayer crates."
+
+[dev-dependencies]
+specie-prover  = { path = "../../../prover/validity" }
+specie-fold    = { path = "../../../prover/fold/specie-fold" }
+specie-relayer = { path = "../../../relayer" }
+p3-field       = { path = "../../../prover/validity/vendor/plonky3/field" }
+hex            = "0.4"
