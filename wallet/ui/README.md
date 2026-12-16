@@ -33,8 +33,8 @@ connection. Method names and parameter and result types are defined in `src/rpc/
 
 ## Screens
 
-Onboarding, unlock and restore; balance (with maturing coins); send, with fee selection and
-replace-by-fee; receive, with invoices and QR codes; history and receipts; coins (UTXOs);
+Onboarding, unlock and restore; balance (with maturing coins); send, with fee selection,
+expiry and rebroadcast; receive, with invoices and QR codes; history and receipts; coins (UTXOs);
 consolidation; bridge; settings.
 
 Fees are shown as one total. By consensus, part of it (the congestion fee) is burned and the rest
