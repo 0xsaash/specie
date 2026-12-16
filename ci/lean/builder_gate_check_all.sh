@@ -46,4 +46,8 @@ for fx in $fixtures; do
   echo "== $fx"
   tail -3 "$work/builder_gate_check_all.$fx.log"
 done
+if [[ -z ${SKIP_LIVE_RECONCILE:-} ]]; then
+  echo "== live reconcile (parent/child + expansion fixtures)"
+  TRACE_DIR=${TRACE_DIR:-$work} bash ci/lean/reconcile_live.sh || rc=1
+fi
 exit "$rc"
