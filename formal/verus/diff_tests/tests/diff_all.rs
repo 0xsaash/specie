@@ -785,6 +785,7 @@ fn diff_11_state_allocator_journal() {
         gross: 50_000,
         dest_owner: word_of(99),
         source_proof_witness: vec![1, 2, 3],
+        domain: specie_prover::signing_domain::Network::Regtest.domain_limbs(0),
     };
     let nf_hex = word_to_hex(&rec1.derived_nf());
 

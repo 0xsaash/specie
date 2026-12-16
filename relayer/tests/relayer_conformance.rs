@@ -254,6 +254,7 @@ fn make_valid_burn(param_words: &[Word12; 5], cid: &Word12, seed: u32, gross: u6
         gross,
         dest_owner,
         source_proof_witness: wit,
+        domain: specie_prover::signing_domain::Network::Regtest.domain_limbs(0),
     }
 }
 
@@ -654,6 +655,7 @@ fn scenario_c_real_mock_chain_backend_proves_valid_pi_meta_and_refuses_mainnet()
         let res = accept_batch_release_stateless(
             &c,
             &common,
+            specie_prover::signing_domain::Network::Regtest,
             151,
             &placed,
             &wire_w,
@@ -671,6 +673,7 @@ fn scenario_c_real_mock_chain_backend_proves_valid_pi_meta_and_refuses_mainnet()
     let v_bad_anchor = accept_batch_release_stateless(
         &c,
         &common,
+        specie_prover::signing_domain::Network::Regtest,
         151,
         &rels,
         &wire_w,
@@ -687,6 +690,7 @@ fn scenario_c_real_mock_chain_backend_proves_valid_pi_meta_and_refuses_mainnet()
     let v_bad_contract = accept_batch_release_stateless(
         &c,
         &common,
+        specie_prover::signing_domain::Network::Regtest,
         151,
         &rels,
         &wire_w,

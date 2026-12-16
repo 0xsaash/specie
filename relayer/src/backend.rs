@@ -42,6 +42,15 @@ impl Network {
             Self::Regtest => "regtest",
         }
     }
+
+    /// Maps onto the prover signing-domain network; Main is refused by the mock backend.
+    pub fn signing_network(self) -> Option<specie_prover::signing_domain::Network> {
+        match self {
+            Self::Main => Some(specie_prover::signing_domain::Network::Mainnet),
+            Self::Test => Some(specie_prover::signing_domain::Network::Testnet),
+            Self::Regtest => Some(specie_prover::signing_domain::Network::Regtest),
+        }
+    }
 }
 
 /// Source-chain burn with an opaque chain-specific inclusion witness.
@@ -52,6 +61,8 @@ pub struct BurnRecord {
     pub gross: u64,
     pub dest_owner: Word12,
     pub source_proof_witness: Vec<u8>,
+    /// Signing-domain pair this burn names, four 16-bit limbs, low first.
+    pub domain: [u32; 4],
 }
 
 impl BurnRecord {
@@ -126,11 +137,7 @@ pub fn mock_translator_vk_commit() -> Word12 {
             w(0x01),
             w(0x02),
             w(0x03),
-            &[BatchBurnWitness {
-                gross_amount: 1,
-                dest_owner: w(0x04),
-                burn_id: w(0x05),
-            }],
+            &[BatchBurnWitness::new(1, w(0x04), w(0x05))],
         );
         let (sample_vd, _) = wrap_real_batch_burn_cached(&sample_bundle);
         wrap_vk_commit_field(&sample_vd)
@@ -142,6 +149,7 @@ pub struct MockChainBackend {
     chain_id: Word12,
     param_words: [Word12; 5],
     vk_commit: Word12,
+    domain: [u32; 4],
 }
 
 impl MockChainBackend {
@@ -155,10 +163,15 @@ impl MockChainBackend {
             return Err("MockChainBackend: param_words[3] (RELEASE_VK_COMMIT) does not match mock translator VK".to_string());
         }
         let cid = chain_id_12(&Consts24::frozen(), &param_words);
+        let domain = network
+            .signing_network()
+            .expect("MockChainBackend already refused mainnet")
+            .domain_limbs(0);
         Ok(Self {
             chain_id: cid,
             param_words,
             vk_commit: expected_vk,
+            domain,
         })
     }
 
@@ -237,6 +250,7 @@ impl ChainProofBackend for MockChainBackend {
                 gross_amount: b.gross,
                 dest_owner: b.dest_owner,
                 burn_id: b.burn_id,
+                domain: b.domain,
             })
             .collect();
 

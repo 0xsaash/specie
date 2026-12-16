@@ -10,6 +10,7 @@ use specie_fold::screen::{accept_batch_release_stateless, ReleaseScreenVerdict};
 use specie_fold::vk::{deserialize_wrap_proof, verify_against_witnessed_wrap};
 use specie_fold::*;
 use specie_prover::bridge_register::chain_id_12;
+use specie_prover::signing_domain::Network;
 use specie_prover::bridge_verify::{expected_nf, BatchBurnWitness};
 use specie_prover::poseidon2::F;
 use specie_prover::poseidon2_w24::{Consts24, Word12};
@@ -27,12 +28,13 @@ fn per_release_native_verify_time() {
     let c = Consts24::frozen();
     let common = canonical_batch_burn_common();
     let h = AGG_LAG + 1;
+    let _guard = TraceDomainGuard::set(Network::Regtest, h);
 
     let burn_contract = w(0x9);
     let anchor = w(0x11);
     let (probe_bundle, _) = make_batch_burn_bundle(
         w(1), w(2), w(3),
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: w(4), burn_id: w(6) }],
+        &[BatchBurnWitness::new(1, w(4), w(6) )],
     );
     let vk_commit = wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe_bundle).0);
     let param_words: [Word12; 5] = [
@@ -47,7 +49,9 @@ fn per_release_native_verify_time() {
     let nf = expected_nf(&c, &chain_id, &burn_id);
     let (bundle, _) = make_batch_burn_bundle(
         chain_id, anchor, burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id }],
+        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: Network::Regtest.domain_limbs(h),
+        }],
     );
     let (bd, bp) = wrap_real_batch_burn_cached(&bundle);
     let batch_w = specie_fold::ReleaseWitness { burn_vo: bd.verifier_only.clone(), burn_proof: bp, param_words }
@@ -57,7 +61,7 @@ fn per_release_native_verify_time() {
 
     let check = || {
         accept_batch_release_stateless(
-            &c, &common, h, &[rel], &batch_w, &vk_commit, &burn_contract, &anchor,
+            &c, &common, Network::Regtest, h, &[rel], &batch_w, &vk_commit, &burn_contract, &anchor,
         )
     };
 

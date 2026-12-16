@@ -37,6 +37,24 @@ pub struct BurnItem {
     pub nf: Word12,
 }
 
+/// Signing-domain limbs a burn or batch names: `(n0, n1, d0, d1)`, low 16-bit limbs first.
+#[inline]
+pub fn burn_domain() -> [u32; 4] {
+    crate::signing_domain::trace_signing_domain()
+}
+
+/// Seed Word of the batch statement fold: tag, count, then the four domain limbs.
+pub fn batch_seed(count: u32, domain: [u32; 4]) -> Word12 {
+    let mut acc = ZERO12;
+    acc[0] = F::new(DOM_BURN_BATCH);
+    acc[1] = F::new(count);
+    acc[2] = F::new(domain[0]);
+    acc[3] = F::new(domain[1]);
+    acc[4] = F::new(domain[2]);
+    acc[5] = F::new(domain[3]);
+    acc
+}
+
 /// Public inputs of a batch release proof: chain, anchor, contract, digest and count.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BatchBurnPIs {
@@ -57,10 +75,8 @@ pub const BATCH_WRAP_NUM_PIS: usize = BATCH_NUM_PIS + 8;
 
 // spec: def:release
 /// Folds the batch seed and each (amount, dest, nf) into the canonical statement digest.
-pub fn batch_statement_digest(c: &Consts24, items: &[BurnItem]) -> Word12 {
-    let mut acc = ZERO12;
-    acc[0] = F::new(DOM_BURN_BATCH);
-    acc[1] = F::new(items.len() as u32);
+pub fn batch_statement_digest(c: &Consts24, items: &[BurnItem], domain: [u32; 4]) -> Word12 {
+    let mut acc = batch_seed(items.len() as u32, domain);
     for it in items {
         acc = hash_two_n12(c, &acc, &amount_word_12(it.gross_amount));
         acc = hash_two_n12(c, &acc, &it.dest_owner);
@@ -76,13 +92,14 @@ impl BatchBurnPIs {
         anchored_head: Word12,
         burn_contract: Word12,
         items: &[BurnItem],
+        domain: [u32; 4],
     ) -> Self {
         assert!(!items.is_empty() && items.len() <= crate::registry_w24::MAX_BRIDGE_PROOFS as usize);
         Self {
             chain_id,
             anchored_head,
             burn_contract,
-            batch_digest: batch_statement_digest(c, items),
+            batch_digest: batch_statement_digest(c, items, domain),
             batch_count: items.len() as u32,
         }
     }
@@ -112,9 +129,16 @@ pub struct BatchBurnWitness {
     pub gross_amount: u64,
     pub dest_owner: Word12,
     pub burn_id: Word12,
+    /// Signing-domain pair this burn names, four 16-bit limbs, low first.
+    pub domain: [u32; 4],
 }
 
 impl BatchBurnWitness {
+    /// A burn naming the trace-time signing domain.
+    pub fn new(gross_amount: u64, dest_owner: Word12, burn_id: Word12) -> Self {
+        Self { gross_amount, dest_owner, burn_id, domain: burn_domain() }
+    }
+
     pub fn to_item(&self, c: &Consts24, chain_id: &Word12) -> BurnItem {
         BurnItem {
             gross_amount: self.gross_amount,
@@ -131,7 +155,8 @@ const BB_GHI: usize = BB_GLO + 1;
 const BB_GBITS: usize = BB_GHI + 1;
 const BB_DEST: usize = BB_GBITS + 32;
 const BB_BURNID: usize = BB_DEST + N2;
-const BB_ACC: usize = BB_BURNID + N2;
+const BB_DOM: usize = BB_BURNID + N2;
+const BB_ACC: usize = BB_DOM + 4;
 const BB_NF_PERM: usize = BB_ACC + N2;
 const BB_F_AMT: usize = BB_NF_PERM + PB2;
 const BB_F_DEST: usize = BB_F_AMT + PB2;
@@ -153,7 +178,8 @@ pub fn build_batch_trace_and_pis(
         burns.len()
     );
     let items: Vec<BurnItem> = burns.iter().map(|b| b.to_item(c, &chain_id)).collect();
-    let pis = BatchBurnPIs::from_items(c, chain_id, anchored_head, burn_contract, &items);
+    let domain = burns[0].domain;
+    let pis = BatchBurnPIs::from_items(c, chain_id, anchored_head, burn_contract, &items, domain);
     let trace = build_batch_trace(c, &chain_id, burns);
     (trace, pis)
 }
@@ -171,9 +197,7 @@ pub fn build_batch_trace(
     );
     let b_cnt = burns.len();
     let mut values = vec![F::zero(); BATCH_BURN_ROWS * BATCH_WIDTH];
-    let mut acc = ZERO12;
-    acc[0] = F::new(DOM_BURN_BATCH);
-    acc[1] = F::new(b_cnt as u32);
+    let mut acc = batch_seed(b_cnt as u32, burns[0].domain);
     let mut cnt = 0u32;
 
     for row in 0..BATCH_BURN_ROWS {
@@ -201,6 +225,11 @@ pub fn build_batch_trace(
         }
         values[base + BB_DEST..base + BB_DEST + N2].copy_from_slice(&dest);
         values[base + BB_BURNID..base + BB_BURNID + N2].copy_from_slice(&burn_id);
+        if active {
+            for k in 0..4 {
+                values[base + BB_DOM + k] = F::new(burns[row].domain[k]);
+            }
+        }
         values[base + BB_ACC..base + BB_ACC + N2].copy_from_slice(&acc);
 
         let mut nf_in = [F::zero(); W2];
@@ -271,7 +300,7 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BatchBurnAttestAir {
         builder.when_first_row().assert_eq(active.clone(), one.clone());
         builder.when_transition().assert_zero(inactive.clone() * next_active.clone());
         builder.when_first_row().assert_eq(l(BB_CNT), one.clone());
-        builder.when_transition().assert_eq(next[BB_CNT].into(), l(BB_CNT) + next_active);
+        builder.when_transition().assert_eq(next[BB_CNT].into(), l(BB_CNT) + next_active.clone());
         builder.when_last_row().assert_eq(l(BB_CNT), cnt_pi.clone());
 
         builder.assert_zero(inactive.clone() * l(BB_GLO));
@@ -296,7 +325,14 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BatchBurnAttestAir {
 
         builder.when_first_row().assert_eq(l(BB_ACC), AB::Expr::from(F::new(DOM_BURN_BATCH)));
         builder.when_first_row().assert_eq(l(BB_ACC + 1), cnt_pi);
-        for i in 2..N2 {
+        for i in 0..4 {
+            builder.when_first_row().assert_eq(l(BB_ACC + 2 + i), l(BB_DOM + i));
+            builder.assert_zero(inactive.clone() * l(BB_DOM + i));
+            builder.when_transition().assert_zero(
+                next_active.clone() * (next[BB_DOM + i].into() - l(BB_DOM + i)),
+            );
+        }
+        for i in 6..N2 {
             builder.when_first_row().assert_zero(l(BB_ACC + i));
         }
 
@@ -1062,19 +1098,26 @@ mod tests {
         let bc = w(3);
         let a = BurnItem { gross_amount: 25_000, dest_owner: w(10), nf: expected_nf(&c, &cid, &w(100)) };
         let b = BurnItem { gross_amount: 40_000, dest_owner: w(11), nf: expected_nf(&c, &cid, &w(101)) };
-        let pis = BatchBurnPIs::from_items(&c, cid, ag, bc, &[a, b]);
+        let domain = burn_domain();
+        let pis = BatchBurnPIs::from_items(&c, cid, ag, bc, &[a, b], domain);
         let flat = pis.to_pis();
         assert_eq!(flat.len(), BATCH_NUM_PIS);
         assert_eq!(BATCH_NUM_PIS, 49);
         assert_eq!(BATCH_WRAP_NUM_PIS, 57);
         assert_eq!(flat[BATCH_PI_COUNT], F::new(2));
-        assert_ne!(batch_statement_digest(&c, &[a, b]), batch_statement_digest(&c, &[b, a]));
-        assert_ne!(batch_statement_digest(&c, &[a, b]), batch_statement_digest(&c, &[a]));
+        assert_ne!(batch_statement_digest(&c, &[a, b], domain), batch_statement_digest(&c, &[b, a], domain));
+        assert_ne!(batch_statement_digest(&c, &[a, b], domain), batch_statement_digest(&c, &[a], domain));
         let mut a_amt = a; a_amt.gross_amount += 1;
-        assert_ne!(batch_statement_digest(&c, &[a, b]), batch_statement_digest(&c, &[a_amt, b]));
+        assert_ne!(batch_statement_digest(&c, &[a, b], domain), batch_statement_digest(&c, &[a_amt, b], domain));
         let mut a_dest = a; a_dest.dest_owner = w(99);
-        assert_ne!(batch_statement_digest(&c, &[a, b]), batch_statement_digest(&c, &[a_dest, b]));
+        assert_ne!(batch_statement_digest(&c, &[a, b], domain), batch_statement_digest(&c, &[a_dest, b], domain));
         let mut a_nf = a; a_nf.nf = w(98);
-        assert_ne!(batch_statement_digest(&c, &[a, b]), batch_statement_digest(&c, &[a_nf, b]));
+        assert_ne!(batch_statement_digest(&c, &[a, b], domain), batch_statement_digest(&c, &[a_nf, b], domain));
+        let other = crate::signing_domain::Network::Regtest.domain_limbs(0);
+        assert_ne!(
+            batch_statement_digest(&c, &[a, b], domain),
+            batch_statement_digest(&c, &[a, b], other),
+            "the domain limbs must reach the batch seed"
+        );
     }
 }

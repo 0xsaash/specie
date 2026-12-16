@@ -18,8 +18,8 @@ use p3_uni_stark::{get_log_quotient_degree, prove, verify};
 use specie_prover::air::bridge_block24::{
     build_trace_and_pis, pi_batch_off, BridgeBlock24Air, BridgeBlockPIs, BridgeBlockWitness,
     BridgeLockWitness, BridgeOpWitness, BridgeRegisterWitness, BridgeReleaseWitness,
-    BATCH_OFF_ANCHOR, BATCH_OFF_BURN_CONTRACT, BATCH_OFF_DIGEST, BATCH_OFF_VK_COMMIT, MAX_BATCHES,
-    MAX_OPS, NUM_PIS, TOTAL_ROWS, WIDTH,
+    BATCH_OFF_ANCHOR, BATCH_OFF_BURN_CONTRACT, BATCH_OFF_DIGEST, BATCH_OFF_VK_COMMIT, CHAIN_ID_INV,
+    MAX_BATCHES, MAX_OPS, NUM_PIS, TOTAL_ROWS, WIDTH,
 };
 use specie_prover::air::chain_id_fold24::NW as CID_NW;
 use specie_prover::bridge_register::chain_id_12;
@@ -238,7 +238,7 @@ fn bridge_block_air_degree_and_empty_block() {
 
     let reg = Registry::seeded();
     let nulls = Nullifier::seeded();
-    let w = BridgeBlockWitness {
+    let w = BridgeBlockWitness { height: 0,
         reg_in: reg.root(&c),
         null_in: nulls.root(&c),
         bd_in: ZERO12,
@@ -287,7 +287,7 @@ fn bridge_block_air_same_block_reg_multi_lock_release() {
     let w_rel1 = step_release(&c, &mut reg, &mut nulls, 3, 10, gross1, net1, dest1, nf1, 0, params_a);
     let w_rel2 = step_release(&c, &mut reg, &mut nulls, 3, 11, gross2, net2, dest2, nf2, 0, params_a);
 
-    let w = BridgeBlockWitness {
+    let w = BridgeBlockWitness { height: 0,
         reg_in,
         null_in,
         bd_in: ZERO12,
@@ -360,10 +360,38 @@ fn bridge_block_air_same_block_reg_multi_lock_release() {
             BurnItem { gross_amount: gross1, dest_owner: dest1, nf: nf1 },
             BurnItem { gross_amount: gross2, dest_owner: dest2, nf: nf2 },
         ],
+        specie_prover::signing_domain::trace_signing_domain(),
     );
     assert!(pis.batches[0].active);
     assert_eq!(pis.batches[0].count, 2);
     assert_eq!(pis.batches[0].digest, expected_batch.batch_digest);
+    let other_domain = specie_prover::signing_domain::Network::Regtest.domain_limbs(0);
+    let wrong_batch = BatchBurnPIs::from_items(
+        &c,
+        cid_a,
+        params_a[specie_prover::tx_wire::pw::ANCHOR_GENESIS],
+        params_a[specie_prover::tx_wire::pw::BURN_CONTRACT],
+        &[
+            BurnItem { gross_amount: gross1, dest_owner: dest1, nf: nf1 },
+            BurnItem { gross_amount: gross2, dest_owner: dest2, nf: nf2 },
+        ],
+        other_domain,
+    );
+    assert_ne!(
+        expected_batch.batch_digest, wrong_batch.batch_digest,
+        "Mainnet and Regtest batch seeds must differ"
+    );
+    {
+        let (tr, _) = build_trace_and_pis(&c, &w);
+        let mut bad_pi = pis.to_vec();
+        let off = pi_batch_off(0) + BATCH_OFF_DIGEST;
+        bad_pi[off..off + 12].copy_from_slice(&wrong_batch.batch_digest);
+        let air = BridgeBlock24Air { c: c.clone() };
+        assert!(
+            std::panic::catch_unwind(|| p3_uni_stark::check_constraints(&air, &tr, &bad_pi)).is_err(),
+            "a batch digest naming the wrong domain must fail to prove"
+        );
+    }
     assert_eq!(pis.batches[0].chain_id, cid_a);
     assert_eq!(pis.batches[0].anchor, params_a[specie_prover::tx_wire::pw::ANCHOR_GENESIS]);
     assert_eq!(pis.batches[0].burn_contract, params_a[specie_prover::tx_wire::pw::BURN_CONTRACT]);
@@ -431,7 +459,7 @@ fn bridge_block_air_full_k32_m4_interleaved() {
     }
     assert_eq!(ops.len(), MAX_OPS);
 
-    let w = BridgeBlockWitness { reg_in, null_in, bd_in: ZERO12, ops };
+    let w = BridgeBlockWitness { height: 0, reg_in, null_in, bd_in: ZERO12, ops };
     let (pis, prove_s) = prove_and_verify(&c, &w).expect("full K=32 M=4 block must verify");
     eprintln!("[bridge_block_air] full K=32 M=4 interleaved block prove+verify OK in {prove_s:.3}s");
 
@@ -444,6 +472,7 @@ fn bridge_block_air_full_k32_m4_interleaved() {
             params[m][specie_prover::tx_wire::pw::ANCHOR_GENESIS],
             params[m][specie_prover::tx_wire::pw::BURN_CONTRACT],
             &batch_items[m],
+            specie_prover::signing_domain::trace_signing_domain(),
         );
         assert!(pis.batches[m].active);
         assert_eq!(pis.batches[m].count, 6);
@@ -461,7 +490,7 @@ fn active_lock_requires_a_nonzero_chain_id() {
     reg.register(&cid, &word(42)).unwrap();
     let reg_in = reg.root(&c);
     let lock = step_lock(&c, &mut reg, 0, &cid, MIN_LOCK_AMOUNT, 1, word(11), word(12));
-    let witness = |op| BridgeBlockWitness {
+    let witness = |op| BridgeBlockWitness { height: 0,
         reg_in, null_in: Nullifier::seeded().root(&c), bd_in: ZERO12,
         ops: vec![BridgeOpWitness::Lock(op)],
     };
@@ -470,7 +499,9 @@ fn active_lock_requires_a_nonzero_chain_id() {
     let public = pis.to_vec();
     p3_uni_stark::check_constraints(&air, &trace, &public);
     // Mutate only the inverse witness. Every other constraint still has its honest input.
-    trace.values[WIDTH - 1] = F::zero();
+    // Limb 11 is the only nonzero chain-id limb; its inverse is at CHAIN_ID_INV+11
+    // (A6 appended FD columns after the inverse, so WIDTH-1 is no longer that cell).
+    trace.values[CHAIN_ID_INV + 11] = F::zero();
     assert!(std::panic::catch_unwind(|| p3_uni_stark::check_constraints(&air, &trace, &public)).is_err(),
         "a missing inverse on an active lock must be constraint-rejected");
 
@@ -512,7 +543,7 @@ fn bridge_block_air_adversarial_negatives() {
         let mut bad_p = make_params(99);
         bad_p[specie_prover::tx_wire::pw::CFG][0] = F::new(ENVELOPE_VERSION_V1 + 1);
         let (_, wr) = step_register(&c, &mut reg, 0, bad_p);
-        let w = BridgeBlockWitness { reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         assert!(!verify_trace(tr, &pis.to_vec()), "bad envelope version must be rejected");
     }
@@ -523,7 +554,7 @@ fn bridge_block_air_adversarial_negatives() {
         let mut bad_p = make_params(100);
         bad_p[specie_prover::tx_wire::pw::CFG][2] = F::new(1);
         let (_, wr) = step_register(&c, &mut reg, 0, bad_p);
-        let w = BridgeBlockWitness { reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         assert!(!verify_trace(tr, &pis.to_vec()), "nonzero cfg reserved limb must be rejected");
     }
@@ -540,7 +571,7 @@ fn bridge_block_air_adversarial_negatives() {
         let net = over_gross - 1000;
         let nf = expected_nf(&c, &cid, &word(901));
         let w_rel = step_release(&c, &mut reg, &mut nulls, 0, 1, over_gross, net, word(902), nf, 0, params);
-        let w = BridgeBlockWitness { reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(w_rel)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(w_rel)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         assert!(!verify_trace(tr, &pis.to_vec()), "gross > MAX_RELEASE_AMOUNT must be rejected");
     }
@@ -576,7 +607,7 @@ fn bridge_block_air_adversarial_negatives() {
             prev_leaf: ZERO12,
             prev_sibs,
         };
-        let w = BridgeBlockWitness { reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         assert!(!verify_trace(tr, &pis.to_vec()), "a skipped allocation slot must be rejected");
     }
@@ -611,7 +642,7 @@ fn bridge_block_air_adversarial_negatives() {
             prev_leaf,
             prev_sibs,
         };
-        let w = BridgeBlockWitness { reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in: base_nulls.root(&c), bd_in: ZERO12, ops: vec![BridgeOpWitness::Register(wr)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         assert!(!verify_trace(tr, &pis.to_vec()), "duplicate chain_id registration must be rejected");
     }
@@ -674,7 +705,7 @@ fn bridge_block_air_adversarial_negatives() {
             null_prev_leaf,
             null_prev_sibs,
         };
-        let w = BridgeBlockWitness {
+        let w = BridgeBlockWitness { height: 0,
             reg_in,
             null_in,
             bd_in: ZERO12,
@@ -693,7 +724,7 @@ fn bridge_block_air_adversarial_negatives() {
         let net = gross - release_fee(100, gross);
         let nf = expected_nf(&c, &cid, &word(960));
         let r1 = step_release(&c, &mut reg, &mut nulls, 0, 1, gross, net, word(961), nf, 0, params);
-        let w = BridgeBlockWitness { reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(r1)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(r1)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         let base_pi = pis.to_vec();
         assert!(verify_trace(tr.clone(), &base_pi), "honest baseline must verify");
@@ -768,7 +799,7 @@ fn bridge_block_air_adversarial_negatives() {
             null_prev_leaf,
             null_prev_sibs,
         };
-        let w = BridgeBlockWitness { reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(w_rel)] };
+        let w = BridgeBlockWitness { height: 0, reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(w_rel)] };
         let (tr, pis) = build_trace_and_pis(&c, &w);
         assert!(!verify_trace(tr, &pis.to_vec()), "reserve underflow must be rejected");
     }
@@ -782,7 +813,7 @@ fn bridge_block_air_adversarial_negatives() {
             let net = gross - release_fee(100, gross);
             let nf = expected_nf(&c, &cid, &word(980));
             let r = step_release(&c, &mut reg, &mut nulls, 0, 5, gross, net, word(981), nf, 0, params);
-            let w = BridgeBlockWitness { reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(r)] };
+            let w = BridgeBlockWitness { height: 0, reg_in, null_in, bd_in: ZERO12, ops: vec![BridgeOpWitness::Release(r)] };
             prove_and_verify(&c, &w).expect("rounding pair block must verify").0
         };
         let p1 = make_single(21_249);

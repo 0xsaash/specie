@@ -871,6 +871,7 @@ bool NodeContext::Startup() {
       return true;
     };
     env.get_verifier = [this]() -> specie::consensus::fold::ReleaseVerifier* { return m_release_verifier; };
+    env.network_id = SigningNetworkId();
     env.now_unix = []() -> int64_t { return GetTime<std::chrono::seconds>().count(); };
     env.on_admitted = [this](const specie::tx::BatchId& id, int64_t source_peer_id) {
       std::function<void(const uint256&, int64_t)> fn;
@@ -2718,9 +2719,15 @@ int32_t NodeContext::VerifyReleaseBundle(const specie::tx::BlockRelease& r,
   for (size_t k = 0; k < specie::tx::pw::COUNT; ++k)
     std::memcpy(params.data() + k * 48, w.params[k].data(), 48);
   const auto abi_releases = specie::tx::EncodePlacedAbiReleases(std::span<const specie::tx::BlockRelease>(&r, 1));
-  const int32_t code =
-      m_release_verifier
-          ->VerifyBatch(next_height, abi_releases, w.proof, w.vk, params, reg->vk_commit, reg->burn_contract, *anchor);
+  const int32_t code = m_release_verifier->VerifyBatch(SigningNetworkId(),
+                                                       next_height,
+                                                       abi_releases,
+                                                       w.proof,
+                                                       w.vk,
+                                                       params,
+                                                       reg->vk_commit,
+                                                       reg->burn_contract,
+                                                       *anchor);
   switch (code) {
   case 0:
     reason = "ACCEPT — would connect";

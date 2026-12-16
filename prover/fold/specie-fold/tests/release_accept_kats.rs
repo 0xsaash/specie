@@ -85,6 +85,7 @@ fn release_accept_kats_reproduce_prod() {
     use specie_fold::pipeline::canonical_batch_burn_common;
     use specie_fold::screen::accept_batch_release_stateless;
     use specie_prover::poseidon2_w24::{Consts24, Word12, ZERO12};
+    use specie_prover::signing_domain::Network;
     use specie_prover::tx_wire::{word_from_bytes_checked_12, WireBatchWitness, WireReleaseGross};
 
     let c = Consts24::frozen();
@@ -125,6 +126,7 @@ fn release_accept_kats_reproduce_prod() {
         let got = accept_batch_release_stateless(
             &c,
             &common,
+            Network::Regtest,
             height,
             &rels,
             &wit,

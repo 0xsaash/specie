@@ -626,7 +626,7 @@ $\mathit{next\_index}$ occupies limb~$0$ of its Word; $\mathit{next\_value}$ is 
 $64$-bit balance in place, preserving the leaf's key, successor and static-anchor fields
 (Rule~\ref{rule:staticanchor}). A lock credit is valid only if
 $\mathit{balance}+a_{\mathrm{lock}}<2^{64}$, using exact integer arithmetic.
-Release eligibility and debit follow Rule~\ref{rule:bridgein}(0), (3).
+Release eligibility and debit follow Rule~\ref{rule:bridgein}(0), (4).
 
 \paragraph{Genesis.} The sentinel's $\mathit{anchor\_state}$, counter,
 balance and last-advance height are zero.
@@ -872,15 +872,17 @@ has been burned cannot be burned again.
 Define the batch statement digest by the Word fold (Def.~\ref{def:wordfold}):\par}
 \[
 \begin{aligned}
-\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},\mathit{domain},0^{9}];\\
+\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},n_0,n_1,d_0,d_1,0^{6}];\\
 &\mathrm{amount\_word}(a_0),\,\mathit{dest\_owner}_0,\,\mathit{nf}_0,\;\ldots,\\
 &\mathrm{amount\_word}(a_{b_{\mathrm{cnt}}-1}),\,\mathit{dest\_owner}_{b_{\mathrm{cnt}}-1},\,\mathit{nf}_{b_{\mathrm{cnt}}-1}\Bigr),
 \end{aligned}
 \]
-where $\mathit{domain}$ is the Word carrying the named pair exactly as transaction
-structure Words carry fee and expiry limbs (low limbs first). The batch proof
-generator constrains every burn event's recorded domain to equal the batch domain;
-folding a supplied domain without the per-burn equality is not sufficient.
+where $(n_0,n_1,d_0,d_1)$ are the four 16-bit limbs of the named pair
+$(\texttt{network\_id},\texttt{fork\_id})$, packed low limb first as transaction
+structure Words pack that pair (limbs 8--11). The seed is one Word of twelve field
+elements; the pair is not a single limb. The batch proof generator constrains every
+burn event's recorded domain to equal the batch domain; folding a supplied domain
+without the per-burn equality is not sufficient.
 
 A batch release proof exposes $49$ statement field elements (four Words and one scalar) in this order:
 \[
@@ -1016,22 +1018,22 @@ $b_{\mathrm{cnt}}$ equals the batch's release count in this single block (batch 
 $b_{\mathrm{cnt}}$ committed releases MUST be included together in order, with no partial consumption);
 and its $\mathit{batch\_digest}$ equals the Word fold
 of Def.~\ref{def:release} computed directly from the release section's wire gross amounts and fields
-\item[\textbf{(2) Domain.}] The batch's $\mathit{domain}$ limb (Def.~\ref{def:release})
-names the signing-domain pair $(\texttt{network\_id},\texttt{fork\_id})$ computed
-from the network's schedule at the release height. Native validation and the composed
-block proof MUST enforce the equality; a batch naming any other pair is invalid
-(\texttt{BridgeReleaseDomainMismatch}).
 $(a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$, from which each release's $\mathit{release\_fee}(a_j,h)$
 and minted coin amount $\mathit{net}_j=a_j-\mathit{release\_fee}(a_j,h)$ are deterministically derived
 at inclusion height $h$. A verified proof failing any of these equalities is invalid
 (\texttt{BridgeReleaseUnboundPI}).\par
  Native validation of the body's release-witness section and the chain aggregate MUST both enforce these checks. The block algebraic intermediate representation (AIR)
 binds release effects but does not verify the spend-layer batch proof.
-\item[\textbf{(2) No replay.}]Applied sequentially in block order, each release's key $v$ derived by
+\item[\textbf{(2) Domain.}] The batch digest's four domain limbs (Def.~\ref{def:release})
+name the signing-domain pair $(\texttt{network\_id},\texttt{fork\_id})$ computed
+from the network's schedule at the release height. Native validation and the composed
+block proof MUST enforce the equality; a batch naming any other pair is invalid
+(\texttt{BridgeReleaseDomainMismatch}).
+\item[\textbf{(3) No replay.}]Applied sequentially in block order, each release's key $v$ derived by
 Def.~\ref{def:nullifierset} from $(\mathit{chain\_id},\mathit{nf})$ is absent from the running nullifier tree
 and is inserted by that release. A release whose key already exists in the tree or repeats an earlier release
 in the same block is invalid (\texttt{BridgeReleaseReplayedNullifier}).
-\item[\textbf{(3) Reserve decrement.}]{\raggedright Applied sequentially in block order against the running
+\item[\textbf{(4) Reserve decrement.}]{\raggedright Applied sequentially in block order against the running
 registry balance after this block's registrations and locks (Rule~\ref{rule:transition}), each release satisfies
 $\mathit{balance}[\mathit{chain\_id}]\ge a$ (\texttt{BridgeReleaseReserveUnderflow}) and sets
 $\mathit{balance}'[\mathit{chain\_id}]=\mathit{balance}[\mathit{chain\_id}]-a$;
@@ -1501,7 +1503,7 @@ net balance update
 -\sum_{\text{release at }c} a,
 \]
 subject to every intermediate release satisfying $\mathit{balance}_{\mathrm{cur}}[c]\ge a$
-at its step in the sequence (Rule~\ref{rule:bridgein}(3)).
+at its step in the sequence (Rule~\ref{rule:bridgein}(4)).
 The resulting state and ring roots MUST equal \texttt{stateRoot} and \texttt{ringRoot},
 respectively. The resulting registry and nullifier roots, together with this block's
 $\mathit{bridgeOpDigest}$, MUST give \texttt{bridgeRoot} under its header-commitment
@@ -1779,8 +1781,8 @@ equation in Rule~\ref{rule:validtx}.
 \item \texttt{ParamMismatch}: Rule~\ref{rule:bridgein}(1), parameter or anchor binding.
 \item \texttt{BridgeReleaseBadProof}: Rule~\ref{rule:bridgein}(1), proof/VK decoding, verification or VK commitment.
 \item \texttt{BridgeReleaseUnboundPI}: Rule~\ref{rule:bridgein}(1) and Def.~\ref{def:release}, PI equalities after proof verification.
-\item \texttt{BridgeReleaseReplayedNullifier}: Rule~\ref{rule:bridgein}(2), key uniqueness.
-\item \texttt{BridgeReleaseReserveUnderflow}: Rule~\ref{rule:bridgein}(3), sufficient balance.
+\item \texttt{BridgeReleaseReplayedNullifier}: Rule~\ref{rule:bridgein}(3), key uniqueness.
+\item \texttt{BridgeReleaseReserveUnderflow}: Rule~\ref{rule:bridgein}(4), sufficient balance.
 \item \texttt{BridgeReleaseMalformed}: a non-canonical Word in $\mathit{chain\_id}$, $\mathit{dest\_owner}$,
 or $\mathit{nf}$.
 

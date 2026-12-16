@@ -30,7 +30,8 @@ struct MockReleaseVerifier final : ReleaseVerifier {
   };
   std::vector<Call> calls;
 
-  int32_t VerifyBatch(uint64_t height,
+  int32_t VerifyBatch(uint32_t,
+                      uint64_t height,
                       std::span<const uint8_t> releases_bytes,
                       std::span<const uint8_t> proof,
                       std::span<const uint8_t> vk,

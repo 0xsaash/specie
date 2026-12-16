@@ -203,6 +203,35 @@ pub fn c_bridge_fold_weld(
     (reg_latest, null_latest, bridge_root)
 }
 
+/// When the block has a nonzero bridge-op digest, the compressed bridge aggregate's extra
+/// public inputs (network then height, after the 72 core roots) equal the block's pair.
+/// The dummy identity aggregate is skipped: it is baked once and must not pin a network.
+pub fn c_bind_bridge_domain(
+    b: &mut CircuitBuilder<KoalaBear, D, NHO>,
+    agg_pis: &[Target],
+    block_network: &[Target],
+    block_height_lo: Target,
+    block_height_hi: Target,
+    block_digest: &[Target; 12],
+) {
+    let extra = specie_prover::air::bridge_block24::PI_CORE_COUNT;
+    debug_assert!(agg_pis.len() >= extra + 4, "compressed bridge wrap exposes core roots plus network and height");
+    debug_assert_eq!(block_network.len(), 2);
+    let bd_all_zero = c_all_zero12(b, block_digest);
+    let bridge_sel = b.not(bd_all_zero);
+    for i in 0..2 {
+        let diff = b.sub(agg_pis[extra + i], block_network[i]);
+        let g = b.mul(bridge_sel.target, diff);
+        b.assert_zero(g);
+    }
+    let d_lo = b.sub(agg_pis[extra + 2], block_height_lo);
+    let g_lo = b.mul(bridge_sel.target, d_lo);
+    b.assert_zero(g_lo);
+    let d_hi = b.sub(agg_pis[extra + 3], block_height_hi);
+    let g_hi = b.mul(bridge_sel.target, d_hi);
+    b.assert_zero(g_hi);
+}
+
 // spec: def:powdigest
 /// Left fold of the pow_words into the 12-limb proof-of-work digest.
 pub fn c_pow_fold(

@@ -15,6 +15,7 @@ use specie_fold::pipeline::{
 use specie_fold::screen::accept_batch_release_stateless;
 use specie_fold::*;
 use specie_prover::bridge_register::chain_id_12;
+use specie_prover::signing_domain::Network;
 use specie_prover::bridge_verify::{expected_nf, BatchBurnWitness};
 use specie_prover::poseidon2::F;
 use specie_prover::poseidon2_w24::{Consts24, Word12};
@@ -64,6 +65,7 @@ struct Fixture {
 }
 
 fn bake_batch(c: &Consts24, height: u64, grosses: &[u64], seed: u32) -> Fixture {
+    let _guard = TraceDomainGuard::set(Network::Regtest, height);
     let burn_contract = w(0x0009 + seed);
     let anchor = w(0x0011 + seed);
     let sample_cid = w(0x01 + seed);
@@ -72,7 +74,7 @@ fn bake_batch(c: &Consts24, height: u64, grosses: &[u64], seed: u32) -> Fixture 
         sample_cid,
         w(0x02 + seed),
         w(0x03 + seed),
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: w(0x04 + seed), burn_id: sample_bid }],
+        &[BatchBurnWitness::new(1, w(0x04 + seed), sample_bid )],
     );
     let (sample_vd, _) = wrap_real_batch_burn_cached(&sample_bundle);
     let vk_commit = wrap_vk_commit_field(&sample_vd);
@@ -92,7 +94,9 @@ fn bake_batch(c: &Consts24, height: u64, grosses: &[u64], seed: u32) -> Fixture 
         let dest = w(0x2000 + seed + (j as u32) * 16);
         let burn_id = w(0x7004 + seed + (j as u32) * 16);
         let nf = expected_nf(c, &chain_id, &burn_id);
-        items.push(BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id });
+        items.push(BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: Network::Regtest.domain_limbs(height),
+        });
         rels.push(WireReleaseGross { chain_id, gross, dest, nf, idx: 0 });
     }
     let (bundle, _) = make_batch_burn_bundle(chain_id, anchor, burn_contract, &items);
@@ -168,6 +172,7 @@ fn main() {
         let got = accept_batch_release_stateless(
             &c,
             &common,
+            Network::Regtest,
             *height,
             rels,
             wt,

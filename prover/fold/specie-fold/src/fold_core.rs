@@ -464,7 +464,7 @@ impl FoldCore {
             return Err(mismatch());
         }
 
-        let wit = BridgeBlockWitness {
+        let wit = BridgeBlockWitness { height,
             reg_in: *reg_in,
             null_in: *null_in,
             bd_in: ZERO12,
@@ -749,6 +749,7 @@ impl FoldCore {
                 if crate::screen::accept_batch_release_self_cert(
                     &c,
                     &self.burn_common,
+                    net,
                     h,
                     slice,
                     wb,

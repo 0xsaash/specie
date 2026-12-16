@@ -73,7 +73,8 @@ def Screened (Q : Params) (H : Prim) (height : Int) (verify : Verify)
     s.anchor = e.anchor ∧ s.chain = e.chainId ∧ chainIdFold Q H g.wire.witness.paramWords = s.chain ∧
     EnvelopeOk launchEnvelope g.wire.witness.paramWords ∧
     0 < s.count ∧ s.count ≤ bridgeOpLimit ∧ s.count = g.wire.count ∧ s.count = g.releases.length ∧
-    s.digest = BatchBurn.digest H (g.releases.map item) ∧
+    s.digest = BatchBurn.digest H (g.releases.map item)
+      (lo16 Q.netId) (hi16 Q.netId) (lo16 (Q.forkIdAt height)) (hi16 (Q.forkIdAt height)) ∧
     ∀ r ∈ g.releases, r.chain = s.chain ∧ 0 ≤ r.gross ∧ r.gross ≤ Q.A_MAX ∧
       r.gross ≤ Q.MAX_RELEASE_AMOUNT ∧ r.net = r.gross - releaseFee Q H height r.gross ∧ Q.FLOOR ≤ r.net
 
@@ -88,7 +89,8 @@ def screenB (Q : Params) (H : Prim) (height : Int) (verify : Verify)
     wEqB s.anchor e.anchor && wEqB s.chain e.chainId &&
     wEqB (chainIdFold Q H g.wire.witness.paramWords) s.chain && EnvelopeOkB launchEnvelope g.wire.witness.paramWords &&
     decide (0 < s.count ∧ s.count ≤ bridgeOpLimit ∧ s.count = g.wire.count ∧ s.count = g.releases.length) &&
-    wEqB s.digest (BatchBurn.digest H (g.releases.map item)) &&
+    wEqB s.digest (BatchBurn.digest H (g.releases.map item)
+      (lo16 Q.netId) (hi16 Q.netId) (lo16 (Q.forkIdAt height)) (hi16 (Q.forkIdAt height))) &&
     g.releases.all (fun r => wEqB r.chain s.chain && decide (0 ≤ r.gross ∧ r.gross ≤ Q.A_MAX ∧
       r.gross ≤ Q.MAX_RELEASE_AMOUNT ∧ r.net = r.gross - releaseFee Q H height r.gross ∧ Q.FLOOR ≤ r.net))
   | _,_,_ => false
@@ -108,15 +110,17 @@ theorem screenB_iff (Q : Params) (H : Prim) (height : Int) (verify : Verify)
 
 /-- Per-release receipt for `ValidBlock`: the release is bound to a verified batch statement. -/
 def Receipt (H : Prim) (verify : Verify) (_parent : BridgeM) (r : Release) : Prop :=
-  ∃ vk anchor contract, BatchBurn.verifiedMember H (fun key s => ∃ k proof, verify k proof = some (key,s)) vk
-    ⟨amountWord r.gross, r.dest, r.nf, r.chain, anchor, contract⟩
+  ∃ vk anchor contract n0 n1 d0 d1,
+    BatchBurn.verifiedMember H (fun key s => ∃ k proof, verify k proof = some (key,s)) vk
+      ⟨amountWord r.gross, r.dest, r.nf, r.chain, anchor, contract⟩ n0 n1 d0 d1
 
 theorem receipt_of_screened {Q : Params} {H : Prim} {height : Int} {verify : Verify}
     {reg : RegistryM} {ps : Nat → Option RegParams} {g : Group}
     (pass : Screened Q H height verify reg ps g) (parent : BridgeM) {r : Release} (hr : r ∈ g.releases) :
     Receipt H verify parent r := by
   obtain ⟨e,p,vk,s,_,_,_,ver,_,_,_,_,_,_,_,_,nz,cap,_,len,dig,items⟩ := pass
-  exact ⟨vk,s.anchor,s.contract,s,g.releases.map item,⟨_,_,ver⟩,nz,cap,by simpa using len,
+  exact ⟨vk,s.anchor,s.contract, lo16 Q.netId, hi16 Q.netId, lo16 (Q.forkIdAt height), hi16 (Q.forkIdAt height),
+    s,g.releases.map item,⟨_,_,ver⟩,nz,cap,by simpa using len,
     dig,(items r hr).1,rfl,rfl,List.mem_map.mpr ⟨r,hr,rfl⟩⟩
 
 /-- Receipts and release fold all use the registry returned by the same transaction phase. -/

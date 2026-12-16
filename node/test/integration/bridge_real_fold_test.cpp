@@ -94,7 +94,8 @@ struct LoggingReleaseVerifier final : specie::consensus::fold::ReleaseVerifier {
   std::unique_ptr<specie::consensus::fold::ReleaseVerifier> inner;
   mutable std::mutex mu;
   std::vector<Call> calls;
-  int32_t VerifyBatch(uint64_t height,
+  int32_t VerifyBatch(uint32_t network_id,
+                      uint64_t height,
                       std::span<const uint8_t> releases,
                       std::span<const uint8_t> proof,
                       std::span<const uint8_t> vk,
@@ -103,7 +104,8 @@ struct LoggingReleaseVerifier final : specie::consensus::fold::ReleaseVerifier {
                       std::span<const uint8_t> burn_contract,
                       std::span<const uint8_t> anchor) override {
     const auto t0 = std::chrono::steady_clock::now();
-    const int32_t rc = inner->VerifyBatch(height, releases, proof, vk, params, vk_commit, burn_contract, anchor);
+    const int32_t rc =
+        inner->VerifyBatch(network_id, height, releases, proof, vk, params, vk_commit, burn_contract, anchor);
     const auto ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     std::lock_guard<std::mutex> lk(mu);

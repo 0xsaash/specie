@@ -767,11 +767,7 @@ pub fn dummy_batch_burn_wrap() -> &'static (
         use specie_prover::poseidon2_w24::ZERO12;
         let mut cid = ZERO12;
         cid[0] = KoalaBear::one();
-        let burn = BatchBurnWitness {
-            gross_amount: specie_prover::state_machine::MIN_LOCK_AMOUNT,
-            dest_owner: cid,
-            burn_id: cid,
-        };
+        let burn = BatchBurnWitness::new(specie_prover::state_machine::MIN_LOCK_AMOUNT, cid, cid);
         let (bundle, _) = make_batch_burn_bundle(cid, cid, cid, &[burn]);
         wrap_real_batch_burn_cached(&bundle)
     })
@@ -781,7 +777,7 @@ pub fn bridge_block_stage1_data() -> &'static plonky2::plonk::circuit_data::Circ
     let reg = specie_prover::registry_w24::Registry::seeded();
     let nulls = specie_prover::nullifier_w24::Nullifier::seeded();
     let c = specie_prover::poseidon2_w24::Consts24::frozen();
-    let w = specie_prover::air::bridge_block24::BridgeBlockWitness {
+    let w = specie_prover::air::bridge_block24::BridgeBlockWitness { height: 0,
         reg_in: reg.root(&c),
         null_in: nulls.root(&c),
         bd_in: specie_prover::poseidon2_w24::ZERO12,
@@ -805,7 +801,7 @@ pub fn bridge_block_uniform_circuit() -> &'static BridgeBlockUniformCircuit {
         use specie_prover::air::bridge_block24::{
             pi_batch_off, BATCH_OFF_ACTIVE, BATCH_OFF_ANCHOR, BATCH_OFF_BURN_CONTRACT,
             BATCH_OFF_CHAIN_ID, BATCH_OFF_COUNT, BATCH_OFF_DIGEST, BATCH_OFF_VK_COMMIT,
-            MAX_BATCHES, NUM_PIS as BB_STMT_PIS, PI_CORE_COUNT,
+            MAX_BATCHES, NUM_PIS as BB_STMT_PIS, PI_CORE_COUNT, PI_HEIGHT, PI_NETWORK,
         };
         use specie_prover::bridge_verify::{
             BATCH_NUM_PIS, BATCH_PI_ANCHOR, BATCH_PI_BURN, BATCH_PI_CHAIN, BATCH_PI_COUNT,
@@ -865,6 +861,12 @@ pub fn bridge_block_uniform_circuit() -> &'static BridgeBlockUniformCircuit {
 
         for i in 0..PI_CORE_COUNT {
             b.register_public_input(stage1_pt.public_inputs[i]);
+        }
+        for i in 0..2 {
+            b.register_public_input(stage1_pt.public_inputs[PI_NETWORK + i]);
+        }
+        for i in 0..2 {
+            b.register_public_input(stage1_pt.public_inputs[PI_HEIGHT + i]);
         }
 
         let data = b.build::<C>();
@@ -988,7 +990,8 @@ pub fn bridge_block_compressed_circuit() -> &'static BridgeBlockCompressedCircui
         let stage2_pt = b.add_virtual_proof_with_pis(&stage2.data.common);
         let stage2_vd = b.constant_verifier_data::<C>(&stage2.data.verifier_only);
         b.verify_proof::<C>(&stage2_pt, &stage2_vd, &stage2.data.common);
-        for i in 0..PI_CORE_COUNT {
+        let wrap_pis = PI_CORE_COUNT + 4;
+        for i in 0..wrap_pis {
             b.register_public_input(stage2_pt.public_inputs[i]);
         }
         let data = b.build::<C>();
@@ -1041,7 +1044,7 @@ pub fn dummy_bridge_block_uniform_proof() -> &'static plonky2::plonk::proof::Pro
         std::sync::OnceLock::new();
     DUMMY.get_or_init(|| {
         let c = specie_prover::poseidon2_w24::Consts24::frozen();
-        let w = specie_prover::air::bridge_block24::BridgeBlockWitness {
+        let w = specie_prover::air::bridge_block24::BridgeBlockWitness { height: 0,
             reg_in: specie_prover::registry_w24::Registry::seeded().root(&c),
             null_in: specie_prover::nullifier_w24::Nullifier::seeded().root(&c),
             bd_in: specie_prover::poseidon2_w24::ZERO12,
@@ -1060,11 +1063,7 @@ pub fn build_canonical_batch_burn_common() -> plonky2::plonk::circuit_data::Comm
     use specie_prover::poseidon2_w24::ZERO12;
     let mut cid = ZERO12;
     cid[0] = KoalaBear::one();
-    let burn = BatchBurnWitness {
-        gross_amount: specie_prover::state_machine::MIN_LOCK_AMOUNT,
-        dest_owner: cid,
-        burn_id: cid,
-    };
+    let burn = BatchBurnWitness::new(specie_prover::state_machine::MIN_LOCK_AMOUNT, cid, cid);
     let (bundle, _) = make_batch_burn_bundle(cid, cid, cid, &[burn]);
     let (lqd, cs) = real_batch_burn_ai(&bundle);
     let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_batch_burn, constraints: &cs };

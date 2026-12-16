@@ -7,7 +7,10 @@
 //! LOCK credits and RELEASE debits a 4x16-bit balance (final carry 0); RELEASE caps
 //! gross at MAX_RELEASE_AMOUNT. chain_id is a 5-word DOM_CHAIN_ID fold; LOCK binds
 //! mint_commitment to that chain. Each release folds into one of four batch slots.
-//! Public inputs: 72 core roots plus 4 batch summaries of stride 62 (320 total).
+//! Public inputs: 72 core roots plus 4 batch summaries of stride 62, then the
+//! two network limbs and two height limbs (324 total). The batch seed folds the
+//! signing-domain pair active at the row height, derived by the same fork-table
+//! fragment the transaction AIR uses.
 
 use p3_air::{Air, AirBuilder, AirBuilderWithPublicValues, BaseAir};
 use p3_field::{AbstractField, Field, PrimeField32};
@@ -16,7 +19,8 @@ use p3_matrix::Matrix;
 
 use crate::air::chain_id_fold24::NW as CID_NW;
 use crate::bridge_register::DOM_CHAIN_ID;
-use crate::bridge_verify::{DOM_BURN_BATCH, ENVELOPE_VERSION_V1};
+use crate::air::block_tx24::{fork_pair_table, FD_PAIRS, FD_SLACK_BITS};
+use crate::bridge_verify::{batch_seed, DOM_BURN_BATCH, ENVELOPE_VERSION_V1};
 use crate::hash::{DOM_BRIDGE_MINT, DOM_BRIDGE_SALT};
 use crate::nullifier_w24::{leaf_hash_12 as null_leaf_hash_12, nf_key_12, DOM_NULLIFIER};
 use crate::poseidon2::F;
@@ -61,7 +65,9 @@ pub const BATCH_OFF_VK_COMMIT: usize = BATCH_OFF_BURN_CONTRACT + N2;
 pub const BATCH_OFF_DIGEST: usize = BATCH_OFF_VK_COMMIT + N2;
 pub const BATCH_OFF_COUNT: usize = BATCH_OFF_DIGEST + N2;
 pub const BATCH_PI_STRIDE: usize = BATCH_OFF_COUNT + 1;
-pub const NUM_PIS: usize = PI_BATCH_BASE + MAX_BATCHES * BATCH_PI_STRIDE;
+pub const PI_NETWORK: usize = PI_BATCH_BASE + MAX_BATCHES * BATCH_PI_STRIDE;
+pub const PI_HEIGHT: usize = PI_NETWORK + 2;
+pub const NUM_PIS: usize = PI_HEIGHT + 2;
 
 #[inline]
 pub const fn pi_batch_off(m: usize) -> usize {
@@ -178,8 +184,16 @@ const BW_C_OUT: usize = BW_C_IN + 1;
 const BW_CC_IN: usize = BW_C_OUT + 1;
 const BW_CC_OUT: usize = BW_CC_IN + 1;
 
-const CHAIN_ID_INV: usize = BW_CC_OUT + 1;
-pub const WIDTH: usize = CHAIN_ID_INV + N2;
+pub const CHAIN_ID_INV: usize = BW_CC_OUT + 1;
+const FD_SEL: usize = CHAIN_ID_INV + N2;
+const FD_E: usize = FD_SEL + FD_PAIRS;
+const FD_EB: usize = FD_E + 1;
+const FD_G: usize = FD_EB + FD_SLACK_BITS;
+const FD_GB: usize = FD_G + 1;
+const FD_D: usize = FD_GB + FD_SLACK_BITS;
+const FD_DB: usize = FD_D + 2;
+const FD_HB: usize = FD_DB + 32;
+pub const WIDTH: usize = FD_HB + FD_SLACK_BITS;
 
 
 /// Witness for a single BRIDGE_LOCK (op 3) operation.
@@ -274,16 +288,17 @@ impl Default for BatchSummary {
     }
 }
 
-/// Full witness input to build a BridgeBlock24Air trace and its 320 public inputs.
+/// Full witness input to build a BridgeBlock24Air trace and its 324 public inputs.
 #[derive(Clone, Debug)]
 pub struct BridgeBlockWitness {
+    pub height: u64,
     pub reg_in: Word12,
     pub null_in: Word12,
     pub bd_in: Word12,
     pub ops: Vec<BridgeOpWitness>,
 }
 
-/// Decoded 320 public inputs of BridgeBlock24Air.
+/// Decoded 324 public inputs of BridgeBlock24Air.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgeBlockPIs {
     pub reg_in: Word12,
@@ -293,6 +308,8 @@ pub struct BridgeBlockPIs {
     pub null_out: Word12,
     pub bd_out: Word12,
     pub batches: [BatchSummary; MAX_BATCHES],
+    pub network: [F; 2],
+    pub height: [F; 2],
 }
 
 impl BridgeBlockPIs {
@@ -313,6 +330,8 @@ impl BridgeBlockPIs {
             v.extend_from_slice(&b.digest);
             v.push(F::new(b.count));
         }
+        v.extend_from_slice(&self.network);
+        v.extend_from_slice(&self.height);
         debug_assert_eq!(v.len(), NUM_PIS);
         v
     }
@@ -351,7 +370,7 @@ fn fill_bits(dst: &mut [F], base: usize, val: u32, nbits: usize) {
     }
 }
 
-/// Builds the fixed 2048 x WIDTH trace and 320 public inputs for 0..=32 bridge ops.
+/// Builds the fixed 2048 x WIDTH trace and 324 public inputs for 0..=32 bridge ops.
 pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMatrix<F>, BridgeBlockPIs) {
     assert!(
         w.ops.len() <= MAX_OPS,
@@ -375,11 +394,9 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             bs.count += 1;
         }
     }
+    let domain = crate::signing_domain::trace_signing_domain();
     for bs in &mut batches {
-        let mut init = ZERO12;
-        init[0] = F::new(DOM_BURN_BATCH);
-        init[1] = F::new(bs.count);
-        bs.digest = init;
+        bs.digest = batch_seed(bs.count, domain);
     }
 
     let mut cur_reg = w.reg_in;
@@ -1110,6 +1127,9 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         debug_assert_eq!(batches[m].count, cur_bcnt[m]);
     }
 
+    fill_fork_domain(&mut values, w.height);
+
+    let domain = crate::signing_domain::trace_signing_domain();
     let pis = BridgeBlockPIs {
         reg_in: w.reg_in,
         null_in: w.null_in,
@@ -1118,9 +1138,61 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         null_out: cur_null,
         bd_out: cur_bd,
         batches,
+        network: [F::new(domain[0]), F::new(domain[1])],
+        height: [
+            F::new((w.height & 0xFFFF) as u32),
+            F::new(((w.height >> 16) & 0xFFFF) as u32),
+        ],
     };
 
     (RowMajorMatrix::new(values, WIDTH), pis)
+}
+
+fn fill_fork_domain(v: &mut [F], block_height: u64) {
+    use crate::air::fork_domain_model::SCHEDULE_HEIGHT_MAX;
+    let dom = crate::signing_domain::trace_signing_domain();
+    let net = dom[0] | (dom[1] << 16);
+    let table = fork_pair_table();
+    debug_assert_eq!(table.len(), FD_PAIRS, "the column count and the pair table disagree");
+    assert!(
+        block_height < SCHEDULE_HEIGHT_MAX,
+        "block height {block_height} is outside this fragment's declared domain (2^{FD_SLACK_BITS})"
+    );
+    let sel = table
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.0 == net && p.1 <= block_height)
+        .max_by_key(|(_, p)| p.1)
+        .map(|(i, _)| i)
+        .unwrap_or_else(|| panic!("no schedule entry for network {net} at height {block_height}"));
+    let (_, h_sel, f_sel, next) = table[sel];
+    let e = block_height - h_sel;
+    let g = next.map(|nh| nh - 1 - block_height).unwrap_or(0);
+    let d = [f_sel & 0xFFFF, f_sel >> 16];
+
+    for row in 0..TOTAL_ROWS {
+        let b = row * WIDTH;
+        for i in 0..FD_PAIRS {
+            v[b + FD_SEL + i] = F::from_bool(i == sel);
+        }
+        v[b + FD_E] = F::new(e as u32);
+        for k in 0..FD_SLACK_BITS {
+            v[b + FD_EB + k] = F::from_bool((e >> k) & 1 == 1);
+        }
+        v[b + FD_G] = F::new(g as u32);
+        for k in 0..FD_SLACK_BITS {
+            v[b + FD_GB + k] = F::from_bool((g >> k) & 1 == 1);
+        }
+        for lane in 0..2 {
+            v[b + FD_D + lane] = F::new(d[lane]);
+            for k in 0..16 {
+                v[b + FD_DB + 16 * lane + k] = F::from_bool((d[lane] >> k) & 1 == 1);
+            }
+        }
+        for k in 0..FD_SLACK_BITS {
+            v[b + FD_HB + k] = F::from_bool((block_height >> k) & 1 == 1);
+        }
+    }
 }
 
 
@@ -1247,12 +1319,14 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
             builder.when_last_row().assert_eq(l(BCNT + m) + bm.clone(), cnt_pi.clone());
 
             for i in 0..N2 {
-                let init_i = if i == 0 {
-                    AB::Expr::from(F::new(DOM_BURN_BATCH))
-                } else if i == 1 {
-                    cnt_pi.clone()
-                } else {
-                    zero.clone()
+                let init_i = match i {
+                    0 => AB::Expr::from(F::new(DOM_BURN_BATCH)),
+                    1 => cnt_pi.clone(),
+                    2 => pi[PI_NETWORK].clone(),
+                    3 => pi[PI_NETWORK + 1].clone(),
+                    4 => l(FD_D),
+                    5 => l(FD_D + 1),
+                    _ => zero.clone(),
                 };
                 builder.when_first_row().assert_eq(l(BACC + m * N2 + i), init_i);
                 let bacc_i = l(BACC + m * N2 + i);
@@ -1885,7 +1959,7 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         let cap_limbs = u64_to_u16_limbs::<2>(MAX_RELEASE_AMOUNT);
         let cap_l = r36.clone() * AB::Expr::from(F::new(cap_limbs[0]))
             + r37.clone() * AB::Expr::from(F::new(cap_limbs[1]));
-        let not_cap_rows = one - r36.clone() - r37.clone();
+        let not_cap_rows = one.clone() - r36.clone() - r37.clone();
         builder.assert_zero(r36.clone() * bw_cc_in.clone());
         builder.assert_zero(r37 * bw_cc_out.clone());
         builder.assert_zero(not_cap_rows.clone() * bw_cc_in.clone());
@@ -1896,5 +1970,66 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         builder.assert_zero(
             in_bw * (s_rel.clone() * ml_v + sl_v + bw_cc_in - bw_cc_out * p16) - s_rel * cap_l,
         );
+
+        {
+            let table = fork_pair_table();
+            let recon = |b: &mut AB, base: usize, nbits: usize| -> AB::Expr {
+                let mut acc = AB::Expr::zero();
+                for k in 0..nbits {
+                    let bit = l(base + k);
+                    b.assert_zero(bit.clone() * (bit.clone() - one.clone()));
+                    acc += bit * AB::Expr::from_canonical_u32(1 << k);
+                }
+                acc
+            };
+            let mut onehot = AB::Expr::zero();
+            for i in 0..FD_PAIRS {
+                let sel = l(FD_SEL + i);
+                builder.assert_zero(sel.clone() * (sel.clone() - one.clone()));
+                onehot += sel;
+            }
+            builder.assert_zero(onehot - one.clone());
+
+            let e = recon(builder, FD_EB, FD_SLACK_BITS);
+            builder.assert_zero(e - l(FD_E));
+            let g = recon(builder, FD_GB, FD_SLACK_BITS);
+            builder.assert_zero(g - l(FD_G));
+            for lane in 0..2 {
+                let d = recon(builder, FD_DB + 16 * lane, 16);
+                builder.assert_zero(d - l(FD_D + lane));
+            }
+            let hb = recon(builder, FD_HB, FD_SLACK_BITS);
+            builder.assert_zero(
+                hb.clone()
+                    - pi[PI_HEIGHT].clone()
+                    - pi[PI_HEIGHT + 1].clone() * AB::Expr::from_canonical_u32(1 << 16),
+            );
+
+            for (i, &(net, h_i, f_i, next)) in table.iter().enumerate() {
+                let sel = l(FD_SEL + i);
+                builder.assert_zero(
+                    sel.clone() * (hb.clone() - AB::Expr::from_canonical_u64(h_i) - l(FD_E)),
+                );
+                if let Some(nh) = next {
+                    builder.assert_zero(
+                        sel.clone()
+                            * (AB::Expr::from_canonical_u64(nh) - one.clone() - hb.clone() - l(FD_G)),
+                    );
+                }
+                let _ = (net, f_i);
+            }
+            for lane in 0..2 {
+                let shift = 16 * lane;
+                let mut d_sum = AB::Expr::zero();
+                let mut n_sum = AB::Expr::zero();
+                for (i, &(net, _, f_i, _)) in table.iter().enumerate() {
+                    let sel = l(FD_SEL + i);
+                    d_sum += sel.clone() * AB::Expr::from_canonical_u32((f_i >> shift) & 0xFFFF);
+                    n_sum += sel * AB::Expr::from_canonical_u32((net >> shift) & 0xFFFF);
+                }
+                builder.assert_zero(l(FD_D + lane) - d_sum);
+                builder.assert_zero(pi[PI_NETWORK + lane].clone() - n_sum);
+            }
+        }
     }
 }

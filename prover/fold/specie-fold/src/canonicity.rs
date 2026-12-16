@@ -204,6 +204,19 @@ pub fn build_cyclic_ivc_transition_bridge_n12(
         builder.connect(null_latest[i], null_latest_out[i]);
         builder.connect(bridge_root_pi[i], bridge_root[i]);
     }
+    {
+        let pn = specie_prover::air::block_tx24::PI_NETWORK;
+        let ph = specie_prover::air::block_tx24::PI_HEIGHT;
+        let net = [block.public_inputs[pn], block.public_inputs[pn + 1]];
+        crate::gadgets::c_bind_bridge_domain(
+            &mut builder,
+            &agg.public_inputs,
+            &net,
+            block.public_inputs[ph],
+            block.public_inputs[ph + 1],
+            &block_digest,
+        );
+    }
     let new_height = builder.mul_add(condition.target, inner_height, one);
     builder.connect(height, new_height);
     if bind_expiry_height {
@@ -1127,6 +1140,20 @@ pub fn build_cyclic_ivc_canonicity_classed(
             builder.connect(null_latest[i], null_latest_out[i]);
             builder.connect(pow_words[PW_OFF_BRIDGEROOT + i], bridge_root[i]);
         }
+        let ph = specie_prover::air::block_tx24::PI_HEIGHT;
+        let (mut h_lo, mut h_hi) = (builder.zero(), builder.zero());
+        for (s, p) in class_sel.iter().zip(&class_blocks) {
+            h_lo = builder.mul_add(s.target, p.public_inputs[ph], h_lo);
+            h_hi = builder.mul_add(s.target, p.public_inputs[ph + 1], h_hi);
+        }
+        crate::gadgets::c_bind_bridge_domain(
+            &mut builder,
+            &agg.public_inputs,
+            &network,
+            h_lo,
+            h_hi,
+            &block_digest,
+        );
     }
 
     {

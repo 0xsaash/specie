@@ -34,7 +34,7 @@ fn ramp_release_is_a_noop_not_invalid_dev_fri() {
     let probe_bid: Word12 = core::array::from_fn(|i| F::new(0x200 + i as u32));
     let (probe_bundle, _) = make_batch_burn_bundle(
         probe_cid, ZERO12, ZERO12,
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: ZERO12, burn_id: probe_bid }]);
+        &[BatchBurnWitness::new(1, ZERO12, probe_bid )]);
     let vk_commit = wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe_bundle).0);
 
     let mut chain = DummyBridgeChain::new(&c, 0xB40D).with_release_vk_commit(vk_commit);
@@ -95,7 +95,7 @@ fn ramp_release_is_a_noop_not_invalid_dev_fri() {
     let b = chain.burn(gross, dest);
     let (batch_bundle, _) = make_batch_burn_bundle(
         chain_id, params.anchor_genesis, params.burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id: b.burn_id }]);
+        &[BatchBurnWitness::new(gross, dest, b.burn_id )]);
     let (burn_d, burn_p) = wrap_real_batch_burn_cached(&batch_bundle);
     let pw: Vec<Word12> = params.param_words();
     let witness = specie_fold::ReleaseWitness {

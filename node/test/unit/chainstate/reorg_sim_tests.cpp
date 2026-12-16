@@ -1196,7 +1196,8 @@ BOOST_AUTO_TEST_CASE(a_block_that_includes_an_expired_tx_is_rejected_by_consensu
 }
 namespace {
 struct AcceptAllReleaseVerifier final : specie::consensus::fold::ReleaseVerifier {
-  int32_t VerifyBatch(uint64_t,
+  int32_t VerifyBatch(uint32_t,
+                      uint64_t,
                       std::span<const uint8_t>,
                       std::span<const uint8_t>,
                       std::span<const uint8_t>,

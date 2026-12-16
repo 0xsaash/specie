@@ -155,7 +155,8 @@ int main() {
     const auto proof = FromHex(v["proof_bytes"].get_str());
     const auto vk = FromHex(v["vk_bytes"].get_str());
 
-    const int32_t got = specie_accept_batch_release_stateless(height,
+    const int32_t got = specie_accept_batch_release_stateless(3u,
+                                                              height,
                                                               releases_bytes.data(),
                                                               releases_bytes.size(),
                                                               proof.data(),
@@ -173,7 +174,8 @@ int main() {
                     const std::vector<uint8_t>& rv,
                     const std::vector<uint8_t>& rb,
                     const std::vector<uint8_t>& ra) {
-      return specie_accept_batch_release_stateless(height,
+      return specie_accept_batch_release_stateless(3u,
+                                                   height,
                                                    rel.data(),
                                                    rel.size(),
                                                    pr.data(),
@@ -297,7 +299,8 @@ int main() {
         ++g_fail;
       } else {
         const auto unplaced_abi = specie::tx::EncodeAbiReleases(decoded.records);
-        const int32_t rc_unplaced = specie_accept_batch_release_stateless(height,
+        const int32_t rc_unplaced = specie_accept_batch_release_stateless(3u,
+                                                                          height,
                                                                           unplaced_abi.data(),
                                                                           unplaced_abi.size(),
                                                                           decoded.witness.proof.data(),
@@ -320,7 +323,8 @@ int main() {
           placed.push_back(r);
         }
         const auto placed_abi = specie::tx::EncodePlacedAbiReleases(placed);
-        const int32_t rc_placed = specie_accept_batch_release_stateless(height,
+        const int32_t rc_placed = specie_accept_batch_release_stateless(3u,
+                                                                        height,
                                                                         placed_abi.data(),
                                                                         placed_abi.size(),
                                                                         decoded.witness.proof.data(),
@@ -344,10 +348,17 @@ int main() {
 
         auto fold_ver = specie::consensus::fold::MakeFoldReleaseVerifier();
         const std::vector<uint8_t> empty_bytes;
-        const int32_t rc_empty_proof =
-            fold_ver
-                ->VerifyBatch(height, placed_abi, empty_bytes, decoded.witness.vk, params, reg_vk, reg_burn, reg_anch);
-        const int32_t rc_empty_vk = fold_ver->VerifyBatch(height,
+        const int32_t rc_empty_proof = fold_ver->VerifyBatch(3u,
+                                                             height,
+                                                             placed_abi,
+                                                             empty_bytes,
+                                                             decoded.witness.vk,
+                                                             params,
+                                                             reg_vk,
+                                                             reg_burn,
+                                                             reg_anch);
+        const int32_t rc_empty_vk = fold_ver->VerifyBatch(3u,
+                                                          height,
                                                           placed_abi,
                                                           decoded.witness.proof,
                                                           empty_bytes,

@@ -91,6 +91,7 @@ use specie_fold::pipeline::{canonical_batch_burn_common, make_batch_burn_bundle,
 use specie_fold::{wrap_vk_commit_field, ReleaseWitness};
 use specie_prover::bridge_release::{apply_releases_12, Release12};
 use specie_prover::bridge_verify::{conformant_cfg_word, expected_nf, BatchBurnWitness, ENVELOPE_VERSION_V1};
+use specie_prover::signing_domain::Network;
 use specie_prover::hash::{bridge_derived_salt_12, bridge_released_coin_12};
 use specie_prover::state_machine::{release_fee, AGG_LAG, MAX_RELEASE_AMOUNT};
 
@@ -398,7 +399,7 @@ fn chain_to_height_132_is_built_and_checked_by_one_run() {
     assert_ne!(lock_owner, spend_owner, "the lock identity is a different owner from the register's input owner");
     // the registered chain's release-VK commitment is the REAL wrap VK commitment, as the fold crate's own release bake derives it
     let (key_bundle, _) = make_batch_burn_bundle(wd(1), wd(2), wd(3),
-        &[BatchBurnWitness { gross_amount: RELEASE_GROSS, dest_owner: wd(4), burn_id: wd(6) }]);
+        &[BatchBurnWitness::new(RELEASE_GROSS, wd(4), wd(6) )]);
     let vk_commit = wrap_vk_commit_field(wrap_real_batch_burn_cached(&key_bundle).0);
     eprintln!("the real release-VK commitment is computed");
 
@@ -828,7 +829,9 @@ fn chain_to_height_132_is_built_and_checked_by_one_run() {
             let burn_id = wd(0x7004);
             let nf = expected_nf(&c, &cid, &burn_id);
             let (bundle, _) = make_batch_burn_bundle(cid, rp.anchor_genesis, rp.burn_contract,
-                &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id }]);
+                &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: Network::Regtest.domain_limbs(h),
+        }]);
             let (bd, bp) = wrap_real_batch_burn_cached(&bundle);
             let burn_pi: Vec<u32> = bp.public_inputs.iter().map(|f| f.as_canonical_u32()).collect();
             assert_eq!(burn_pi.len(), specie_prover::bridge_verify::BATCH_WRAP_NUM_PIS);
@@ -839,7 +842,7 @@ fn chain_to_height_132_is_built_and_checked_by_one_run() {
                 .expect("the release witness serializes to its wire form");
             let release = WireReleaseGross { chain_id: cid, gross, dest, nf, idx: 0 };
             // THE PRODUCTION ACCEPT GATE: statement + witness against the registered root of trust
-            let verdict = accept_batch_release_stateless(&c, &canonical_batch_burn_common(), h, &[release], &wit, &vk_commit, &rp.burn_contract, &rp.anchor_genesis);
+            let verdict = accept_batch_release_stateless(&c, &canonical_batch_burn_common(), Network::Regtest, h, &[release], &wit, &vk_commit, &rp.burn_contract, &rp.anchor_genesis);
             assert_eq!(verdict, ReleaseScreenVerdict::Foldable, "the production release accept gate must return Foldable");
             // the registry reserve and the nullifier, applied exactly as the native reference does
             let mut nullifier = Nullifier::default();

@@ -12,6 +12,7 @@ use specie_fold::screen::{
 };
 use specie_fold::*;
 use specie_prover::bridge_register::chain_id_12;
+use specie_prover::signing_domain::Network;
 use specie_prover::bridge_verify::{expected_nf, BatchBurnWitness};
 use specie_prover::poseidon2::F;
 use specie_prover::poseidon2_w24::{Consts24, Word12};
@@ -27,13 +28,14 @@ fn native_fold_verify_parity() {
     let c = Consts24::frozen();
     let common = canonical_batch_burn_common();
     let h = AGG_LAG + 1;
+    let _guard = TraceDomainGuard::set(Network::Regtest, h);
 
     let burn_contract = w(0x9);
     let anchor = w(0x11);
     let vk_commit = {
         let (probe, _) = make_batch_burn_bundle(
             w(1), w(2), w(3),
-            &[BatchBurnWitness { gross_amount: 1, dest_owner: w(4), burn_id: w(6) }],
+            &[BatchBurnWitness::new(1, w(4), w(6) )],
         );
         wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe).0)
     };
@@ -50,7 +52,9 @@ fn native_fold_verify_parity() {
     let nf = expected_nf(&c, &chain_id, &burn_id);
     let (bundle, _) = make_batch_burn_bundle(
         chain_id, anchor, burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id }],
+        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: Network::Regtest.domain_limbs(h),
+        }],
     );
     let (bd, bp) = wrap_real_batch_burn_cached(&bundle);
     let batch_w = specie_fold::ReleaseWitness { burn_vo: bd.verifier_only.clone(), burn_proof: bp, param_words }
@@ -60,10 +64,10 @@ fn native_fold_verify_parity() {
     assert!(rel_fee > 0 && gross - rel_fee >= FLOOR, "the fixture's release is above the dust floor");
 
     let self_cert = |rs: &[WireReleaseGross], wt: &WireBatchWitness| {
-        accept_batch_release_self_cert(&c, &common, h, rs, wt, &anchor)
+        accept_batch_release_self_cert(&c, &common, Network::Regtest, h, rs, wt, &anchor)
     };
     let node = |rs: &[WireReleaseGross], wt: &WireBatchWitness| {
-        accept_batch_release_stateless(&c, &common, h, rs, wt, &vk_commit, &burn_contract, &anchor)
+        accept_batch_release_stateless(&c, &common, Network::Regtest, h, rs, wt, &vk_commit, &burn_contract, &anchor)
     };
 
     assert_eq!(
@@ -136,7 +140,7 @@ fn native_fold_verify_parity() {
         "the node's entry and the fold's reach the same verdict when the supplied pins are the registered ones"
     );
     assert_eq!(
-        accept_batch_release_stateless(&c, &common, h, &[rel], &batch_w, &w(0xBEEF), &burn_contract, &anchor),
+        accept_batch_release_stateless(&c, &common, Network::Regtest, h, &[rel], &batch_w, &w(0xBEEF), &burn_contract, &anchor),
         V::ParamMismatch,
         "the node's entry: a registered vk_commit that differs from the witness's param ⇒ ParamMismatch"
     );

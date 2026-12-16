@@ -1276,7 +1276,7 @@ pub fn forge_fork_pairs_for_test(v: Vec<(u32, u64, u32, Option<u64>)>) -> ForgeF
     ForgeForkPairsGuard { prior: set_forge_fork_pairs_for_test(Some(v)), _serial: serial }
 }
 
-fn fork_pair_table() -> Vec<(u32, u64, u32, Option<u64>)> {
+pub(crate) fn fork_pair_table() -> Vec<(u32, u64, u32, Option<u64>)> {
     #[cfg(feature = "test-fixtures")]
     if let Some(v) = FORGE_FORK_PAIRS.read().unwrap_or_else(|p| p.into_inner()).as_ref() {
         let v = v.clone();

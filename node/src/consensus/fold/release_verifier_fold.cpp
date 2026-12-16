@@ -16,7 +16,8 @@ namespace specie::consensus::fold {
 
 namespace {
 struct FoldReleaseVerifier final : ReleaseVerifier {
-  int32_t VerifyBatch(uint64_t height,
+  int32_t VerifyBatch(uint32_t network_id,
+                      uint64_t height,
                       std::span<const uint8_t> releases_bytes,
                       std::span<const uint8_t> proof,
                       std::span<const uint8_t> vk,
@@ -31,7 +32,8 @@ struct FoldReleaseVerifier final : ReleaseVerifier {
     if (proof.empty() || vk.empty()) {
       return 1;
     }
-    return specie_accept_batch_release_stateless(height,
+    return specie_accept_batch_release_stateless(network_id,
+                                                 height,
                                                  releases_bytes.data(),
                                                  releases_bytes.size(),
                                                  proof.data(),

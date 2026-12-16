@@ -849,6 +849,7 @@ impl FoldProver {
                 if crate::screen::accept_batch_release_self_cert(
                     &c,
                     common,
+                    self.network(),
                     self.height + 1,
                     slice,
                     wb,
@@ -1078,7 +1079,7 @@ impl FoldProver {
                         .iter()
                         .map(|r| BurnItem { gross_amount: r.gross, dest_owner: r.dest, nf: r.nf })
                         .collect();
-                    let want_digest = batch_statement_digest(&c, &entries);
+                    let want_digest = batch_statement_digest(&c, &entries, self.network().domain_limbs(h));
                     if !(pis[BATCH_PI_COUNT] == specie_prover::poseidon2::F::new(*b_cnt)
                         && eq(BATCH_PI_CHAIN, &chain_id)
                         && eq(BATCH_PI_ANCHOR, &anchor)
@@ -1358,7 +1359,7 @@ impl FoldProver {
             }));
         }
 
-        let wit = BridgeBlockWitness { reg_in, null_in, bd_in: ZERO12, ops };
+        let wit = BridgeBlockWitness { height, reg_in, null_in, bd_in: ZERO12, ops };
         let slots: [Option<ReleaseBatchSlot<'_>>; 4] = core::array::from_fn(|m| {
             release_batches.get(m).map(|(_, rw)| ReleaseBatchSlot {
                 verifier_only: &rw.burn_vo,

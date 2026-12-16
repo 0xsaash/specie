@@ -29,8 +29,9 @@ inline constexpr int32_t RELEASE_VERIFIER_UNAVAILABLE = -100;
 struct ReleaseVerifier {
   virtual ~ReleaseVerifier() = default;
 
-  // Verifies a release-batch proof at height; 0 is success.
-  virtual int32_t VerifyBatch(uint64_t height,
+  // Verifies a release-batch proof at height on network_id; 0 is success.
+  virtual int32_t VerifyBatch(uint32_t network_id,
+                              uint64_t height,
                               std::span<const uint8_t> releases_bytes,
                               std::span<const uint8_t> proof,
                               std::span<const uint8_t> vk,
@@ -42,7 +43,8 @@ struct ReleaseVerifier {
 
 // Default verifier that always answers UNAVAILABLE.
 struct NullReleaseVerifier final : ReleaseVerifier {
-  int32_t VerifyBatch(uint64_t,
+  int32_t VerifyBatch(uint32_t,
+                      uint64_t,
                       std::span<const uint8_t>,
                       std::span<const uint8_t>,
                       std::span<const uint8_t>,

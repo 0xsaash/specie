@@ -88,6 +88,7 @@ impl ReleaseScreenVerdict {
 fn accept_batch_release_inner(
     c: &Consts24,
     canonical_common: &CommonCircuitData<KoalaBear, D, NHO>,
+    network: specie_prover::signing_domain::Network,
     height: u64,
     releases: &[specie_prover::tx_wire::WireReleaseGross],
     witness: &specie_prover::tx_wire::WireBatchWitness,
@@ -157,6 +158,7 @@ fn accept_batch_release_inner(
         reg_anchor,
         &chain_id,
         &items,
+        network.domain_limbs(height),
         &witness.vk_bytes,
         &proof,
     ) {
@@ -174,12 +176,13 @@ fn accept_batch_release_inner(
 pub fn accept_batch_release_self_cert(
     c: &Consts24,
     canonical_common: &CommonCircuitData<KoalaBear, D, NHO>,
+    network: specie_prover::signing_domain::Network,
     height: u64,
     releases: &[specie_prover::tx_wire::WireReleaseGross],
     witness: &specie_prover::tx_wire::WireBatchWitness,
     reg_anchor: &Word12,
 ) -> ReleaseScreenVerdict {
-    accept_batch_release_inner(c, canonical_common, height, releases, witness, None, reg_anchor)
+    accept_batch_release_inner(c, canonical_common, network, height, releases, witness, None, reg_anchor)
 }
 
 /// Accept gate for callers holding the full registration record, also checking its pins.
@@ -187,6 +190,7 @@ pub fn accept_batch_release_self_cert(
 pub fn accept_batch_release_stateless(
     c: &Consts24,
     canonical_common: &CommonCircuitData<KoalaBear, D, NHO>,
+    network: specie_prover::signing_domain::Network,
     height: u64,
     releases: &[specie_prover::tx_wire::WireReleaseGross],
     witness: &specie_prover::tx_wire::WireBatchWitness,
@@ -197,6 +201,7 @@ pub fn accept_batch_release_stateless(
     accept_batch_release_inner(
         c,
         canonical_common,
+        network,
         height,
         releases,
         witness,

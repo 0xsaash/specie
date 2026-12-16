@@ -15,6 +15,10 @@ use specie_prover::poseidon2_w24::Word12;
 use crate::backend::BurnRecord;
 use crate::wire::{hex_to_word, word_to_hex};
 
+fn default_regtest_domain() -> [u32; 4] {
+    specie_prover::signing_domain::Network::Regtest.domain_limbs(0)
+}
+
 /// Hex JSON form of a BurnRecord stored inside a JournalBurn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredBurnRecord {
@@ -23,6 +27,8 @@ pub struct StoredBurnRecord {
     pub gross: u64,
     pub dest_owner: String,
     pub source_proof_witness_hex: String,
+    #[serde(default = "default_regtest_domain")]
+    pub domain: [u32; 4],
 }
 
 impl StoredBurnRecord {
@@ -33,6 +39,7 @@ impl StoredBurnRecord {
             gross: r.gross,
             dest_owner: word_to_hex(&r.dest_owner),
             source_proof_witness_hex: hex::encode(&r.source_proof_witness),
+            domain: r.domain,
         }
     }
 
@@ -44,6 +51,7 @@ impl StoredBurnRecord {
             dest_owner: hex_to_word(&self.dest_owner)?,
             source_proof_witness: hex::decode(&self.source_proof_witness_hex)
                 .map_err(|e| format!("source_proof_witness_hex: {e}"))?,
+            domain: self.domain,
         })
     }
 }

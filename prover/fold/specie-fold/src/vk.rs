@@ -175,6 +175,7 @@ pub fn verify_batch_burn_wrap(
     anchor_state: &specie_prover::poseidon2_w24::Word12,
     chain_id: &specie_prover::poseidon2_w24::Word12,
     items: &[specie_prover::bridge_verify::BurnItem],
+    domain: [u32; 4],
     vk_bytes: &[u8],
     proof: &plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
 ) -> Result<(), WrapReleaseError> {
@@ -209,7 +210,7 @@ pub fn verify_batch_burn_wrap(
     let eq = |off: usize, want: &specie_prover::poseidon2_w24::Word12| -> bool {
         (0..12).all(|i| pis[off + i].as_canonical_u32() == want[i].as_canonical_u32())
     };
-    let want_digest = batch_statement_digest(c, items);
+    let want_digest = batch_statement_digest(c, items, domain);
     if !(suffix_ok
         && eq(BATCH_PI_CHAIN, chain_id)
         && eq(BATCH_PI_ANCHOR, anchor_state)
