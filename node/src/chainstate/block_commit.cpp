@@ -20,8 +20,9 @@
 #include <ledger/ledger_journal.hpp>
 #include <tx/transaction.hpp>
 
-#include <cstdint>
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -129,7 +130,22 @@ CommitResult BlockCommit::Connect(uint64_t height,
     if (const auto gate = ClassifyValueGateResult(ledger_rc))
       return *gate;
 
-    if (m_bridge && (!expected_bridge_root48.empty() || !bb.releases.empty())) {
+    bool has_bridge_ops = !bb.releases.empty();
+    if (!has_bridge_ops) {
+      for (const auto& t : bb.txs) {
+        if (specie::consensus::BridgeOpsInTx(t) > 0) {
+          has_bridge_ops = true;
+          break;
+        }
+      }
+    }
+    const bool has_nonzero_expected_bridge =
+        !expected_bridge_root48.empty() &&
+        std::any_of(expected_bridge_root48.begin(), expected_bridge_root48.end(), [](uint8_t b) { return b != 0; });
+    if (!m_bridge && (has_bridge_ops || has_nonzero_expected_bridge))
+      return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
+
+    if (m_bridge && (!expected_bridge_root48.empty() || has_bridge_ops)) {
       const auto fee_burned = BridgeState::BurnedFeeAt(base_fee, height);
       const auto bridge_err =
           m_bridge->ApplyBlock(bb, fee_burned, height, m_release_verifier, m_require_release_verify);

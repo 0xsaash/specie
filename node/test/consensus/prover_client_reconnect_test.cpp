@@ -1322,6 +1322,30 @@ int main(int argc, char** argv) {
   }
 
   {
+    const std::string b = "/tmp/spc_pc_unpinned_" + std::to_string(getpid()) + ".sock";
+    const int mfd = bind_listen(b), vfd = bind_listen(b + ".verify");
+    CHECK(mfd >= 0 && vfd >= 0, "unpinned-vk daemon bound its sockets");
+    std::atomic<bool> stop{false};
+    std::thread mt(verify_server, mfd, &stop);
+    std::thread vt(verify_server, vfd, &stop);
+    ::setenv("SPECIE_PROVERD_SOCKET", b.c_str(), 1);
+    {
+      // Ring depth 99 has no pinned fold VK; CheckVerifyVk must fail closed.
+      ProverClient c(3u, 1, 99u);
+      CHECK(!c.ok(), "unpinned ring_depth must fail closed in CheckVerifyVk");
+    }
+    stop.store(true);
+    ::shutdown(mfd, SHUT_RDWR);
+    ::close(mfd);
+    ::shutdown(vfd, SHUT_RDWR);
+    ::close(vfd);
+    mt.join();
+    vt.join();
+    ::unlink(b.c_str());
+    ::unlink((b + ".verify").c_str());
+  }
+
+  {
     pid_t child = ::fork();
     if (child == 0) {
       ::signal(SIGTERM, SIG_IGN);

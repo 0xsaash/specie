@@ -790,7 +790,7 @@ bool ProverClient::CheckVerifyVk(int fd) {
   const auto pinned =
       specie::consensus::fold::FoldVkFor(static_cast<uint32_t>(specie::consensus::RULES_VERSION), m_ring_depth);
   if (pinned.empty())
-    return true;
+    return false;
   if (fd < 0)
     return false;
   std::vector<uint8_t> vk;
