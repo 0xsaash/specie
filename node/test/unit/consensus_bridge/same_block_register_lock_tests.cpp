@@ -49,9 +49,20 @@ int32_t LiveFn(const uint8_t* c, void*) {
 
 specie_core::RegistryTree g_registry;
 
+SpecieTransaction::RegParams MakeRegParams() {
+  SpecieTransaction::RegParams p{};
+  p.burn_contract = Pat(0x41);
+  p.anchor_genesis = Pat(0x51);
+  p.recovery_rule = Pat(0x61);
+  p.release_vk_commit = Pat(0x71);
+  p.envelope_version = 1;
+  p.staleness_window = 100;
+  return p;
+}
+
 // A version-3 registration burning REGISTRATION_FEE, fee-exact at base fee 2, height H.
 SpecieTransaction RegisterTx(uint64_t H,
-                             const Word& chain_id,
+                             const SpecieTransaction::RegParams& reg_params,
                              uint64_t in_amount,
                              const Word& owner,
                              uint32_t in_idx,
@@ -63,7 +74,8 @@ SpecieTransaction RegisterTx(uint64_t H,
   t.version = 3;
   t.fee_max = 4294967295ull;
   t.expiry_height = 4294967295ull;
-  t.chain_id = chain_id;
+  t.reg_params = reg_params;
+  t.chain_id = RegParamsChainId(reg_params);
   TxInput in;
   in.amount = in_amount;
   in.owner = owner;
@@ -143,11 +155,13 @@ BOOST_AUTO_TEST_SUITE(same_block_register_lock)
 // exiting the preceding (same-block) registration, per rule:transition(3).
 BOOST_AUTO_TEST_CASE(register_then_lock_connects) {
   const uint64_t H = 5;
-  const Word owner = Pat(0xA0), chain = Pat(0x33), mint = Pat(0x5C);
+  const Word owner = Pat(0xA0), mint = Pat(0x5C);
+  const auto reg_params = MakeRegParams();
+  const Word chain = RegParamsChainId(reg_params);
   g_live.clear();
   g_registry = specie_core::RegistryTree{};
 
-  SpecieTransaction reg = RegisterTx(H, chain, 600000, owner, 0, 1);
+  SpecieTransaction reg = RegisterTx(H, reg_params, 600000, owner, 0, 1);
   SpecieTransaction lock = LockTx(H, chain, specie::consensus::MIN_LOCK_AMOUNT_UNITS, 50000, owner, mint, 2, 3);
   SeedLive(reg);
   SeedLive(lock);
@@ -165,10 +179,12 @@ BOOST_AUTO_TEST_CASE(register_then_lock_connects) {
 // the same lock connects when the registration lands first, so the reject is order-specific.
 BOOST_AUTO_TEST_CASE(lock_before_register_rejected) {
   const uint64_t H = 5;
-  const Word owner = Pat(0xA0), chain = Pat(0x33), mint = Pat(0x5C);
+  const Word owner = Pat(0xA0), mint = Pat(0x5C);
+  const auto reg_params = MakeRegParams();
+  const Word chain = RegParamsChainId(reg_params);
   const int32_t want = static_cast<int32_t>(specie_core::Reject::BridgeLockUnregisteredChain);
 
-  auto run = [&](SpecieTransaction first, SpecieTransaction second, const char* msg) {
+  auto eval = [&](SpecieTransaction first, SpecieTransaction second, int32_t& sub) -> int32_t {
     g_live.clear();
     g_registry = specie_core::RegistryTree{};
     SeedLive(first);
@@ -176,20 +192,26 @@ BOOST_AUTO_TEST_CASE(lock_before_register_rejected) {
     const uint64_t sec =
         static_cast<uint64_t>(specie_sec_fee(H, 600000)) + static_cast<uint64_t>(specie_sec_fee(H, 50000));
     const uint64_t cb = Emission(H) + sec;
-    int32_t sub = 0;
-    const int32_t r = Gate(TwoTxBody(cb, owner, std::move(first), std::move(second)), H, sub);
-    Check(r == want || (r != 0 && sub == want), msg);
+    sub = 0;
+    return Gate(TwoTxBody(cb, owner, std::move(first), std::move(second)), H, sub);
   };
 
-  SpecieTransaction reg = RegisterTx(H, chain, 600000, owner, 0, 1);
-  SpecieTransaction lock = LockTx(H, chain, specie::consensus::MIN_LOCK_AMOUNT_UNITS, 50000, owner, mint, 2, 3);
-  run(std::move(lock),
-      std::move(reg),
-      "a lock must NOT see a registration that appears LATER in the block (BridgeLockUnregisteredChain)");
+  {
+    SpecieTransaction reg = RegisterTx(H, reg_params, 600000, owner, 0, 1);
+    SpecieTransaction lock = LockTx(H, chain, specie::consensus::MIN_LOCK_AMOUNT_UNITS, 50000, owner, mint, 2, 3);
+    int32_t sub = 0;
+    const int32_t r = eval(std::move(lock), std::move(reg), sub);
+    Check(r == want || (r != 0 && sub == want),
+          "a lock must NOT see a registration that appears LATER in the block (BridgeLockUnregisteredChain)");
+  }
 
-  SpecieTransaction reg2 = RegisterTx(H, chain, 600000, owner, 0, 1);
-  SpecieTransaction lock2 = LockTx(H, chain, specie::consensus::MIN_LOCK_AMOUNT_UNITS, 50000, owner, mint, 2, 3);
-  run(std::move(reg2), std::move(lock2), "control: the same pair connects in register-first order");
+  {
+    SpecieTransaction reg2 = RegisterTx(H, reg_params, 600000, owner, 0, 1);
+    SpecieTransaction lock2 = LockTx(H, chain, specie::consensus::MIN_LOCK_AMOUNT_UNITS, 50000, owner, mint, 2, 3);
+    int32_t sub = 0;
+    const int32_t r = eval(std::move(reg2), std::move(lock2), sub);
+    Check(r == 0, "control: the same pair connects in register-first order");
+  }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
