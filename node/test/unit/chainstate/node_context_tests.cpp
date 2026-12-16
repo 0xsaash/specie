@@ -900,6 +900,63 @@ BOOST_AUTO_TEST_CASE(a_deep_reorg_rebuild_primes_a_bounded_suffix_not_the_full_h
   sfs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(a_post_restart_rebuild_without_anchor_floor_caps_primed_snapshots_at_snapshot_depth) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-prime-cap-no-floor";
+  sfs::remove_all(dir);
+
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 1;
+  uint256 b10_hash;
+  uint256 b79_hash;
+
+  constexpr int kHeight = 80;
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE_MESSAGE(node.Startup(), "Startup() on fresh datadir");
+    std::string h;
+    for (int i = 1; i <= kHeight; ++i) {
+      BOOST_REQUIRE_MESSAGE((node.GenerateBlock(owner, {}, h) == MO::Connected), "mine block " << i);
+      if (i == 10)
+        b10_hash = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+      if (i == kHeight - 1)
+        b79_hash = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+    }
+    BOOST_REQUIRE_EQUAL(node.Height(), kHeight);
+  }
+
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE_MESSAGE(node.Startup(), "Startup() on existing datadir (recover)");
+    auto roots_track_tip = [](specie::node::NodeContext& n) -> bool {
+      auto tip_sr = WITH_LOCK(::cs_main, return n.Chainstate().GetTip()->stateRoot);
+      auto tip_br = WITH_LOCK(::cs_main, return n.Chainstate().GetTip()->bridgeRoot);
+      return std::memcmp(n.EnginePersistedRoot().data(), tip_sr.data(), 48) == 0 &&
+             std::memcmp(n.BridgeRoot().data(), tip_br.data(), 48) == 0;
+    };
+    // With anchoring off (floor 0), rebuild must still cap primed snapshots at kSnapshotDepth.
+    BOOST_REQUIRE_EQUAL(WITH_LOCK(::cs_main, return node.Chainstate().FinalityFloor()), 0);
+    const uint64_t rebuilds_before = node.BridgeRebuildCountForTest();
+
+    BOOST_REQUIRE_MESSAGE(node.InvalidateBlock(b79_hash), "invalidate block 79 -> tip 78");
+    BOOST_REQUIRE_EQUAL(node.Height(), kHeight - 2);
+    BOOST_CHECK_MESSAGE(roots_track_tip(node), "coin-state and bridge roots track tip 78 after disconnect");
+    BOOST_CHECK_EQUAL(node.BridgePrimedCountForTest(), specie::chainstate::BridgeState::kSnapshotDepth);
+    BOOST_CHECK_EQUAL(node.BridgeRebuildCountForTest(), rebuilds_before + 1);
+
+    // Reorg deeper than kSnapshotDepth (78 -> 9) must rebuild again and keep both roots valid.
+    BOOST_REQUIRE_MESSAGE(node.InvalidateBlock(b10_hash), "invalidate block 10 -> tip 9");
+    BOOST_REQUIRE_EQUAL(node.Height(), 9);
+    BOOST_CHECK_MESSAGE(!node.HadFatalError(), "deep post-restart reorg must not trigger a fatal error");
+    BOOST_CHECK_MESSAGE(roots_track_tip(node), "coin-state and bridge roots track tip 9 after deep reorg");
+    BOOST_CHECK_MESSAGE(node.BridgeRebuildCountForTest() > rebuilds_before + 1,
+                        "reorg deeper than kSnapshotDepth must trigger another rebuild (got "
+                            << node.BridgeRebuildCountForTest() - rebuilds_before << ")");
+  }
+
+  sfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_CASE(a_valid_heavier_off_main_suffix_is_re_adopted_from_disk_after_restart) {
   const sfs::path dir = sfs::temp_directory_path() / "specie-h1-e2e-readopt";
   sfs::remove_all(dir);

@@ -859,7 +859,8 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
 
   specie::tx::Word target_bd{};
 
-  static constexpr int64_t kMaxPrimedSnapshots = 4096;
+  // Match steady-state kSnapshotDepth so post-restart rebuilds bound snapshot RAM identically.
+  static constexpr int64_t kMaxPrimedSnapshots = static_cast<int64_t>(specie::chainstate::BridgeState::kSnapshotDepth);
   const int64_t floor = m_chainstate ? m_chainstate->FinalityFloor() : 0;
   const int64_t prime_from = std::max<int64_t>(floor, static_cast<int64_t>(target->nHeight) - kMaxPrimedSnapshots);
   if (prime_full_path)
@@ -883,7 +884,7 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
       specie::tx::Word key{};
       const uint256 ih = idx->GetBlockHash();
       std::memcpy(key.data(), ih.data(), 32);
-      m_bridge->SnapshotFor(key, false);
+      m_bridge->SnapshotFor(key, true);
       ++m_last_prime_count;
     }
 
