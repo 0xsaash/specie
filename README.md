@@ -251,17 +251,35 @@ unlocked wallet from the compiled-in public demo seed, and testnet or mainnet re
 The daemon writes its RPC cookie to `<datadir>/.cookie` and listens on `127.0.0.1:18645`; `--chain`
 accepts `mainnet`, `testnet` or `regtest`. To reach a node, add `--node-cookie=<path to specied's
 .cookie>` (the node RPC endpoint defaults to `127.0.0.1:29591`); without it, node-backed calls such
-as balance and send fail authentication. Create the wallet:
+as balance and send fail authentication. In a second terminal, run the following command and
+enter the new passphrase at the prompt. Python reads the cookie directly from the data directory.
 
 ```sh
-curl -s -u "$(cat $HOME/.specie-walletd/.cookie)" -X POST http://127.0.0.1:18645/ \
-  -d '{"jsonrpc":"2.0","id":1,"method":"createwallet","params":["<passphrase>",24]}'
+python3 - <<'WALLET'
+import base64
+import getpass
+import http.client
+import json
+from pathlib import Path
+
+cookie = (Path.home() / ".specie-walletd" / ".cookie").read_bytes().strip()
+auth = "Basic " + base64.b64encode(cookie).decode("ascii")
+password = getpass.getpass("New wallet passphrase: ")
+request = {"jsonrpc": "2.0", "id": 1, "method": "createwallet", "params": [password, 24]}
+conn = http.client.HTTPConnection("127.0.0.1", 18645)
+conn.request("POST", "/", json.dumps(request), {"Authorization": auth, "Content-Type": "application/json"})
+reply = json.load(conn.getresponse())
+conn.close()
+if reply.get("error"):
+    raise SystemExit(reply["error"]["message"])
+print("Recovery phrase:", reply["result"]["mnemonic"])
+print("Active address:", reply["result"]["address"])
+WALLET
 ```
 
-The response holds the recovery phrase and the active address. The phrase is shown once and is the
-only way to recover the wallet if the data directory or the passphrase is lost, so write it down;
-the encrypted seed itself is stored at `<datadir>/seed.enc`. `<passphrase>` encrypts the seed at
-rest. The second parameter selects a 12- or 24-word phrase (default 24). Restarting the daemon
+Record the recovery phrase privately. It can restore the wallet after loss of the data directory
+or passphrase. The daemon stores the encrypted seed in `<datadir>/seed.enc`. The second RPC
+parameter selects a 12- or 24-word phrase and defaults to 24. Restarting the daemon
 locks the wallet; unlock it again with `walletunlock`. To move a wallet to a new machine, run
 `importmnemonic` with the phrase instead. The desktop wallet uses the same flow on first run.
 
