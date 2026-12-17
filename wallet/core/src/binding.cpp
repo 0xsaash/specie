@@ -359,6 +359,8 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
       throw;
     }
   }
+  if (floor_for_ && p.leaf < next_leaf_for(p.change, p.index))
+    throw std::runtime_error("requested signing leaf is below the address floor");
   map_[p] = Binding{dig, replay};
   try {
     // On failure the in-memory binding is erased: a retry must not emit a signature with nothing durable.

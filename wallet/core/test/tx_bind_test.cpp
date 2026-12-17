@@ -154,6 +154,14 @@ int main() {
         [base0](uint32_t c, uint32_t i, bool) -> uint64_t { return (c == 0 && i == 0) ? base0 + 100 : 0; });
     CHECK_MSG(fsig.next_leaf_for(0, 0) == base0 + 100,
               "floor: an external floor above the cursor WINS (recovers a rolled-back cursor, no reuse)");
+    const Path below_floor{0, 0, uint32_t(base0)};
+    bool refused = false;
+    try {
+      fsig.bind_and_sign(below_floor, Msg{}, ReplayBlob{});
+    } catch (const std::runtime_error& e) {
+      refused = std::string(e.what()).find("below the address floor") != std::string::npos;
+    }
+    CHECK_MSG(refused && !fsig.is_bound(below_floor), "a new explicit binding must also respect the floor");
     CHECK_MSG(fsig.next_leaf_for(0, 1) == base1, "floor: per-address — (0,1) is unaffected by (0,0)'s floor");
     fsig.set_floor_provider([](uint32_t, uint32_t, bool) -> uint64_t { return 0; });
     CHECK_MSG(fsig.next_leaf_for(0, 0) == base0, "floor: a zero floor never lowers the cursor (pure max)");

@@ -31,7 +31,7 @@ rebuilds that record by scanning the blocks of the node it is connected to (`Sca
 | Signal | Source | Protects |
 |---|---|---|
 | Restore fence | `highest_leaf_used(owner)`: the highest on-chain `leaf_index` per owner | The key cursor must move past every consumed leaf |
-| Chain floor | The scan's spent set: distinct confirmed spend transactions | Anti-rollback floor for the leaf cursor |
+| Chain floor | One past the highest confirmed signing leaf seen for the address in this device's ranges | Anti-rollback floor for the leaf cursor |
 | Freshness tip | `tip_height()` and `node_network_synced` | Signing only at the network tip |
 | Quarantine | `has_pending_spend` (the node's mempool) | Catching an orphaned spend still in flight |
 

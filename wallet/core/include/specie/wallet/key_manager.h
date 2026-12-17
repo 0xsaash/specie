@@ -118,6 +118,10 @@ public:
   // Every recorded owner root, receive and change.
   std::vector<OwnerRoot> all_roots() const;
 
+  const std::map<uint32_t, OwnerRoot>& allocated_roots(uint32_t change) const {
+    return change == 0 ? roots_ : change_roots_;
+  }
+
   // The allocated address indices of a branch.
   std::vector<uint32_t> allocated_indices(uint32_t change) const;
 

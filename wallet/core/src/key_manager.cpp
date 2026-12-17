@@ -412,8 +412,7 @@ std::vector<OwnerRoot> KeyManager::all_roots() const {
 
 std::vector<uint32_t> KeyManager::allocated_indices(uint32_t change) const {
   std::vector<uint32_t> out;
-  const auto& m = (change == 0) ? roots_ : change_roots_;
-  for (const auto& [idx, o] : m) {
+  for (const auto& [idx, o] : allocated_roots(change)) {
     (void)o;
     out.push_back(idx);
   }

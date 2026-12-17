@@ -308,6 +308,30 @@ struct RpcTrace {
 constexpr uint64_t SYNC_CHUNK_BLOCKS = 20000;
 constexpr auto SYNC_WALL_BUDGET = std::chrono::seconds(20);
 
+// A locked wallet can scan watched roots. Checkpoint their observations once the seed is available.
+bool raise_observed_floors(const WalletContext& w, const CoinTracker& tracker, HighWater& next) {
+  if (!w.km)
+    return false;
+  bool raised = false;
+  for (uint32_t change = 0; change <= 1; ++change) {
+    const auto ranges = effective_ranges(w.ranges, w.device_id, change);
+    for (const auto& [index, owner] : w.km->allocated_roots(change)) {
+      const auto floor = tracker.observed_leaf_floor(owner, ranges);
+      if (floor)
+        raised |= next.raise(change, index, floor);
+    }
+  }
+  return raised;
+}
+
+void checkpoint_highwater(WalletContext& w, HighWater next) {
+  if (w.km && !w.highwater_path.empty()) {
+    auto seed_for = [&w](const Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+    highwater_store(w.highwater_path, next, seed_for);
+  }
+  w.highwater = std::move(next);
+}
+
 uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget = SYNC_WALL_BUDGET) {
   const uint64_t tip = w.tracker->sync(*w.chain, SYNC_CHUNK_BLOCKS, std::chrono::steady_clock::now() + budget);
   wlog(LogLevel::Debug,
@@ -333,20 +357,20 @@ uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget = SYNC_W
     } catch (...) {
     }
   }
-  if (w.chain && tip > w.highwater.last_scanned_height && !w.chain_diverged && !w.chain_check_pending) {
-    w.highwater.last_scanned_height = tip;
+  HighWater next = w.highwater;
+  const bool raised = raise_observed_floors(w, *w.tracker, next);
+  const bool advanced = tip > next.last_scanned_height && !w.chain_diverged && !w.chain_check_pending;
+  if (advanced) {
+    next.last_scanned_height = tip;
     if (auto hh = w.tracker->scanned_hash_at(tip))
-      w.highwater.last_scanned_hash = *hh;
+      next.last_scanned_hash = *hh;
     else
-      w.highwater.last_scanned_hash = w.chain->get_block(tip).hash;
-    if (!w.highwater_path.empty()) {
-      auto seed_for = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
-      if (w.km)
-        specie::wallet::highwater_store(w.highwater_path, w.highwater, seed_for);
-    }
-    if (w.km && w.recovered_height < 0 && !w.provenance_unknown)
-      persist_origin_fresh(w, false);
+      next.last_scanned_hash = w.chain->get_block(tip).hash;
   }
+  if (raised || advanced)
+    checkpoint_highwater(w, std::move(next));
+  if (advanced && w.km && w.recovered_height < 0 && !w.provenance_unknown)
+    persist_origin_fresh(w, false);
   return tip;
 }
 
@@ -2064,28 +2088,36 @@ RPCMethod rescan() {
           scanned.watch_owner(owner);
         for (const auto& coin : rr.spendable)
           scanned.watch_owner(coin.owner);
+        if (!whole_tree_owned)
+          for (const auto& [key, fence] : rr.leaf_fence)
+            scanned.watch_owner(w.km->tree_for(key.change, key.index).root());
         scanned.scan_range(*w.chain, 0, tip);
         if (is_restore && (scanned.scanned_hash_at(tip) != start_hash || synced_recovery_tip(w) != start_hash))
           throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
+        HighWater next = w.highwater;
+        raise_observed_floors(w, scanned, next);
+        for (auto& [key, fence] : rr.leaf_fence) {
+          if (!whole_tree_owned) {
+            const auto& owner = w.km->tree_for(key.change, key.index).root();
+            fence = scanned.observed_leaf_floor(owner, effective_ranges(w.ranges, w.device_id, key.change));
+          }
+          next.raise(key.change, key.index, fence);
+        }
+        next.last_scanned_height = std::max(tip, next.last_scanned_height);
+        if (auto hh = scanned.scanned_hash_at(next.last_scanned_height))
+          next.last_scanned_hash = *hh;
+        else
+          next.last_scanned_hash = w.chain->get_block(next.last_scanned_height).hash;
         try {
+          checkpoint_highwater(w, std::move(next));
           w.km->adopt_recovered(rr);
         } catch (...) {
           wallet_lock(w);
           throw;
         }
         *w.tracker = std::move(scanned);
-        if (tip > w.highwater.last_scanned_height)
-          w.highwater.last_scanned_height = tip;
-        if (auto hh = w.tracker->scanned_hash_at(w.highwater.last_scanned_height))
-          w.highwater.last_scanned_hash = *hh;
-        else
-          w.highwater.last_scanned_hash = w.chain->get_block(w.highwater.last_scanned_height).hash;
         w.chain_diverged = false;
         w.chain_check_pending = false;
-        if (!w.highwater_path.empty() && w.km) {
-          auto seed_for_hw = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
-          specie::wallet::highwater_store(w.highwater_path, w.highwater, seed_for_hw);
-        }
         if (is_restore) {
           if (!w.restore_fence_applied || w.recovered_height < 0) {
             w.recovered_height = std::max(w.recovered_height, int64_t(tip));
@@ -4987,8 +5019,11 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     }
     if (w.tracker) {
       const auto roots = w.km_store->all_roots();
+      bool added = false;
       for (const auto& o : roots)
-        w.tracker->watch_owner(o);
+        added |= w.tracker->watch_owner(o);
+      if (added && w.tracker->last_scanned() >= 0)
+        w.tracker->rewind_scan();
       std::set<specie::wallet::OwnerRoot> keep(roots.begin(), roots.end());
       const size_t dropped = w.tracker->retain_owners(keep);
       if (dropped)
@@ -5200,11 +5235,12 @@ void build_bind_signer(WalletContext& w) {
   w.signer = std::make_unique<specie::wallet::BindOnceSigner>(seed_for, w.binding_path);
   w.signer->set_tree_provider(
       [kmp](uint32_t change, uint32_t index) -> specie::wallet::XmssTree& { return kmp->tree_for(change, index); },
-      [kmp, wp, seed_for](uint32_t change, uint32_t index, const std::vector<uint8_t>& st) {
+      [kmp, wp](uint32_t change, uint32_t index, const std::vector<uint8_t>& st) {
         kmp->persist_tree_state(change, index, st);
         const uint64_t cursor = kmp->tree_for(change, index).cursor();
-        if (wp->highwater.raise(change, index, cursor) && !wp->highwater_path.empty())
-          specie::wallet::highwater_store(wp->highwater_path, wp->highwater, seed_for);
+        HighWater next = wp->highwater;
+        if (next.raise(change, index, cursor))
+          checkpoint_highwater(*wp, std::move(next));
       });
   if (w.vault_path.empty() && !w.keys_dir.empty())
     w.vault_path = (sfs::path(w.keys_dir).parent_path() / "vault.bin").string();
@@ -5248,11 +5284,18 @@ void build_bind_signer(WalletContext& w) {
     }
     return vault_replica_fresh(wp->vault_sync_height, uint64_t(tip));
   });
-  w.signer->set_floor_provider([wp, kmp](uint32_t change, uint32_t index, bool whole_tree) -> uint64_t {
-    uint64_t floor = wp->highwater.high_water_for(change, index);
-    if (whole_tree && wp->tracker)
-      floor = std::max<uint64_t>(floor, wp->tracker->distinct_spend_txids_for(kmp->tree_for(change, index).root()));
-    return floor;
+  HighWater next = w.highwater;
+  if (w.tracker && raise_observed_floors(w, *w.tracker, next))
+    checkpoint_highwater(w, std::move(next));
+  w.signer->set_floor_provider([wp, kmp](uint32_t change, uint32_t index, bool) -> uint64_t {
+    const auto floor = wp->highwater.high_water_for(change, index);
+    if (!wp->tracker)
+      return floor;
+    const auto& owner = kmp->tree_for(change, index).root();
+    if (wp->tracker->has_unindexed_spend(owner))
+      throw std::runtime_error("Missing or invalid leaf_index for a confirmed wallet spend. Rescan before signing.");
+    return std::max(floor,
+                    wp->tracker->observed_leaf_floor(owner, effective_ranges(wp->ranges, wp->device_id, change)));
   });
 }
 

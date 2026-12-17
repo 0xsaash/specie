@@ -421,10 +421,13 @@ new binding is
 taking the maximum of an empty set as $-1$. The result MUST satisfy $\ell_{\mathrm{next}} < \mathit{hi}$
 and MUST NOT be reduced to resolve a disagreement.
 
-The \emph{anti-rollback floor} is the maximum of: (i)~a durable, strictly monotonic device-local high-water
-leaf counter for the address written before signature release, and (ii)~for a device holding the whole tree
-$[0, 2^{H})$ alone, the count of distinct confirmed transactions that spent from the address. A device
-holding a carved sub-range MUST NOT fold the unscoped on-chain spend count into its sub-range floor.
+The \emph{anti-rollback floor} includes the device-local high-water cursor for the address and
+one plus the highest signing leaf observed in a confirmed spend from this address within the
+device's assigned ranges (zero if none). A peer's spend outside those ranges MUST NOT raise the
+device's floor. A spend from the address with an unavailable or invalid leaf index MUST block new
+bindings for that address until the scan can establish its floor. The wallet MUST persist observed
+floors and applied restore fences in the authenticated high-water record. A disconnect MUST NOT
+lower a recorded floor. The wallet MUST also raise the high-water cursor before releasing a new signature.
 
 Reconciliation with the handle cursor obeys two asymmetric rules for any new binding:
 \begin{itemize}[nosep,leftmargin=1.4em]
