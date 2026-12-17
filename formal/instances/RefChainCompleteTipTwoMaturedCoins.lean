@@ -459,8 +459,12 @@ noncomputable def completeness_130F6
         simp [Specie.Protocol.countKind, htxs]
       have e4 : Specie.Protocol.countKind (Specie.RefChainBlock129TwoMaturedCoins.body129 pd) 3 = 0 := by
         simp [Specie.Protocol.countKind, htxs]
-      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainBlock129TwoMaturedCoins.body129 pd).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainBlock129TwoMaturedCoins.body129 pd)) (Specie.Protocol.totalOutputs (Specie.RefChainBlock129TwoMaturedCoins.body129 pd)) (Specie.Protocol.countKind (Specie.RefChainBlock129TwoMaturedCoins.body129 pd) 2) (Specie.Protocol.countKind (Specie.RefChainBlock129TwoMaturedCoins.body129 pd) 3) < 2130706433
-      rw [hcb, e1, e2, e3, e4]
+      have e5 : (Specie.RefChainBlock129TwoMaturedCoins.body129 pd).releases.length = 0 := by
+        show pd.releases.length = 0
+        rw [Specie.RefChainTxParse.decodeOfWordsTx_releases_nil hpd]
+        rfl
+      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainBlock129TwoMaturedCoins.body129 pd).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainBlock129TwoMaturedCoins.body129 pd)) (Specie.Protocol.totalOutputs (Specie.RefChainBlock129TwoMaturedCoins.body129 pd)) (Specie.Protocol.countKind (Specie.RefChainBlock129TwoMaturedCoins.body129 pd) 2) (Specie.Protocol.countKind (Specie.RefChainBlock129TwoMaturedCoins.body129 pd) 3) (Specie.RefChainBlock129TwoMaturedCoins.body129 pd).releases.length < 2130706433
+      rw [hcb, e1, e2, e3, e4, e5]
       decide
     · have hv : tx.kind.version = 1 := by rw [hspend]; rfl
       have e1 : Specie.Protocol.totalInputs (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d) = 1 := by
@@ -471,8 +475,10 @@ noncomputable def completeness_130F6
         simp [Specie.Protocol.countKind, htxb, hv]
       have e4 : Specie.Protocol.countKind (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d) 3 = 0 := by
         simp [Specie.Protocol.countKind, htxb, hv]
-      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d)) (Specie.Protocol.totalOutputs (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d)) (Specie.Protocol.countKind (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d) 2) (Specie.Protocol.countKind (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d) 3) < 2130706433
-      rw [hcb1, e1, e2, e3, e4]
+      have e5 : (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d).releases.length = 0 := by
+        simp [hrelb]
+      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d)) (Specie.Protocol.totalOutputs (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d)) (Specie.Protocol.countKind (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d) 2) (Specie.Protocol.countKind (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d) 3) (Specie.RefChainTipTwoMaturedCoins.tipBodyOf d).releases.length < 2130706433
+      rw [hcb1, e1, e2, e3, e4, e5]
       decide
   have hknown : ∀ k, ∀ w ∈ Specie.RefChainTipTwoMaturedCoins.tipRing k, ∃ c, Specie.Machines.MaturedRest.CanonCoin c
       ∧ commit (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod) c = w := by
@@ -583,8 +589,8 @@ theorem t_P1 : Specie.Block.PayloadOcc.PayloadLenFormula (Specie.RefChainTxParse
     ring
 
 theorem t_P2 : Specie.Block.PayloadOcc.LoadFormula (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod) := by
-  intro ncb tin tout nv2 nv3
-  show ((Specie.RefChainPrim.blockLoadN ncb tin tout nv2 nv3 : Nat) : Int) = _
+  intro ncb tin tout nv2 nv3 nrel
+  show ((Specie.RefChainPrim.blockLoadN ncb tin tout nv2 nv3 nrel : Nat) : Int) = _
   unfold Specie.RefChainPrim.blockLoadN Specie.RefChainPrim.blockSegs Specie.RefChainPrim.SEG_PER_SIG_EQUIV
   omega
 
@@ -646,7 +652,7 @@ theorem genesis_parentOcc (Tgt : Nat) (hrun : Specie.RefChainUniformTwoMaturedCo
         simp [hb0cb, hb0tx, hb0rl]
       · rw [t_P2]
         simp [Specie.Protocol.totalInputs, Specie.Protocol.totalOutputs, Specie.Protocol.countKind,
-          hb0cb, hb0tx]
+          hb0cb, hb0tx, hb0rl]
 
 -- ── the chain theorem applied to the real 130-block history ───────────────────────────────────────────────────
 -- `Specie.Block.ChainComplete.modPremises_of_chain` at the tip of the RefChain chain: the history is `chained_to_129`, the block is the tip

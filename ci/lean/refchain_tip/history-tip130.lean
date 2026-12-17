@@ -25,9 +25,10 @@ have parentBytes : H.payloadLen parent.words = 69 := by
   rw [Specie.RefChainCompleteTip.htx_payloadLen, show Specie.RefChainTxParse.decodeOfWordsTx
     Specie.RefChainPrim.Qprod Specie.RefChainPrim.H Specie.RefChainTip.parentWords = some d from hd]
   simp [Specie.Block.BodyWireDecode.payloadVbytesOf, htx, hrel, hF.1.1]
+have noRel : parent.releases = [] := hrel
 have parentLoad : H.blockLoad parent.coinbase.length (totalInputs parent) (totalOutputs parent)
-    (countKind parent 2) (countKind parent 3) = 1 := by
-  simp only [totalInputs, totalOutputs, countKind, noTx, cbCount, List.map_nil, List.sum_nil,
+    (countKind parent 2) (countKind parent 3) parent.releases.length = 1 := by
+  simp only [totalInputs, totalOutputs, countKind, noTx, noRel, cbCount, List.map_nil, List.sum_nil,
     List.filter_nil, List.length_nil]
   rfl
 have inputNonzero : ∀ k : Nat, ∀ t ∈ (Specie.RefChainTip.tipBodyOf dT).txs[k]?, ∀ i ∈ t.inputs,

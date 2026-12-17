@@ -179,7 +179,7 @@ def pubValsOf (H : Prim) (parent hdr : Header) (b : Body Sig) (A : PubAux) : Pub
   -- `payload_len` and `block_load` are the occupancy quantities the NEXT header's base fee consumes (the fold welds
   -- `pl_latest` / `load_latest` to them), which is exactly what `Specie.Protocol.ValidBlock.base_fee` states for a parent body
   payloadLen := H.payloadLen b.words
-  blockLoad := H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3)
+  blockLoad := H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) b.releases.length
   parentBaseFee := fun i => if i = 0 then lo16 parent.baseFee else if i = 1 then hi16 parent.baseFee else 0
   parentPayloadLen := A.parentPayloadLen
   parentLoad := A.parentLoad

@@ -331,8 +331,12 @@ noncomputable def completeness_130F3
         simp [Specie.Protocol.countKind, htxs]
       have e4 : Specie.Protocol.countKind (Specie.RefChainBlock129.body129 pd) 3 = 0 := by
         simp [Specie.Protocol.countKind, htxs]
-      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainBlock129.body129 pd).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainBlock129.body129 pd)) (Specie.Protocol.totalOutputs (Specie.RefChainBlock129.body129 pd)) (Specie.Protocol.countKind (Specie.RefChainBlock129.body129 pd) 2) (Specie.Protocol.countKind (Specie.RefChainBlock129.body129 pd) 3) < 2130706433
-      rw [hcb, e1, e2, e3, e4]
+      have e5 : (Specie.RefChainBlock129.body129 pd).releases.length = 0 := by
+        show pd.releases.length = 0
+        rw [Specie.RefChainTxParse.decodeOfWordsTx_releases_nil hpd]
+        rfl
+      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainBlock129.body129 pd).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainBlock129.body129 pd)) (Specie.Protocol.totalOutputs (Specie.RefChainBlock129.body129 pd)) (Specie.Protocol.countKind (Specie.RefChainBlock129.body129 pd) 2) (Specie.Protocol.countKind (Specie.RefChainBlock129.body129 pd) 3) (Specie.RefChainBlock129.body129 pd).releases.length < 2130706433
+      rw [hcb, e1, e2, e3, e4, e5]
       decide
     · have hv : tx.kind.version = 3 := by rw [hreg]; rfl
       have e1 : Specie.Protocol.totalInputs (Specie.RefChainTipRegister.tipBodyOf d) = 1 := by
@@ -343,8 +347,10 @@ noncomputable def completeness_130F3
         simp [Specie.Protocol.countKind, htxb, hv]
       have e4 : Specie.Protocol.countKind (Specie.RefChainTipRegister.tipBodyOf d) 3 = 1 := by
         simp [Specie.Protocol.countKind, htxb, hv]
-      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainTipRegister.tipBodyOf d).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainTipRegister.tipBodyOf d)) (Specie.Protocol.totalOutputs (Specie.RefChainTipRegister.tipBodyOf d)) (Specie.Protocol.countKind (Specie.RefChainTipRegister.tipBodyOf d) 2) (Specie.Protocol.countKind (Specie.RefChainTipRegister.tipBodyOf d) 3) < 2130706433
-      rw [hcb1, e1, e2, e3, e4]
+      have e5 : (Specie.RefChainTipRegister.tipBodyOf d).releases.length = 0 := by
+        simp [hrelb]
+      change (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad (Specie.RefChainTipRegister.tipBodyOf d).coinbase.length (Specie.Protocol.totalInputs (Specie.RefChainTipRegister.tipBodyOf d)) (Specie.Protocol.totalOutputs (Specie.RefChainTipRegister.tipBodyOf d)) (Specie.Protocol.countKind (Specie.RefChainTipRegister.tipBodyOf d) 2) (Specie.Protocol.countKind (Specie.RefChainTipRegister.tipBodyOf d) 3) (Specie.RefChainTipRegister.tipBodyOf d).releases.length < 2130706433
+      rw [hcb1, e1, e2, e3, e4, e5]
       decide
   have hknown : ∀ k, ∀ w ∈ Specie.RefChainTipRegister.tipRing k, ∃ c, Specie.Machines.MaturedRest.CanonCoin c
       ∧ commit (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod) c = w := by

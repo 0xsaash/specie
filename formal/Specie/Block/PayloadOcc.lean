@@ -39,8 +39,8 @@ def PayloadLenFormula {Sig : Type} (H : Prim)
 
 /-- The fee load equals the block load formula over the body's counts. -/
 def LoadFormula (H : Prim) : Prop :=
-  ∀ ncb tin tout nv2 nv3 : Nat,
-    H.blockLoad ncb tin tout nv2 nv3 = max (tin : Int) (((ncb + tin + tout + nv2 + nv3 + 7) / 8 : Nat) : Int)
+  ∀ ncb tin tout nv2 nv3 nrel : Nat,
+    H.blockLoad ncb tin tout nv2 nv3 nrel = max (tin : Int) (((ncb + tin + tout + nv2 + nv3 + nrel + 7) / 8 : Nat) : Int)
 
 /-- Every decodable body a header commits to has payload length and load below p. -/
 def ParentOcc {Sig : Type} (H : Prim)
@@ -50,7 +50,7 @@ def ParentOcc {Sig : Type} (H : Prim)
       = some (pb.coinbase.map (fun c => (c.amount, c.owner)), pb.matured.map (·.2), pb.txs, pb.releases) →
     H.payloadRoot pb.words = hdr.payloadRoot →
     H.payloadLen pb.words < 2130706433
-      ∧ H.blockLoad pb.coinbase.length (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3) < 2130706433
+      ∧ H.blockLoad pb.coinbase.length (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3) pb.releases.length < 2130706433
 
 
 /-- Every transaction of a valid block has 1 to 32 inputs and at most 32 outputs. -/
@@ -125,8 +125,8 @@ theorem payloadLen_lt {Sig : Type} {H : Prim}
 /-- The fee load of a valid body is below p. -/
 theorem blockLoad_lt {Sig : Type} {H : Prim} (hP2 : LoadFormula H) {b : Body Sig}
     (hn : ∀ tx ∈ b.txs, 1 ≤ tx.inputs.length ∧ tx.inputs.length ≤ 32 ∧ tx.outputs.length ≤ 32)
-    (hcb : b.coinbase.length ≤ 2) (hin : totalInputs b ≤ 512) :
-    H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) < 2130706433 := by
+    (hcb : b.coinbase.length ≤ 2) (hin : totalInputs b ≤ 512) (hrel : b.releases.length ≤ 4095) :
+    H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) b.releases.length < 2130706433 := by
   rw [hP2]
   obtain ⟨hl, hout, hk2, hk3⟩ := body_counts hn
   omega
@@ -147,11 +147,11 @@ theorem occ_of_valid {Sig : Type} {Q : Params} {H : Prim} {SigVerify : Word → 
     (hmaxio : Q.MAX_INPUTS = 32 ∧ Q.MAX_OUTPUTS = 32)
     (hP1 : PayloadLenFormula H decode) (hP2 : LoadFormula H) :
     H.payloadLen body.words < 2130706433
-      ∧ H.blockLoad body.coinbase.length (totalInputs body) (totalOutputs body) (countKind body 2) (countKind body 3) < 2130706433 := by
+      ∧ H.blockLoad body.coinbase.length (totalInputs body) (totalOutputs body) (countKind body 2) (countKind body 3) body.releases.length < 2130706433 := by
   have hn := tx_shape (run := Specie.Protocol.runState H st body.txs) V.txs hmaxio
   obtain ⟨hin, hrel⟩ := cap_bounds F hmax V.capacity
   have hcb : body.coinbase.length ≤ 2 := by have := V.cb_count.2; omega
-  exact ⟨payloadLen_lt hP1 V.parses hn hcb hin hrel, blockLoad_lt hP2 hn hcb hin⟩
+  exact ⟨payloadLen_lt hP1 V.parses hn hcb hin hrel, blockLoad_lt hP2 hn hcb hin hrel⟩
 
 
 /-- A valid block's header commits only to bodies with the same occupancy as its own. -/
@@ -184,7 +184,7 @@ theorem parentOcc_step {Sig : Type} {Q : Params} {H : Prim} {SigVerify : Word �
   have hpl : H.payloadLen pb.words = H.payloadLen body.words := by
     rw [hP1 _ _ _ _ _ _ hpb, hP1 _ _ _ _ _ _ V.parses, hcbE, htxE, hrelE]
   refine ⟨by rw [hpl]; exact hlen, ?_⟩
-  rw [hcl, hin, hout, hk2, hk3]
+  rw [hcl, hin, hout, hk2, hk3, hrelE]
   exact hload
 
 /-- The parent occupancy pin propagates along a chained history from the genesis pin. -/
@@ -262,7 +262,7 @@ theorem parentOcc_of_body {Sig : Type} {H : Prim}
       = some (b0.coinbase.map (fun c => (c.amount, c.owner)), b0.matured.map (·.2), b0.txs, b0.releases))
     (hroot0 : H.payloadRoot b0.words = hdr.payloadRoot)
     (hlen0 : H.payloadLen b0.words < 2130706433)
-    (hload0 : H.blockLoad b0.coinbase.length (totalInputs b0) (totalOutputs b0) (countKind b0 2) (countKind b0 3) < 2130706433) :
+    (hload0 : H.blockLoad b0.coinbase.length (totalInputs b0) (totalOutputs b0) (countKind b0 2) (countKind b0 3) b0.releases.length < 2130706433) :
     ParentOcc H decode hdr := by
   intro pb hpb hroot
   obtain ⟨hcbE, _, htxE, hrelE⟩ := hP3 _ _ _ _ _ _ _ _ _ _ _ _ hpb hdec0 (by rw [hroot, hroot0])
@@ -276,7 +276,7 @@ theorem parentOcc_of_body {Sig : Type} {H : Prim}
   have hpl : H.payloadLen pb.words = H.payloadLen b0.words := by
     rw [hP1 _ _ _ _ _ _ hpb, hP1 _ _ _ _ _ _ hdec0, hcbE, htxE, hrelE]
   refine ⟨by rw [hpl]; exact hlen0, ?_⟩
-  rw [hcl, hin, hout, hk2, hk3]
+  rw [hcl, hin, hout, hk2, hk3, hrelE]
   exact hload0
 
 end Specie.Block.PayloadOcc

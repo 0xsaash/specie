@@ -664,7 +664,7 @@ def Hk : Prim := {
   P := PZM, txMessage := fun x => x,
   emission := fun _ => 0, realizedFee := fun _ _ => 0, secFee := fun _ _ => 0,
   vsize := fun _ _ _ => 0, baseFeeNext := fun _ _ _ => 0,
-  blockLoad := fun _ _ _ _ _ => 0, blockCapacityLoad := fun _ _ _ _ _ _ _ => 0,
+  blockLoad := fun _ _ _ _ _ _ => 0, blockCapacityLoad := fun _ _ _ _ _ _ _ => 0,
   asertNbits := fun _ _ _ => 0,
   treeRoot := fun _ => mkW [], coinbaseSalt := fun _ _ => mkW [],
   releaseSalt := fun nf => PZ nf domBridgeSalt,

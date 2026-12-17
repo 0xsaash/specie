@@ -180,7 +180,7 @@ def baseFeePropAt (hdr par : Header) (pb : Body Specie.Protocol.SigVerifyInst.Si
   hdr.baseFee = (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).baseFeeNext par.baseFee
     ((Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).payloadLen pb.words)
     ((Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad pb.coinbase.length
-      (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3))
+      (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3) pb.releases.length)
 
 instance (hdr par : Header) (pb : Body Specie.Protocol.SigVerifyInst.SigWitness) :
     Decidable (baseFeePropAt hdr par pb) := by unfold baseFeePropAt; infer_instance

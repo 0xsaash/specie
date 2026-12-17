@@ -59,7 +59,7 @@ structure Prim where
   secFee : Int → Int → Int
   vsize : Nat → Nat → Nat → Int
   baseFeeNext : Int → Int → Int → Int
-  blockLoad : Nat → Nat → Nat → Nat → Nat → Int
+  blockLoad : Nat → Nat → Nat → Nat → Nat → Nat → Int
   blockCapacityLoad : Nat → Nat → Nat → Nat → Nat → Nat → Nat → Int
   -- spec: def:asert
   asertNbits : Int → Int → Int → Int
@@ -484,7 +484,7 @@ structure ValidBlock {Sig Ring Bridge : Type} (Q : Params) (H : Prim)
   -- spec: rule:basefee
   base_fee : hdr.baseFee = H.baseFeeNext ctx.parent.baseFee (H.payloadLen ctx.parentBody.words)
     (H.blockLoad ctx.parentBody.coinbase.length (totalInputs ctx.parentBody) (totalOutputs ctx.parentBody)
-      (countKind ctx.parentBody 2) (countKind ctx.parentBody 3))
+      (countKind ctx.parentBody 2) (countKind ctx.parentBody 3) ctx.parentBody.releases.length)
   parses : decode hdr.rulesVersion body.words
     = some (body.coinbase.map (fun c => (c.amount, c.owner)), body.matured.map (·.2), body.txs, body.releases)
   payload : hdr.payloadRoot = H.payloadRoot body.words

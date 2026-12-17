@@ -88,8 +88,8 @@ theorem pubCanon_of (H : Prim) (parent hdr : Header) (b : Body Sig) (A : PubAux)
     (hh : 0 ≤ hdr.height ∧ hdr.height ≤ 4294967295)
     (hbf : 0 ≤ hdr.baseFee ∧ hdr.baseFee ≤ 4294967295) (hpbf : 0 ≤ parent.baseFee ∧ parent.baseFee ≤ 4294967295)
     (hpl : 0 ≤ H.payloadLen b.words ∧ H.payloadLen b.words < 2130706433)
-    (hld : 0 ≤ H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3)
-      ∧ H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) < 2130706433)
+    (hld : 0 ≤ H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) b.releases.length
+      ∧ H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) b.releases.length < 2130706433)
     (hA1 : CW A.msgDigest) (hA2 : CW A.feeDigest) (hA3 : CW A.bridgeOpDigest)
     (hA4 : 0 ≤ A.parentPayloadLen ∧ A.parentPayloadLen < 2130706433) (hA5 : 0 ≤ A.parentLoad ∧ A.parentLoad < 2130706433)
     (hA6 : ∀ i, 0 ≤ A.network i ∧ A.network i < 2130706433) :

@@ -302,7 +302,7 @@ structure ProtocolFormulas (H : Prim) : Prop where
   baseFeeNext_def : ∀ (b pl ld : Int), 2 ≤ b → 0 ≤ pl → 0 ≤ ld →
     H.baseFeeNext b pl ld = ((Specie.BaseFeeNext.baseFeeNext ⟨8, 16744448, 256, 2, 4294967295⟩ b.toNat pl.toNat ld.toNat : Nat) : Int)
   payloadLen_nonneg : ∀ w, 0 ≤ H.payloadLen w
-  blockLoad_nonneg : ∀ (ncb tin tout nv2 nv3 : Nat), 0 ≤ H.blockLoad ncb tin tout nv2 nv3
+  blockLoad_nonneg : ∀ (ncb tin tout nv2 nv3 nrel : Nat), 0 ≤ H.blockLoad ncb tin tout nv2 nv3 nrel
 
 -- spec: rule:cbsalt
 /-- Using the spec's truncated height cell in the coinbase salt formula gives the same salt. -/
@@ -378,7 +378,7 @@ structure ValidParent (Q : Params) (H : Prim) (headerId : Header → Word)
   -- spec: rule:basefee
   base_fee : hdr.baseFee = H.baseFeeNext ctx.parent.baseFee (H.payloadLen ctx.parentBody.words)
     (H.blockLoad ctx.parentBody.coinbase.length (totalInputs ctx.parentBody) (totalOutputs ctx.parentBody)
-      (countKind ctx.parentBody 2) (countKind ctx.parentBody 3))
+      (countKind ctx.parentBody 2) (countKind ctx.parentBody 3) ctx.parentBody.releases.length)
 
 /-- The facts one delete segment carries for one wire input. -/
 structure DelFacts (t : Trace) (segs h : Nat) (P : Word → Word → Word) (Q : Params) (hgt : Int) (H : Prim) (sigAt : Nat → Sig)

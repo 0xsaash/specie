@@ -112,7 +112,7 @@ theorem constructed_loads :
         (totalOutputs b) (countKind b 2) (countKind b 3) b.matured.length b.releases.length)
       = some 1
   ∧ gBodyOf.map (fun b => Specie.RefChainPrim.blockLoadN b.coinbase.length (totalInputs b) (totalOutputs b)
-        (countKind b 2) (countKind b 3))
+        (countKind b 2) (countKind b 3) b.releases.length)
       = some 0 := by decide
 
 

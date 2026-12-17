@@ -389,4 +389,37 @@ theorem Htx_salt (Q : Params) : (Htx Q).coinbaseSalt = Specie.RefChainPrim.H.coi
 theorem Htx_emission (Q : Params) : (Htx Q).emission = Specie.RefChainPrim.H.emission := rfl
 theorem Htx_treeRoot (Q : Params) : (Htx Q).treeRoot = Specie.RefChainPrim.H.treeRoot := rfl
 
+/-- The transaction-only decoder accepts no releases, so any decoded body has empty releases. -/
+theorem decodeOfWordsTx_releases_nil {Q : Params} {Hb : Prim} {ws : List Word}
+    {d : Specie.CV2.Decoded Specie.Protocol.SigVerifyInst.SigWitness}
+    (h : decodeOfWordsTx Q Hb ws = some d) : d.releases = [] := by
+  unfold decodeOfWordsTx decodeFixtureTx at h
+  rcases hbw : Specie.RefChainPrim.bytesOfWords? ws with _ | bs
+  · simp [hbw] at h
+  · rw [hbw] at h
+    simp only [Option.bind_some] at h
+    have hf := Specie.Block.BodyWireDecode.decodeBodyExact_no_trailing h
+    obtain ⟨r3, td, htl, _, _, hrel, _⟩ :=
+      Specie.Block.BodyWireDecode.decodeBody_tail_fields
+        (tail := Specie.Block.BodyWireDecode.fullTail (midDecTx Q Hb) (fun _ => none) (fun _ => none)) hf
+    rw [hrel]
+    unfold Specie.Block.BodyWireDecode.fullTail at htl
+    rcases hm : midDecTx Q Hb r3 with _ | ⟨⟨ms, txs⟩, r1⟩
+    · simp [hm] at htl
+    · simp only [hm] at htl
+      rcases hr : Specie.Block.BodyWireDecode.sectionOpt (fun _ => none) r1 with _ | ⟨rs, r2⟩
+      · simp [hr] at htl
+      · simp only [hr] at htl
+        unfold Specie.Block.BodyWireDecode.sectionOpt at hr
+        by_cases he : r1.isEmpty
+        · simp only [if_pos he, Option.some.injEq, Prod.mk.injEq] at hr
+          rcases hw : Specie.Block.BodyWireDecode.sectionOpt (fun _ => none) r2 with _ | ⟨ws', r4⟩
+          · simp [hw] at htl
+          · simp only [hw] at htl
+            by_cases hc : ws'.length ≠ rs.length
+            · simp [if_pos hc] at htl
+            · simp only [if_neg hc, Option.some.injEq, Prod.mk.injEq] at htl
+              rw [← htl.1, ← hr.1]
+        · simp [if_neg he] at hr
+
 end Specie.RefChainTxParse

@@ -357,7 +357,7 @@ def baseFeeProp (pb : Body Specie.Protocol.SigVerifyInst.SigWitness) : Prop :=
   tipHdr.baseFee = (Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).baseFeeNext parentHdr.baseFee
     ((Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).payloadLen pb.words)
     ((Specie.RefChainTxParse.Htx Specie.RefChainPrim.Qprod).blockLoad pb.coinbase.length
-      (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3))
+      (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3) pb.releases.length)
 
 instance (pb : Body Specie.Protocol.SigVerifyInst.SigWitness) : Decidable (baseFeeProp pb) := by
   unfold baseFeeProp; infer_instance

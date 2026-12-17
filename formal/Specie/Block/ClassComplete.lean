@@ -108,9 +108,9 @@ structure PubRangePremises {Sig : Type} (H : Specie.Protocol.Prim) (parent : Spe
   parent_bf : parent.baseFee ≤ 4294967295
   parent_pl : H.payloadLen pb.words < 2130706433
   parent_ld : H.blockLoad pb.coinbase.length (Specie.Protocol.totalInputs pb) (Specie.Protocol.totalOutputs pb)
-    (Specie.Protocol.countKind pb 2) (Specie.Protocol.countKind pb 3) < 2130706433
+    (Specie.Protocol.countKind pb 2) (Specie.Protocol.countKind pb 3) pb.releases.length < 2130706433
   own_ld : H.blockLoad b.coinbase.length (Specie.Protocol.totalInputs b) (Specie.Protocol.totalOutputs b)
-    (Specie.Protocol.countKind b 2) (Specie.Protocol.countKind b 3) < 2130706433
+    (Specie.Protocol.countKind b 2) (Specie.Protocol.countKind b 3) b.releases.length < 2130706433
   aux_fee : Specie.Block.PubCanonProof.CW A0.feeDigest
 
 /-- The conditions on the block's own trace that the terminal statement still carries at class C. -/
@@ -369,7 +369,7 @@ def auxOf {Sig : Type} (Q : Specie.Protocol.Params) (height : Int) (H : Specie.P
   { A0 with
     parentPayloadLen := H.payloadLen pb.words
     parentLoad := H.blockLoad pb.coinbase.length (Specie.Protocol.totalInputs pb) (Specie.Protocol.totalOutputs pb)
-      (Specie.Protocol.countKind pb 2) (Specie.Protocol.countKind pb 3)
+      (Specie.Protocol.countKind pb 2) (Specie.Protocol.countKind pb 3) pb.releases.length
     msgDigest := (Specie.Block.MsgWeld.msgLeaves (Specie.Machines.SigLanes.msgLaneTx Q height H b (Specie.Machines.WitnessSel.segSpecsOf H b) classH)
       (Specie.Machines.WitnessSel.segSpecsOf H b) classH).foldl Specie.Poseidon2.PZ ZERO
     bridgeOpDigest := (Specie.Machines.BdWeld.bdLeaves H b).foldl Specie.Poseidon2.PZ ZERO
@@ -590,9 +590,9 @@ theorem modPremises_of_valid {Sig Ring Bridge : Type} {Q : Specie.Protocol.Param
       (by have := hcnt0.1; omega)
       (fun m hm => by obtain ⟨c, hc⟩ := hmk m hm; rw [← hc]; exact Specie.Block.PubCanonProof.cw_commit H hHP c)
       ⟨hhpos, hhmax⟩ ⟨hbf0, hbf1⟩ ⟨by omega, hpr.parent_bf⟩
-      ⟨hform.payloadLen_nonneg _, Specie.Block.PubCanonAll.payload_range hpay (by have := hcnt0.1; omega) (by have := hcnt0.2; omega)⟩ ⟨hform.blockLoad_nonneg _ _ _ _ _, hpr.own_ld⟩
+      ⟨hform.payloadLen_nonneg _, Specie.Block.PubCanonAll.payload_range hpay (by have := hcnt0.1; omega) (by have := hcnt0.2; omega)⟩ ⟨hform.blockLoad_nonneg _ _ _ _ _ _, hpr.own_ld⟩
       (Specie.Block.PubCanonProof.cw_fold _) hpr.aux_fee (Specie.Block.PubCanonProof.cw_fold _)
-      ⟨hform.payloadLen_nonneg _, hpr.parent_pl⟩ ⟨hform.blockLoad_nonneg _ _ _ _ _, hpr.parent_ld⟩
+      ⟨hform.payloadLen_nonneg _, hpr.parent_pl⟩ ⟨hform.blockLoad_nonneg _ _ _ _ _ _, hpr.parent_ld⟩
       (fun i => by
         show 0 ≤ (if i = 0 then Specie.Protocol.lo16 Q.netId else if i = 1 then Specie.Protocol.hi16 Q.netId else 0) ∧ (if i = 0 then Specie.Protocol.lo16 Q.netId else if i = 1 then Specie.Protocol.hi16 Q.netId else 0) < 2130706433
         split_ifs
@@ -639,8 +639,8 @@ theorem modPremises_of_valid {Sig Ring Bridge : Type} {Q : Specie.Protocol.Param
       (fun k tx hk => Specie.Block.ConsSem.feemax_of_valid hamax (V.txs k tx (Option.mem_def.2 hk)))
       (fun k tx hk => Specie.Block.ConsSem.ceil_of_valid hform hhpos (V.txs k tx (Option.mem_def.2 hk)))
       (fun k tx hk => ⟨(V.txs k tx (Option.mem_def.2 hk)).expiry.2, hu32 k tx hk⟩)
-      hpbf (hform.payloadLen_nonneg _) (hform.blockLoad_nonneg _ _ _ _ _)
-      (bfv_of hform _ _ _ _ hpbf (hform.payloadLen_nonneg _) (hform.blockLoad_nonneg _ _ _ _ _) V.base_fee) hmat2 hpay
+      hpbf (hform.payloadLen_nonneg _) (hform.blockLoad_nonneg _ _ _ _ _ _)
+      (bfv_of hform _ _ _ _ hpbf (hform.payloadLen_nonneg _) (hform.blockLoad_nonneg _ _ _ _ _ _) V.base_fee) hmat2 hpay
       (fun l _ => Specie.Block.WeldsAll.hfin_of H body st st' (classSegs C) classH rfl hseg0
         (fun m hm => (V.inserts_empty m.2 (List.mem_append_left _ (List.mem_map.2 ⟨m, hm, rfl⟩))).2.2) V.no_double_write V.next_state
         hdr.stateRoot V.state_root htree l) (pc hmk) Q hdr.height hdom rfl rfl hfork hlot same_txMessage rfl hmk sw (fun r => hW1 7348 (by decide) r) (fun r => hW1 7575 (by decide) r) rfl rfl rfl
