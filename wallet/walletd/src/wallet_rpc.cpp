@@ -1339,8 +1339,10 @@ std::vector<MergeConflict> autoload_vault(WalletContext& w) {
   conflicts = Vault::merge(local, *incoming, &rconf);
   record_vault_conflicts(w, conflicts, rconf);
   w.signer->adopt_bindings(local.bindings);
-  w.ranges = local.ranges;
-  store_ranges(w);
+  if (w.ranges.size() != local.ranges.size()) {
+    w.ranges = std::move(local.ranges);
+    store_ranges(w);
+  }
   if (w.ranges.size() > incoming->ranges.size())
     autosave_vault(w, false, true);
   if (!rconf.empty())
@@ -4992,7 +4994,6 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
                  " owner(s) not derivable from the seed (a tampered watch-only manifest?)");
     }
     w.km = w.km_store.get();
-    note_wallet_activity();
     bool created_here = false, planted_sentinel = false, replayed_sentinel = false;
     if (fresh_keygen) {
       std::vector<uint8_t> raw;
@@ -5037,6 +5038,7 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     err = std::string("locked: a safety-critical state file failed its integrity check — ") + e.what();
     return false;
   }
+  note_wallet_activity();
   return true;
 }
 
