@@ -118,6 +118,7 @@ int main() {
   expect("a_max", A_MAX);
   expect("f_fee_units", F_FEE_UNITS);
   expect("floor_units", FLOOR_UNITS);
+  expect("min_lock_amount_units", MIN_LOCK_AMOUNT_UNITS);
   expect("max_inputs", MAX_INPUTS);
   expect("max_outputs", MAX_OUTPUTS);
   expect("coinbase_maturity_blocks", int64_t(COINBASE_MATURITY_BLOCKS));

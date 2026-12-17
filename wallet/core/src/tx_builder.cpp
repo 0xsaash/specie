@@ -158,8 +158,8 @@ Tx TxBuilder::build_bridge_lock(const std::vector<Coin>& selected, const BridgeL
   uint64_t fee = req.fee == 0 ? fee_ceiling_for(selected.size(), 1, req.base_fee, 2) : req.fee;
   if (fee < uint64_t(F_FEE_UNITS))
     throw BuildError("fee below F_FEE floor");
-  if (req.a_lock < uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS))
-    throw BuildError("lock amount below the lock-amount equality minimum (F_FEE + FLOOR)");
+  if (req.a_lock < uint64_t(MIN_LOCK_AMOUNT_UNITS))
+    throw BuildError("lock amount below MIN_LOCK_AMOUNT_UNITS");
   if (selected.empty())
     throw BuildError("no coins selected");
   if (selected.size() > size_t(MAX_INPUTS))

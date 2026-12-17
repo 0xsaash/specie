@@ -156,16 +156,11 @@ int main() {
     b.build_bridge_lock({mkcoin(5000000, 47)}, r);
   }));
 
-  CHECK_MSG(throws([&] { b.build_bridge_lock({mkcoin(5000000, 48)}, mkbl(uint64_t(FLOOR_UNITS))); }),
-            "a_lock == FLOOR (21000) is below the lock-amount equality minimum -> BuildError");
-  CHECK_MSG(throws([&] {
-              b.build_bridge_lock({mkcoin(5000000, 49)}, mkbl(uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS) - 1));
-            }),
-            "a_lock == FLOOR + F_FEE - 1 (21001) is below the lock-amount equality minimum -> BuildError");
+  CHECK(throws([&] { b.build_bridge_lock({mkcoin(5000000, 49)}, mkbl(MIN_LOCK_AMOUNT_UNITS - 1)); }));
   {
-    Tx tx = b.build_bridge_lock({mkcoin(5000000, 50)}, mkbl(uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS)));
+    Tx tx = b.build_bridge_lock({mkcoin(5000000, 50)}, mkbl(MIN_LOCK_AMOUNT_UNITS));
     CHECK(tx.version == TX_VERSION_V2);
-    CHECK(tx.a_lock == uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS));
+    CHECK(tx.a_lock == uint64_t(MIN_LOCK_AMOUNT_UNITS));
   }
 
   {

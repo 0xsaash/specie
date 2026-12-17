@@ -2821,7 +2821,10 @@ RPCMethod bridgelock() {
       "via mint_commitment, then build + sign + broadcast (GATED). The locked value leaves this chain's\n"
       "spendable supply (a signed WIRE field — no burn output); the destination-chain mint is the bridge\n"
       "operator's job. Any remainder returns as ordinary floating change.\n",
-      {{"a_lock", RPCArg::Type::NUM, RPCArg::Optional::NO, "units to lock (>= FLOOR)"},
+      {{"a_lock",
+        RPCArg::Type::NUM,
+        RPCArg::Optional::NO,
+        "units to lock (minimum " + std::to_string(MIN_LOCK_AMOUNT_UNITS) + ")"},
        {"chain_id", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "destination chain id Word (48-byte hex)"},
        {"mint_selector",
         RPCArg::Type::NUM,
@@ -2893,8 +2896,8 @@ RPCMethod bridgelock() {
           return word;
         };
         const int64_t amount = req.params[0].getInt<int64_t>();
-        if (amount < FLOOR_UNITS)
-          throw JSONRPCError(RPC_INVALID_PARAMETER, "a_lock below FLOOR");
+        if (amount < MIN_LOCK_AMOUNT_UNITS)
+          throw JSONRPCError(RPC_INVALID_PARAMETER, "a_lock must be at least " + std::to_string(MIN_LOCK_AMOUNT_UNITS));
         BridgeLockRequest br;
         br.a_lock = uint64_t(amount);
         br.chain_id = parse_word(req.params[1].get_str(), "chain_id");
