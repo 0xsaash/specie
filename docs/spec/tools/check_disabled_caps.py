@@ -24,13 +24,21 @@ EPOCH_CAP = ('RELEASE_EPOCH_CAP', r'RELEASE\\_EPOCH\\_CAP')
 RETIRED_BLOCK_CAP = ('MAX_BRIDGE_IN_PER_BLOCK',
                      r'MAX\\_BRIDGE\\_(?:\\allowbreak\s*)?IN\\_PER\\_(?:\\allowbreak\s*)?BLOCK')
 
-CODE_GLOBS = ('prover/validity/src/**/*.rs', 'prover/fold/specie-fold/src/**/*.rs',
-              'node/consensus/*.hpp', 'node/consensus/*.cpp', 'formal/Specie/*.lean')
+CODE_GLOBS = (
+    'prover/validity/src/**/*.rs',
+    'prover/fold/specie-fold/src/**/*.rs',
+    'node/consensus/*.hpp',
+    'node/consensus/*.cpp',
+    'node/src/**/*.cpp',
+    'node/src/**/*.hpp',
+    'node/src/**/*.h',
+    'formal/Specie/**/*.lean',
+)
 
 
 def strip_mentions(path: pathlib.Path, line: str) -> str:
     """Drop comments and string literals from a source line before name matching."""
-    if path.suffix in ('.rs', '.cpp', '.hpp'):
+    if path.suffix in ('.rs', '.cpp', '.hpp', '.h'):
         line = line.split('//')[0]
     elif path.suffix == '.lean':
         line = line.split('--')[0]

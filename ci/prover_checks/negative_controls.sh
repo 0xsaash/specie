@@ -96,6 +96,14 @@ probe "disabled caps (cap activated)" "prover/validity/src/bridge_release.rs" \
       "printf '\npub const RELEASE_EPOCH_CAP: u64 = 10;\n' >> prover/validity/src/bridge_release.rs" \
       'python3 docs/spec/tools/check_disabled_caps.py'
 
+probe "disabled caps (Lean subdir)" "formal/Specie/Protocol/ValidBlock.lean" \
+      "printf '\ndef RELEASE_EPOCH_CAP : Nat := 10\n' >> formal/Specie/Protocol/ValidBlock.lean" \
+      'python3 docs/spec/tools/check_disabled_caps.py'
+
+probe "disabled caps (node/src)" "node/src/chainstate/bridge_state.cpp" \
+      "printf '\nstatic constexpr uint64_t RELEASE_EPOCH_CAP = 10;\n' >> node/src/chainstate/bridge_state.cpp" \
+      'python3 docs/spec/tools/check_disabled_caps.py'
+
 probe "reject-reason channels (dropped reason)" "docs/reject-reasons.md" \
       "perl -0pi -e 's/CoinbaseBadSalt/xx_removed_xx/g' docs/reject-reasons.md" \
       './ci/check_reject_channels.sh'

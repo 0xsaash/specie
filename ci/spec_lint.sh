@@ -97,13 +97,18 @@ grn "  wallet-spec pin v$wsv_pin matches $ws"
 echo "== [8/9] formatVersion pin =="
 hdr="docs/spec/specie-data-structures-spec.tex"
 rs="prover/validity/src/header.rs"
+cpp="node/src/chainstate/validation.hpp"
 fv_spec="$(grep -oE '\\newcommand\{\\specFormatVersion\}\{[0-9]+\}' "$hdr" | grep -oE '[0-9]+')"
 fv_code="$(grep -oE 'pub const FORMAT_VERSION: u32 = [0-9]+' "$rs" | grep -oE '[0-9]+$')"
+fv_cpp="$(grep -oE 'static constexpr int32_t BLOCK_FORMAT_VERSION = [0-9]+' "$cpp" | grep -oE '[0-9]+$')"
 [ -n "$fv_spec" ] || fail "could not parse \\specFormatVersion from $hdr"
 [ -n "$fv_code" ] || fail "could not parse FORMAT_VERSION from $rs"
+[ -n "$fv_cpp" ] || fail "could not parse BLOCK_FORMAT_VERSION from $cpp"
 [ "$fv_spec" = "$fv_code" ] \
   || fail "\\specFormatVersion = $fv_spec but $rs FORMAT_VERSION = $fv_code"
-grn "  \\specFormatVersion = $fv_spec == $rs FORMAT_VERSION"
+[ "$fv_spec" = "$fv_cpp" ] \
+  || fail "\\specFormatVersion = $fv_spec but $cpp BLOCK_FORMAT_VERSION = $fv_cpp"
+grn "  \\specFormatVersion = $fv_spec == $rs FORMAT_VERSION == $cpp BLOCK_FORMAT_VERSION"
 
 echo
 echo "== [9/9] launch-disabled bridge caps stay disabled =="
