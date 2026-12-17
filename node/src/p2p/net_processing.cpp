@@ -3370,7 +3370,8 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
                  ancestor.ToString(), pfrom.GetId(), rc,
                  rc == 0 ? "verified+stored" :
                  rc == specie::chainstate::AGG_ALREADY_HELD ? "already held" :
-                 (rc < 0 ? "ancestor unknown, cannot verify yet" : "INVALID"));
+                 rc == specie::chainstate::AGG_UNKNOWN_ANCESTOR ? "ancestor unknown, cannot verify yet" :
+                 (rc < 0 ? "local verifier/storage unavailable" : "INVALID"));
         if (rc == 0) {
             peer.m_agg_useless.store(0);
             LogInfo("aggproof(adopt): verified + adopted relayed aggregate for %s from peer=%d\n",
@@ -3388,7 +3389,7 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
             LogDebug(BCLog::NET, "aggproof: invalid aggregate for %s from peer=%d (rc=%d)\n",
                      ancestor.ToString(), pfrom.GetId(), rc);
             Misbehaving(peer, "invalid aggproof aggregate");
-        } else if (rc == -1) {
+        } else if (rc == specie::chainstate::AGG_UNKNOWN_ANCESTOR) {
             const auto now = std::chrono::steady_clock::now();
             if (peer.m_agg_useless_window == std::chrono::steady_clock::time_point{} ||
                 now - peer.m_agg_useless_window >= m_opts.agg_unsolicited_window) {
@@ -3399,6 +3400,9 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
             LogDebug(BCLog::NET, "aggproof: SOLICITED-USELESS aggregate (unknown ancestor %s) from peer=%d (%d in window)\n",
                      ancestor.ToString(), pfrom.GetId(), nu);
             if (nu >= MAX_USELESS_AGGPROOF) Misbehaving(peer, "solicited-useless aggproof flood");
+        } else {
+            LogWarning("aggproof: local verifier/storage unavailable for %s from peer=%d (rc=%d) — "
+                       "peer is NOT at fault.", ancestor.ToString(), pfrom.GetId(), rc);
         }
         return;
     }

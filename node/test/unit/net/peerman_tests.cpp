@@ -376,14 +376,53 @@ BOOST_AUTO_TEST_CASE(aggproof_unsolicited_flood_and_solicited_verdicts)
         BOOST_CHECK_MESSAGE(p.fDisconnect, "an invalid solicited aggregate must disconnect");
     }
 
-    // Already held and unknown-ancestor replies are not punished once.
-    for (const int32_t rc : {specie::chainstate::AGG_ALREADY_HELD, int32_t{-1}}) {
+    // Already held, local verifier/storage faults, and one unknown-ancestor reply do not ban.
+    for (const int32_t rc : {specie::chainstate::AGG_ALREADY_HELD,
+                             specie::consensus::fold::VERIFIER_UNAVAILABLE,
+                             specie::chainstate::AGG_STORAGE_ERROR,
+                             specie::chainstate::AGG_UNKNOWN_ANCESTOR}) {
         CNode& p = add_peer();
         stub.verify_rc = rc;
         const int before = stub.verify_calls;
         push_agg(p, 64);
         BOOST_CHECK_EQUAL(stub.verify_calls, before + 1);
-        BOOST_CHECK_MESSAGE(!p.fDisconnect, "rc " << rc << " must not disconnect");
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "rc " << rc << " must not disconnect once");
+    }
+
+    const uint256 genesis_hash = WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Tip()->GetBlockHash());
+    auto solicit_agg = [&](CNode& n) {
+        BOOST_REQUIRE(connman->ReceiveMsgFrom(
+            n, NetMsg::Make(NetMsgType::INV, std::vector<CInv>{CInv(MSG_AGGPROOF, genesis_hash)})));
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        connman->ProcessMessagesOnce(n);
+        peerman->SendMessages(n);
+        connman->FlushSendBuffer(n);
+    };
+
+    // Repeated local verifier outages must never ban an honest peer.
+    {
+        CNode& p = add_peer();
+        stub.verify_rc = specie::consensus::fold::VERIFIER_UNAVAILABLE;
+        const int before = stub.verify_calls;
+        for (int i = 0; i < 10; ++i) {
+            if (i > 0) solicit_agg(p);
+            push_agg(p, 64);
+        }
+        BOOST_CHECK_EQUAL(stub.verify_calls, before + 10);
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "repeated VERIFIER_UNAVAILABLE must not punish peer");
+    }
+
+    // Repeated unknown-ancestor replies still disconnect after MAX_USELESS_AGGPROOF (8).
+    {
+        CNode& p = add_peer();
+        stub.verify_rc = specie::chainstate::AGG_UNKNOWN_ANCESTOR;
+        const int before = stub.verify_calls;
+        for (int i = 0; i < 8; ++i) {
+            if (i > 0) solicit_agg(p);
+            push_agg(p, 64);
+        }
+        BOOST_CHECK_EQUAL(stub.verify_calls, before + 8);
+        BOOST_CHECK_MESSAGE(p.fDisconnect, "repeated AGG_UNKNOWN_ANCESTOR must disconnect");
     }
 
     connman->ClearTestNodes();

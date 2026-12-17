@@ -3706,11 +3706,16 @@ bool NodeContext::NoteAggregateAdopted(const ::CBlockIndex* A) EXCLUSIVE_LOCKS_R
   const ::CBlockIndex* tip = m_chainstate ? m_chainstate->ActiveTip() : nullptr;
 
   if (OnSameBranch(A, tip)) {
-    if (!m_agg_active || A->nHeight > m_agg_active->nHeight) {
+    if (!m_agg_active || !OnSameBranch(m_agg_active, tip) || A->nHeight > m_agg_active->nHeight) {
       m_agg_active = A;
       RefreshAggEpisode();
       return true;
     }
+    return false;
+  }
+  const ::CBlockIndex* target = BlockingBranchRef();
+  if (m_agg_acquiring && !OnSameBranch(A, m_agg_acquiring) && OnSameBranch(m_agg_acquiring, target) &&
+      !OnSameBranch(A, target)) {
     return false;
   }
   if (!m_agg_acquiring || !OnSameBranch(A, m_agg_acquiring) || A->nHeight > m_agg_acquiring->nHeight) {
@@ -4088,9 +4093,9 @@ int32_t NodeContext::VerifyStoreAndNoteAggRound(const uint256& ancestor,
 
   using specie::chainstate::AggRoundOutcome;
   AggRoundOutcome kind;
-  if (local_unavail || rc == -2) {
+  if (local_unavail || rc == specie::chainstate::AGG_STORAGE_ERROR) {
     kind = AggRoundOutcome::LocalFault;
-  } else if (rc == 0) {
+  } else if (rc == 0 || rc == specie::chainstate::AGG_ALREADY_HELD) {
     const int64_t cov_now = CoverageForAnnouncement(request_target);
     kind = (cov_now > request_target_cov) ? AggRoundOutcome::Supplied : AggRoundOutcome::NotSupplied;
   } else {
@@ -4104,14 +4109,56 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
                                         std::span<const uint8_t> agg,
                                         bool* out_local_unavail) {
   AggVerifyInputs in;
+  std::vector<uint8_t> held_agg;
+  bool already_held = false;
+  bool need_readopt = false;
+  bool held_already_verified = false;
   {
     LOCK(::cs_main);
-    if (HasAggregate(ancestor))
-      return specie::chainstate::AGG_ALREADY_HELD;
     const ::CBlockIndex* A = m_chainstate->LookupBlockIndex(ancestor);
-    if (!A)
-      return -1;
-    in = DeriveAggVerifyInputs(A);
+    if (HasAggregate(ancestor)) {
+      already_held = true;
+      if (!A || CoverageForBranch(A) >= A->nHeight)
+        return specie::chainstate::AGG_ALREADY_HELD;
+      need_readopt = true;
+      held_already_verified = m_agg_verified_ancestors.count(A) != 0;
+      if (!held_already_verified) {
+        if (!m_agg_store->Read(ancestor, held_agg))
+          return specie::chainstate::AGG_ALREADY_HELD;
+        in = DeriveAggVerifyInputs(A);
+      }
+    } else {
+      if (!A)
+        return specie::chainstate::AGG_UNKNOWN_ANCESTOR;
+      in = DeriveAggVerifyInputs(A);
+    }
+  }
+
+  if (already_held && need_readopt) {
+    if (!held_already_verified) {
+      const int32_t rc = VerifyAggregateWithInputs(in, held_agg);
+      if (out_local_unavail &&
+          (rc == specie::consensus::fold::VK_UNAVAILABLE || rc == specie::consensus::fold::VERIFIER_UNAVAILABLE)) {
+        *out_local_unavail = true;
+      }
+      if (rc != 0)
+        return specie::chainstate::AGG_ALREADY_HELD;
+    }
+    LOCK(::cs_main);
+    const ::CBlockIndex* A = m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr;
+    if (A && HasAggregate(ancestor)) {
+      m_agg_verified_ancestors.insert(A);
+      const bool advanced = NoteAggregateAdopted(A);
+      if (m_chainstate && advanced) {
+        const ::CBlockIndex* const old_tip = m_chainstate->GetTip();
+        m_chainstate->ReconsiderCoverage();
+        m_chainstate->ActivateBestChain(nullptr);
+        const ::CBlockIndex* const new_tip = m_chainstate->GetTip();
+        if (new_tip != old_tip)
+          UpdateForReorg(old_tip, new_tip);
+      }
+    }
+    return specie::chainstate::AGG_ALREADY_HELD;
   }
 
   const int32_t rc = VerifyAggregateWithInputs(in, agg);
@@ -4131,7 +4178,7 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
         LOG_WARN("aggproof: FAILED to persist a VERIFIED aggregate for ancestor {} (disk full / I/O?) — "
                  "NOT adopting the coverage cursor; will re-accept it later",
                  ancestor.ToString().substr(0, 16));
-        return -2;
+        return specie::chainstate::AGG_STORAGE_ERROR;
       }
       adopt = true;
     } else {
@@ -4655,6 +4702,22 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
       }
     }
     UnindexBlock(hh);  // REORG-EFFECT-CELL: tx-index
+  }
+
+  if (disconnected_any && (!m_agg_active || !OnSameBranch(m_agg_active, new_tip))) {
+    if (m_agg_acquiring && OnSameBranch(m_agg_acquiring, new_tip)) {
+      m_agg_active = m_agg_acquiring;
+      m_agg_acquiring = nullptr;
+    } else {
+      m_agg_active = nullptr;
+      for (const ::CBlockIndex* p = new_tip; p; p = p->pprev) {
+        if (m_agg_verified_ancestors.count(p)) {
+          m_agg_active = p;
+          break;
+        }
+      }
+    }
+    RefreshAggEpisode();
   }
 
   for (const ::CBlockIndex* p = new_tip; p && p != fork; p = p->pprev) {

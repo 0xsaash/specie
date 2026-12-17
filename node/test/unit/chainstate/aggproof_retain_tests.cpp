@@ -1644,4 +1644,111 @@ BOOST_AUTO_TEST_CASE(commit_aggregate_invalidates_verified_memo_and_forces_rever
   BOOST_CHECK(!fx.has(a2));
 }
 
+BOOST_AUTO_TEST_CASE(unknown_ancestor_rc_distinct_and_offbranch_preserves_acquiring_target) {
+  const auto dirA = std::filesystem::temp_directory_path() / "specie-agg-hyg-A";
+  const auto dirB2 = std::filesystem::temp_directory_path() / "specie-agg-hyg-B2";
+  const auto dirB3 = std::filesystem::temp_directory_path() / "specie-agg-hyg-B3";
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB2);
+  std::filesystem::remove_all(dirB3);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+
+  const auto forkB2 = BuildBranchOwned(*params, dirB2, LAG + 6, 2);
+  const auto forkB3 = BuildBranchOwned(*params, dirB3, LAG + 8, 3);
+
+  specie::node::NodeContext A(*params, dirA);
+  BOOST_REQUIRE(A.Startup());
+  AcceptingVerifier accepting;
+  A.SetAggregateVerifier(&accepting);
+  BOOST_REQUIRE(A.MineTo(LAG + 4));
+
+  // Unknown ancestor returns AGG_UNKNOWN_ANCESTOR, distinct from VERIFIER_UNAVAILABLE.
+  uint256 bogus;
+  std::memset(bogus.data(), 0x5A, 32);
+  const int32_t unk_rc = A.VerifyAndStoreAggregate(bogus, std::vector<uint8_t>{0x01});
+  BOOST_CHECK_EQUAL(unk_rc, specie::chainstate::AGG_UNKNOWN_ANCESTOR);
+  BOOST_CHECK_NE(unk_rc, specie::consensus::fold::VERIFIER_UNAVAILABLE);
+
+  const uint256 a_cov = WITH_LOCK(::cs_main, return A.Chainstate().ActiveTip()->GetAncestor(4)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(a_cov, std::vector<uint8_t>{0x10}), 0);
+  A.SetAggproofEnforce(true);
+
+  for (const auto& blk : forkB2)
+    A.SubmitBlock(blk);
+  for (const auto& blk : forkB3)
+    A.SubmitBlock(blk);
+
+  CBlockHeader b2_hdr, b3_hdr;
+  BOOST_REQUIRE(b2_hdr.Deserialize(forkB2.back().data(), CBlockHeader::HEADER_SIZE));
+  BOOST_REQUIRE(b3_hdr.Deserialize(forkB3.back().data(), CBlockHeader::HEADER_SIZE));
+  const uint256 b2_tip = b2_hdr.GetHash();
+  const uint256 b3_tip = b3_hdr.GetHash();
+
+  const uint256 b3_cov2 =
+      WITH_LOCK(::cs_main, return A.Chainstate().LookupBlockIndex(b3_tip)->GetAncestor(2)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(b3_cov2, std::vector<uint8_t>{0x11}), 0);
+  BOOST_REQUIRE_EQUAL(A.CoverageForAnnouncement(b3_tip), 2);
+
+  // An unrelated weaker side-branch aggregate must not overwrite m_agg_acquiring on B3.
+  const uint256 b2_cov4 =
+      WITH_LOCK(::cs_main, return A.Chainstate().LookupBlockIndex(b2_tip)->GetAncestor(4)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(b2_cov4, std::vector<uint8_t>{0x12}), 0);
+  BOOST_CHECK_EQUAL(A.CoverageForAnnouncement(b3_tip), 2);
+
+  A.SetAggregateVerifier(nullptr);
+  A.SetAggproofEnforce(false);
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB2);
+  std::filesystem::remove_all(dirB3);
+}
+
+BOOST_AUTO_TEST_CASE(already_held_aggregate_is_readopted_and_reorg_rederives_agg_active) {
+  const auto dirA = std::filesystem::temp_directory_path() / "specie-agg-readopt-A";
+  const auto dirB = std::filesystem::temp_directory_path() / "specie-agg-readopt-B";
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+
+  const auto forkB = BuildBranchOwned(*params, dirB, LAG + 6, 2);
+
+  specie::node::NodeContext A(*params, dirA);
+  BOOST_REQUIRE(A.Startup());
+  AcceptingVerifier accepting;
+  A.SetAggregateVerifier(&accepting);
+  BOOST_REQUIRE(A.MineTo(LAG + 4));
+
+  const uint256 a_cov = WITH_LOCK(::cs_main, return A.Chainstate().ActiveTip()->GetAncestor(LAG + 2)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(a_cov, std::vector<uint8_t>{0x10}), 0);
+  BOOST_REQUIRE_EQUAL(A.AggActiveHeightForTest(), LAG + 2);
+  A.SetAggproofEnforce(true);
+
+  for (const auto& blk : forkB)
+    A.SubmitBlock(blk);
+  BOOST_REQUIRE_EQUAL(A.Height(), LAG + 4);
+
+  CBlockHeader b_hdr;
+  BOOST_REQUIRE(b_hdr.Deserialize(forkB.back().data(), CBlockHeader::HEADER_SIZE));
+  const uint256 b_tip = b_hdr.GetHash();
+  const uint256 b_cov =
+      WITH_LOCK(::cs_main, return A.Chainstate().LookupBlockIndex(b_tip)->GetAncestor(LAG)->GetBlockHash());
+
+  // Seed B's aggregate on disk without adopting it (as after restart or branch switch).
+  BOOST_REQUIRE(A.AggStore() && A.AggStore()->Write(b_cov, std::vector<uint8_t>{0x22}));
+  BOOST_REQUIRE_EQUAL(A.CoverageForAnnouncement(b_tip), -1);
+
+  // Re-receiving b_cov returns AGG_ALREADY_HELD, verifies+adopts it, switches tip to B,
+  // and UpdateForReorg re-derives m_agg_active onto B@LAG (even though old A@LAG+2 was higher).
+  const int32_t rc = A.VerifyAndStoreAggregate(b_cov, std::vector<uint8_t>{0x22});
+  BOOST_CHECK_EQUAL(rc, specie::chainstate::AGG_ALREADY_HELD);
+  BOOST_CHECK_EQUAL(A.Height(), LAG + 6);
+  BOOST_CHECK_EQUAL(A.AggActiveHeightForTest(), LAG);
+
+  A.SetAggregateVerifier(nullptr);
+  A.SetAggproofEnforce(false);
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

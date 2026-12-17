@@ -49,7 +49,7 @@ class P2PAggproofRelayTest(SpecieTestFramework):
 
         unknown = 0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef
         peer = node.add_p2p_connection(SolicitedResponder())
-        with node.assert_debug_log(["from peer=1 — rc=-1 (ancestor unknown, cannot verify yet)"],
+        with node.assert_debug_log(["from peer=1 — rc=-4 (ancestor unknown, cannot verify yet)"],
                                    unexpected_msgs=["Misbehaving"]):
             peer.solicit_and_answer(unknown, b"\x11" * 32)
             peer.sync_with_ping(timeout=20)

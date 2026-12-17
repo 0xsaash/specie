@@ -18,9 +18,13 @@
 
 namespace specie::chainstate {
 
-// Negative on purpose: a caller that forgets to special-case it fails safe (no ban, no re-announce).
+// Negative on purpose: a caller that forgets to special-case them fails safe (no ban/re-announce).
+// Local storage write failure while persisting a verified aggregate; never a peer fault.
+inline constexpr int32_t AGG_STORAGE_ERROR = -2;
 // Success code of VerifyAndStoreAggregate: the aggregate was already held, nothing new stored.
 inline constexpr int32_t AGG_ALREADY_HELD = -3;
+// Unknown ancestor hash; distinct from VERIFIER_UNAVAILABLE (-1) so local faults never ban peers.
+inline constexpr int32_t AGG_UNKNOWN_ANCESTOR = -4;
 
 // Terminal outcome of one GETAGGTIP acquisition round, reported to track proof starvation.
 enum class AggRoundOutcome {
