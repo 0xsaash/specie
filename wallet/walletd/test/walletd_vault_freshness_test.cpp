@@ -227,6 +227,18 @@ int main() {
     ctx.vault_synced = saved_vs;
   }
 
+  {
+    std::vector<uint8_t> own;
+    Check(specie::wallet::read_file(ctx.vault_path, own), "read the sole device's first replica");
+    const auto result = specie::walletd::import_vault(ctx, own);
+    const auto height = int64_t(chain.count - 1);
+    Check(!result.tier1_armed && !ctx.vault_synced && ctx.vault_sync_height == height,
+          "self-import checkpoints the sole device's durable local write without granting Tier-1");
+    restart_load();
+    Check(!ctx.vault_synced && ctx.vault_sync_height == height,
+          "the sole-device checkpoint survives unlock independently of recovery authorization");
+  }
+
   std::printf("\n[1] single device: a Tier-1 import at h0, then a payment at h1 -> the durable clock is h1, not h0\n");
   const uint64_t h0 = chain.count - 1;
   specie::walletd::persist_vault_synced(ctx);

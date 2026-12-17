@@ -4715,8 +4715,11 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   if (!rconf.empty())
     freeze_on_conflicts(w, rconf, "importvault");
   res.range_conflicts = rconf.size();
-  if (!ranges_changed)
-    autosave_vault(w, false);
+  if (!ranges_changed) {
+    // The local write earns a checkpoint only if the merged ranges still prove sole ownership.
+    // A candidate for Tier 1 also requires a successful merge with the on-disk replica.
+    autosave_vault(w, true, res.checkpoint_note.empty());
+  }
   if (incoming->writer && incoming->writer->sequence < last_sequence(w, incoming->writer->device_id))
     res.checkpoint_note = "Vault writer sequence has been superseded.";
   remember_writer(w, *incoming);

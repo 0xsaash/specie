@@ -496,8 +496,17 @@ int main() {
             cold.ctx.vault_sync_height == clock_before,
         "explicit import reports a superseded sequence and preserves both authorization and freshness");
   Check(!import(newer)["tier1_enabled"].get_bool(), "the already observed sequence cannot authorize a second time");
-  Check(import(current_export(D))["tier1_enabled"].get_bool() && cold.ctx.vault_synced,
-        "a subsequent verified export from the writer can authorize recovery");
+  const auto next_export = current_export(D);
+  const auto saved_vault = receiver_dir / "saved-vault";
+  sfs::rename(cold.ctx.vault_path, saved_vault);
+  sfs::create_directory(cold.ctx.vault_path);
+  (void)import(next_export);
+  Check(!err.empty() && !cold.ctx.vault_synced && cold.ctx.vault_sync_height == clock_before,
+        "an unreadable local replica prevents promotion from an otherwise eligible import");
+  sfs::remove(cold.ctx.vault_path);
+  sfs::rename(saved_vault, cold.ctx.vault_path);
+  Check(import(next_export)["tier1_enabled"].get_bool() && cold.ctx.vault_synced,
+        "a verified export can authorize recovery after the local replica is available again");
 
   const auto before_restart = Vault::open(cold.ctx.vault_key, current_export(cold));
   cold.lock();
