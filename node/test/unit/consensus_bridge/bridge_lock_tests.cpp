@@ -275,7 +275,7 @@ BOOST_AUTO_TEST_CASE(value_gate) {
     const uint32_t kP = 0x7f000001u;
     int32_t sub = 0;
     const int32_t r = Gate(BuildBody(H, Emission(H), owner, 2, chain, FLOOR, Pat(0x71), {in}, {change}, kP), H, sub);
-    Check(r != 0 && sub == 22, "v2 mint_selector >= p -> BridgeLockMalformedCommitment (ord 22)");
+    Check(r == -1, "v2 mint_selector >= p -> ABI malformed input (-1), never reserved ord 22");
   }
   {
     // mint_selector = P-1 is the largest canonical selector; the otherwise well-formed lock connects.

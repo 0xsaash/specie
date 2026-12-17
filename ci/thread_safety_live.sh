@@ -32,13 +32,18 @@ src = chr(10).join(p.read_text() for p in build_files)
 guarded = {'chainstate_manager.cpp', 'coin_state_commit_sink_graft.cpp',
            'chain_persistence_graft.cpp', 'consensus_graft.cpp',
            'chain.cpp', 'block_manager.cpp',
-           'vendored_chainstate.cpp', 'block_manager_adapter.cpp'}
+           'vendored_chainstate.cpp', 'block_manager_adapter.cpp',
+           'node_context.cpp', 'bridge_state.cpp', 'block_commit.cpp'}
 bad = set()
 for m in re.finditer(r'set_source_files_properties\((.*?)PROPERTIES\s+COMPILE_OPTIONS\s+"([^"]*)"', src, re.S):
     files, opts = m.group(1), m.group(2)
     listed = {f.split('/')[-1] for f in re.findall(r'(?:\$\{PROJECT_SOURCE_DIR\}/)?node/src/\S+\.cpp', files)}
     if (listed & guarded) and re.search(r'(^|;|\s)-w(;|\s|$)', opts):
         bad |= (listed & guarded)
+for m in re.finditer(r'target_compile_options\(\s*(specie_chainstate|specie_node)\b([^)]*)\)', src, re.S):
+    target, opts = m.group(1), m.group(2)
+    if re.search(r'(^|\s)-w(\s|$)', opts):
+        bad.add(f'target:{target}')
 if bad:
     print("  guarded brain TUs carrying -w: " + ", ".join(sorted(bad)))
     sys.exit(1)

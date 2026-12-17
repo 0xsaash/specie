@@ -130,13 +130,18 @@ BOOST_AUTO_TEST_CASE(checkpoint_and_revert_restore_the_root_exactly) {
 
 BOOST_AUTO_TEST_CASE(snapshot_round_trips_through_a_reopen) {
   const sfs::path dir = FreshDir("specie-bridge-state-roundtrip");
-  const Word cid_a = W(0x51), cid_b = W(0x61);
+  BridgeState::RegParams pa{}, pb{};
+  pa.burn_contract = W(0x51);
+  pa.release_vk_commit = W(0x52);
+  pb.burn_contract = W(0x61);
+  pb.release_vk_commit = W(0x62);
+  Word cid_a{}, cid_b{};
   Word expected{};
   {
     BridgeState bs(dir);
     BOOST_CHECK(bs.IsDurable());
-    BOOST_REQUIRE(bs.RegisterChain(cid_a, Word{}));
-    BOOST_REQUIRE(bs.RegisterChain(cid_b, Word{}));
+    cid_a = bs.SeedRegParamsForTest(pa);
+    cid_b = bs.SeedRegParamsForTest(pb);
     BOOST_REQUIRE(bs.CreditReserve(cid_a, 300000));
     BOOST_REQUIRE(bs.CreditReserve(cid_b, 250000));
     expected = bs.BridgeStateRoot();
@@ -172,8 +177,11 @@ BOOST_AUTO_TEST_CASE(truncated_snapshot_does_not_half_load) {
   const sfs::path dir = FreshDir("specie-bridge-state-torn");
   {
     BridgeState bs(dir);
-    BOOST_REQUIRE(bs.RegisterChain(W(0x81), Word{}));
-    BOOST_REQUIRE(bs.CreditReserve(W(0x81), 300000));
+    BridgeState::RegParams p{};
+    p.burn_contract = W(0x81);
+    p.release_vk_commit = W(0x82);
+    const Word cid = bs.SeedRegParamsForTest(p);
+    BOOST_REQUIRE(bs.CreditReserve(cid, 300000));
     BOOST_REQUIRE(bs.Persist(3, kBlockHash));
   }
   const sfs::path snap = dir / "bridge.dat";
@@ -451,6 +459,25 @@ BOOST_AUTO_TEST_CASE(reg_words_count_or_trailing_corruption_is_refused_on_reopen
     BridgeState reopened(dir);
     BOOST_CHECK_MESSAGE(!reopened.BindingOnDisk().present,
                         "trailing bytes after the reg-Words section must be REFUSED");
+  }
+
+  // Drop the reg-Words entry and set nrw = 0 while leaving the registry tree and binding root intact.
+  persist_one();
+  {
+    std::vector<uint8_t> raw = read_raw();
+    BOOST_REQUIRE(raw.size() > kEntryBytes + 8);
+    const size_t cpos = raw.size() - kEntryBytes - 8;
+    for (int i = 0; i < 8; ++i)
+      raw[cpos + i] = 0;
+    raw.resize(cpos + 8);
+    write_raw(raw);
+  }
+  {
+    BridgeState reopened(dir);
+    BOOST_CHECK_MESSAGE(!reopened.BindingOnDisk().present,
+                        "a bridge.dat missing reg-Words for a registered chain must be REFUSED so startup rebuilds");
+    BOOST_CHECK_MESSAGE(!reopened.IsRegistered(cid) && !reopened.RegWordsFor(cid).has_value(),
+                        "refusing a bridge.dat with missing reg-Words must reset the live state to empty");
   }
   sfs::remove_all(dir);
 }

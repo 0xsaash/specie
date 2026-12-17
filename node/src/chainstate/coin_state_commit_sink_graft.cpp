@@ -205,7 +205,7 @@ bool CoinStateCommitSink::OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex&
   return true;
 }
 
-Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANALYSIS {
+Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) {
   AssertLockHeld(::cs_main);
   std::vector<uint8_t> body, effects;
   GetPayload(index, body, effects);
@@ -343,6 +343,7 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
 }
 
 Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
+  AssertLockHeld(::cs_main);
   const ::CBlockIndex* parent = index.pprev;
   if (!parent)
     return Result::ENGINE_POISONED;

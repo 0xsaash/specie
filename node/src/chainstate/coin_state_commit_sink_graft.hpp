@@ -17,6 +17,7 @@
 #include <chainstate/payload_outcome.h>
 #include <ledger/i_coin_state.hpp>
 #include <chainstate/bridge_state.hpp>
+#include <kernel/cs_main.h>
 
 #include <array>
 #include <cstdint>
@@ -38,8 +39,8 @@ public:
   CoinStateCommitSink(specie::chainstate::BlockCommit& commit, specie::ledger::ICoinState& engine)
       : m_commit(commit), m_state(engine) {}
 
-  Result OnConnect(::CBlockIndex& index) override;
-  Result OnDisconnect(const ::CBlockIndex& index) override;
+  Result OnConnect(::CBlockIndex& index) override EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  Result OnDisconnect(const ::CBlockIndex& index) override EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   // Persists the failed index entry synced; false means the write failed and a fatal was raised.
   bool OnInvalidBlock(const ::CBlockIndex& index) override;
   // Persists the cleared index entry; false means the write failed and a fatal was raised.
@@ -77,7 +78,7 @@ public:
   void SetAdmissionVerifier(AdmissionVerifier fn) { m_verify_admission = std::move(fn); }
 
   // Sets the live bridge state used for per-block snapshots and rewinds.
-  void SetBridge(BridgeState* bridge) { m_bridge = bridge; }
+  void SetBridge(BridgeState* bridge) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) { m_bridge = bridge; }
 
   using FatalHandler = std::function<void(const std::string&)>;
   // Sets the clean-halt handler for failures inside callbacks that return nothing.
@@ -122,7 +123,7 @@ private:
   PayloadReconstructor m_reconstruct;
   PendingVerifier m_verify_pending;
   AdmissionVerifier m_verify_admission;
-  BridgeState* m_bridge{nullptr};
+  BridgeState* m_bridge GUARDED_BY(::cs_main){nullptr};
   FatalHandler m_fatal;
   BridgeRebuilder m_rebuild_bridge;
   BridgeRootVerifier m_verify_bridge_root;

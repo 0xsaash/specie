@@ -444,7 +444,11 @@ BOOST_AUTO_TEST_CASE(null_parent_disconnect_is_engine_poisoned_not_reject_invali
   genesis.nHeight = 0;
   genesis.pprev = nullptr;
 
-  const Result r = sink.OnDisconnect(genesis);
+  Result r;
+  {
+    LOCK(::cs_main);
+    r = sink.OnDisconnect(genesis);
+  }
   BOOST_CHECK_MESSAGE(
       r == Result::ENGINE_POISONED,
       "a null-parent (genesis) disconnect is an impossible internal state -> ENGINE_POISONED (our-fault halt), "
@@ -824,7 +828,11 @@ BOOST_AUTO_TEST_CASE(disconnect_state_mismatch_recovers_coin_state_before_the_ha
   db.WriteJournal(1, hk, specie::ledger::CombineJournalRecord(effects, journal));
 
   BOOST_REQUIRE_MESSAGE(eng.working == 1 && eng.committed == 1, "precondition: volatile == committed == 1");
-  const Result res = sink.OnDisconnect(blk1);
+  Result res;
+  {
+    LOCK(::cs_main);
+    res = sink.OnDisconnect(blk1);
+  }
 
   BOOST_CHECK_MESSAGE(res == Result::ENGINE_POISONED,
                       "a STATE_MISMATCH on disconnect is OUR fault -> ENGINE_POISONED (fatal halt), got "

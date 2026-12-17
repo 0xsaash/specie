@@ -576,9 +576,13 @@ BOOST_AUTO_TEST_CASE(a_condemned_losing_fork_ramp_header_stays_failed_across_res
     owner[0] = 0x11;
     node->SetMiningOwner(owner);
     node->SetAggproofEnforce(false);
-    node->SeedBridgeForTest(W(0x33), W(0x90), 500'000);
+    specie::chainstate::BridgeState::RegParams reg_p{};
+    reg_p.burn_contract = W(0x33);
+    reg_p.anchor_genesis = W(0x90);
+    reg_p.release_vk_commit = W(0x53);
+    const Word cid = node->SeedBridgeParamsForTest(reg_p, 500'000);
     specie::tx::BlockRelease r;
-    r.chain_id = W(0x33);
+    r.chain_id = cid;
     r.gross = 100'000;
     r.dest = W(0xD0);
     r.nf = W(0x66);
@@ -1369,8 +1373,11 @@ BOOST_AUTO_TEST_CASE(failed_disconnect_preserves_bridge_and_refuses_subsequent_b
 
   const uint64_t start = 500'000;
   const uint64_t gross = 100'000;
-  const Word chain_id = W(0x33);
-  const Word anchor_genesis = W(0x90);
+  specie::chainstate::BridgeState::RegParams reg_p{};
+  reg_p.burn_contract = W(0x33);
+  reg_p.anchor_genesis = W(0x90);
+  reg_p.release_vk_commit = W(0x53);
+  Word chain_id{};
   Word owner_main{};
   owner_main[0] = 0x11;
   Word owner_fork{};
@@ -1383,7 +1390,7 @@ BOOST_AUTO_TEST_CASE(failed_disconnect_preserves_bridge_and_refuses_subsequent_b
     setup->SetAggproofEnforce(false);
     setup->SetMiningOwner(owner_main);
     BOOST_REQUIRE(setup->MineTo(parent_h - 1) && setup->Height() == parent_h - 1);
-    setup->SeedBridgeForTest(chain_id, anchor_genesis, start);
+    chain_id = setup->SeedBridgeParamsForTest(reg_p, start);
     BOOST_REQUIRE(setup->MineTo(parent_h) && setup->Height() == parent_h);
   }
   sfs::copy(dir, dir_fork, sfs::copy_options::recursive);

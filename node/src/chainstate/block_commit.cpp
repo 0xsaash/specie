@@ -101,7 +101,9 @@ CommitResult BlockCommit::Connect(uint64_t height,
   {
     tx::BlockBody bb = std::move(parsed);
 
-    switch (PrescreenBody(bb, height)) {
+    const auto prescreen = PrescreenBody(bb, height);
+    // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
+    switch (prescreen) {
     case Prescreen::Ok:
       break;
     case Prescreen::BridgeOps:
@@ -113,6 +115,8 @@ CommitResult BlockCommit::Connect(uint64_t height,
     case Prescreen::RegisterEnvelope:
       return CommitResult::BRIDGE_MISMATCH;
     }
+    if (prescreen != Prescreen::Ok)
+      return CommitResult::STRUCTURE_FAIL;
 
     LedgerBlockView lview;
     BuildLedgerBlockView(bb, height, lview);

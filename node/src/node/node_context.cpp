@@ -196,12 +196,11 @@ namespace specie::node {
 static constexpr uint32_t kExtraNonceRounds = 64;
 
 NodeContext::NodeContext(const specie::chainstate::ChainParams& params, std::filesystem::path datadir)
-    : m_params(params), m_datadir(std::move(datadir)) {
-  m_state_dir = (m_datadir / "coinstate").string();
-  m_bridge = std::make_unique<specie::chainstate::BridgeState>(m_datadir / "bridge");
-}
+    : m_params(params), m_datadir(std::move(datadir)), m_state_dir((m_datadir / "coinstate").string()),
+      m_bridge(std::make_unique<specie::chainstate::BridgeState>(m_datadir / "bridge")) {}
 
 specie::tx::Word NodeContext::BridgeRoot() const {
+  LOCK(::cs_main);
   return m_bridge->BridgeRoot(specie::tx::Word{});
 }
 
@@ -216,21 +215,35 @@ void NodeContext::EmitFatalError(const std::string& msg) {
 }
 
 uint64_t NodeContext::BridgeBalanceForTest(const specie::tx::Word& chain_id) const {
+  LOCK(::cs_main);
   return m_bridge->Balance(chain_id);
 }
 
+#ifdef SPECIE_TEST_SEAMS
 void NodeContext::SeedBridgeForTest(const specie::tx::Word& chain_id,
                                     const specie::tx::Word& anchor_genesis,
                                     uint64_t balance) {
+  LOCK(::cs_main);
   m_bridge->RegisterChain(chain_id, anchor_genesis);
   m_bridge->CreditReserve(chain_id, balance);
+}
+
+specie::tx::Word NodeContext::SeedBridgeParamsForTest(const specie::chainstate::BridgeState::RegParams& p,
+                                                      uint64_t balance) {
+  LOCK(::cs_main);
+  const specie::tx::Word cid = m_bridge->SeedRegParamsForTest(p);
+  if (balance > 0)
+    m_bridge->CreditReserve(cid, balance);
+  return cid;
 }
 
 void NodeContext::SeedRegWordsForTest(const specie::tx::Word& chain_id,
                                       const specie::tx::Word& vk_commit,
                                       const specie::tx::Word& burn_contract) {
+  LOCK(::cs_main);
   m_bridge->SeedRegWordsForTest(chain_id, vk_commit, burn_contract);
 }
+#endif
 
 bool NodeContext::PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const {
   bool has_bridge_tx = false;
@@ -280,7 +293,7 @@ bool NodeContext::PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t 
   }
 
   size_t trials = 0, dropped = 0, unexamined = 0;
-  auto try_idx = [&](size_t i) {
+  auto try_idx = [&](size_t i) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
     const auto& t = bb.txs[i];
     specie::tx::Word txid{};
     const bool have_id =
@@ -543,11 +556,13 @@ bool NodeContext::Startup() {
 
   if (m_serve_membership) {
     FrontierFollower::ChainReads reads;
-    reads.tip_height = [this]() -> int64_t {
+    reads.tip_height = [this]() NO_THREAD_SAFETY_ANALYSIS -> int64_t {
+      AssertLockHeld(::cs_main);
       const ::CBlockIndex* t = m_chainstate->GetTip();
       return t ? static_cast<int64_t>(t->nHeight) : 0;
     };
-    reads.get_state_root = [this](int64_t h, specie::ledger::Word& out) -> bool {
+    reads.get_state_root = [this](int64_t h, specie::ledger::Word& out) NO_THREAD_SAFETY_ANALYSIS -> bool {
+      AssertLockHeld(::cs_main);
       const ::CBlockIndex* tip = m_chainstate->ActiveTip();
       if (!tip || h < 0 || h > static_cast<int64_t>(tip->nHeight))
         return false;
@@ -699,13 +714,14 @@ bool NodeContext::Startup() {
         }
       }
       const std::array<uint8_t, 48> r0 = ws_root;
-      m_chainstate->SetAnchorCheckpointGate([this, ws_floor, r0](const ::CBlockIndex& idx) -> bool {
-        AssertLockHeld(::cs_main);
-        if (static_cast<uint64_t>(idx.nHeight) != ws_floor)
-          return true;
-        const auto r = FrontierRootOfAncestry(&idx, ws_floor);
-        return r.has_value() && *r == r0;
-      });
+      m_chainstate->SetAnchorCheckpointGate([this, ws_floor, r0](const ::CBlockIndex& idx)
+                                                NO_THREAD_SAFETY_ANALYSIS -> bool {
+                                                  AssertLockHeld(::cs_main);
+                                                  if (static_cast<uint64_t>(idx.nHeight) != ws_floor)
+                                                    return true;
+                                                  const auto r = FrontierRootOfAncestry(&idx, ws_floor);
+                                                  return r.has_value() && *r == r0;
+                                                });
     }
 
     const uint64_t floor0 = persisted_floor > ws_floor ? persisted_floor : ws_floor;
@@ -760,7 +776,8 @@ bool NodeContext::Startup() {
       }
       agrees = (b.height == static_cast<uint64_t>(tip->nHeight)) &&
                std::memcmp(b.block_hash.data(), tip_hash.begin(), 32) == 0 &&
-               std::memcmp(m_bridge->BridgeRoot(bd_tip).data(), tip->bridgeRoot.data(), 48) == 0;
+               std::memcmp(m_bridge->BridgeRoot(bd_tip).data(), tip->bridgeRoot.data(), 48) == 0 &&
+               m_bridge->HasCompleteRegWords();
     }
 
     if (!agrees) {
@@ -805,14 +822,10 @@ bool NodeContext::Startup() {
       UpdateForReorg(pre_tip, post_tip);
   }
 
-  if (m_frontier) {
-    LOCK(::cs_main);
+  if (m_frontier)
     DriveFrontier(nullptr);
-  }
-  if (m_history_worker) {
-    LOCK(::cs_main);
+  if (m_history_worker)
     NotifyHistory(m_chainstate ? m_chainstate->ActiveTip() : nullptr);
-  }
 
   {
     specie::mempool::ReleaseAdmissionEnv env;
@@ -1392,7 +1405,7 @@ std::string Hex48Of(const specie::tx::Word& w) {
 
 NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string& block_hash_hex) const {
   BridgeMembership m;
-  if (!m_chainstate || !m_bridge)
+  if (!m_chainstate)
     return m;
 
   struct Step {
@@ -1405,6 +1418,8 @@ NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string
   std::string target_hash;
   {
     LOCK(::cs_main);
+    if (!m_bridge)
+      return m;
     const auto parsed = uint256::FromHex(block_hash_hex);
     if (!parsed)
       return m;
@@ -3462,6 +3477,7 @@ bool NodeContext::GetConfirmedBridgeWitnessByHash(const uint256& hash,
   return true;
 }
 
+#ifdef SPECIE_TEST_SEAMS
 bool NodeContext::ReplaceBridgeSnapshotForTest(int64_t height, std::vector<uint8_t> blob) {
   LOCK(::cs_main);
   if (!m_chainstate || !m_bridge || height < 1)
@@ -3474,6 +3490,7 @@ bool NodeContext::ReplaceBridgeSnapshotForTest(int64_t height, std::vector<uint8
   std::memcpy(key.data(), bh.data(), 32);
   return m_bridge->ReplaceSnapshotForTest(key, std::move(blob));
 }
+#endif
 
 bool NodeContext::ActiveBlockId(int64_t height, uint256& out) const {
   if (!m_chainstate)

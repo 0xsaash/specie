@@ -221,6 +221,21 @@ class SourceGuards(unittest.TestCase):
         self.assertEqual(m_spec.group(1), m_rust.group(1))
         self.assertEqual(m_spec.group(1), m_cpp.group(1))
 
+    def test_reserved_bridge_lock_rejects_not_raised(self):
+        pat = re.compile(
+            r"\breturn\s+Reject::(?:BridgeLockChainIdMismatch|BridgeLockFieldsInV1|BridgeLockMalformedCommitment)\b"
+        )
+        hits = []
+        for d in ("node/consensus", "node/src"):
+            for path in sorted((ROOT / d).rglob("*")):
+                if path.suffix not in (".h", ".hpp", ".cpp"):
+                    continue
+                for lineno, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+                    code = line.split("//", 1)[0]
+                    if pat.search(code):
+                        hits.append(f"{path.relative_to(ROOT)}:{lineno}: {code.strip()}")
+        self.assertEqual([], hits, "reserved bridge-lock Reject ordinals (19/21/22) must never be raised by node code")
+
 
 if __name__ == "__main__":
     unittest.main()

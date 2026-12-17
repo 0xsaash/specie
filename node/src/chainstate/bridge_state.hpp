@@ -69,6 +69,7 @@ public:
   // True iff every non-sentinel registered chain has its registration words recorded.
   [[nodiscard]] bool HasCompleteRegWords() const;
 
+#ifdef SPECIE_TEST_SEAMS
   // Test only: sets registration words in memory; does not survive reopen.
   void SeedRegWordsForTest(const Word& chain_id, const Word& vk_commit, const Word& burn_contract) {
     RegParams p{};
@@ -83,6 +84,7 @@ public:
     m_reg_words[cid] = p;
     return cid;
   }
+#endif
 
   // Read-only view of the registry as of the prior block during connect.
   [[nodiscard]] const specie_core::RegistryTree& Registry() const { return m_registry; }
@@ -183,8 +185,10 @@ public:
   // Loads a snapshot blob produced by SnapshotBlobFor or EncodeSnapshotBlob into this state.
   [[nodiscard]] bool LoadSnapshotBlob(std::span<const uint8_t> blob);
 
+#ifdef SPECIE_TEST_SEAMS
   // Overwrites an existing retained snapshot blob for block_hash; test-only.
   bool ReplaceSnapshotForTest(const specie::tx::Word& block_hash, std::vector<uint8_t> blob);
+#endif
 
   // Which block the persisted state describes: height, hash and bridgeRoot.
   struct Binding {

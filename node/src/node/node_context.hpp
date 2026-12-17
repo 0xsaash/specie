@@ -499,7 +499,9 @@ public:
   size_t LastBridgeWitnessReplayBlocksForTest() const {
     return m_last_bridge_witness_replayed.load(std::memory_order_relaxed);
   }
+#ifdef SPECIE_TEST_SEAMS
   bool ReplaceBridgeSnapshotForTest(int64_t height, std::vector<uint8_t> blob);
+#endif
   int64_t AggActiveHeightForTest() const;
   void SetMonotonicNowForTest(int64_t secs) { m_mono_now_for_test = secs; }
 
@@ -508,11 +510,14 @@ public:
 
   specie::tx::Word BridgeRoot() const;
 
+#ifdef SPECIE_TEST_SEAMS
   // spec: rule:aggproof
   void SeedBridgeForTest(const specie::tx::Word& chain_id, const specie::tx::Word& anchor_genesis, uint64_t balance);
+  specie::tx::Word SeedBridgeParamsForTest(const specie::chainstate::BridgeState::RegParams& p, uint64_t balance);
   void SeedRegWordsForTest(const specie::tx::Word& chain_id,
                            const specie::tx::Word& vk_commit,
                            const specie::tx::Word& burn_contract);
+#endif
 
   bool RebuildBridgeFromChain() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
@@ -522,20 +527,21 @@ public:
 
   std::optional<specie::tx::Word> ProjectedBridgeRoot(const specie::tx::BlockBody& bb,
                                                       uint64_t base_fee,
-                                                      uint64_t height) const;
+                                                      uint64_t height) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   std::optional<specie::tx::Word> ProjectedBridgeRootOn(specie::chainstate::BridgeState& scratch,
                                                         const specie::tx::BlockBody& bb,
                                                         uint64_t base_fee,
-                                                        uint64_t height) const;
+                                                        uint64_t height) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
-  bool PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const;
+  bool PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   void ApplyAutoTemplatePolicy(specie::tx::BlockBody& bb,
                                uint64_t base_fee,
                                uint64_t height,
                                size_t template_bytes,
-                               uint64_t min_coinbase_outputs = 1) const;
+                               uint64_t min_coinbase_outputs = 1) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   bool ConnectMempoolBlock(const specie::tx::Word& owner);
 
@@ -724,7 +730,7 @@ private:
   std::chrono::seconds m_mempool_expiry{specie::mempool::Mempool::DEFAULT_EXPIRY};
   size_t m_mempool_max_bytes{static_cast<size_t>(specie::mempool::Mempool::DEFAULT_MAX_SIZE_BYTES)};
 
-  std::unique_ptr<specie::chainstate::BridgeState> m_bridge;
+  std::unique_ptr<specie::chainstate::BridgeState> m_bridge GUARDED_BY(::cs_main);
   uint64_t m_bridge_rebuild_count{0};
   uint64_t m_last_prime_count{0};
   std::unique_ptr<specie::spv::SpvHeaderChain> m_btc_spv;
@@ -757,9 +763,9 @@ private:
   mutable int64_t m_agg_fr_cov{std::numeric_limits<int64_t>::min()};
   int64_t m_agg_local_faults{0};
   std::set<const ::CBlockIndex*> m_agg_verified_ancestors GUARDED_BY(::cs_main);
-  mutable uint256 m_bridge_unapp_tip{};
-  mutable std::set<specie::tx::Word> m_bridge_unapp;
-  mutable std::deque<specie::tx::Word> m_bridge_unapp_order;
+  mutable uint256 m_bridge_unapp_tip GUARDED_BY(::cs_main){};
+  mutable std::set<specie::tx::Word> m_bridge_unapp GUARDED_BY(::cs_main);
+  mutable std::deque<specie::tx::Word> m_bridge_unapp_order GUARDED_BY(::cs_main);
   std::unique_ptr<specie::consensus::fold::AggregateVerifier> m_null_verifier;
   std::unique_ptr<specie::consensus::fold::AggregateVerifier> m_owned_verifier;
   specie::consensus::fold::AggregateVerifier* m_agg_verifier{nullptr};

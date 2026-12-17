@@ -244,6 +244,7 @@ bool BridgeState::LoadSnapshotBlob(std::span<const uint8_t> blob) {
   return Decode(blob);
 }
 
+#ifdef SPECIE_TEST_SEAMS
 bool BridgeState::ReplaceSnapshotForTest(const Word& block_hash, std::vector<uint8_t> blob) {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
     if (it->first == block_hash) {
@@ -253,6 +254,7 @@ bool BridgeState::ReplaceSnapshotForTest(const Word& block_hash, std::vector<uin
   }
   return false;
 }
+#endif
 
 bool BridgeState::RestoreTo(const Word& block_hash) {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
@@ -363,7 +365,7 @@ bool BridgeState::LoadBound(Binding& out) {
   if (!Decode(std::span<const uint8_t>(raw.data() + o, raw.size() - o)))
     return false;
 
-  if (BridgeStateRoot() != out.bridge_root) {
+  if (BridgeStateRoot() != out.bridge_root || !HasCompleteRegWords()) {
     Reset();
     out = Binding{};
     return false;

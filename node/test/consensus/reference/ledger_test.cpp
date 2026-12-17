@@ -429,10 +429,11 @@ BOOST_FIXTURE_TEST_CASE(v2_two_outputs, LockFixture) {
                                    none_set) == Reject::BridgeLockInvalidOutputs);
 }
 
-BOOST_FIXTURE_TEST_CASE(v2_zero_mint_commitment, LockFixture) {
+BOOST_FIXTURE_TEST_CASE(v2_mint_selector_at_p_is_not_a_ledger_reject, LockFixture) {
+  // A mint_selector >= p never reaches the ledger: wire decode and ABI ingest reject it.
   BOOST_CHECK(
       validate_bridge_lock({coin}, {change}, cid, a_lock, KB::P, st, reg_lk, p, fx, A_MAX, none_set, none_set) ==
-      Reject::BridgeLockMalformedCommitment);
+      Reject::None);
 }
 
 BOOST_FIXTURE_TEST_CASE(v2_a_lock_below_minimum, LockFixture) {
