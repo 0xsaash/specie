@@ -141,6 +141,7 @@ struct SpecieRegTestingSetup {
     chainman->SetBlockSubmitter([this](const std::vector<uint8_t>& bytes, bool min_pow_checked, bool force_processing) {
       return node->SubmitBlock(bytes, min_pow_checked, force_processing);
     });
+    chainman->SetChainActivator([this]() { return node->ActivateBestChain(); });
     chainman->SetValidationSignals(&signals);
 
     connman = std::make_unique<ConnmanTestMsg>(0x1337u, 0x1337u, addrman, netgroup, chainman->GetParams(), true);

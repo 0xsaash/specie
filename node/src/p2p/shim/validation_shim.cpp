@@ -254,6 +254,8 @@ const CBlockIndex* Chainstate::FindForkInGlobalIndex(const CBlockLocator& locato
 }
 
 bool Chainstate::ActivateBestChain(BlockValidationState&, std::shared_ptr<const CBlock>) {
+  if (m_chainman.m_chain_activator)
+    return m_chainman.m_chain_activator();
   LOCK(::cs_main);
   // The live activate path asserts cs_main is held, but net calls this with it released; the LOCK above
   // is required.

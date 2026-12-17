@@ -1704,9 +1704,13 @@ bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
   // spec: rule:aggproof
   if (m_aggproof_enforce && !AggproofAccept(pindex))
     return false;
-  if (!m_chainstate->ActivateBestChain(nullptr))
-    return false;
+  const bool activated = m_chainstate->ActivateBestChain(nullptr);
   const ::CBlockIndex* nt = m_chainstate->GetTip();
+  if (!activated) {
+    if (nt && nt != tip)
+      UpdateForReorg(tip, nt);
+    return false;
+  }
   if (nt == tip)
     return false;
   if (nt != pindex) {
@@ -1957,8 +1961,12 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
       return (cov == AggCoverage::Invalid || cov == AggCoverage::ConfigUnavailable) ? MintOutcome::Failed
                                                                                     : MintOutcome::AggPending;
     }
-    if (!m_chainstate->ActivateBestChain(nullptr))
+    if (!m_chainstate->ActivateBestChain(nullptr)) {
+      const ::CBlockIndex* moved = m_chainstate->GetTip();
+      if (moved && moved->GetBlockHash() != tip_hash)
+        UpdateForReorg(m_chainstate->LookupBlockIndex(tip_hash), moved);
       return MintOutcome::Failed;
+    }
     if ((pindex->nStatus & BLOCK_FAILED_VALID) && !bb.releases.empty()) {
       if (m_staged_gen != staged_gen) {
         LOG_WARN("mint: our staged op-4 release block at height {} was CONDEMNED at connect, but the "
@@ -2033,8 +2041,12 @@ bool NodeContext::InvalidateBlock(const uint256& hash) {
   if (!pindex || pindex->nHeight == 0)
     return false;
   const ::CBlockIndex* old_tip = m_chainstate->GetTip();
-  if (!m_chainstate->InvalidateBlock(hash))
+  if (!m_chainstate->InvalidateBlock(hash)) {
+    const ::CBlockIndex* new_tip = m_chainstate->GetTip();
+    if (new_tip && new_tip != old_tip)
+      UpdateForReorg(old_tip, new_tip);
     return false;
+  }
   const bool activated = m_chainstate->ActivateBestChain(nullptr, old_tip);
   const ::CBlockIndex* new_tip = m_chainstate->GetTip();
   if (new_tip != old_tip)
@@ -2602,6 +2614,11 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
     activation_ok = m_suppress_activation_for_test ? true : m_chainstate->ActivateBestChain(nullptr);
   }
 
+  const ::CBlockIndex* nt = m_chainstate->GetTip();
+  if (nt && nt != old_tip) {
+    UpdateForReorg(old_tip, nt);
+  }
+
   if (!activation_ok)
     return O::SYSTEM_ERROR;
 
@@ -2625,11 +2642,6 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   if (!bi || (bi->nStatus & BLOCK_FAILED_VALID))
     return O::INVALID;
 
-  const ::CBlockIndex* nt = m_chainstate->GetTip();
-  if (nt != old_tip) {
-    UpdateForReorg(old_tip, nt);
-  }
-
   // spec: rule:aggproof
   if (pindex && m_chainstate->GetTip() != pindex) {
     if (!parent->HaveNumChainTxs())
@@ -2641,6 +2653,18 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
     }
   }
   return O::CONNECTED;
+}
+
+bool NodeContext::ActivateBestChain() {
+  LOCK(::cs_main);
+  if (!m_chainstate)
+    return false;
+  const ::CBlockIndex* const old_tip = m_chainstate->GetTip();
+  const bool ok = m_chainstate->ActivateBestChain(nullptr);
+  const ::CBlockIndex* const new_tip = m_chainstate->GetTip();
+  if (new_tip && new_tip != old_tip)
+    UpdateForReorg(old_tip, new_tip);
+  return ok;
 }
 
 std::size_t NodeContext::PendingPayloadCount() const {

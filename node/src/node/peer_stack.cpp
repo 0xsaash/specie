@@ -133,6 +133,7 @@ PeerStack::PeerStack(NodeContext& node) {
       [&node](const std::vector<uint8_t>& bytes, bool min_pow_checked, bool force_processing) {
         return node.SubmitBlock(bytes, min_pow_checked, force_processing);
       });
+  m_impl->chainman.SetChainActivator([&node]() { return node.ActivateBestChain(); });
   m_impl->chainman.SetValidationSignals(&m_impl->signals);
 
   m_impl->mempool.BindSpecie({

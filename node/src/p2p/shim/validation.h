@@ -151,6 +151,9 @@ public:
     m_block_submitter = std::move(fn);
   }
 
+  // Sets the callback that activates the best chain and runs node-level reorg effects.
+  void SetChainActivator(std::function<bool()> fn) { m_chain_activator = std::move(fn); }
+
   // Sets the signal bus through which ProcessNewBlock fires BlockChecked; unset means none.
   void SetValidationSignals(ValidationSignals* signals) { m_signals = signals; }
 
@@ -158,6 +161,7 @@ private:
   friend class Chainstate;
   specie::chainstate::ChainstateManager* m_live{nullptr};
   std::function<specie::chainstate::BlockSubmitOutcome(const std::vector<uint8_t>&, bool, bool)> m_block_submitter;
+  std::function<bool()> m_chain_activator;
   ValidationSignals* m_signals{nullptr};
   std::unique_ptr<Chainstate> m_active;
   std::unique_ptr<CChainParams> m_params_shell;

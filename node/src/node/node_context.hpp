@@ -604,6 +604,9 @@ public:
                                                      bool min_pow_checked = true,
                                                      bool force_processing = true);
 
+  // Activates the best chain under cs_main and runs UpdateForReorg whenever the tip moves.
+  bool ActivateBestChain();
+
   std::size_t PendingPayloadCount() const;
 
   uint64_t BodyReadCount() const;
