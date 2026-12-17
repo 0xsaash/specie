@@ -31,7 +31,7 @@ Paths are relative to `prover/validity/vendor/plonky3/`.
 | ------ | ---------- | ----------- |
 | `blake3-air/` (7 files) | new crate: the Blake3 PoW AIR, backported to the cf7bd91 API over KoalaBear | additive; our own AIR, not a change to any p3 proving primitive |
 | `Cargo.toml` | workspace: add `blake3-air` member | build-only |
-| `fri/Cargo.toml` | `[features] test-forge = []` (PLONKY3-MODIFICATIONS.md #5) | soundness-neutral: a feature only `cargo test` of `specie-fold` enables |
+| `fri/Cargo.toml` | `[features] test-forge = []` (PLONKY3-MODIFICATIONS.md #5) and the `rand` test features for `thread_rng` | test-only |
 | `fri/src/prover.rs` | the `test-forge` final-polynomial seam: a thread-local delta added before `observe_ext_element` (PLONKY3-MODIFICATIONS.md #5) | soundness-neutral in production: compiled only under `test-forge`; a test forgery seam, not a change to FRI proving |
 | `fri/src/two_adic_pcs.rs` | add a read-only `fri_params() -> (log_blowup, num_queries, pow_bits)` accessor, used to reconcile a caller's FRI config against a chain-committed FRI descriptor | getter only; the transcript change in this file is listed separately |
 | `fri/src/verifier.rs` | check query and commit-opening counts before pairing with `zip_eq`. Check descending reduced-opening order, consumption of all reduced openings, and the final query index in release builds | malformed shapes return `InvalidProofShape` |
