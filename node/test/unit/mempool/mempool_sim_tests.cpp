@@ -694,7 +694,8 @@ BOOST_AUTO_TEST_CASE(sim_amount_and_fee_bounds_map_to_their_verdicts) {
     SpecieTransaction t = SimTx({SimCoin(4, 50'000'000)}, 200, 4);
     t.inputs.push_back(t.inputs[0]);
     t.outputs[0].amount = 50'000'000;
-    BOOST_CHECK_MESSAGE(m.Accept(t) == AcceptResult::REJECT_STRUCTURE, "the same input twice is refused");
+    BOOST_CHECK_MESSAGE(m.Accept(t) == AcceptResult::REJECT_MEMBERSHIP,
+                        "two equal inputs against one live instance -> REJECT_MEMBERSHIP");
   }
   BOOST_CHECK_EQUAL(m.Size(), 0u);
 }

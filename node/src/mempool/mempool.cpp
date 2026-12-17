@@ -4,8 +4,10 @@
 // Accept runs cheap checks before expensive ones: structure, conservation/floor/fee bounds,
 // membership in the confirmed coin state, then signatures last. Admission mirrors the block gate,
 // plus a minimum expiry headroom (MIN_ADMISSION_EXPIRY_BLOCKS) so short-lived txs cannot churn the
-// pool every block, and a minimum-fee floor so dust spends are not pooled unminable. Conflicts are
-// first-seen-wins; the pool is byte-capped and evicts lowest sec_fee per tx_load.
+// pool every block, and a minimum-fee floor so dust spends are not pooled unminable. Equal input
+// commitments are admitted when the confirmed state holds at least that many live instances
+// (def:placement P2). Conflicts are first-seen-wins; the pool is byte-capped and evicts lowest
+// sec_fee per tx_load.
 
 #include <mempool/mempool.hpp>
 
@@ -19,6 +21,7 @@
 #include <crypto/sha256.h>
 #include <cstring>
 #include <chrono>
+#include <map>
 #include <set>
 
 namespace specie::mempool {
@@ -147,12 +150,6 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
     if (!tx::Commitment(t.inputs[i].amount, t.inputs[i].owner, t.inputs[i].salt, commits[i]))
       return AcceptResult::REJECT_STRUCTURE;
 
-  {
-    std::set<Word> seen_in;
-    for (const auto& c : commits)
-      if (!seen_in.insert(c).second)
-        return AcceptResult::REJECT_STRUCTURE;
-  }
   for (const auto& o : t.outputs) {
     Word oc{};
     if (!tx::Commitment(o.amount, o.owner, o.salt, oc))
@@ -186,12 +183,17 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
     if (m_spends.find(c) != m_spends.end())
       return AcceptResult::REJECT_CONFLICT;
 
-  for (const auto& c : commits) {
-    const int live = m_is_live(c.data());
-    if (live < 0)
-      return AcceptResult::COINSTATE_UNAVAILABLE;
-    if (live != 1)
-      return AcceptResult::REJECT_MEMBERSHIP;
+  {
+    std::map<Word, int> need;
+    for (const auto& c : commits)
+      ++need[c];
+    for (const auto& [c, n] : need) {
+      const int live = m_is_live(c.data());
+      if (live < 0)
+        return AcceptResult::COINSTATE_UNAVAILABLE;
+      if (live < n)
+        return AcceptResult::REJECT_MEMBERSHIP;
+    }
   }
 
   const size_t new_bytes = tx::Serialize(t).size();
@@ -316,15 +318,26 @@ int Mempool::EvictNonLive() {
     return 0;
   std::vector<Word> stale;
   for (const auto& [id, e] : m_entries) {
-    for (const auto& c : e.input_commitments) {
+    std::map<Word, int> need;
+    for (const auto& c : e.input_commitments)
+      ++need[c];
+    bool drop = false;
+    bool oracle_error = false;
+    for (const auto& [c, n] : need) {
       const int live = m_is_live(c.data());
-      if (live == 0) {
-        stale.push_back(id);
+      if (live < 0) {
+        oracle_error = true;
         break;
       }
-      if (live < 0)
+      if (live < n) {
+        drop = true;
         break;
+      }
     }
+    if (oracle_error)
+      continue;
+    if (drop)
+      stale.push_back(id);
   }
   for (const auto& id : stale)
     Erase(id);

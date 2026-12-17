@@ -106,7 +106,7 @@ struct MempoolMeta {
 // The transaction pool; it does not self-lock, so callers hold cs_main.
 class Mempool {
 public:
-  // Confirmed-state membership oracle: 1 live, 0 absent, negative on error.
+  // Confirmed-state membership oracle: N live instances, 0 absent, negative on error.
   using LivenessFn = std::function<int(const uint8_t* commitment48)>;
   // Returns the current tip height, so admission can reject txs that cannot be mined.
   using HeightFn = std::function<int64_t()>;
@@ -180,7 +180,8 @@ public:
   // Drops pooled txs that cannot be mined at the tip; returns the count.
   int EvictExpired() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
-  // Drops pooled txs whose inputs left R, as after a reorg; keeps them on oracle error.
+  // Drops pooled txs whose live instance count is below their input multiplicity; keeps them
+  // on oracle error.
   int EvictNonLive() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   // The configured byte cap this pool enforces.

@@ -14,6 +14,7 @@
 #include <consensus/ledger.hpp>
 
 #include <cstdint>
+#include <set>
 
 namespace specie::chainstate {
 
@@ -109,14 +110,24 @@ bool AssignPlacement(specie::tx::BlockBody& bb,
                      size_t n_matured,
                      uint64_t height) {
   specie::tx::Word c{};
+  std::set<uint64_t> used;
   for (auto& t : bb.txs)
     for (auto& in : t.inputs) {
       if (!specie::tx::Commitment(in.amount, in.owner, in.salt, c))
         return false;
-      specie::ledger::MembershipProof mp;
-      if (!view.Prove(c.data(), mp))
+      std::vector<uint64_t> slots;
+      if (!view.LiveSlots(c.data(), slots))
         return false;
-      in.index = static_cast<uint32_t>(mp.index);
+      bool placed = false;
+      for (uint64_t s : slots) {
+        if (used.insert(s).second) {
+          in.index = static_cast<uint32_t>(s);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed)
+        return false;
     }
   size_t n_out = 0;
   for (const auto& t : bb.txs)

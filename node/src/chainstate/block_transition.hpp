@@ -48,6 +48,8 @@ bool BuildBlockOps(const std::vector<specie::tx::Word>& matured_cb,
 bool BuildBridgeOps(const specie::tx::BlockBody& bb, uint64_t height, std::vector<TransitionOp>& out);
 
 // Producer-side: fills every input and create slot in the body from the coin-state view.
+// Each input gets a distinct live slot holding its commitment; a slot already used in this
+// block is skipped so equal-commitment twins (def:placement P2) receive different indices.
 bool AssignPlacement(specie::tx::BlockBody& bb,
                      const specie::ledger::ICoinState& view,
                      size_t n_matured,

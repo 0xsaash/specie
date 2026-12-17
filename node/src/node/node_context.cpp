@@ -1606,7 +1606,18 @@ specie::ledger::Word NodeContext::EnginePersistedRoot() const {
 void NodeContext::BuildMempool() {
   m_mempool = std::make_unique<specie::mempool::Mempool>(
       m_mempool_max_bytes,
-      [this](const uint8_t* c) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) { return m_chainstate->CoinIsLive(c); },
+      [this](const uint8_t* c) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+        if (!m_state)
+          return -1;
+        try {
+          std::vector<uint64_t> slots;
+          if (!m_state->LiveSlots(c, slots))
+            return 0;
+          return static_cast<int>(slots.size());
+        } catch (...) {
+          return -1;
+        }
+      },
       m_mempool_expiry,
       [this]() EXCLUSIVE_LOCKS_REQUIRED(::cs_main) -> int64_t {
         const ::CBlockIndex* t = m_chainstate->GetTip();

@@ -84,6 +84,11 @@ struct ILedgerEngine {
   virtual ~ILedgerEngine() = default;
   [[nodiscard]] virtual W12 root() const = 0;
   [[nodiscard]] virtual bool contains(const W12& c) const = 0;
+  [[nodiscard]] virtual bool live_slots(const W12& c, std::vector<uint64_t>& out) const {
+    (void)c;
+    out.clear();
+    return false;
+  }
   [[nodiscard]] virtual bool prove(const W12& c, MembershipProof& out) const {
     (void)c;
     (void)out;
@@ -149,6 +154,10 @@ struct IncImpl final : ILedgerEngine {
   explicit IncImpl(int depth) : st(depth) {}
   [[nodiscard]] W12 root() const override { return st.root(); }
   [[nodiscard]] bool contains(const W12& c) const override { return st.lookup(c).has_value(); }
+  [[nodiscard]] bool live_slots(const W12& c, std::vector<uint64_t>& out) const override {
+    out = st.set_load(c);
+    return !out.empty();
+  }
 
   [[nodiscard]] bool prove(const W12& c, MembershipProof& out) const override {
     auto oi = st.lookup(c);
@@ -309,6 +318,14 @@ struct MemImpl final : ILedgerEngine {
   explicit MemImpl(int depth) : st(depth) {}
   [[nodiscard]] W12 root() const override { return st.root(); }
   [[nodiscard]] bool contains(const W12& c) const override { return st.map.count(c) != 0; }
+  [[nodiscard]] bool live_slots(const W12& c, std::vector<uint64_t>& out) const override {
+    out.clear();
+    auto it = st.map.find(c);
+    if (it == st.map.end() || it->second.empty())
+      return false;
+    out.assign(it->second.begin(), it->second.end());
+    return true;
+  }
   [[nodiscard]] bool peek_creates(size_t n, std::vector<uint64_t>& out) const override {
     specie_core::LedgerAllocator scratch = st.alloc;
     out.clear();
@@ -524,6 +541,10 @@ CoinStateStatus CoinState::ApplyPlacedRecordForward(std::span<const uint8_t> rec
 
 bool CoinState::Contains(const uint8_t* commitment48) const {
   return m_impl->engine->contains(RdW12(commitment48));
+}
+
+bool CoinState::LiveSlots(const uint8_t* commitment48, std::vector<uint64_t>& out) const {
+  return m_impl->engine->live_slots(RdW12(commitment48), out);
 }
 
 bool CoinState::Prove(const uint8_t* commitment48, MembershipProof& out) const {
