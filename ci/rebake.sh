@@ -13,8 +13,8 @@
 #   --require-lean  also run it and fail on red
 #   --full          also run production release acceptance (about 1h20); does not run Lean
 #
-# A circuit update needs only the default run. --full, the Lean lane, check_vk_fresh.sh, the full
-# gate and release.sh are pre-launch checks, run once before a release, not on every circuit change.
+# A circuit update needs only the default run, normally through ci/circuit.sh. --full, the Lean
+# lane and the rest of ci/prelaunch.sh run once before a release, not on every circuit change.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 FOLD="prover/fold/specie-fold/Cargo.toml"
@@ -206,7 +206,6 @@ echo "  digest. The --check mode verifies the generated artifacts."
 echo ""
 echo "  THEN:  commit, and run GATE_TIER=fast ci/gate.sh       that is all a circuit update needs"
 echo ""
-echo "  PRE-LAUNCH ONLY (once before a release, not per circuit change):"
-echo "         rebake.sh --full --require-lean, ./ci/check_vk_fresh.sh (re-bakes both VKs, ~2 h),"
-echo "         GATE_TIER=full ci/gate.sh, ci/node_evidence.py --check, ci/release.sh <tag>"
+echo "  PRE-LAUNCH ONLY (once before a release, not per circuit change): ci/prelaunch.sh"
+echo "  ci/circuit.sh runs this script, rebake_land.sh and the rest of a circuit change for you."
 echo ""

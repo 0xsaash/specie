@@ -146,8 +146,7 @@ note "     — if that is unchanged against HEAD this is a FOLD-CIRCUIT-ONLY rot
 note "     mutation row moved. Say which, because the digests alone do not tell the reader."
 note "2. '% SPEC_ARTIFACT_BUNDLE_SHA256' in the spec document."
 note "3. commit the artifact set and run GATE_TIER=fast ci/gate.sh; that is all a circuit update needs."
-note "   Pre-launch only: ci/check_vk_fresh.sh, GATE_TIER=full ci/gate.sh, ci/node_evidence.py --check"
-note "   and ci/release_record.py, once at the release commit."
+note "   Pre-launch only, once at the release commit: ci/prelaunch.sh."
 
 printf '\n'
 if [ "$CHECK" = 1 ]; then
