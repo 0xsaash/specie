@@ -48,9 +48,7 @@ fn get_ldt_for_testing<R: Rng>(rng: &mut R) -> (Perm, MyFriConfig) {
     (perm, fri_config)
 }
 
-type TestProof = p3_fri::FriProof<Challenge, ChallengeMmcs, Val, Vec<(usize, Challenge)>>;
-
-fn verified_fixture<R: Rng>(rng: &mut R) -> (TestProof, MyFriConfig, Challenger) {
+fn do_test_fri_ldt<R: Rng>(rng: &mut R) {
     let (perm, fc) = get_ldt_for_testing(rng);
     let dft = Radix2Dit::default();
 
@@ -117,7 +115,6 @@ fn verified_fixture<R: Rng>(rng: &mut R) -> (TestProof, MyFriConfig, Challenger)
 
     let mut v_challenger = Challenger::new(perm);
     let _alpha: Challenge = v_challenger.sample_ext_element();
-    let initial_challenger = v_challenger.clone();
     verifier::verify(
         &TwoAdicFriGenericConfig::<Vec<(usize, Challenge)>, ()>(PhantomData),
         &fc,
@@ -132,7 +129,6 @@ fn verified_fixture<R: Rng>(rng: &mut R) -> (TestProof, MyFriConfig, Challenger)
         v_challenger.sample_bits(8),
         "prover and verifier transcript have same state after FRI"
     );
-    (proof, fc, initial_challenger)
 }
 
 #[test]
@@ -140,21 +136,32 @@ fn test_fri_ldt() {
     // FRI is kind of flaky depending on indexing luck
     for i in 0..4 {
         let mut rng = ChaCha20Rng::seed_from_u64(i);
-        verified_fixture(&mut rng);
+        do_test_fri_ldt(&mut rng);
     }
 }
 
 #[test]
-fn rejects_surplus_commit_phase_opening() {
-    let (mut proof, config, mut challenger) = verified_fixture(&mut ChaCha20Rng::seed_from_u64(0));
-    let openings = &mut proof.query_proofs[0].commit_phase_openings;
-    openings.push(openings[0].clone());
+fn rejects_empty_commit_phase_openings_with_zero_final_poly() {
+    let (perm, config) = get_ldt_for_testing(&mut ChaCha20Rng::seed_from_u64(0));
+    // One declared round, the configured query count, and no authenticated input.
+    // The verifier must reject the shape before it attempts to open any input.
+    let proof = p3_fri::FriProof {
+        commit_phase_commits: vec![[Val::zero(); 8].into()],
+        query_proofs: (0..config.num_queries)
+            .map(|_| p3_fri::QueryProof {
+                input_proof: (),
+                commit_phase_openings: vec![],
+            })
+            .collect(),
+        final_poly: Challenge::zero(),
+        pow_witness: Val::zero(),
+    };
     let result = verifier::verify(
-        &TwoAdicFriGenericConfig::<Vec<(usize, Challenge)>, ()>(PhantomData),
+        &TwoAdicFriGenericConfig::<(), ()>(PhantomData),
         &config,
         &proof,
-        &mut challenger,
-        |_index, input| Ok(input.clone()),
+        &mut Challenger::new(perm),
+        |_, _| panic!("malformed query reached input verification"),
     );
     assert!(matches!(result, Err(verifier::FriError::InvalidProofShape)));
 }
