@@ -2287,13 +2287,16 @@ std::vector<Coin> resolve_selection(WalletContext& w, const UniValue& coinsArr, 
     if (!c.spent)
       instances.emplace(coin_selector(*w.tracker, c), group);
   }
-  std::set<std::string> requested;
+  std::set<std::string> selectors;
+  std::set<std::string> groups;
   std::vector<Coin> out;
   for (size_t i = 0; i < coinsArr.size(); ++i) {
     auto id = coinsArr[i].get_str();
+    if (!selectors.insert(id).second)
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "DUPLICATE_COIN: select each coin only once");
     if (auto slot = instances.find(id); slot != instances.end())
       id = slot->second;
-    if (!requested.insert(id).second)
+    if (!groups.insert(id).second)
       continue;
     auto it = by_id.find(id);
     if (it == by_id.end())
@@ -2307,6 +2310,8 @@ std::vector<Coin> resolve_selection(WalletContext& w, const UniValue& coinsArr, 
         throw JSONRPCError(RPC_INVALID_PARAMETER, "TWIN_NOT_READY: wait for every matching coin to confirm.");
       if (found->coinbase && !found->mature(tip))
         throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_NOT_SPENDABLE: maturing " + id.substr(0, 12) + "…");
+      if (!coin.confirmed(tip, CONFIRM_DEPTH_D))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_NOT_SPENDABLE: waiting for confirmations");
       if (coin_quarantined(w, *found, tip))
         throw JSONRPCError(RPC_INVALID_PARAMETER,
                            "COIN_SETTLING: this reappeared coin is still settling after your wallet restore (" +
@@ -2314,7 +2319,7 @@ std::vector<Coin> resolve_selection(WalletContext& w, const UniValue& coinsArr, 
                                " block(s) left) so any in-flight spend of it can "
                                "re-confirm first. It becomes spendable once settled, or immediately if you import your "
                                "binding vault (Tier-1) and it proves the coin never signed.");
-      if (coin_bound_in_replay(w, found->commitment))
+      if (coin_committed(w, coin))
         throw JSONRPCError(RPC_INVALID_PARAMETER,
                            "COIN_ALREADY_COMMITTED: this coin is already committed to a transaction; use `rebroadcast` "
                            "to resend that transaction, or select a different coin.");
@@ -3566,8 +3571,7 @@ RPCMethod sweepowner() {
                              "sign a sweep, so its remaining coins are permanently stranded.");
         std::vector<Coin> at;
         for (const auto& c : w.tracker->coins())
-          if (c.owner == *owner && !c.spent && c.height <= tip && w.used_coins.count(c.commitment) == 0 &&
-              w.pending_spends.count(c.commitment) == 0)
+          if (c.owner == *owner && !c.spent && c.height <= tip && !coin_committed(w, c))
             at.push_back(c);
         const uint64_t base_fee = w.chain ? w.chain->get_base_fee() : 0;
         uint32_t outputs = 1;

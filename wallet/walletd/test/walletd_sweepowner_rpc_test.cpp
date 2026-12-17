@@ -238,10 +238,19 @@ int main(int argc, char** argv) {
     Check(sfs::exists(dir / "used.dat") && sfs::exists(dir / "pending") && !sfs::is_empty(dir / "pending"),
           "used.dat + the pending wire are durable on disk");
     Check(cursor() > c0 && leaf_in_reserve(cursor()), "the sweep consumed a leaf and crossed into the reserve");
+    const auto used = ctx.used_coins;
+    const auto pending = ctx.pending_spends;
+    ctx.used_coins.clear();
+    ctx.pending_spends.clear();
+    const auto bound = ctx.signer->bindings().size();
     std::string e2;
     (void)rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e2);
     Check(e2.find("NOTHING_TO_SWEEP") != std::string::npos,
           "a second sweep finds nothing (the swept coins are frozen, not re-signable)");
+    Check(ctx.signer->bindings().size() == bound && chain.broadcasts == 1,
+          "live replay bindings alone protect sweep inputs");
+    ctx.used_coins = used;
+    ctx.pending_spends = pending;
   }
 
   std::printf("\n[2] allow_reserve: the sweep signs from the terminal reserve\n");
