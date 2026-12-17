@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/secure_wipe.h"
 #include "specie/wallet/sha256.h"
@@ -114,6 +115,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
   if (!need(1 + 4 + 4 + 8 + 8 + 1))
     return std::nullopt;
   r.version = b[p];
+  if (r.version != 1 && r.version != TX_VERSION_V2)
+    return std::nullopt;
   p += 1;
   r.network_id = get_u32(&b[p]);
   p += 4;
@@ -142,6 +145,9 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
     p += 48;
     std::memcpy(r.nonce.data(), &b[p], 48);
     p += 48;
+    if (r.mint_selector >= WORD_FIELD_PRIME || !canonical_word(r.chain_id) || !canonical_word(r.dest) ||
+        !canonical_word(r.nonce))
+      return std::nullopt;
   }
   if (!need(1))
     return std::nullopt;
@@ -153,6 +159,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
     Hash c{};
     std::memcpy(c.data(), &b[p], 48);
     p += 48;
+    if (!canonical_word(c))
+      return std::nullopt;
     r.inputs.push_back(c);
   }
   if (!need(1))
@@ -167,6 +175,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
     p += 48;
     std::memcpy(o.salt.data(), &b[p], 48);
     p += 48;
+    if (!canonical_word(o.owner) || !canonical_word(o.salt))
+      return std::nullopt;
     if (j + 1 != n_out) {
       if (!need(8))
         return std::nullopt;

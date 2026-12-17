@@ -124,6 +124,26 @@ int main() {
     CHECK_MSG(back_pair_roundtrip(r), "the stored (network_id, fork_id) pair round-trips and participates in ==");
     auto back = ReplayBlob::deserialize(b);
     CHECK(back.has_value() && *back == r);
+    ReplayBlob invalid = r;
+    invalid.version = 3;
+    CHECK(!ReplayBlob::deserialize(invalid.serialize()));
+    invalid.version = TX_VERSION_V2;
+    invalid.mint_selector = 0x7f000001;
+    CHECK(!ReplayBlob::deserialize(invalid.serialize()));
+    --invalid.mint_selector;
+    CHECK(ReplayBlob::deserialize(invalid.serialize()));
+    for (Hash* word : {&invalid.chain_id,
+                       &invalid.dest,
+                       &invalid.nonce,
+                       &invalid.inputs.front(),
+                       &invalid.outputs.front().owner,
+                       &invalid.outputs.back().salt}) {
+      const auto original = *word;
+      word->back() = 0xff;
+      CHECK(!ReplayBlob::deserialize(invalid.serialize()));
+      *word = original;
+    }
+
     auto b2 = b;
     b2.push_back(0);
     CHECK(!ReplayBlob::deserialize(b2).has_value());

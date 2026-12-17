@@ -18,7 +18,6 @@ namespace {
 
 const char* CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 constexpr uint32_t BECH32M_CONST = 0x2bc8'30a3;
-constexpr uint32_t P = 0x7F00'0001;
 
 uint32_t polymod(const std::vector<uint8_t>& values) {
   const uint32_t gen[5] = {0x3b6a'57b2, 0x2650'8e6d, 0x1ea1'19fa, 0x3d42'33dd, 0x2a14'62b3};
@@ -79,7 +78,7 @@ bool canonical_word(const OwnerRoot& w) {
   for (int i = 0; i < 12; i++) {
     uint32_t limb = uint32_t(w[i * 4]) | (uint32_t(w[i * 4 + 1]) << 8) | (uint32_t(w[i * 4 + 2]) << 16) |
                     (uint32_t(w[i * 4 + 3]) << 24);
-    if (limb >= P)
+    if (limb >= WORD_FIELD_PRIME)
       return false;
   }
   return true;

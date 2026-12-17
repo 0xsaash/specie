@@ -2907,8 +2907,7 @@ RPCMethod bridgelock() {
         br.a_lock = uint64_t(amount);
         br.chain_id = parse_word(req.params[1].get_str(), "chain_id");
         const int64_t mint_selector_in = req.params[2].getInt<int64_t>();
-        constexpr int64_t KB_P = 0x7f000001;
-        if (mint_selector_in < 0 || mint_selector_in >= KB_P)
+        if (mint_selector_in < 0 || mint_selector_in >= WORD_FIELD_PRIME)
           throw JSONRPCError(RPC_INVALID_PARAMETER,
                              "mint_selector out of range (0..2130706432; must be < field prime P)");
         br.mint_selector = uint32_t(mint_selector_in);
