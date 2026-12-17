@@ -74,6 +74,8 @@ jobs:
       - name: CI scripts, spec citations and conformance stamps
         run: |
           bash ci/check_gate_parses.sh
+          python3 ci/change_plan.py --check
+          python3 ci/change_plan.py --selftest
           bash ci/check_spec_refs.sh
           python3 ci/check_spec_citations.py
           python3 ci/check_conformance_stamp.py

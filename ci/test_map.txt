@@ -1,0 +1,53 @@
+# The tests ci/change.sh runs for each changed path. One line per path prefix:
+#   <prefix> <target> [<target> ...]   the first matching prefix wins: specific before general
+# Targets:
+#   unit:<dir>          Boost suites in node/test/unit/<dir>/*.cpp
+#   ctest:<name>        one test registered with add_test
+#   ctestdir:<dir>      every test registered by <dir>/CMakeLists.txt
+#   functional:<glob>   node/test/functional scripts matching <glob>
+#   cmd:<name>          an @cmd line below; cmd:fallback is the fast node and prover gates
+#   circuit             stop: a circuit change goes through ci/circuit.sh
+#   none                no tests
+# A changed test file also runs its own suites, ctest or script.
+# `python3 ci/change_plan.py --check` fails when a line selects nothing or code has no line.
+
+node/src/consensus/fold/prover_client   unit:consensus ctest:prover_client_reconnect_test
+node/src/chainstate/                    unit:chainstate unit:node
+node/src/node/frontier_                 unit:node functional:feature_frontier_*.py functional:feature_lightserve.py
+node/src/node/                          unit:chainstate unit:node
+node/src/consensus/                     unit:consensus unit:consensus_bridge unit:chainstate
+node/src/ledger/                        unit:ledger unit:crypto unit:chainstate
+node/src/mempool/                       unit:mempool unit:chainstate functional:mempool_*.py functional:tx_*.py
+node/src/tx/                            unit:tx unit:mempool unit:chainstate
+node/src/anchor/                        unit:anchor
+node/src/p2p/                           unit:p2p unit:net functional:p2p_*.py
+node/src/rpc/                           unit:rpc functional:rpc_*.py
+node/src/storage/                       unit:storage unit:chainstate
+node/src/cli/                           unit:cli
+node/src/util/                          unit:util
+node/src/main.cpp                       cmd:fallback
+node/consensus/                         cmd:fallback
+node/src/bitcoin_shell/crypto/          unit:crypto
+node/src/bitcoin_shell/                 unit:util unit:chainindex
+node/test/                              none
+prover/fold/specie-fold/tests/          cmd:prover-fast
+prover/fold/                            circuit
+prover/validity/                        cmd:prover-fast
+wallet/ui/                              cmd:wallet-ui
+wallet/core/                            ctestdir:wallet/core ctest:wallet_signer_kat_test
+wallet/indexer/                         ctestdir:wallet/indexer
+wallet/walletd/                         ctestdir:wallet/walletd
+wallet/                                 none
+relayer/                                cmd:relayer
+docs/                                   none
+formal/                                 none
+ci/                                     cmd:ci-checks
+.github/                                cmd:ci-checks
+README.md                               none
+
+# Commands (name, then the shell command run from the repository root).
+@cmd prover-fast   GATE_TIER=fast bash ci/prover-gate.sh
+@cmd wallet-ui     cd wallet/ui && npm ci && npm run test:unit
+@cmd relayer       cargo test --release --manifest-path relayer/Cargo.toml
+@cmd ci-checks     bash ci/check_gate_parses.sh && python3 ci/change_plan.py --selftest && python3 -m unittest discover -s ci/prover_checks -p 'test_*.py'
+@cmd fallback      GATE_TIER=fast bash ci/gate.sh
