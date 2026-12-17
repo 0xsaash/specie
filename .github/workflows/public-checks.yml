@@ -79,6 +79,13 @@ jobs:
           python3 ci/check_conformance_stamp.py
           python3 docs/spec/tools/check_wallet_spec.py
           python3 docs/spec/tools/check_spec_genesis_roots.py
+      - name: Check compiled BIP39 dictionary and recovery vectors
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsodium-dev
+          cmake -S . -B "$RUNNER_TEMP/wallet-build" -DBUILD_TESTING=ON -DSPECIE_BUILD_WALLET=ON
+          cmake --build "$RUNNER_TEMP/wallet-build" --target bip39_test --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/wallet-build" -R '^bip39_test$' --no-tests=error --output-on-failure
       - name: Node tripwires, provenance and generated-header drift
         run: |
           scratch="$(mktemp -d)"
