@@ -312,6 +312,9 @@ int main() {
     Check(rem2 == 1, "dropped the v2 .wire (only the v2 binding remains; v1 already settled)");
     chain.last.clear();
 
+    const auto statuses = specie::walletd::outbound_payment_statuses(ctx, chain.get_block_count() - 1, std::nullopt);
+    const auto row = statuses.find(field(lr, "txid"));
+    Check(row != statuses.end() && row->second.resendable, "a v2 lock can be resent from its binding alone");
     call("rebroadcast", "[]");
     const std::vector<uint8_t> v2_reemitted = chain.last;
     Check(!v2_reemitted.empty(), "rebroadcast reconstructed the v2 lock wire (no .wire existed)");

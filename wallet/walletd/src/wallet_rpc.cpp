@@ -1459,7 +1459,9 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
         ps.in_mempool = -1;
         ps.status = "pending";
       }
-      ps.resendable = wires.count(txid) || rb.version == 1;
+      ps.resendable = wires.count(txid) || std::all_of(rb.inputs.begin(), rb.inputs.end(), [&](const Hash& input) {
+                        return by_commit.count(input) != 0;
+                      });
     }
     out[txid] = ps;
   }
@@ -2085,129 +2087,129 @@ RPCMethod listpending() {
 }
 
 RPCMethod rebroadcast() {
-  return RPCMethod{"rebroadcast",
-                   "Re-broadcast the BYTE-IDENTICAL signed wire of a previously-broadcast tx (wr:bind replay) to\n"
-                   "revive one dropped (low fee / mempool expiry) or orphaned by a reorg. NEVER re-signs — replaying\n"
-                   "the same signature is safe; re-signing a one-time key discloses it. Omit txid = replay all\n"
-                   "pending. A tx detected as settled on-chain is pruned. Needs no unlock (no key use).\n",
-                   {{"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "specific txid (omit = all pending)"}},
-                   RPCResult{RPCResult::Type::ARR,
-                             "",
-                             "",
-                             {{RPCResult::Type::OBJ,
-                               "",
-                               "",
-                               {
-                                   {RPCResult::Type::STR_HEX, "txid", ""},
-                                   {RPCResult::Type::STR, "status", "resent | confirmed | pending | failed"},
-                                   {RPCResult::Type::NUM, "wire_bytes", ""},
-                               }}}},
-                   RPCExamples{HelpExampleCli("rebroadcast", "")},
-                   [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
-                     RpcTrace _rpct{req};
-                     auto& w = EnsureWalletContext(req.context);
-                     if (!w.chain)
-                       throw JSONRPCError(RPC_WALLET_ERROR, "no chain client");
-                     std::vector<std::pair<std::string, std::vector<uint8_t>>> targets;
-                     if (!req.params.empty() && !req.params[0].isNull()) {
-                       const std::string want = req.params[0].get_str();
-                       for (auto& p : load_pending_wires(w))
-                         if (p.first == want)
-                           targets.push_back(p);
-                       if (targets.empty() && want.size() == 96) {
-                         Msg dig{};
-                         bool ok = true;
-                         auto nib = [&](char c) -> int {
-                           if (c >= '0' && c <= '9')
-                             return c - '0';
-                           c |= 32;
-                           if (c >= 'a' && c <= 'f')
-                             return c - 'a' + 10;
-                           ok = false;
-                           return 0;
-                         };
-                         for (size_t i = 0; i < 48; ++i)
-                           dig[i] = uint8_t(nib(want[2 * i]) * 16 + nib(want[2 * i + 1]));
-                         if (ok) {
-                           if (auto wire = reconstruct_wire(w, dig))
-                             targets.push_back({want, *wire});
-                         }
-                       }
-                       if (targets.empty())
-                         throw JSONRPCError(
-                             RPC_INVALID_PARAMETER,
-                             "no pending wire for that txid, and it could not be reconstructed from the binding "
-                             "(already confirmed/pruned, or a v2 bridge-lock whose wire is required).");
-                     } else {
-                       targets = load_pending_wires(w);
-                       if (w.signer) {
-                         std::set<std::string> have;
-                         for (const auto& [txid, wire] : targets) {
-                           (void)wire;
-                           have.insert(txid);
-                         }
-                         std::set<std::vector<uint8_t>> seen;
-                         for (const auto& [path, b] : w.signer->bindings()) {
-                           (void)path;
-                           std::vector<uint8_t> digkey(b.dig.begin(), b.dig.end());
-                           if (!seen.insert(digkey).second)
-                             continue;
-                           const std::string txid = hexa(b.dig);
-                           if (have.count(txid))
-                             continue;
-                           if (auto wire = reconstruct_wire(w, b.dig))
-                             targets.push_back({txid, *wire});
-                         }
-                       }
-                     }
-                     const uint64_t tip = sync_logged(w);
-                     const std::set<std::string> settled = settled_spend_txids(w, tip);
-                     UniValue arr(UniValue::VARR);
-                     for (const auto& [txid, wire] : targets) {
-                       if (settled.count(txid)) {
-                         prune_wire(w, txid);
-                         UniValue e(UniValue::VOBJ);
-                         e.pushKV("txid", txid);
-                         e.pushKV("status", "confirmed");
-                         e.pushKV("wire_bytes", int64_t(wire.size()));
-                         arr.push_back(e);
-                         wlog(LogLevel::Info, "rebroadcast", txid.substr(0, 16) + "… -> confirmed (deep-spent)");
-                         continue;
-                       }
-                       bool threw = false;
-                       std::string msg;
-                       try {
-                         w.chain->broadcast(wire);
-                       } catch (const std::exception& e) {
-                         threw = true;
-                         msg = e.what();
-                       }
-                       const ReplayOutcome o = classify_replay(threw, msg);
-                       const char* status = "resent";
-                       if (o == ReplayOutcome::Confirmed) {
-                         prune_wire(w, txid);
-                         status = "confirmed";
-                       } else if (o == ReplayOutcome::StillPending) {
-                         status = "pending";
-                       } else if (o == ReplayOutcome::Abandoned) {
-                         prune_wire(w, txid);
-                         status = "abandoned";
-                       } else if (o == ReplayOutcome::Expired) {
-                         status = "expired";
-                       } else if (o == ReplayOutcome::Failed) {
-                         status = "failed";
-                       }
-                       UniValue e(UniValue::VOBJ);
-                       e.pushKV("txid", txid);
-                       e.pushKV("status", status);
-                       e.pushKV("wire_bytes", int64_t(wire.size()));
-                       if (o == ReplayOutcome::Failed || o == ReplayOutcome::Abandoned)
-                         e.pushKV("error", msg);
-                       arr.push_back(e);
-                       wlog(LogLevel::Info, "rebroadcast", txid.substr(0, 16) + "… -> " + status);
-                     }
-                     return arr;
-                   }};
+  return RPCMethod{
+      "rebroadcast",
+      "Re-broadcast the BYTE-IDENTICAL signed wire of a previously-broadcast tx (wr:bind replay) to\n"
+      "revive one dropped (low fee / mempool expiry) or orphaned by a reorg. NEVER re-signs — replaying\n"
+      "the same signature is safe; re-signing a one-time key discloses it. Omit txid = replay all\n"
+      "pending. A tx detected as settled on-chain is pruned. Needs no unlock (no key use).\n",
+      {{"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "specific txid (omit = all pending)"}},
+      RPCResult{RPCResult::Type::ARR,
+                "",
+                "",
+                {{RPCResult::Type::OBJ,
+                  "",
+                  "",
+                  {
+                      {RPCResult::Type::STR_HEX, "txid", ""},
+                      {RPCResult::Type::STR, "status", "resent | confirmed | pending | failed"},
+                      {RPCResult::Type::NUM, "wire_bytes", ""},
+                  }}}},
+      RPCExamples{HelpExampleCli("rebroadcast", "")},
+      [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
+        RpcTrace _rpct{req};
+        auto& w = EnsureWalletContext(req.context);
+        if (!w.chain)
+          throw JSONRPCError(RPC_WALLET_ERROR, "no chain client");
+        std::vector<std::pair<std::string, std::vector<uint8_t>>> targets;
+        if (!req.params.empty() && !req.params[0].isNull()) {
+          const std::string want = req.params[0].get_str();
+          for (auto& p : load_pending_wires(w))
+            if (p.first == want)
+              targets.push_back(p);
+          if (targets.empty() && want.size() == 96) {
+            Msg dig{};
+            bool ok = true;
+            auto nib = [&](char c) -> int {
+              if (c >= '0' && c <= '9')
+                return c - '0';
+              c |= 32;
+              if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+              ok = false;
+              return 0;
+            };
+            for (size_t i = 0; i < 48; ++i)
+              dig[i] = uint8_t(nib(want[2 * i]) * 16 + nib(want[2 * i + 1]));
+            if (ok) {
+              if (auto wire = reconstruct_wire(w, dig))
+                targets.push_back({want, *wire});
+            }
+          }
+          if (targets.empty())
+            throw JSONRPCError(
+                RPC_INVALID_PARAMETER,
+                "no pending wire for that txid, and the wallet could not reconstruct it from the binding.");
+        } else {
+          targets = load_pending_wires(w);
+          if (w.signer) {
+            std::set<std::string> have;
+            for (const auto& [txid, wire] : targets) {
+              (void)wire;
+              have.insert(txid);
+            }
+            std::set<std::vector<uint8_t>> seen;
+            for (const auto& [path, b] : w.signer->bindings()) {
+              (void)path;
+              std::vector<uint8_t> digkey(b.dig.begin(), b.dig.end());
+              if (!seen.insert(digkey).second)
+                continue;
+              const std::string txid = hexa(b.dig);
+              if (have.count(txid))
+                continue;
+              if (auto wire = reconstruct_wire(w, b.dig))
+                targets.push_back({txid, *wire});
+            }
+          }
+        }
+        const uint64_t tip = sync_logged(w);
+        const std::set<std::string> settled = settled_spend_txids(w, tip);
+        UniValue arr(UniValue::VARR);
+        for (const auto& [txid, wire] : targets) {
+          if (settled.count(txid)) {
+            prune_wire(w, txid);
+            UniValue e(UniValue::VOBJ);
+            e.pushKV("txid", txid);
+            e.pushKV("status", "confirmed");
+            e.pushKV("wire_bytes", int64_t(wire.size()));
+            arr.push_back(e);
+            wlog(LogLevel::Info, "rebroadcast", txid.substr(0, 16) + "… -> confirmed (deep-spent)");
+            continue;
+          }
+          bool threw = false;
+          std::string msg;
+          try {
+            w.chain->broadcast(wire);
+          } catch (const std::exception& e) {
+            threw = true;
+            msg = e.what();
+          }
+          const ReplayOutcome o = classify_replay(threw, msg);
+          const char* status = "resent";
+          if (o == ReplayOutcome::Confirmed) {
+            prune_wire(w, txid);
+            status = "confirmed";
+          } else if (o == ReplayOutcome::StillPending) {
+            status = "pending";
+          } else if (o == ReplayOutcome::Abandoned) {
+            prune_wire(w, txid);
+            status = "abandoned";
+          } else if (o == ReplayOutcome::Expired) {
+            status = "expired";
+          } else if (o == ReplayOutcome::Failed) {
+            status = "failed";
+          }
+          UniValue e(UniValue::VOBJ);
+          e.pushKV("txid", txid);
+          e.pushKV("status", status);
+          e.pushKV("wire_bytes", int64_t(wire.size()));
+          if (o == ReplayOutcome::Failed || o == ReplayOutcome::Abandoned)
+            e.pushKV("error", msg);
+          arr.push_back(e);
+          wlog(LogLevel::Info, "rebroadcast", txid.substr(0, 16) + "… -> " + status);
+        }
+        return arr;
+      }};
 }
 
 std::string coin_selector(const CoinTracker& tracker, const Coin& coin) {
