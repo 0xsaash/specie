@@ -301,7 +301,7 @@
     },
     {
       "path": "docs/spec/verifier-profile.json",
-      "sha256": "b656ce7d4173fe21c169d016c6c658c4f979e202e0acd8f18a5c0ab2999db50a",
+      "sha256": "7f1dd272ae49bbdf733a421886554db0549e98351e81be61f1e99466f9f8943c",
       "bytes": 5338,
       "normative_scope": "proof verifier source, build, runtime settings, formats and artifact digests"
     },
@@ -313,7 +313,7 @@
     },
     {
       "path": "docs/spec/verifier-profile/release-common.bin",
-      "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073",
+      "sha256": "d055e0dfeed413ff1a55a81d411fb23bdcba64b04582d69024f4276761d311ff",
       "bytes": 765,
       "normative_scope": "trusted release-envelope common circuit data"
     },

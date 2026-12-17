@@ -15,7 +15,7 @@
   "common_data": {
     "repeated_construction": "equal bytes",
     "serialization_round_trip": "passed",
-    "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073"
+    "sha256": "d055e0dfeed413ff1a55a81d411fb23bdcba64b04582d69024f4276761d311ff"
   },
   "log_archive_sha256": "b663dbaa6363f141d8f8637a0f47b03377a8d3c77888db57854783f94f19d276",
   "capacity": {

@@ -53,7 +53,7 @@
     "initialization": "Call specie_fold_set_fri_mode(0) before verification or common-data construction; require specie_fold_active_fri_mode() == 0 and prohibit subsequent mode changes.",
     "inner_fri": {
       "log_blowup": 4,
-      "num_queries": 57,
+      "num_queries": 62,
       "proof_of_work_bits": 16
     },
     "extension_degree": 8,
@@ -68,7 +68,7 @@
       "rate_bits": 4,
       "cap_height": 4,
       "proof_of_work_bits": 22,
-      "num_query_rounds": 54
+      "num_query_rounds": 59
     },
     "keys": [
       {
@@ -101,7 +101,7 @@
     "common_data": {
       "path": "docs/spec/verifier-profile/release-common.bin",
       "bytes": 765,
-      "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073",
+      "sha256": "d055e0dfeed413ff1a55a81d411fb23bdcba64b04582d69024f4276761d311ff",
       "format": "CommonCircuitData<KoalaBear, 8, 8>, SpecieGateSerializer"
     },
     "proof_format": "ProofWithPublicInputs<KoalaBear, Poseidon2KoalaBearConfig, 8, 8>::from_bytes with designated common data",
