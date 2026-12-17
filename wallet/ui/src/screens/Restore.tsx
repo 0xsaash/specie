@@ -92,11 +92,10 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       <div className="center"><div className="card stagger">
         {brand}
         <div className="lock-badge"><IconLock /></div>
-        <h1 className="unlock-title">Wallet restored</h1>
+        <h1 className="unlock-title">{scanErr ? "Recovery scan pending" : "Wallet restored"}</h1>
         {scanErr ? (
           <p className="unlock-sub">
-            Your wallet is restored, but the recovery scan didn't finish ({scanErr}). You can run it
-            again any time from <b>Settings → Recovery scan</b>.
+            Your phrase was imported. The scan stopped ({scanErr}). Retry from <b>Settings → Recovery scan</b>.
           </p>
         ) : found ? (
           <>

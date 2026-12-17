@@ -38,6 +38,7 @@ public:
     std::set<Hash> spent;
     for (uint64_t h = 0; count && h <= tip_; h++) {
       WBlock b = chain.get_block(h);
+      tip_hash_ = b.hash;
       for (const auto& tx : b.txs) {
         for (const auto& in : tx.inputs) {
           spent.insert(in.commitment);
@@ -79,6 +80,7 @@ public:
     return it == by_owner_.end() ? std::vector<Out>{} : it->second;
   }
   bool ever_signed(const OwnerRoot&) const override { return false; }
+  const Hash& tip_hash() const { return tip_hash_; }
   uint64_t tip_height() const override { return tip_; }
   bool has_pending_spend(const OwnerRoot& owner) const override { return pending_owners_.count(owner) != 0; }
   bool spent_without_leaf_index(const OwnerRoot& owner) const override { return spent_without_leaf_.count(owner) != 0; }
@@ -93,6 +95,7 @@ private:
   std::set<OwnerRoot> pending_owners_;
   std::set<OwnerRoot> spent_without_leaf_;
   uint64_t tip_ = 0;
+  Hash tip_hash_{};
 };
 
 }

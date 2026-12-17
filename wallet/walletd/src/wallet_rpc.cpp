@@ -1558,6 +1558,7 @@ RPCMethod getinfo() {
                    {RPCResult::Type::STR, "trust", "the trust note to show beside balances and invoices"},
                }},
               {RPCResult::Type::STR, "backend", "walletd"},
+              {RPCResult::Type::BOOL, "recovery_scan_pending", "a verified recovery scan is required before signing"},
           }},
       RPCExamples{HelpExampleCli("getinfo", "")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
@@ -1601,6 +1602,8 @@ RPCMethod getinfo() {
           r.pushKV("node", n);
         }
         r.pushKV("backend", "walletd");
+        r.pushKV("recovery_scan_pending",
+                 w.provenance_unknown || (w.recovered_height >= 0 && !w.restore_fence_applied));
         r.pushKV("restore_tier", int64_t(restore_tier(w)));
         r.pushKV("vault_synced", w.vault_synced);
         r.pushKV("vault_sync_height", int64_t(w.vault_sync_height));
@@ -1850,6 +1853,23 @@ RPCMethod getbalance() {
       }};
 }
 
+// A recovery fence covers the history of the wallet's network through a synced tip.
+static void require_recovery_node(WalletContext& w) {
+  if (!w.chain || !w.chain->node_network_synced())
+    throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: wait for node sync before restoring the wallet.");
+  const auto status = w.chain->node_status();
+  if (status.known && status.chain != node_chain_name(w.net))
+    throw JSONRPCError(RPC_WALLET_ERROR, "NODE_CHAIN_MISMATCH: recovery requires the wallet's network.");
+}
+
+static Hash synced_recovery_tip(WalletContext& w) {
+  require_recovery_node(w);
+  const uint64_t count = w.chain->get_block_count();
+  if (!count)
+    throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_UNFENCED: recovery requires block history from genesis.");
+  return w.chain->get_block_hash(count - 1);
+}
+
 RPCMethod rescan() {
   return RPCMethod{
       "rescan",
@@ -1859,9 +1879,8 @@ RPCMethod rescan() {
       {{"restore",
         RPCArg::Type::BOOL,
         RPCArg::Optional::OMITTED,
-        "true = this rescan is a restore from a recovery phrase; arms the recovery-warning marker at the\n"
-        "current tip so spends of pre-restore coins warn (the Restore screen passes true; a routine\n"
-        "Settings rescan omits it)."}},
+        "true completes phrase recovery by verifying one-time-key cursors through a synced tip.\n"
+        "A routine rescan leaves any pending recovery open."}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
@@ -1880,9 +1899,13 @@ RPCMethod rescan() {
         require_keys(w);
         if (!w.km)
           throw JSONRPCError(RPC_WALLET_ERROR, "rescan requires an unlocked seed wallet (watch-only cannot derive)");
-        specie::wallet::ScanRecoveryView view(*w.chain);
-        specie::wallet::RecoveryResult rr = w.km->recover_against(view, specie::wallet::g_coinbase_maturity);
         const bool is_restore = !req.params.empty() && !req.params[0].isNull() && req.params[0].get_bool();
+        const Hash start_hash = is_restore ? synced_recovery_tip(w) : Hash{};
+        specie::wallet::ScanRecoveryView view(*w.chain);
+        const uint64_t tip = view.tip_height();
+        if (is_restore && view.tip_hash() != start_hash)
+          throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
+        specie::wallet::RecoveryResult rr = w.km->recover_against(view, specie::wallet::g_coinbase_maturity);
         if (is_restore && !rr.unfenced_spent.empty())
           throw JSONRPCError(
               RPC_WALLET_ERROR,
@@ -1900,8 +1923,7 @@ RPCMethod rescan() {
         }
         // On a first vault-less (Tier-2) single-device restore, jump every touched address past
         // leaves that may have signed expired unconfirmed or unbroadcast transactions.
-        if (is_restore && !w.vault_synced && !w.restore_fence_applied && whole_tree_owned &&
-            (!w.signer || w.signer->size() == 0)) {
+        if (is_restore && !w.vault_synced && !w.restore_fence_applied && whole_tree_owned) {
           size_t strided = 0;
           for (uint32_t change = 0; change <= 1; ++change) {
             const auto it = rr.highest_index.find({w.account, change});
@@ -1922,17 +1944,21 @@ RPCMethod rescan() {
                      std::to_string(specie::wallet::TIER2_RESTORE_LEAF_STRIDE) + ") to " + std::to_string(strided) +
                      " touched address(es)");
         }
+        auto scanned = *w.tracker;
+        for (const auto& owner : w.km->all_roots())
+          scanned.watch_owner(owner);
+        for (const auto& coin : rr.spendable)
+          scanned.watch_owner(coin.owner);
+        scanned.scan_range(*w.chain, 0, tip);
+        if (is_restore && (scanned.scanned_hash_at(tip) != start_hash || synced_recovery_tip(w) != start_hash))
+          throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
         try {
           w.km->adopt_recovered(rr);
         } catch (...) {
           wallet_lock(w);
           throw;
         }
-        for (const auto& o : w.km->all_roots())
-          w.tracker->watch_owner(o);
-        const uint64_t bc = w.chain->get_block_count();
-        const uint64_t tip = bc ? bc - 1 : 0;
-        w.tracker->scan_range(*w.chain, 0, tip);
+        *w.tracker = std::move(scanned);
         if (tip > w.highwater.last_scanned_height)
           w.highwater.last_scanned_height = tip;
         if (auto hh = w.tracker->scanned_hash_at(w.highwater.last_scanned_height))
@@ -1945,14 +1971,13 @@ RPCMethod rescan() {
           auto seed_for_hw = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
           specie::wallet::highwater_store(w.highwater_path, w.highwater, seed_for_hw);
         }
-        if (rr.unfenced_spent.empty()) {
-          w.restore_fence_applied = true;
-          persist_fence_applied(w);
-        }
         if (is_restore) {
-          if (w.recovered_height < 0 || int64_t(tip) < w.recovered_height) {
-            w.recovered_height = int64_t(tip);
+          if (!w.restore_fence_applied || w.recovered_height < 0) {
+            w.recovered_height = std::max(w.recovered_height, int64_t(tip));
             persist_recovered(w);
+            persist_fence_applied(w);
+            w.restore_fence_applied = true;
+            w.provenance_unknown = false;
           }
           wlog(LogLevel::Info,
                "rescan",
