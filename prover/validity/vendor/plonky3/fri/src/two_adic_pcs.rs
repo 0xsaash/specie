@@ -372,6 +372,32 @@ where
         proof: &Self::Proof,
         challenger: &mut Challenger,
     ) -> Result<(), Self::Error> {
+        // Validate the PCS batch shape before hashing or reducing any opened rows.
+        let max_degree_bits = rounds
+            .iter()
+            .flat_map(|(_, mats)| mats.iter().map(|(domain, _)| log2_strict_usize(domain.size())))
+            .max();
+        if rounds.iter().any(|(_, mats)| mats.is_empty())
+            || max_degree_bits != Some(proof.commit_phase_commits.len())
+        {
+            return Err(FriError::InvalidProofShape);
+        }
+        for query in &proof.query_proofs {
+            if query.input_proof.len() != rounds.len() {
+                return Err(FriError::InvalidProofShape);
+            }
+            for (batch, (_, mats)) in query.input_proof.iter().zip_eq(&rounds) {
+                if batch.opened_values.len() != mats.len() {
+                    return Err(FriError::InvalidProofShape);
+                }
+                for (row, (_, points)) in batch.opened_values.iter().zip_eq(mats) {
+                    if points.iter().any(|(_, values)| values.len() != row.len()) {
+                        return Err(FriError::InvalidProofShape);
+                    }
+                }
+            }
+        }
+
         // SPECIE LOCAL MODIFICATION (PLONKY3-MODIFICATIONS.md #7). Replay the opening observations in prover order.
         for (_commit, mats) in &rounds {
             for (_domain, pts_and_vals) in mats {

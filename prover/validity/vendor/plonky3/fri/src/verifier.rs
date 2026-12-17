@@ -1,7 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use itertools::{izip, Itertools};
+use itertools::Itertools;
 use p3_challenger::{CanObserve, FieldChallenger, GrindingChallenger};
 use p3_commit::Mmcs;
 use p3_field::{ExtensionField, Field};
@@ -32,6 +32,13 @@ where
     Challenger: FieldChallenger<Val> + GrindingChallenger + CanObserve<M::Commitment>,
     G: FriGenericConfig<Challenge>,
 {
+    let rounds = proof.commit_phase_commits.len();
+    if proof.query_proofs.len() != config.num_queries
+        || proof.query_proofs.iter().any(|q| q.commit_phase_openings.len() != rounds)
+    {
+        return Err(FriError::InvalidProofShape);
+    }
+
     let betas: Vec<Challenge> = proof
         .commit_phase_commits
         .iter()
@@ -41,10 +48,6 @@ where
         })
         .collect();
     challenger.observe_ext_element(proof.final_poly);
-
-    if proof.query_proofs.len() != config.num_queries {
-        return Err(FriError::InvalidProofShape);
-    }
 
     // Check PoW.
     if !challenger.check_witness(config.proof_of_work_bits, proof.pow_witness) {
@@ -57,20 +60,18 @@ where
         let index = challenger.sample_bits(log_max_height + g.extra_query_index_bits());
         let ro = open_input(index, &qp.input_proof).map_err(FriError::InputError)?;
 
-        debug_assert!(
-            ro.iter().tuple_windows().all(|((l, _), (r, _))| l > r),
-            "reduced openings sorted by height descending"
-        );
+        if !ro.iter().tuple_windows().all(|((l, _), (r, _))| l > r) {
+            return Err(FriError::InvalidProofShape);
+        }
 
         let folded_eval = verify_query(
             g,
             config,
             index >> g.extra_query_index_bits(),
-            izip!(
-                &betas,
-                &proof.commit_phase_commits,
-                &qp.commit_phase_openings
-            ),
+            betas.iter()
+                .zip_eq(&proof.commit_phase_commits)
+                .zip_eq(&qp.commit_phase_openings)
+                .map(|((beta, commit), opening)| (beta, commit, opening)),
             ro,
             log_max_height,
         )?;
@@ -105,7 +106,7 @@ where
     let mut folded_eval = F::zero();
     let mut ro_iter = reduced_openings.into_iter().peekable();
 
-    for (log_folded_height, (&beta, comm, opening)) in izip!((0..log_max_height).rev(), steps) {
+    for (log_folded_height, (&beta, comm, opening)) in (config.log_blowup..log_max_height).rev().zip_eq(steps) {
         if let Some((_, ro)) = ro_iter.next_if(|(lh, _)| *lh == log_folded_height + 1) {
             folded_eval += ro;
         }
@@ -136,11 +137,9 @@ where
         folded_eval = g.fold_row(index, log_folded_height, beta, evals.into_iter());
     }
 
-    debug_assert!(index < config.blowup(), "index was {}", index);
-    debug_assert!(
-        ro_iter.next().is_none(),
-        "verifier reduced_openings were not in descending order?"
-    );
+    if index >= config.blowup() || ro_iter.next().is_some() {
+        return Err(FriError::InvalidProofShape);
+    }
 
     Ok(folded_eval)
 }

@@ -34,6 +34,8 @@ Paths are relative to `prover/validity/vendor/plonky3/`.
 | `fri/Cargo.toml` | `[features] test-forge = []` (PLONKY3-MODIFICATIONS.md #5) | soundness-neutral: a feature only `cargo test` of `specie-fold` enables |
 | `fri/src/prover.rs` | the `test-forge` final-polynomial seam: a thread-local delta added before `observe_ext_element` (PLONKY3-MODIFICATIONS.md #5) | soundness-neutral in production: compiled only under `test-forge`; a test forgery seam, not a change to FRI proving |
 | `fri/src/two_adic_pcs.rs` | add a read-only `fri_params() -> (log_blowup, num_queries, pow_bits)` accessor, used to reconcile a caller's FRI config against a chain-committed FRI descriptor | getter only; the transcript change in this file is listed separately |
+| `fri/src/verifier.rs` | check query and commit-opening counts before pairing with `zip_eq`. Check descending reduced-opening order, consumption of all reduced openings, and the final query index in release builds | malformed shapes return `InvalidProofShape` |
+| `fri/src/two_adic_pcs.rs` | derive the fold count from the largest committed domain and check the input batch and matrix counts and every claimed point width against the opened row before reduction | binds the whole opening to the expected PCS shape |
 | `koala-bear/Cargo.toml` | `nightly-features` also enables `p3-monty-31/nightly-features`, as `baby-bear/Cargo.toml` already does; without it the crate's AVX-512 packing fails to compile | build-only: selects the 16-lane packing that `specie-prover`'s `simd-avx512` feature asks for; `poseidon2_packed` checks it equals the scalar permutation |
 | `koala-bear/src/poseidon2.rs` | add an `#[ignore]`d `dump_width24_constants` test (freezes the width-24 round constants into our consensus module) | soundness-neutral: test-only, gated `#[ignore]`, no production code |
 | `maybe-rayon/Cargo.toml` | `default = ["parallel"]` (upstream ships serial-by-default, which single-threaded the prover) | perf-only: parallelism does not change constraint or commitment results, so proofs are identical |
@@ -42,6 +44,14 @@ Paths are relative to `prover/validity/vendor/plonky3/`.
 | `koala-bear/src/koala_bear.rs` | degree-eight extension parameters | production challenge field (#8) |
 | `merkle-tree/src/merkle_tree.rs` | construct a tree from precomputed digest layers | GPU commitment backend (#9) |
 | `bn254-fr/Cargo.toml` | omit the upstream zkhash development dependency | build only |
+
+## Advisory dispositions
+
+| Advisory | Disposition in Specie | Basis |
+| --- | --- | --- |
+| [GHSA-m23j-cj9m-ppg9](https://github.com/Plonky3/Plonky3/security/advisories/GHSA-m23j-cj9m-ppg9) | Patched in the native FRI verifier | Every query supplies one opening per commitment. Verification also requires the reduced openings to be ordered and exhausted and the terminal index to be inside the blowup domain. |
+| [GHSA-3g92-f9ch-qjcm](https://github.com/Plonky3/Plonky3/security/advisories/GHSA-3g92-f9ch-qjcm) | Variable-length sponge input is not reachable through production STARK row verification | The production uni-STARK verifier checks trace, preprocessed and quotient widths against AIR parameters. The two-adic PCS checks every opening against those widths. The Merkle MMCS checks batch size and row widths before hashing. The padding-free sponge itself still requires fixed input length. |
+| [GHSA-hj49-h7fq-px5h](https://github.com/0xPolygonZero/plonky2/security/advisories/GHSA-hj49-h7fq-px5h) | Not reachable in Specie's baked circuits | The fold circuit builders do not register Plonky2 lookup tables. The gate serializer recognizes `LookupTableGate` for decoding. The vendored lookup-table implementation still uses zero padding. |
 
 ## Summary
 

@@ -47,8 +47,7 @@ The fold prover's GoldiBear tree has its own log,
   (33+) makes those allocate tens of GB and abort the process, which #2's `catch_unwind` cannot intercept.
   `degree_bits` is bounded to a plausibility ceiling (28), far above any real consensus trace (2^15..2^20),
   before the first shift.
-- **Reachability:** this verifier receives an untrusted burn/aggregate proof through the release-verify ABI
-  (`verify_and_apply_releases` in `prover/validity/src/bridge_verify.rs`) once the node calls it.
+- **Reachability:** conformance tooling and native verifier tests use this implementation. The node uses the fold verifier for release acceptance.
 - **Class:** the same "untrusted length drives allocation" class as the durable-cache stream and the vendored
   plonky2 `from_bytes` path (PLONKY2-MODIFICATIONS.md #3). The allocation was introduced by #1's preprocessed
   table.

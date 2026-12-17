@@ -48,7 +48,9 @@ fn get_ldt_for_testing<R: Rng>(rng: &mut R) -> (Perm, MyFriConfig) {
     (perm, fri_config)
 }
 
-fn do_test_fri_ldt<R: Rng>(rng: &mut R) {
+type TestProof = p3_fri::FriProof<Challenge, ChallengeMmcs, Val, Vec<(usize, Challenge)>>;
+
+fn verified_fixture<R: Rng>(rng: &mut R) -> (TestProof, MyFriConfig, Challenger) {
     let (perm, fc) = get_ldt_for_testing(rng);
     let dft = Radix2Dit::default();
 
@@ -115,6 +117,7 @@ fn do_test_fri_ldt<R: Rng>(rng: &mut R) {
 
     let mut v_challenger = Challenger::new(perm);
     let _alpha: Challenge = v_challenger.sample_ext_element();
+    let initial_challenger = v_challenger.clone();
     verifier::verify(
         &TwoAdicFriGenericConfig::<Vec<(usize, Challenge)>, ()>(PhantomData),
         &fc,
@@ -129,6 +132,7 @@ fn do_test_fri_ldt<R: Rng>(rng: &mut R) {
         v_challenger.sample_bits(8),
         "prover and verifier transcript have same state after FRI"
     );
+    (proof, fc, initial_challenger)
 }
 
 #[test]
@@ -136,6 +140,21 @@ fn test_fri_ldt() {
     // FRI is kind of flaky depending on indexing luck
     for i in 0..4 {
         let mut rng = ChaCha20Rng::seed_from_u64(i);
-        do_test_fri_ldt(&mut rng);
+        verified_fixture(&mut rng);
     }
+}
+
+#[test]
+fn rejects_surplus_commit_phase_opening() {
+    let (mut proof, config, mut challenger) = verified_fixture(&mut ChaCha20Rng::seed_from_u64(0));
+    let openings = &mut proof.query_proofs[0].commit_phase_openings;
+    openings.push(openings[0].clone());
+    let result = verifier::verify(
+        &TwoAdicFriGenericConfig::<Vec<(usize, Challenge)>, ()>(PhantomData),
+        &config,
+        &proof,
+        &mut challenger,
+        |_index, input| Ok(input.clone()),
+    );
+    assert!(matches!(result, Err(verifier::FriError::InvalidProofShape)));
 }

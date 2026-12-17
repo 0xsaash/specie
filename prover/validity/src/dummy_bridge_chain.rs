@@ -5,11 +5,10 @@
 //!      and genesis anchor, so a chain cannot later swap its verifier;
 //!   2. a fixed anchored head: release requires it to equal the registered anchor (rule:bridgein.1);
 //!   3. a burn log of (amount, dest, nullifier) entries;
-//!   4. a translator that emits a real STARK over the v1 `BurnAttestAir` burn-attestation envelope.
+//!   4. public inputs for the reference burn attestation AIR.
 //! The file also holds shared WOTS fixtures for signature-carrying block tests.
 
-use crate::bridge_verify::{expected_nf, prove_burn, BurnPIs, ReleaseWitness, ENVELOPE_VERSION_V1};
-use crate::config::V3Config;
+use crate::bridge_verify::{expected_nf, BurnPIs, ENVELOPE_VERSION_V1};
 use crate::poseidon2::F;
 use crate::poseidon2_w24::{Consts24, Word12, ZERO12};
 use crate::registry_w24::Registry;
@@ -79,13 +78,6 @@ impl DummyBridgeChain {
         registry.register(&self.chain_id(), &self.anchor_genesis).expect("register dummy chain");
     }
 
-    /// Registration lookup for the release gate: chain id to (envelope version, burn contract).
-    pub fn params_closure(&self) -> impl Fn(&Word12) -> Option<(u32, Word12)> {
-        let cid = self.chain_id();
-        let bc = self.burn_contract;
-        move |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, bc)) } else { None }
-    }
-
     /// Records a burn with a unique burn id and returns it with its nullifier.
     pub fn burn(&mut self, amount: u64, dest: Word12) -> Burn {
         let burn_id = seed_word(self.burns.len() as u32, 0xB17);
@@ -108,12 +100,6 @@ impl DummyBridgeChain {
         }
     }
 
-    /// Full release bundle for a burn, including a real burn-attestation STARK.
-    pub fn release_witness(&self, config: &V3Config, b: &Burn) -> ReleaseWitness {
-        let pis = self.burn_pis(b);
-        let proof = prove_burn(&self.c, config, &pis);
-        ReleaseWitness { chain_id: self.chain_id(), amount: b.amount, dest_owner: b.dest_owner, nf: b.nf, pis, proof }
-    }
 }
 
 

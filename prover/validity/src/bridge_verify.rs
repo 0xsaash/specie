@@ -1,28 +1,17 @@
-//! Native peg soundness for bridge-in releases: verifies the foreign burn-inclusion proof
-//! against the chain's registered verifier and binds its public inputs to the release effect.
-//! Without this a release (nullifier insert, reserve debit, coin insert) would not check that a
-//! remote burn happened.
-//!
-//! A single-release proof binds chain id, anchored head, burn contract, amount, dest and nf.
-//! A batch proof folds many burns into one statement digest (DOM_BURN_BATCH) of count 1 to 32.
-//! A valid proof with unbound inputs would be theft. This is the native reference; the live path
-//! is the generic in-fold verifier in `specie_fold::vk`. `BurnAttestAir` and `BatchBurnAttestAir`
-//! are stand-in translators for a dummy chain, not verifiers Specie selects.
+//! Burn attestation AIRs, public inputs, and release derivation vectors.
+//! The single-burn and batch AIRs model a reference source chain.
+//! Production release verification uses the fold verifier in `specie_fold::vk`.
 
 use p3_air::{Air, AirBuilder, AirBuilderWithPublicValues, BaseAir};
 use p3_field::AbstractField;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
-use p3_uni_stark::{prove, verify, StarkGenericConfig};
+use p3_uni_stark::prove;
 
-use crate::bridge_release::{apply_releases_12, Release12, ReleaseError};
 use crate::config::V3Config;
 use crate::hash::amount_word_12;
-use crate::indexed_tree_w24::BlockStateTree;
-use crate::nullifier_w24::Nullifier;
 use crate::poseidon2::F;
 use crate::poseidon2_w24::{emit_perm, hash_two_n12, perm_block, Consts24, Word12, N2, PB2, W2, ZERO12};
-use crate::registry_w24::Registry;
 
 // spec: def:release
 
@@ -477,142 +466,6 @@ pub fn conformant_cfg_word(staleness_window: u32) -> Word12 {
 }
 
 
-/// Registered per-chain parameters a release check consults.
-#[derive(Clone, Copy)]
-pub struct ChainParams {
-    pub chain_id: Word12,
-    pub envelope_version: u32,
-    pub burn_contract: Word12,
-    pub anchor_state: Word12,
-}
-
-/// The release effect a proof must attest: gross and net amount, destination, nf and coin.
-#[derive(Clone, Copy)]
-pub struct ReleaseEffect {
-    pub amount: u64,
-    pub net_amount: u64,
-    pub dest_owner: Word12,
-    pub nf: Word12,
-    pub coin: Word12,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VerifyError {
-    // spec: rule:bridgeregister
-    UnknownVk,
-    BadProof,
-    PiUnbound,
-    CoinMismatch,
-    StaleAnchor,
-    WeakConfig,
-}
-
-// spec: rule:bridgein
-/// Verifies the burn proof and binds its public inputs to the release effect.
-pub fn verify_release(
-    c: &Consts24,
-    config: &V3Config,
-    proof: &p3_uni_stark::Proof<V3Config>,
-    pis: &BurnPIs,
-    params: &ChainParams,
-    effect: &ReleaseEffect,
-) -> Result<(), VerifyError> {
-    if params.envelope_version != ENVELOPE_VERSION_V1 {
-        return Err(VerifyError::UnknownVk);
-    }
-    let (cfg_lb, cfg_nq, cfg_pow) = config.pcs().fri_params();
-    if cfg_lb < crate::config::PROD_LOG_BLOWUP
-        || cfg_nq < crate::config::PROD_NUM_QUERIES
-        || cfg_pow < crate::config::PROD_POW_BITS
-    {
-        return Err(VerifyError::WeakConfig);
-    }
-    let air = BurnAttestAir { c: c.clone() };
-    if verify(config, &air, proof, &pis.to_pis()).is_err() {
-        return Err(VerifyError::BadProof);
-    }
-    if pis.amount != effect.amount
-        || pis.dest_owner != effect.dest_owner
-        || pis.nf != effect.nf
-        || pis.remote_chain_id != params.chain_id
-        || pis.burn_contract != params.burn_contract
-    {
-        return Err(VerifyError::PiUnbound);
-    }
-    // spec: rule:bridgein
-    if pis.anchored_head != params.anchor_state {
-        return Err(VerifyError::StaleAnchor);
-    }
-    if effect.net_amount > effect.amount
-        || effect.coin != crate::hash::bridge_released_coin_12(c, effect.net_amount, &pis.dest_owner, &pis.nf)
-    {
-        return Err(VerifyError::CoinMismatch);
-    }
-    Ok(())
-}
-
-
-/// Per-release proof bundle the node verifies and then applies.
-pub struct ReleaseWitness {
-    pub chain_id: Word12,
-    pub amount: u64,
-    pub dest_owner: Word12,
-    pub nf: Word12,
-    pub pis: BurnPIs,
-    pub proof: p3_uni_stark::Proof<V3Config>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReleaseGateError {
-    Unregistered,
-    BelowFee,
-    AboveMax,
-    Verify(VerifyError),
-    Apply(ReleaseError),
-}
-
-// spec: rule:bridgein, rule:releaseheight
-/// Gates every release on its proof, then applies reserve and nullifier effects atomically.
-pub fn verify_and_apply_releases(
-    c: &Consts24,
-    config: &V3Config,
-    registry: &mut Registry,
-    nullifier: &mut Nullifier,
-    witnesses: &[ReleaseWitness],
-    chain_params: impl Fn(&Word12) -> Option<(u32, Word12)>,
-    height: u64,
-) -> Result<(), ReleaseGateError> {
-    if height <= crate::state_machine::AGG_LAG {
-        return Ok(());
-    }
-    for w in witnesses {
-        let (envelope_version, burn_contract) =
-            chain_params(&w.chain_id).ok_or(ReleaseGateError::Unregistered)?;
-        let anchor_state = registry
-            .anchor(&w.chain_id)
-            .map(|(a, _)| a)
-            .ok_or(ReleaseGateError::Unregistered)?;
-        let params = ChainParams { chain_id: w.chain_id, envelope_version, burn_contract, anchor_state };
-        // spec: def:release
-        if w.amount < crate::state_machine::F_FEE + crate::state_machine::FLOOR {
-            return Err(ReleaseGateError::BelowFee);
-        }
-        if w.amount > crate::hash::A_MAX {
-            return Err(ReleaseGateError::AboveMax);
-        }
-        let net = w.amount - crate::state_machine::F_FEE;
-        let coin = crate::hash::bridge_released_coin_12(c, net, &w.dest_owner, &w.nf);
-        let effect = ReleaseEffect { amount: w.amount, net_amount: net, dest_owner: w.dest_owner, nf: w.nf, coin };
-        verify_release(c, config, &w.proof, &w.pis, &params, &effect)
-            .map_err(ReleaseGateError::Verify)?;
-    }
-    let releases: Vec<Release12> = witnesses
-        .iter()
-        .map(|w| Release12 { chain_id: w.chain_id, amount: w.amount, nf: w.nf })
-        .collect();
-    apply_releases_12(c, registry, nullifier, &releases, height).map_err(ReleaseGateError::Apply)
-}
-
 // spec: def:register
 /// Emits release derivation KATs at the 372-bit digest.
 pub fn kat_json(c: &Consts24, spec_version: &str) -> String {
@@ -687,30 +540,6 @@ pub fn kat_json(c: &Consts24, spec_version: &str) -> String {
     )
 }
 
-/// Gates, applies reserve and nullifier effects, then inserts each released coin into the state tree.
-pub fn apply_bridge_in(
-    c: &Consts24,
-    config: &V3Config,
-    tree: &mut BlockStateTree,
-    registry: &mut Registry,
-    nullifier: &mut Nullifier,
-    witnesses: &[ReleaseWitness],
-    chain_params: impl Fn(&Word12) -> Option<(u32, Word12)>,
-    height: u64,
-) -> Result<(), ReleaseGateError> {
-    // spec: rule:releaseheight
-    if height <= crate::state_machine::AGG_LAG {
-        return Ok(());
-    }
-    verify_and_apply_releases(c, config, registry, nullifier, witnesses, chain_params, height)?;
-    for w in witnesses {
-        let net = w.amount - crate::state_machine::F_FEE;
-        let coin = crate::hash::bridge_released_coin_12(c, net, &w.dest_owner, &w.nf);
-        tree.insert(coin);
-    }
-    Ok(())
-}
-
 /// Proves a burn for the given public inputs (test and relayer helper).
 pub fn prove_burn(c: &Consts24, config: &V3Config, pis: &BurnPIs) -> p3_uni_stark::Proof<V3Config> {
     let air = BurnAttestAir { c: c.clone() };
@@ -721,17 +550,12 @@ pub fn prove_burn(c: &Consts24, config: &V3Config, pis: &BurnPIs) -> p3_uni_star
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{make_config, make_config_production};
-
-    const H_APPLY: u64 = crate::state_machine::AGG_LAG + 1;
-
     fn w(k: u32) -> Word12 {
         core::array::from_fn(|i| F::new(k.wrapping_mul(1000).wrapping_add(i as u32).wrapping_add(1)))
     }
 
-    fn setup() -> (Consts24, V3Config, ChainParams, BurnPIs, ReleaseEffect) {
+    fn sample_burn() -> (Consts24, BurnPIs) {
         let c = Consts24::frozen();
-        let config = make_config_production();
         let chain_id = w(7);
         let burn_contract = w(9);
         let anchor_state = w(11);
@@ -740,33 +564,19 @@ mod tests {
         let burn_id = w(17);
         let nf = expected_nf(&c, &chain_id, &burn_id);
         let pis = BurnPIs { remote_chain_id: chain_id, anchored_head: anchor_state, burn_contract, amount, dest_owner, nf, burn_id };
-        let params = ChainParams { chain_id, envelope_version: ENVELOPE_VERSION_V1, burn_contract, anchor_state };
-        let net = amount - crate::state_machine::F_FEE;
-        let coin = crate::hash::bridge_released_coin_12(&c, net, &dest_owner, &nf);
-        let effect = ReleaseEffect { amount, net_amount: net, dest_owner, nf, coin };
-        (c, config, params, pis, effect)
-    }
-
-    #[test]
-    fn valid_release_verifies_and_binds() {
-        let (c, config, params, pis, effect) = setup();
-        let proof = prove_burn(&c, &config, &pis);
-        assert_eq!(
-            verify_release(&c, &config, &proof, &pis, &params, &effect),
-            Ok(())
-        );
+        (c, pis)
     }
 
     #[test]
     #[should_panic(expected = "height >= 2")]
     fn degenerate_single_row_burn_trace_is_rejected() {
-        let (c, _config, _params, pis, _effect) = setup();
+        let (c, pis) = sample_burn();
         let _ = build_trace(&c, &pis, 1);
     }
 
     #[test]
     fn oversize_degree_bits_rejected_before_alloc() {
-        let (c, _prod_config, _params, pis, _effect) = setup();
+        let (c, pis) = sample_burn();
         let config = crate::config::make_config();
         let air = BurnAttestAir { c: c.clone() };
         let proof = prove_burn(&c, &config, &pis);
@@ -784,177 +594,6 @@ mod tests {
             matches!(e, p3_uni_stark::VerificationError::InvalidProofShape),
             "an oversize degree_bits must be a graceful InvalidProofShape (rejected BEFORE the 1<<degree_bits alloc), got {e:?}"
         );
-    }
-
-    #[test]
-    fn weak_config_rejected() {
-        let (c, _prod, params, pis, effect) = setup();
-        let weak = make_config();
-        let (wlb, wnq, wpow) = weak.pcs().fri_params();
-        assert!(
-            wnq < crate::config::PROD_NUM_QUERIES,
-            "dev num_queries {wnq} must be < the profile's {}", crate::config::PROD_NUM_QUERIES
-        );
-        let _ = (wlb, wpow);
-        let proof = prove_burn(&c, &weak, &pis);
-        assert_eq!(
-            verify_release(&c, &weak, &proof, &pis, &params, &effect),
-            Err(VerifyError::WeakConfig),
-            "a dev-FRI config must not verify a release the profile requires PROD FRI for"
-        );
-    }
-
-    #[test]
-    fn unregistered_verifier_rejected() {
-        let (c, config, mut params, pis, effect) = setup();
-        let proof = prove_burn(&c, &config, &pis);
-        params.envelope_version = ENVELOPE_VERSION_V1 + 1;
-        assert_eq!(
-            verify_release(&c, &config, &proof, &pis, &params, &effect),
-            Err(VerifyError::UnknownVk)
-        );
-    }
-
-    #[test]
-    fn pi_unbound_amount_rejected() {
-        let (c, config, params, pis, mut effect) = setup();
-        let proof = prove_burn(&c, &config, &pis);
-        effect.amount += 1;
-        assert_eq!(
-            verify_release(&c, &config, &proof, &pis, &params, &effect),
-            Err(VerifyError::PiUnbound)
-        );
-    }
-
-    #[test]
-    fn pi_unbound_wrong_burn_contract_rejected() {
-        let (c, config, mut params, pis, effect) = setup();
-        let proof = prove_burn(&c, &config, &pis);
-        params.burn_contract = w(123);
-        assert_eq!(
-            verify_release(&c, &config, &proof, &pis, &params, &effect),
-            Err(VerifyError::PiUnbound)
-        );
-    }
-
-    #[test]
-    fn forged_nf_is_unprovable() {
-        let (c, config, params, pis, effect) = setup();
-        let proof = prove_burn(&c, &config, &pis);
-        let mut forged = pis.clone();
-        forged.nf = w(4242);
-        assert_eq!(
-            verify_release(&c, &config, &proof, &forged, &params, &effect),
-            Err(VerifyError::BadProof)
-        );
-    }
-
-    #[test]
-    fn coin_mismatch_rejected() {
-        let (c, config, params, pis, mut effect) = setup();
-        let proof = prove_burn(&c, &config, &pis);
-        effect.coin = w(555);
-        assert_eq!(
-            verify_release(&c, &config, &proof, &pis, &params, &effect),
-            Err(VerifyError::CoinMismatch)
-        );
-    }
-
-    #[test]
-    fn stale_anchor_rejected() {
-        let (c, config, params, _pis, effect) = setup();
-        // spec: rule:bridgein
-        let stale_pis = BurnPIs {
-            remote_chain_id: params.chain_id,
-            anchored_head: w(99),
-            burn_contract: params.burn_contract,
-            amount: effect.amount,
-            dest_owner: effect.dest_owner,
-            nf: effect.nf,
-            burn_id: w(17),
-        };
-        let proof = prove_burn(&c, &config, &stale_pis);
-        assert_eq!(
-            verify_release(&c, &config, &proof, &stale_pis, &params, &effect),
-            Err(VerifyError::StaleAnchor)
-        );
-    }
-
-
-    use crate::bridge_register::{chain_id_12, param_words_of_12};
-
-    fn funded_chain(c: &Consts24) -> (Registry, Nullifier, Word12, Word12, Word12) {
-        let cid = chain_id_12(c, &param_words_of_12(&[0xA1, 0xA2]));
-        let ag = ZERO12;
-        let burn_contract = w(9);
-        let mut registry = Registry::seeded();
-        registry.register(&cid, &ag).unwrap();
-        registry.credit(&cid, 300_000).unwrap();
-        (registry, Nullifier::seeded(), cid, burn_contract, ag)
-    }
-
-    #[test]
-    fn gate_verifies_then_applies() {
-        let c = Consts24::frozen();
-        let config = make_config_production();
-        let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-        let bal_before = registry.balance(&cid);
-        let (amount, dest) = (25_000u64, w(13));
-        let burn_id = w(17);
-        let nf = expected_nf(&c, &cid, &burn_id);
-        let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount, dest_owner: dest, nf, burn_id };
-        let proof = prove_burn(&c, &config, &pis);
-        let ws = vec![ReleaseWitness { chain_id: cid, amount, dest_owner: dest, nf, pis, proof }];
-        let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-        assert_eq!(
-            verify_and_apply_releases(&c, &config, &mut registry, &mut nullifier, &ws, params, H_APPLY),
-            Ok(())
-        );
-        assert_eq!(registry.balance(&cid), bal_before - amount, "reserve debited by the attested amount");
-    }
-
-    #[test]
-    fn gate_blocks_theft_and_applies_nothing() {
-        let c = Consts24::frozen();
-        let config = make_config_production();
-        let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-        let bal_before = registry.balance(&cid);
-        let null_root_before = nullifier.root(&c);
-        let (attested, claimed, dest) = (25_000u64, 26_000u64, w(13));
-        let burn_id = w(17);
-        let nf = expected_nf(&c, &cid, &burn_id);
-        let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount: attested, dest_owner: dest, nf, burn_id };
-        let proof = prove_burn(&c, &config, &pis);
-        let ws = vec![ReleaseWitness { chain_id: cid, amount: claimed, dest_owner: dest, nf, pis, proof }];
-        let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-        assert_eq!(
-            verify_and_apply_releases(&c, &config, &mut registry, &mut nullifier, &ws, params, H_APPLY),
-            Err(ReleaseGateError::Verify(VerifyError::PiUnbound))
-        );
-        assert_eq!(registry.balance(&cid), bal_before, "reserve UNCHANGED — theft blocked before apply");
-        assert_eq!(nullifier.root(&c), null_root_before, "nullifier UNCHANGED");
-    }
-
-    #[test]
-    fn gate_above_amax_rejects_clean_state_unchanged() {
-        let c = Consts24::frozen();
-        let config = make_config_production();
-        let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-        let bal_before = registry.balance(&cid);
-        let null_root_before = nullifier.root(&c);
-        let dest = w(13);
-        let burn_id = w(17);
-        let nf = expected_nf(&c, &cid, &burn_id);
-        let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount: 25_000, dest_owner: dest, nf, burn_id };
-        let proof = prove_burn(&c, &config, &pis);
-        let ws = vec![ReleaseWitness { chain_id: cid, amount: crate::hash::A_MAX + 1, dest_owner: dest, nf, pis, proof }];
-        let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-        assert_eq!(
-            verify_and_apply_releases(&c, &config, &mut registry, &mut nullifier, &ws, params, H_APPLY),
-            Err(ReleaseGateError::AboveMax)
-        );
-        assert_eq!(registry.balance(&cid), bal_before, "reserve UNCHANGED — oversized release rejected before apply");
-        assert_eq!(nullifier.root(&c), null_root_before, "nullifier UNCHANGED");
     }
 
     #[test]
@@ -979,123 +618,6 @@ mod tests {
         assert!(kat.contains(&format!("\"release_fee\": {fee}")), "KAT pins the production release_fee");
         assert!(kat.contains(&hexw_12(&coin)), "KAT pins the front-run-safe released coin");
         assert!(kat.contains(&hexw_12(&crate::hash::bridge_derived_salt_12(&c, &nf))), "KAT pins the derived salt");
-    }
-
-    #[test]
-    fn apply_bridge_in_mints_coin_into_s() {
-        use crate::indexed_tree_w24::BlockStateTree;
-        let c = Consts24::frozen();
-        let config = make_config_production();
-        let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-        let mut tree = BlockStateTree::new(c.clone(), 30);
-        let r_before = tree.root();
-        let (amount, dest) = (25_000u64, w(13));
-        let burn_id = w(17);
-        let nf = expected_nf(&c, &cid, &burn_id);
-        let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount, dest_owner: dest, nf, burn_id };
-        let proof = prove_burn(&c, &config, &pis);
-        let ws = vec![ReleaseWitness { chain_id: cid, amount, dest_owner: dest, nf, pis, proof }];
-        let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-        let bal_before = registry.balance(&cid);
-        assert_eq!(apply_bridge_in(&c, &config, &mut tree, &mut registry, &mut nullifier, &ws, params, H_APPLY), Ok(()));
-        let net = amount - crate::state_machine::F_FEE;
-        let coin = crate::hash::bridge_released_coin_12(&c, net, &dest, &nf);
-        assert_ne!(tree.root(), r_before, "S root changed — the coin was minted into the UTXO set");
-        assert_eq!(tree.index_of(&coin), 0, "the released coin is live in S");
-        assert_eq!(registry.balance(&cid), bal_before - amount, "reserve debited by the gross amount");
-    }
-
-    #[test]
-    fn gate_below_fee_rejected() {
-        let c = Consts24::frozen();
-        let config = make_config();
-        let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-        let amount = crate::state_machine::FLOOR;
-        let dest = w(13);
-        let burn_id = w(17);
-        let nf = expected_nf(&c, &cid, &burn_id);
-        let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount, dest_owner: dest, nf, burn_id };
-        let proof = prove_burn(&c, &config, &pis);
-        let ws = vec![ReleaseWitness { chain_id: cid, amount, dest_owner: dest, nf, pis, proof }];
-        let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-        assert_eq!(
-            verify_and_apply_releases(&c, &config, &mut registry, &mut nullifier, &ws, params, H_APPLY),
-            Err(ReleaseGateError::BelowFee)
-        );
-    }
-
-    #[test]
-    fn reused_burn_id_recolludes_nf_and_strands_second_release_contained() {
-        let c = Consts24::frozen();
-        let config = make_config_production();
-        let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-        let reused = w(17);
-        let (amt_a, dest_a) = (25_000u64, w(13));
-        let (amt_b, dest_b) = (30_000u64, w(14));
-        let nf_a = expected_nf(&c, &cid, &reused);
-        let nf_b = expected_nf(&c, &cid, &reused);
-        assert_eq!(nf_a, nf_b, "reused burn_id ⇒ SAME nf even for different (amount,dest) — NOT enforced unique");
-
-        let mk = |amount, dest, nf| {
-            let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount, dest_owner: dest, nf, burn_id: reused };
-            let proof = prove_burn(&c, &config, &pis);
-            ReleaseWitness { chain_id: cid, amount, dest_owner: dest, nf, pis, proof }
-        };
-        let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-
-        assert_eq!(verify_and_apply_releases(&c, &config, &mut registry, &mut nullifier, &vec![mk(amt_a, dest_a, nf_a)], params, H_APPLY), Ok(()));
-        let bal_after_a = registry.balance(&cid);
-        assert!(matches!(
-            verify_and_apply_releases(&c, &config, &mut registry, &mut nullifier, &vec![mk(amt_b, dest_b, nf_b)], params, H_APPLY),
-            Err(ReleaseGateError::Apply(_))
-        ), "second burn sharing the reused burn_id must be rejected as a replay (uniqueness is the chain's job)");
-        assert_eq!(registry.balance(&cid), bal_after_a, "reserve UNCHANGED on the stranded replay — contained");
-    }
-
-    // spec: rule:releaseheight
-    #[test]
-    fn ramp_noop_leaves_state_unchanged() {
-        use crate::bridge_release::{apply_releases_12, Release12};
-        use crate::indexed_tree_w24::BlockStateTree;
-        let c = Consts24::frozen();
-        let config = make_config_production();
-        let agg_lag = crate::state_machine::AGG_LAG;
-
-        for h in 1..=agg_lag {
-            let (mut registry, mut nullifier, cid, _bc, _ag) = funded_chain(&c);
-            let reg0 = registry.root(&c);
-            let nul0 = nullifier.root(&c);
-            let rel = [Release12 { chain_id: cid, amount: 25_000, nf: w(0x51) }];
-            assert_eq!(apply_releases_12(&c, &mut registry, &mut nullifier, &rel, h), Ok(()), "ramp height {h}: NO-OP");
-            assert_eq!(registry.root(&c), reg0, "ramp height {h}: registry root UNCHANGED");
-            assert_eq!(nullifier.root(&c), nul0, "ramp height {h}: nullifier root UNCHANGED");
-        }
-        {
-            let (mut registry, mut nullifier, cid, _bc, _ag) = funded_chain(&c);
-            let reg0 = registry.root(&c);
-            let nul0 = nullifier.root(&c);
-            let rel = [Release12 { chain_id: cid, amount: 25_000, nf: w(0x51) }];
-            assert_eq!(apply_releases_12(&c, &mut registry, &mut nullifier, &rel, agg_lag + 1), Ok(()));
-            assert_ne!(registry.root(&c), reg0, "control height {}: registry root CHANGED", agg_lag + 1);
-            assert_ne!(nullifier.root(&c), nul0, "control height {}: nullifier root CHANGED", agg_lag + 1);
-        }
-
-        {
-            let (mut registry, mut nullifier, cid, burn_contract, ag) = funded_chain(&c);
-            let mut tree = BlockStateTree::new(c.clone(), 30);
-            let (s0, reg0, nul0) = (tree.root(), registry.root(&c), nullifier.root(&c));
-            let (amount, dest) = (25_000u64, w(13));
-            let burn_id = w(17);
-            let nf = expected_nf(&c, &cid, &burn_id);
-            let pis = BurnPIs { remote_chain_id: cid, anchored_head: ag, burn_contract, amount, dest_owner: dest, nf, burn_id };
-            let proof = prove_burn(&c, &config, &pis);
-            let ws = vec![ReleaseWitness { chain_id: cid, amount, dest_owner: dest, nf, pis, proof }];
-            let params = |x: &Word12| if *x == cid { Some((ENVELOPE_VERSION_V1, burn_contract)) } else { None };
-            assert_eq!(apply_bridge_in(&c, &config, &mut tree, &mut registry, &mut nullifier, &ws, params, agg_lag), Ok(()), "ramp bridge-in is a NO-OP");
-            assert_eq!(tree.root(), s0, "ramp bridge-in: S root UNCHANGED (no coin minted)");
-            assert_eq!(registry.root(&c), reg0, "ramp bridge-in: registry root UNCHANGED");
-            assert_eq!(nullifier.root(&c), nul0, "ramp bridge-in: nullifier root UNCHANGED");
-        }
     }
 
     #[test]
