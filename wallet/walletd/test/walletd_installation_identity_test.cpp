@@ -7,6 +7,93 @@
 #include <latch>
 #include <sys/wait.h>
 
+struct RecoveryChain : FakeChain {
+  bool synced = true;
+  OwnerRoot owner{};
+  bool node_network_synced() override { return synced; }
+  WBlock get_block(uint64_t height) override {
+    auto block = FakeChain::get_block(height);
+    WTx tx;
+    if (height == 5 || height == 210)
+      tx.outputs.push_back({50'000'000, owner, mksalt(uint8_t(height)), 1});
+    if (height == 6) {
+      Hash spent{};
+      specie_commit(50'000'000, owner.data(), mksalt(5).data(), spent.data());
+      tx.inputs.push_back({spent, owner, 7, 1});
+    }
+    block.txs.push_back(tx);
+    return block;
+  }
+};
+
+static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc& rpc) {
+  RecoveryChain chain;
+  const auto installation = base / "installation";
+  Device first, moved, replacement;
+  first.setup("sole signer", base / "old", bip39_to_seed(phrase), chain, rpc, "");
+  first.ctx.installation_dir = installation;
+  Check(first.unlock(), "open the sole signer before moving it");
+  if (!first.ctx.km)
+    return;
+  chain.owner = first.ctx.km->active_root();
+  std::string error;
+  auto restore = [&](Device& d, bool sole) {
+    UniValue params(UniValue::VARR);
+    params.push_back(phrase);
+    params.push_back("a long replacement passphrase");
+    params.push_back(false);
+    params.push_back(sole);
+    const auto result = rpc.call(d.ctx, "importmnemonic", std::move(params), error);
+    return result.isObject() && result["restored"].get_bool();
+  };
+  const auto path = base / "moved";
+  sfs::rename(first.dir, path);
+  moved.reopen("moved", path, chain, rpc, "");
+  moved.ctx.installation_dir = installation;
+  Check(!restore(moved, true) && error.starts_with("SIGNER_BUSY"), "an open signer blocks a concurrent reclaim");
+  first.lock();
+  Check(!restore(moved, false) && error.starts_with("DEVICE_ENROLMENT_REQUIRED"), "a move requires explicit consent");
+  const auto candidate = moved.ctx.device_id;
+  const auto ticket = (path / "keys" / "device.ticket").string();
+  std::vector<uint8_t> before_scan, after_scan;
+  Check(read_file(ticket, before_scan), "keep a backup of the pending ticket");
+  chain.synced = false;
+  Check(!restore(moved, true) && error.starts_with("NODE_NOT_SYNCED") && !moved.ctx.signer,
+        "a failed scan leaves the candidate locked");
+  Check(!specie::walletd::wallet_unlock(moved.ctx, PASS, error) && error.starts_with("DEVICE_ENROLMENT_REQUIRED"),
+        "ordinary unlock still refuses after an interrupted reclaim");
+  chain.synced = true;
+  const bool reclaimed = restore(moved, true);
+  Check(reclaimed, "reclaim the moved wallet through importmnemonic: " + error);
+  if (!reclaimed)
+    return;
+  Check(moved.ctx.installation_device->id == candidate && moved.ctx.installation_device->primary &&
+            moved.ctx.restore_fence_applied && !moved.ctx.vault_synced && moved.ctx.recovered_height == 199,
+        "the verified scan promotes the new ticket and starts the Tier-2 recovery window");
+  moved.lock();
+  Check(read_file(ticket, after_scan), "keep the completed recovery ticket");
+  atomic_write(ticket, before_scan);
+  Check(!specie::walletd::wallet_unlock(moved.ctx, "a long replacement passphrase", error) &&
+            error.starts_with("DEVICE_ENROLMENT_REQUIRED"),
+        "a pre-scan backup at the same path cannot use the reclaim");
+  atomic_write(ticket, after_scan);
+  Check(specie::walletd::wallet_unlock(moved.ctx, "a long replacement passphrase", error) &&
+            moved.ctx.signer->next_leaf_for(0, 0) >= tier2_restore_leaf_fence(8),
+        "the recovered signing floor survives restart");
+  chain.count = 225;
+  const bool paid = moved.pay(error);
+  Check(paid && chain.broadcasts == 1, "sign and broadcast a post-recovery payment: " + error);
+  moved.lock();
+  sfs::create_directories(base / "replacement" / "keys");
+  replacement.reopen("fresh directory", base / "replacement", chain, rpc, "");
+  replacement.ctx.installation_dir = installation;
+  Check(restore(replacement, true), "a sole mnemonic holder can also reclaim into an empty directory: " + error);
+  Check(!specie::walletd::wallet_unlock(moved.ctx, "a long replacement passphrase", error) &&
+            error.starts_with("DEVICE_ENROLMENT_REQUIRED") && !moved.ctx.signer,
+        "the former primary cannot unlock with its old local grants");
+  replacement.lock();
+}
+
 int main() {
   const auto base = sfs::temp_directory_path() / ("wallet-installation-" + std::to_string(getpid()));
   sfs::create_directories(base);
@@ -16,6 +103,7 @@ int main() {
   const auto seed = bip39_to_seed(phrase);
   FakeChain chain;
   Rpc rpc;
+  check_reclaim(base / "reclaim", phrase, rpc);
   Device original;
   original.setup("original", base / "original", seed, chain, rpc, "");
   original.ctx.installation_dir = installation;
@@ -82,6 +170,11 @@ int main() {
     return 1;
   Check(clone.ctx.device_id == new_id, "the enrolled copy keeps its grants across restart with a pre-grant vault");
   clone.lock();
+  original.lock();
+  Check(!specie::walletd::restore_from_mnemonic(clone.ctx, phrase, PASS, error, false, true) &&
+            error.starts_with("SOLE_DEVICE_CONFLICT") && !clone.ctx.signer,
+        "known grants to multiple devices rule out a sole-device reclaim");
+  Check(original.unlock(), "a refused reclaim preserves the existing primary");
   clone.ctx.installation_dir = base / "other-installation";
   Check(!specie::walletd::wallet_unlock(clone.ctx, PASS, error) && !clone.ctx.signer &&
             error.find("DEVICE_ENROLMENT_REQUIRED") != std::string::npos && clone.ctx.device_id != new_id,

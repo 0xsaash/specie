@@ -11,7 +11,7 @@ current implementation, not a cross-wallet interchange format.
 | `keychain` | `SPCKEYCH` | Seed fingerprint, owner roots, active indices and seed-keyed MAC. |
 | `keys/highwater` | `SPCHWTR1` | Wallet birthday, last scanned height and hash, per-address leaf floors and seed-keyed MAC. |
 | `keys/ranges.dat` | `SPCRNGE1` | Range claims and the highest sequence issued or observed for each vault writer, protected by a seed-keyed MAC. |
-| Installation seed record | `SPCINST1` | Network, bootstrap state, installation salt and primary device ID. The seed-keyed MAC and filename use account zero. |
+| Installation seed record | `SPCINST1` | Network, bootstrap state, installation salt and primary ticket ID. A reclaimed record appends the range owner's ID so existing signing records remain usable. Reclaim rotates the salt. The seed-keyed MAC and filename use account zero. |
 | `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap eligibility, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
 | Vault plaintext | `SPCVLTW1` | Writer checkpoint followed by bindings, pending allocations and leaf-range records. |
 | Vault sealed container | `SPCVAULF` | XChaCha20-Poly1305 authenticated encryption of the plaintext. |

@@ -6,13 +6,18 @@
 #include "specie/wallet/address.h"
 #include "specie/wallet/key_manager.h"
 #include <filesystem>
+#include <memory>
 #include <string>
 
 namespace specie::walletd {
 
+class SigningLease;
 struct SigningIdentity {
   std::string id;
   bool primary = false;
+  bool reclaiming = false;
+  std::string range_owner;
+  std::shared_ptr<SigningLease> lease;
 };
 
 std::filesystem::path installation_directory();
@@ -28,6 +33,13 @@ void reserve_wallet_network(const std::filesystem::path& directory,
 SigningIdentity register_wallet_device(const std::filesystem::path& directory,
                                        const std::filesystem::path& keys,
                                        const wallet::Bip39Seed& seed,
-                                       wallet::Network network);
+                                       wallet::Network network,
+                                       bool sole_device = false);
+
+// Publish the successor only after the recovery scan and its fences are durable.
+void finish_wallet_reclaim(SigningIdentity& identity,
+                           const std::filesystem::path& keys,
+                           const wallet::Bip39Seed& seed,
+                           wallet::Network network);
 }
 #endif

@@ -20,9 +20,17 @@ directory inode identify the local directory. The old device keeps its grants.
 3. Retry unlock on the copy. It can select leaves in its new ranges. The ID in the refusal stays
    the same across retries at that location.
 
-Directories created before installation registration also need a fresh grant from an enrolled
-wallet. If no enrolled signer or authenticated grant survives, the copy stays locked. Keep the
-original signing directory and installation state intact. These checks cover one OS user's
+If you moved or restored your **only** signing wallet, lock any wallet processes using the seed.
+In the moved directory, run `importmnemonic` with the original phrase, the desired passphrase
+and `sole_device=true`. The same procedure works in an empty directory on the original network.
+Use a fully synced node with block history from genesis. The import scans both branches, saves
+the signing floors, and starts the usual post-restore cool-down. Once it succeeds, the new
+ticket is primary and earlier tickets on this installation are retired. Keep older copies offline.
+A failed scan leaves the new directory ineligible to sign. If the wallet finds grants for other
+devices, use the enrolment procedure above. Directories predating installation registration can
+also use these procedures.
+
+These checks cover one OS user's
 installation and ordinary directory copies. A separate installation opening only a mnemonic has
 no record of the first installation's network. Rolling back or cloning the entire OS account,
 including its installation state, can also remove the evidence used to distinguish copies.
