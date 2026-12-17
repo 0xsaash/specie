@@ -174,8 +174,10 @@ class TxMechanismsLab(SpecieTestFramework):
         print("== E. tx-expiry ==")
         self._dry("E", "far-future expiry accepts",
                   self._sign([c1], [Coin(c1.amount - 1000, o, _salt(0x30))], 1000 + sec_fee(0, c1.amount), expiry=TIP + 1000)[0], True)
-        self._dry("E", "expiry == next height still valid (boundary)",
-                  self._sign([c1], [Coin(c1.amount - 1000, o, _salt(0x31))], 1000 + sec_fee(0, c1.amount), expiry=TIP + 1)[0], True)
+        self._dry("E", "expiry == tip+6 still valid (admission boundary)",
+                  self._sign([c1], [Coin(c1.amount - 1000, o, _salt(0x31))], 1000 + sec_fee(0, c1.amount), expiry=TIP + 6)[0], True)
+        self._dry("E", "expiry == tip+5 rejected (below admission margin)",
+                  self._sign([c1], [Coin(c1.amount - 1000, o, _salt(0x33))], 1000 + sec_fee(0, c1.amount), expiry=TIP + 5)[0], False, "tx-expired")
         self._dry("E", "already-expired (expiry < next height) rejected",
                   self._sign([c1], [Coin(c1.amount - 1000, o, _salt(0x32))], 1000 + sec_fee(0, c1.amount), expiry=max(1, TIP - 1))[0], False)
 
@@ -274,11 +276,11 @@ class TxMechanismsLab(SpecieTestFramework):
         print("== K. mempool eviction ==")
         ck = self.take()
         base = n0.getblockcount()
-        etx, eid = self.w.build_spend([ck], [Coin(ck.amount - 1000, o, _salt(0x90))], expiry=base + 2)
+        etx, eid = self.w.build_spend([ck], [Coin(ck.amount - 1000, o, _salt(0x90))], expiry=base + 6)
         eid = eid.hex()
         n0.sendrawtransaction(etx)
         pooled = eid in n0.getrawmempool()
-        n0.generatetoowner(oh, 3)
+        n0.generatetoowner(oh, 6)
         # generatetoowner blocks carry no mempool txs but must still evict what the tip has expired.
         self._row("K", "coinbase-only blocks (generatetoowner) evict an expired tx",
                   pooled and eid not in n0.getrawmempool())

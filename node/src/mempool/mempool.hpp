@@ -117,6 +117,10 @@ public:
   static constexpr unsigned int DEFAULT_MEMPOOL_EXPIRY_HOURS{336};
   static constexpr std::chrono::seconds DEFAULT_EXPIRY{std::chrono::hours{DEFAULT_MEMPOOL_EXPIRY_HOURS}};
 
+  // Minimum block headroom required on admission (expiry_height >= tip + k) to block 1-block churn;
+  // already-admitted txs remain minable in the pool until tip reaches expiry_height.
+  static constexpr uint64_t MIN_ADMISSION_EXPIRY_BLOCKS{6};
+
   // Default pool byte cap in decimal megabytes (1e6 bytes).
   static constexpr unsigned int DEFAULT_MAX_MEMPOOL_SIZE_MB{300};
   static constexpr int64_t DEFAULT_MAX_SIZE_BYTES{int64_t{DEFAULT_MAX_MEMPOOL_SIZE_MB} * 1'000'000};

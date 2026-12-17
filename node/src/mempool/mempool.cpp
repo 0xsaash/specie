@@ -1,10 +1,10 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Mempool implementation: the accept pipeline, eviction, and template selection.
-// Accept runs cheap checks before expensive ones: structure, conservation/floor/fee bounds, membership
-// in the confirmed coin state, then signatures last. Each admission rule mirrors the block gate, never
-// stricter and never looser, so a pooled tx is always minable, provided its inputs can cover the
-// minimum fee: dust spends below it are rejected rather than pooled unminable. Conflicts are
+// Accept runs cheap checks before expensive ones: structure, conservation/floor/fee bounds,
+// membership in the confirmed coin state, then signatures last. Admission mirrors the block gate,
+// plus a minimum expiry headroom (MIN_ADMISSION_EXPIRY_BLOCKS) so short-lived txs cannot churn the
+// pool every block, and a minimum-fee floor so dust spends are not pooled unminable. Conflicts are
 // first-seen-wins; the pool is byte-capped and evicts lowest sec_fee per tx_load.
 
 #include <mempool/mempool.hpp>
@@ -56,7 +56,8 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   // spec: def:txexpiry
   if (m_tip_height) {
     const int64_t tip = m_tip_height();
-    if (t.expiry_height == 0 || (tip >= 0 && static_cast<int64_t>(t.expiry_height) <= tip))
+    if (t.expiry_height == 0 ||
+        (tip >= 0 && t.expiry_height < static_cast<uint64_t>(tip) + MIN_ADMISSION_EXPIRY_BLOCKS))
       return AcceptResult::REJECT_EXPIRED;
   }
 
