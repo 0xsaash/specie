@@ -60,6 +60,7 @@ received-but-never-connected one; recovery MUST NOT raise a block to `BLOCK_VALI
 | `m_counted_bodyless_strand` | in-memory, persists within a run; not persisted, starts empty at restart | children stranded because a counted-but-bodyless parent could not connect when they were selected |
 | `m_reconstruct_failed` | in-memory, session-scoped: survives activations; erased per-block only by `ReconsiderBlock` (the parked-block rescue); dropped at restart | a block whose stored body did not reproduce its header |
 | `m_coverage_stalled` | in-memory, per-activation: cleared at the top of every `ActivateBestChain` | a block whose coverage flipped covered→uncovered during a reorg |
+| `m_coverage_latched` | in-memory, session-scoped: populated on `ConnectTip` and seeded from the recovered active chain in `SeedCandidatesAfterRecovery` | a block that has already connected under the coverage gate; satisfies `PassesCoverageGate` without re-querying the live gate so a mid-reorg verifier outage never strands below the prior tip (invariant 2) |
 | `m_admission_matched` | in-memory, session-scoped: dropped at restart | a block whose parent-relative roots (`execRoot`/`ringRoot`/`baseFee`) the selection-time admission verdict confirmed MATCH; a positive memo so the `FindMostWorkCandidate` walk does not re-derive an already-cleared block each pass. Only MATCH is memoized (terminal for a block's lifetime); a non-MATCH verdict is recomputed each pass so a repaired or newly-available body re-clears without a restart |
 
 ### 1c. Body resolution (derived)

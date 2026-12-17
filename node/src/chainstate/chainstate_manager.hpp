@@ -264,9 +264,13 @@ private:
   std::set<const ::CBlockIndex*> m_reconstruct_failed;
   std::set<const ::CBlockIndex*> m_coverage_stalled;
   std::set<::CBlockIndex*> m_coverage_pending GUARDED_BY(::cs_main);
+  std::set<const ::CBlockIndex*> m_coverage_latched GUARDED_BY(::cs_main);
   std::set<const ::CBlockIndex*> m_admission_matched GUARDED_BY(::cs_main);
   std::set<uint256> m_preindex_rejects GUARDED_BY(::cs_main);
   std::deque<uint256> m_preindex_reject_order GUARDED_BY(::cs_main);
+
+  // spec: rule:aggproof
+  bool PassesCoverageGate(const ::CBlockIndex& pindex) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   ConnectStatus ConnectTip(::CBlockIndex* pindexNew, std::vector<PendingNotification>& events, bool is_initial_download) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   bool DisconnectTip(std::vector<PendingNotification>& events, bool is_initial_download) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);

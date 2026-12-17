@@ -287,7 +287,7 @@ void ChainstateManager::CheckBlockIndex() const {
       pindexFirstNotTreeValid = pindex;
     if (!pindexFirstMissingData && m_commit_sink && !m_commit_sink->HasConnectableBody(*pindex))
       pindexFirstMissingData = pindex;
-    if (!pindexFirstUncovered && coverage_gate_ && !coverage_gate_(*pindex))
+    if (!pindexFirstUncovered && !PassesCoverageGate(*pindex))
       pindexFirstUncovered = pindex;
     if (!pindexFirstReconstructFailed && m_reconstruct_failed.count(pindex))
       pindexFirstReconstructFailed = pindex;
@@ -678,6 +678,12 @@ void ChainstateManager::RecalculateBestHeader() {
 void ChainstateManager::SeedCandidatesAfterRecovery() {
   AssertLockHeld(::cs_main);
   active_tip_candidates_.Clear();
+  m_coverage_latched.clear();
+  const ::CChain& active = block_manager_.ActiveChain();
+  for (int h = 0; h <= active.Height(); ++h) {
+    const ::CBlockIndex* b = active[h];
+    if (b && !IdxFailed(b)) m_coverage_latched.insert(b);
+  }
   std::set<const ::CBlockIndex*> has_children;
   for (const auto& [hash, block] : block_manager_.GetBlockIndex())
     if (block.pprev && !IdxFailed(&block)) has_children.insert(block.pprev);
@@ -709,6 +715,13 @@ const ::CBlockIndex* ChainstateManager::GetBlockAtHeight(int height) const {
   return block_manager_.ActiveChain()[height];
 }
 
+bool ChainstateManager::PassesCoverageGate(const ::CBlockIndex& pindex) const {
+  AssertLockHeld(::cs_main);
+  if (!coverage_gate_) return true;
+  if (m_coverage_latched.count(&pindex) != 0) return true;
+  return coverage_gate_(pindex);
+}
+
 ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pindexNew,
                                                                std::vector<PendingNotification>& events,
                                                                bool is_initial_download) {
@@ -736,7 +749,7 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
   }
   {
     // spec: rule:aggproof
-    if (coverage_gate_ && !coverage_gate_(*pindexNew)) {
+    if (!PassesCoverageGate(*pindexNew)) {
       LOG_CHAIN_DEBUG("ConnectTip: block {} at height {} not yet covered by an aggregate — withholding "
                       "(halt, NOT invalid)", pindexNew->GetBlockHash().ToString().substr(0, 16), pindexNew->nHeight);
       return ConnectStatus::ABORT_UNCOVERED;
@@ -766,6 +779,8 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
       return ConnectStatus::ABORT_BODY_MISMATCH;
     }
     IdxRaiseFullyValid(pindexNew);
+    m_coverage_latched.insert(pindexNew);
+    m_coverage_pending.erase(pindexNew);
   }
 
   block_manager_.SetActiveTip(*pindexNew);
@@ -833,7 +848,7 @@ void ChainstateManager::TryAddBlockIndexCandidate(::CBlockIndex* pindex) {
   const ::CBlockIndex* tip = block_manager_.GetTip();
   if (tip && CBlockIndexWorkComparator()(pindex, const_cast<::CBlockIndex*>(tip))) return;
   // spec: rule:aggproof
-  if (coverage_gate_ && !coverage_gate_(*pindex)) {
+  if (!PassesCoverageGate(*pindex)) {
     m_coverage_pending.insert(pindex);
     return;
   }
@@ -910,6 +925,7 @@ bool ChainstateManager::Initialize(const ::CBlockHeader& genesis_header) {
   ::CBlockIndex* genesis = block_manager_.GetTip();
   if (genesis) {
     [[maybe_unused]] bool changed = IdxRaiseTree(genesis);
+    m_coverage_latched.insert(genesis);
     AddTipCandidate(genesis);
     m_best_header = genesis;
     LOG_CHAIN_TRACE("initialized with genesis as candidate: height={}, hash={}", genesis->nHeight,
@@ -1255,7 +1271,7 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
       const bool fFailedChain = (pindexTest->nStatus & BLOCK_FAILED_VALID) != 0;
       const bool fMissingData = m_commit_sink && !m_commit_sink->HasConnectableBody(*pindexTest);
       // spec: rule:aggproof
-      const bool fUncovered   = coverage_gate_ && !coverage_gate_(*pindexTest);
+      const bool fUncovered   = !PassesCoverageGate(*pindexTest);
       const bool fReconstructFailed = m_reconstruct_failed.count(pindexTest) != 0;
       const bool fCoverageStalled = m_coverage_stalled.count(pindexTest) != 0;
       if (!fFailedChain && !fMissingData && !fUncovered && !fReconstructFailed && !fCoverageStalled
