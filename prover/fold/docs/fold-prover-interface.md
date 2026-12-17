@@ -321,3 +321,28 @@ The cache key is a content hash of the circuit definition and the bake parameter
 Only production loads are checked against the pin; a development-mode cache has none. Give a
 production daemon its own `SPECIE_FOLD_CACHE_DIR`. Loading currently reads the whole file before
 building the circuit data, so a host needs about twice the artifact size in memory at startup.
+
+
+## 8. Designated verifier profile
+
+The baked circuit implements one pinned parameter set (rung 1). Every quantity below is part of
+the verification key; changing any of them changes the VK and requires a rebake plus a pin update.
+
+| Quantity | Value |
+|---|---|
+| Base field | KoalaBear, `p = 2,130,706,433`, two-adicity 24 |
+| Challenge extension degree (inner and outer) | 8 |
+| Commitment/transcript hash | Width-16 Poseidon2, 8 elements |
+| Inner block STARK FRI | Rate 1/16 (log blowup 4), arity 2, 62 queries, 16 grinding bits |
+| Recursion FRI (all wrappers and the aggregate) | Rate 1/16, arity 4, 59 query rounds, 22 grinding bits, cap height 4 |
+| Permutation-argument repetitions | 23 base-field pairs |
+| Inner block circuit | 2^18 rows |
+| Block wrapper circuits | at most 2^19 rows (enforced at build) |
+| Aggregate fold circuit | 2^17 rows, 587 public inputs |
+| Release batch wrapper | 2^15 rows, 49 statement and 57 wrapper public inputs |
+| Capacity classes (signatures per block) | 128, 256, 512 |
+
+The soundness figures that follow from this profile (137.74-bit binding permutation term at the
+2^19-row wrapper, 139.65–139.97-bit FRI terms on every layer) are computed by
+`docs/security/soundness-calc.py` and stated in `docs/papers/specie-soundness-analysis.tex` and
+`docs/papers/specie-security.tex`.

@@ -245,11 +245,13 @@ block gives 139.81 FRI bits.
 For the eight-element digest, generic collision search costs about
 \(2^{123.95}\) classical queries or \(2^{82.64}\) quantum queries. The
 classical exponent falls 4.05 bits short of the 128-bit benchmark. The
-deployed launch verification key uses 21 permutation pairs, 54 outer
-queries and 57 inner queries on the same \(2^{17}\)-row aggregate
-(146.76 permutation bits at \(2^{18}\) and 129.8--130.0 FRI bits);
-raising those three counts to \((23,59,62)\) reaches the 137.32-bit
-criterion while keeping the aggregate inside \(2^{17}\) rows.
+deployed launch verification key uses 23 permutation pairs, 59 outer
+queries and 62 inner queries. At the real row counts (\(2^{19}\)-row
+block wrapper bounded by the wrapper row-cap, \(2^{18}\) inner block,
+\(2^{17}\) aggregate, \(2^{15}\) release wrapper) every FRI layer
+gives \(139.65\)--\(139.97\) bits (\(69.83\)--\(69.98\) quantum) and
+the binding wrapper permutation term is \(137.74\) bits (\(68.87\)
+quantum), reaching the 137.32-bit criterion at every layer.
 
 \subsection{Second rung (96-bit quantum target)}
 Cat-3 widens the recursive commitment and transcript sponge to width-24
