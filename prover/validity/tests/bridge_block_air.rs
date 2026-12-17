@@ -402,7 +402,7 @@ fn bridge_block_air_same_block_reg_multi_lock_release() {
 }
 
 #[test]
-fn bridge_block_air_full_k32_m4_interleaved() {
+fn bridge_block_air_full_k32_m4_partitioned() {
     let c = Consts24::frozen();
     let mut reg = Registry::seeded();
     let mut nulls = Nullifier::seeded();
@@ -434,9 +434,11 @@ fn bridge_block_air_full_k32_m4_interleaved() {
         ops.push(BridgeOpWitness::Lock(wl));
     }
 
+    // Releases group contiguously in slot order: the wire partition is in-order
+    // and each batch is contiguous, so slot m takes releases [6m, 6m+6).
     let mut batch_items: [Vec<BurnItem>; MAX_BATCHES] = core::array::from_fn(|_| Vec::new());
     for j in 0..24u32 {
-        let m = (j as usize) % MAX_BATCHES;
+        let m = (j as usize) / 6;
         let gross = 25_000 + (j as u64) * 111;
         let net = gross - release_fee(100, gross);
         let dest = word(700 + j);
@@ -461,7 +463,7 @@ fn bridge_block_air_full_k32_m4_interleaved() {
 
     let w = BridgeBlockWitness { height: 0, reg_in, null_in, bd_in: ZERO12, ops };
     let (pis, prove_s) = prove_and_verify(&c, &w).expect("full K=32 M=4 block must verify");
-    eprintln!("[bridge_block_air] full K=32 M=4 interleaved block prove+verify OK in {prove_s:.3}s");
+    eprintln!("[bridge_block_air] full K=32 M=4 block prove+verify OK in {prove_s:.3}s");
 
     assert_eq!(pis.reg_out, reg.root(&c));
     assert_eq!(pis.null_out, nulls.root(&c));

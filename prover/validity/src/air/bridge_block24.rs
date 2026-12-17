@@ -193,7 +193,14 @@ const FD_GB: usize = FD_G + 1;
 const FD_D: usize = FD_GB + FD_SLACK_BITS;
 const FD_DB: usize = FD_D + 2;
 const FD_HB: usize = FD_DB + 32;
-pub const WIDTH: usize = FD_HB + FD_SLACK_BITS;
+
+// Release-slot partition weld (Def. release proof partition): BDIFF0/BDIFF1 encode
+// the slot step to the next release segment as bd0 + 2*bd1, and CNT_INV+m carries
+// the inverse of batch slot m's release count for the active-slot check.
+const BDIFF0: usize = FD_HB + FD_SLACK_BITS;
+const BDIFF1: usize = BDIFF0 + 1;
+const CNT_INV: usize = BDIFF1 + 1;
+pub const WIDTH: usize = CNT_INV + MAX_BATCHES;
 
 
 /// Witness for a single BRIDGE_LOCK (op 3) operation.
@@ -370,6 +377,39 @@ fn fill_bits(dst: &mut [F], base: usize, val: u32, nbits: usize) {
     }
 }
 
+#[cfg(feature = "test-fixtures")]
+thread_local! {
+    static FORGE_RELEASE_SLOTS: core::cell::RefCell<Option<Vec<u32>>> =
+        const { core::cell::RefCell::new(None) };
+}
+/// Overrides the recorded batch slot of the release at segment index `seg`; returns the previous value.
+#[cfg(feature = "test-fixtures")]
+pub fn set_forge_release_slots_for_test(s: Option<Vec<u32>>) -> Option<Vec<u32>> {
+    FORGE_RELEASE_SLOTS.with(|c| c.replace(s))
+}
+#[cfg(feature = "test-fixtures")]
+fn forging_release_slots() -> bool {
+    FORGE_RELEASE_SLOTS.with(|c| c.borrow().is_some())
+}
+#[cfg(not(feature = "test-fixtures"))]
+fn forging_release_slots() -> bool {
+    false
+}
+/// The recorded batch slot of the release at segment `seg` (honest witness or forged override).
+#[cfg(feature = "test-fixtures")]
+fn release_slot(seg: usize, rel: &BridgeReleaseWitness) -> u32 {
+    FORGE_RELEASE_SLOTS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|v| v.get(seg).copied())
+            .unwrap_or(rel.batch_slot as u32)
+    })
+}
+#[cfg(not(feature = "test-fixtures"))]
+fn release_slot(_seg: usize, rel: &BridgeReleaseWitness) -> u32 {
+    rel.batch_slot as u32
+}
+
 /// Builds the fixed 2048 x WIDTH trace and 324 public inputs for 0..=32 bridge ops.
 pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMatrix<F>, BridgeBlockPIs) {
     assert!(
@@ -379,10 +419,11 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
     );
 
     let mut batches: [BatchSummary; MAX_BATCHES] = core::array::from_fn(|_| BatchSummary::default());
-    for op in &w.ops {
+    for (seg, op) in w.ops.iter().enumerate() {
         if let BridgeOpWitness::Release(rel) = op {
-            assert!(rel.batch_slot < MAX_BATCHES, "batch_slot {} out of range", rel.batch_slot);
-            let bs = &mut batches[rel.batch_slot];
+            let slot = release_slot(seg, rel) as usize;
+            assert!(slot < MAX_BATCHES, "batch slot {} out of range", slot);
+            let bs = &mut batches[slot];
             let cid = crate::bridge_register::chain_id_12(c, &rel.param_words);
             if !bs.active {
                 bs.active = true;
@@ -398,6 +439,17 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
     for bs in &mut batches {
         bs.digest = batch_seed(bs.count, domain);
     }
+    let cnt_inv: [F; MAX_BATCHES] = core::array::from_fn(|m| {
+        if batches[m].active {
+            assert!(
+                batches[m].count >= 1,
+                "an occupied batch slot must carry at least one release (#release-batch-atomicity)"
+            );
+            F::new(batches[m].count).inverse()
+        } else {
+            F::zero()
+        }
+    });
 
     let mut cur_reg = w.reg_in;
     let mut cur_null = w.null_in;
@@ -467,6 +519,7 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         let mut mb_h2_sibs = zero_sibs.clone();
         let mut mb_h2_bits = zero_bits.clone();
 
+        let mut bd_val = 0u32;
         match op_opt {
             None => {
                 s_nop = true;
@@ -557,7 +610,24 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             }
             Some(BridgeOpWitness::Release(rel)) => {
                 s_rel = true;
-                bsel[rel.batch_slot] = true;
+                let rel_slot = release_slot(seg, rel);
+                bsel[rel_slot as usize] = true;
+                bd_val = match w.ops.get(seg + 1) {
+                    Some(BridgeOpWitness::Release(next)) => {
+                        let next_slot = release_slot(seg + 1, next);
+                        if next_slot >= rel_slot {
+                            next_slot - rel_slot
+                        } else {
+                            assert!(
+                                forging_release_slots(),
+                                "release batch slots must be non-decreasing across the block \
+                                 (contiguous in-order batch partition)"
+                            );
+                            0
+                        }
+                    }
+                    _ => 0,
+                };
                 txi = rel.tx_index;
                 slot_lo = rel.coin_slot & 0xFFFF;
                 slot_hi = (rel.coin_slot >> 16) & 0xFFFF;
@@ -678,6 +748,11 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             row[S_NOP] = F::from_bool(s_nop);
             for m in 0..MAX_BATCHES {
                 row[BSEL + m] = F::from_bool(bsel[m]);
+            }
+            row[CNT_INV..CNT_INV + MAX_BATCHES].copy_from_slice(&cnt_inv);
+            if r == SEG_ROWS - 1 && s_rel {
+                row[BDIFF0] = F::from_bool(bd_val & 1 == 1);
+                row[BDIFF1] = F::from_bool((bd_val >> 1) & 1 == 1);
             }
 
             row[REG_IN..REG_IN + N2].copy_from_slice(&cur_reg);
@@ -1286,6 +1361,26 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         }
         builder.assert_eq(bsel_sum, s_rel.clone());
 
+        // Batch slots partition the release section contiguously and in order: a
+        // release's slot is never lower than the previous release's. On the last row
+        // of each release segment BDIFF0/BDIFF1 encode the slot step to the next
+        // release segment as bd0 + 2*bd1, so a decrease leaves a negative field
+        // element no boolean pair can sum to (degree 3).
+        builder.assert_zero(l(BDIFF0) * (l(BDIFF0) - one.clone()));
+        builder.assert_zero(l(BDIFF1) * (l(BDIFF1) - one.clone()));
+        let mut slot_l = AB::Expr::zero();
+        let mut slot_n = AB::Expr::zero();
+        for m in 0..MAX_BATCHES {
+            let tag = AB::Expr::from(F::new((m + 1) as u32));
+            slot_l += tag.clone() * l(BSEL + m);
+            slot_n += tag * n(BSEL + m);
+        }
+        builder.when_transition().assert_zero(
+            s_rel.clone()
+                * n(S_REL)
+                * (slot_n - slot_l - l(BDIFF0) - AB::Expr::from(F::new(2)) * l(BDIFF1)),
+        );
+
         for col in S_LOCK..P_TMP1 {
             builder.when_transition().assert_zero(in_seg.clone() * (n(col) - l(col)));
         }
@@ -1310,6 +1405,7 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         for m in 0..MAX_BATCHES {
             let off = pi_batch_off(m);
             let bm = l(BSEL + m);
+            let active_pi = pi[off + BATCH_OFF_ACTIVE].clone();
             let cnt_pi = pi[off + BATCH_OFF_COUNT].clone();
 
             builder.when_first_row().assert_zero(l(BCNT + m));
@@ -1317,6 +1413,11 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
                 .when_transition()
                 .assert_zero(r63.clone() * (n(BCNT + m) - l(BCNT + m) - bm.clone()));
             builder.when_last_row().assert_eq(l(BCNT + m) + bm.clone(), cnt_pi.clone());
+            // An occupied slot carries at least one release: active * (1 - count * inv)
+            // vanishes only when count >= 1 against the inverse column (degree 3).
+            builder
+                .when_last_row()
+                .assert_zero(active_pi * (one.clone() - cnt_pi.clone() * l(CNT_INV + m)));
 
             for i in 0..N2 {
                 let init_i = match i {

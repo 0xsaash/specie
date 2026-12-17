@@ -319,8 +319,10 @@ fn bridge_block_uniform_wrap_end_to_end_and_adversarial() {
         ops_b.push(BridgeOpWitness::Lock(wl));
     }
     let mut batch_burns: [Vec<BatchBurnWitness>; MAX_BATCHES] = core::array::from_fn(|_| Vec::new());
+    // Releases group contiguously in slot order: the wire partition is in-order and each
+    // batch contiguous, so slot m takes releases [6m, 6m+6).
     for j in 0..24u32 {
-        let m = (j as usize) % MAX_BATCHES;
+        let m = (j as usize) / 6;
         let gross = 25_000 + (j as u64) * 111;
         let net = gross - release_fee(100, gross);
         let dest = word(700 + j);
