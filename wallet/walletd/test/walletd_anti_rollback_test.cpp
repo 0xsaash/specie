@@ -360,13 +360,10 @@ int main() {
     rollback_local();
     fs::remove(dir / "vault.bin");
     std::string ec2;
-    Check(specie::walletd::wallet_unlock(ctx, PASS, ec2) && ctx.km, "re-unlock after local rollback (vault also gone)");
-    const uint64_t without_vault = ctx.signer->next_leaf_for(0, 0);
-
-    Check(with_vault >= pre,
-          "7: the vault recovers the in-flight leaf after a coordinated local rollback (next_leaf floored above it)");
-    Check(with_vault > without_vault,
-          "7 negative control: dropping the vault too rolls next_leaf back — the vault is what closed the residual");
+    Check(with_vault >= pre, "the intact vault keeps the next leaf above the in-flight binding");
+    Check(!specie::walletd::wallet_unlock(ctx, PASS, ec2) && !ctx.km && !ctx.signer &&
+              ec2.find("signing-range vault is missing") != std::string::npos,
+          "losing the vault after local rollback keeps the enrolled wallet locked");
   }
 
   specie::walletd::wallet_lock(ctx);

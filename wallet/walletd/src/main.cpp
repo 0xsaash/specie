@@ -338,7 +338,12 @@ int main(int argc, char** argv) {
   ctx.origin_fresh_path = (fs::path(keys_dir) / "origin.fresh").string();
   ctx.vault_path = (fs::path(datadir) / "vault.bin").string();
   ctx.vault_location_path = (fs::path(datadir) / "vault.location").string();
-  specie::walletd::load_vault_location(ctx);
+  try {
+    specie::walletd::load_vault_location(ctx);
+  } catch (const std::exception& e) {
+    Log(std::string("cannot load wallet vault location: ") + e.what());
+    return 1;
+  }
   ctx.recovered_path = (fs::path(datadir) / "recovered.marker").string();
   ctx.backup_pending_path = (fs::path(datadir) / "backup.pending").string();
   ctx.vault_synced_path = (fs::path(datadir) / "vault.synced").string();

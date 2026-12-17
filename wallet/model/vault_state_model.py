@@ -55,6 +55,7 @@ class Folder:
     bindings_dat: FrozenSet[Binding] = frozenset()
     frozen_branches: FrozenSet[int] = frozenset()
     frozen_owners: FrozenSet[int] = frozenset()
+    local_ranges: FrozenSet[Claim] = frozenset()
     recovered: bool = False
     own_ids: FrozenSet[Tuple[FrozenSet[Claim], FrozenSet[Binding]]] = frozenset()
     exists: bool = False
@@ -201,7 +202,9 @@ class Model:
             bindings, _, owners = merge_bindings(bindings, f.replica[1])
             w = self.record_conflicts(w, d, ranges, owners)
         blob = (claims, bindings)
-        return w.with_folder(target, replace(w.folder(target), replica=blob, own_ids=f.own_ids | {blob}))
+        w = w.with_folder(target, replace(w.folder(target), replica=blob, own_ids=f.own_ids | {blob}))
+        w = w.with_folder(d, replace(w.folder(d), local_ranges=claims))
+        return w.with_mem(d, replace(w.mem(d), claims=claims))
 
     def autosave(self, w: World, d: str, checkpoint: bool = True) -> World:
         m = w.mem(d); target = m.vault_folder or d
@@ -230,7 +233,7 @@ class Model:
         w = w.with_mem(d, m)
         if not self.knobs.selfclaim_not_persisted: w = self.autosave(w, d, checkpoint=False)   # spec: a self-assigned range is durably recorded at once
         replica = w.folder(m.vault_folder or d).replica
-        if replica is None or not m.claims <= replica[0]:
+        if replica is None or not m.claims <= replica[0] or not m.claims <= w.folder(d).local_ranges:
             self.violations.append(("I_SELFCLAIM_DURABLE", f"{d} enrolled without persisting its claims"))
         return w
 
@@ -246,7 +249,9 @@ class Model:
         if rconf: trace_note.append("LEAF-RANGE CONFLICT (autoload)")
         w = w.with_mem(d, m)
         own = w.folder(d)
-        w = w.with_folder(d, replace(own, bindings_dat=bindings))
+        w = w.with_folder(d, replace(own, bindings_dat=bindings, local_ranges=m.claims))
+        if m.claims - f.replica[0]:
+            w = self.autosave(w, d, checkpoint=False)
         if not m.vault_synced and not m.recovered:
             w = w.with_mem(d, replace(w.mem(d), vault_synced=True))
             if self.knobs.autoload_stamps_tip: w = self.persist_synced(w, d, advance=True)
@@ -263,8 +268,10 @@ class Model:
         return w.with_mem(d, m)
 
     def unlock(self, w: World, d: str, trace_note: List[str]) -> World:
-        m = w.mem(d); f = w.folder(d); prev_claims = m.claims
-        m = replace(m, unlocked=True, bindings=f.bindings_dat | m.bindings,
+        m = w.mem(d); f = w.folder(d)
+        if w.folder(m.vault_folder or d).replica is None and (f.local_ranges or m.vault_folder):
+            return w.with_mem(d, replace(m, unlocked=False, claims=frozenset()))
+        m = replace(m, unlocked=True, claims=f.local_ranges, bindings=f.bindings_dat | m.bindings,
                     frozen_sticky=m.frozen_sticky | f.frozen_branches, frozen_owners=f.frozen_owners)
         w = w.with_mem(d, m)
         rep_before = (w.folder(m.vault_folder or d).replica or (frozenset(), frozenset()))[0]
@@ -399,7 +406,7 @@ class Model:
             claims.add((peer, br, split, hi))
         w = w.with_mem(d, replace(m, claims=frozenset(claims)))
         w = self.autosave(w, d)
-        return w, "OK"
+        return w, "REFUSED_FROZEN" if frozen_branches_of(w.mem(d), self.knobs) else "OK"
 
     def set_location(self, w: World, d: str, target: str) -> Tuple[World, str]:
         m = w.mem(d)
@@ -484,8 +491,9 @@ class Model:
         if kind == "install": w, out = self.fresh_install(w, a[1], note)
         elif kind == "copy": w, out = self.bringup_copy(w, a[1], a[2], note)
         elif kind == "pay": w, out = self.pay(w, a[1], note)
-        elif kind == "relock": w = self.relock_unlock(w, a[1], note); out = "OK"
-        elif kind == "boot": w = self.boot(w, a[1], note); out = "OK"
+        elif kind in ("relock", "boot"):
+            w = self.relock_unlock(w, a[1], note) if kind == "relock" else self.boot(w, a[1], note)
+            out = "OK" if w.mem(a[1]).unlocked else "REFUSED_VAULT"
         elif kind == "import": w, out = self.import_blob(w, a[1], a[2], note)
         elif kind == "rewrite": w, out = self.import_rewrite(w, a[1], note)
         elif kind == "setloc": w, out = self.set_location(w, a[1], a[2])

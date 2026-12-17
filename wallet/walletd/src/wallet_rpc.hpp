@@ -243,7 +243,7 @@ void load_vault_location(WalletContext& w);
 void build_bind_signer(WalletContext& w);
 
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
-void autosave_vault(WalletContext& w, bool checkpoint = true);
+void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);
 
 // True if blob is byte-identical to the replica this wallet last autosaved.
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob);

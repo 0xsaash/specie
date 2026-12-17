@@ -143,6 +143,8 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v) {
     p += 4;
     r.range.hi = get_u32(p);
     p += 4;
+    if (r.device_id.empty() || r.change > 1 || !r.range.valid())
+      return std::nullopt;
     c.ranges.push_back(std::move(r));
   }
   if (p != end)
@@ -174,6 +176,19 @@ std::array<uint8_t, 48> derive_vault_key(const std::array<uint8_t, 64>& bip39) {
     for (int k = 0; k < 4; k++)
       out[4 * i + k] = le[4 * i + (3 - k)];
   return out;
+}
+
+std::vector<uint8_t> Vault::encode_ranges(const std::vector<RangeRecord>& ranges) {
+  VaultContent content;
+  content.ranges = ranges;
+  return serialize_content(content);
+}
+
+std::optional<std::vector<RangeRecord>> Vault::decode_ranges(const std::vector<uint8_t>& bytes) {
+  auto content = parse_content(bytes);
+  if (!content || content->ranges.empty() || !content->bindings.empty() || !content->pending_allocs.empty())
+    return std::nullopt;
+  return std::move(content->ranges);
 }
 
 std::vector<uint8_t> Vault::seal(const std::array<uint8_t, 48>& vault_key, const VaultContent& content) {

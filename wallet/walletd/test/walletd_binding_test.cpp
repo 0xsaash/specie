@@ -432,6 +432,13 @@ int main() {
     specie::walletd::load_vault_location(ctx);
     Check(ctx.vault_path == (dir / "cloud" / "vault.bin").string(),
           "location marker retargets vault_path (cloud folder) across restart");
+    fs::remove(dir / "cloud");
+    auto offline = make_ctx(dir);
+    specie::walletd::load_vault_location(offline);
+    Check(offline.vault_path == ctx.vault_path, "an offline vault location never falls back to the default replica");
+    std::string err;
+    Check(!specie::walletd::wallet_unlock(offline, PASS, err) && !offline.signer,
+          "an enrolled wallet stays locked when its configured directory is offline");
   }
 
   fs::remove_all(dir);
@@ -922,9 +929,60 @@ int main() {
       refused = true;
     }
     Check(refused, "enroll REFUSES a grant dipping below the RETIRED index's cursor (was: index-0-only allowed it)");
+    std::vector<uint8_t> before_grant;
+    Check(read_file(w.vault_path, before_grant), "save the original single-device replica");
     const auto grants = specie::walletd::enroll_device(w, "device-B", 1000);
     Check(grants.size() == 2 && grants[0].grantee.range.lo > 5000,
           "enroll: a safe grant carves both branches, slice ABOVE the retired cursor");
+    std::vector<uint8_t> after_grant;
+    Check(read_file(w.vault_path, after_grant), "successful grant reached the replica");
+    const fs::path peer = de / "B";
+    fs::create_directories(peer / "keys");
+    fs::copy_file(de / "seed.enc", peer / "seed.enc");
+    auto open_peer = [&] {
+      auto b = make_ctx(peer);
+      b.device_id = "device-B";
+      return b;
+    };
+    auto b = open_peer();
+    atomic_write(b.vault_path, after_grant);
+    Check(specie::walletd::wallet_unlock(b, PASS, err), "open device B with its assigned ranges");
+    if (!b.signer)
+      return 1;
+    for (const auto& g : grants)
+      Check(b.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
+            "B starts at the lower end of its grant");
+    specie::walletd::wallet_lock(b);
+    fs::remove(b.vault_path);
+    auto missing = open_peer();
+    Check(!specie::walletd::wallet_unlock(missing, PASS, err) && !missing.signer,
+          "an enrolled wallet stays locked with its replica missing");
+    atomic_write(b.vault_path, {1, 2, 3});
+    auto corrupt = open_peer();
+    Check(!specie::walletd::wallet_unlock(corrupt, PASS, err) && !corrupt.signer,
+          "an unauthenticated replica cannot authorize self-enrolment");
+    atomic_write(b.vault_path, before_grant);
+    auto stale = open_peer();
+    Check(specie::walletd::wallet_unlock(stale, PASS, err), "merge an older authentic replica with local grants");
+    if (!stale.signer)
+      return 1;
+    for (const auto& g : grants)
+      Check(stale.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
+            "the stale replica cannot widen or erase B's assignment");
+    specie::walletd::wallet_lock(stale);
+    atomic_write((peer / "keys" / "ranges.dat").string(), {0});
+    auto bad_local = open_peer();
+    Check(!specie::walletd::wallet_unlock(bad_local, PASS, err) && !bad_local.signer,
+          "a malformed local range record refuses signing even with a valid replica");
+    fs::remove(w.vault_path);
+    fs::create_directory(w.vault_path);
+    bool write_refused = false;
+    try {
+      (void)specie::walletd::enroll_device(w, "device-D", 100);
+    } catch (const std::exception&) {
+      write_refused = true;
+    }
+    Check(write_refused && !w.signer, "failed grant replication returns no grant and locks the signer");
     specie::walletd::wallet_lock(w);
     fs::remove_all(de);
   }
