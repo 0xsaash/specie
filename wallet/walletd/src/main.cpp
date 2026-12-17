@@ -317,6 +317,14 @@ int main(int argc, char** argv) {
 
   specie::walletd::WalletContext ctx;
 
+  try {
+    ctx.installation_dir = specie::walletd::installation_directory();
+    if (ctx.installation_dir.empty())
+      throw std::runtime_error("wallet installation directory is unavailable");
+  } catch (const std::exception& e) {
+    Log(std::string("FATAL: ") + e.what());
+    return 1;
+  }
   ctx.min_peers = min_peers;
   ctx.net = net;
   ctx.allow_insecure_seed = allow_insecure_seed;
@@ -420,12 +428,13 @@ int main(int argc, char** argv) {
       return 1;
     }
     try {
+      const bool legacy_creation_state = specie::walletd::datadir_in_creation_state(ctx);
+      ctx.installation_device = specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net);
       ctx.km_store =
           std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(keys_dir, seed, account));
       ctx.vault_key = specie::wallet::derive_vault_key(seed);
       ctx.vault_key_ready = true;
       const bool legacy_first_keygen = !ctx.km_store->has_root(account);
-      const bool legacy_creation_state = specie::walletd::datadir_in_creation_state(ctx);
       if (legacy_first_keygen) {
         std::string cerr;
         if (!specie::walletd::declare_wallet_creation(ctx, seed, cerr)) {

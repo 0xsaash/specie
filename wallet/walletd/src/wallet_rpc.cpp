@@ -1076,6 +1076,13 @@ static bool write_marker_under_seed(const WalletContext& w,
   }
 }
 bool declare_wallet_creation(const WalletContext& w, const specie::wallet::Bip39Seed& seed, std::string& err) {
+  try {
+    if (const auto dir = w.signing_installation(); !dir.empty())
+      reserve_wallet_network(dir, seed, w.net);
+  } catch (const std::exception& e) {
+    err = e.what();
+    return false;
+  }
   const std::string p = created_pending_path(w);
   if (p.empty())
     return true;
@@ -4127,7 +4134,8 @@ RPCMethod walletunlock() {
         throw_if_passphrase_cooldown(w);
         std::string err;
         if (!wallet_unlock(w, req.params[0].get_str(), err)) {
-          if (specie::walletd::unlock_failure_is_demo_refusal(err))
+          if (specie::walletd::unlock_failure_is_demo_refusal(err) || err.starts_with("SEED_NETWORK_MISMATCH:") ||
+              err.starts_with("DEVICE_ENROLMENT_REQUIRED:"))
             throw JSONRPCError(RPC_WALLET_ERROR, err);
           note_passphrase_miss(w);
           throw JSONRPCError(RPC_WALLET_PASSPHRASE_INCORRECT, err);
@@ -4754,10 +4762,10 @@ bool restore_from_mnemonic(WalletContext& w,
   mnemonic = specie::wallet::bip39_canonicalize(mnemonic);
   std::vector<uint8_t> payload{'M'};
   payload.insert(payload.end(), mnemonic.begin(), mnemonic.end());
-  bool same_seed = seed_fp_matches(w, seed_fingerprint(specie::wallet::bip39_to_seed(mnemonic)));
+  specie::wallet::Bip39Seed master = specie::wallet::bip39_to_seed(mnemonic);
+  specie::wallet::ScopeWipe wipe_master(master);
+  bool same_seed = seed_fp_matches(w, seed_fingerprint(master));
   if (!same_seed && (!w.binding_path.empty() || has_state_file(range_store_path(w)))) {
-    specie::wallet::Bip39Seed master = specie::wallet::bip39_to_seed(mnemonic);
-    specie::wallet::ScopeWipe _master(master);
     const uint32_t acct = w.account;
     auto seed_for = [&master, acct](const specie::wallet::Path& p) -> specie::wallet::Seed {
       specie::wallet::Seed s{};
@@ -4812,6 +4820,15 @@ bool restore_from_mnemonic(WalletContext& w,
              "If this is your only device, pass sole_device=true to confirm.";
     return false;
   }
+  try {
+    if (const auto dir = w.signing_installation(); !dir.empty())
+      reserve_wallet_network(dir, master, w.net, same_seed ? w.keys_dir : "");
+  } catch (const std::exception& e) {
+    err = e.what();
+    sodium_memzero(payload.data(), payload.size());
+    sodium_memzero(mnemonic.data(), mnemonic.size());
+    return false;
+  }
   std::error_code ec;
   if (!same_seed && !w.recovered_path.empty()) {
     try {
@@ -4827,6 +4844,7 @@ bool restore_from_mnemonic(WalletContext& w,
     if (!w.keys_dir.empty()) {
       std::filesystem::remove(range_store_path(w));
       std::filesystem::remove(sfs::path(w.keys_dir) / "device_id");
+      std::filesystem::remove(sfs::path(w.keys_dir) / "device.ticket");
       w.device_id.clear();
     }
     std::filesystem::remove(std::filesystem::path(w.keys_dir) / "keychain", ec);
@@ -5058,6 +5076,8 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
   }
   const bool creation_state_before_unlock = datadir_in_creation_state(w);
   try {
+    if (const auto dir = w.signing_installation(); !dir.empty())
+      w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net);
     w.km_store =
         std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(w.keys_dir, seed, w.account));
     w.vault_key = specie::wallet::derive_vault_key(seed);
@@ -5133,7 +5153,9 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     w.vault_key_ready = false;
     sodium_memzero(w.vault_key.data(), w.vault_key.size());
     w.used_coins.clear();
-    err = std::string("locked: a safety-critical state file failed its integrity check — ") + e.what();
+    err = e.what();
+    if (!err.starts_with("SEED_NETWORK_MISMATCH:") && !err.starts_with("DEVICE_ENROLMENT_REQUIRED:"))
+      err = "locked: a safety-critical state file failed its integrity check — " + err;
     return false;
   }
   note_wallet_activity();
@@ -5310,7 +5332,34 @@ void build_bind_signer(WalletContext& w) {
   if (has_state_file(idp) && !has_state_file(range_store_path(w)))
     throw std::runtime_error("local signing-range and vault writer record is missing");
   load_ranges(w);
-  if (w.device_id.empty()) {
+  if (!w.signing_installation().empty()) {
+    if (!w.installation_device)
+      throw std::runtime_error("wallet installation identity is unavailable");
+    w.device_id = w.installation_device->id;
+    std::vector<uint8_t> display_id;
+    const auto status = read_file_status(idp, display_id);
+    if (status == ReadStatus::Unreadable)
+      throw std::runtime_error("wallet device_id is unreadable");
+    if (w.installation_device->primary && status == ReadStatus::Ok &&
+        std::string(display_id.begin(), display_id.end()) != w.device_id)
+      throw std::runtime_error("wallet device_id does not match the registered primary signer");
+    if (!w.installation_device->primary) {
+      auto granted = [&](const std::vector<RangeRecord>& records) {
+        return !effective_ranges(records, w.device_id, 0).empty() && !effective_ranges(records, w.device_id, 1).empty();
+      };
+      // An enrolled copy can retain its grants in the authenticated local range record.
+      // A new identity needs a grant before autoload may modify the shared replica.
+      if (!granted(w.ranges)) {
+        std::vector<uint8_t> bytes;
+        const auto replica =
+            read_file_status(w.vault_path, bytes) == ReadStatus::Ok ? Vault::open(w.vault_key, bytes) : std::nullopt;
+        if (!replica || !granted(replica->ranges))
+          throw std::runtime_error("DEVICE_ENROLMENT_REQUIRED: enrol device " + w.device_id +
+                                   " from an active wallet using enroldevice, place its authenticated vault at " +
+                                   w.vault_path + " and retry unlock");
+      }
+    }
+  } else if (w.device_id.empty()) {
     std::vector<uint8_t> raw;
     if (!idp.empty() && specie::wallet::read_file(idp, raw) && !raw.empty()) {
       w.device_id.assign(raw.begin(), raw.end());
@@ -5330,7 +5379,15 @@ void build_bind_signer(WalletContext& w) {
   const auto conflicts = autoload_vault(w);
   if (!conflicts.empty())
     wlog(LogLevel::Info, "vault", "*** DOUBLE-SIGN ALARM *** conflicting owners frozen during vault load");
-  ensure_device_enrolled(w, previously_enrolled);
+  const bool needs_grant = w.installation_device && !w.installation_device->primary;
+  if (!ensure_device_enrolled(w, previously_enrolled || needs_grant) && needs_grant)
+    throw std::runtime_error("DEVICE_ENROLMENT_REQUIRED: no usable grant for device " + w.device_id);
+  if (w.installation_device) {
+    const std::vector<uint8_t> id(w.device_id.begin(), w.device_id.end());
+    std::vector<uint8_t> old;
+    if (!specie::wallet::read_file(idp, old) || old != id)
+      specie::wallet::atomic_write(idp, id);
+  }
   {
     WalletContext* wr = &w;
     w.signer->set_device(w.device_id, [wr]() { return usable_ranges(*wr); });

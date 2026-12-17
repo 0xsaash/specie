@@ -11,6 +11,7 @@
 #ifndef SPECIE_WALLETD_WALLET_RPC_HPP
 #define SPECIE_WALLETD_WALLET_RPC_HPP
 
+#include "installation.hpp"
 #include "specie/wallet/address.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/chain_client.h"
@@ -71,6 +72,11 @@ struct WalletContext {
   specie::wallet::HighWater highwater;
   std::string highwater_path;
   std::string vault_path;
+  std::filesystem::path installation_dir;
+  std::filesystem::path signing_installation() const {
+    return installation_dir.empty() ? installation_directory() : installation_dir;
+  }
+  std::optional<SigningIdentity> installation_device;
   std::string device_id;
   std::vector<specie::wallet::RangeRecord> ranges;
   specie::wallet::VaultSequences vault_sequences;

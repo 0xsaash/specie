@@ -11,7 +11,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_library(
   specie_walletd STATIC
-  src/real_chain_client.cpp src/wallet_rpc.cpp src/wallet_server.cpp
+  src/installation.cpp src/installation_directory.cpp src/real_chain_client.cpp src/wallet_rpc.cpp src/wallet_server.cpp
   src/wallet_log.cpp src/node_tx.cpp)
 target_include_directories(specie_walletd
                            PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -37,13 +37,17 @@ if(BUILD_TESTING)
   target_compile_options(walletd_smoke_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_smoke_test COMMAND walletd_smoke_test)
 
+  add_library(walletd_fixture_installation OBJECT test/fixture_installation_directory.cpp)
+  target_link_libraries(walletd_fixture_installation PRIVATE specie_walletd)
+  add_executable(walletd_boot_fixture src/main.cpp $<TARGET_OBJECTS:walletd_fixture_installation>)
+  target_link_libraries(walletd_boot_fixture PRIVATE specie_walletd)
   add_executable(walletd_seed_boot_test test/walletd_seed_boot_test.cpp)
   target_link_libraries(walletd_seed_boot_test PRIVATE specie_walletd)
   target_compile_options(walletd_seed_boot_test PRIVATE -w -UNDEBUG)
   target_compile_definitions(
     walletd_seed_boot_test
-    PRIVATE SPECIE_WALLETD_BIN="$<TARGET_FILE:specie-walletd>")
-  add_dependencies(walletd_seed_boot_test specie-walletd)
+    PRIVATE SPECIE_WALLETD_BIN="$<TARGET_FILE:walletd_boot_fixture>")
+  add_dependencies(walletd_seed_boot_test walletd_boot_fixture)
   add_test(NAME walletd_seed_boot_test COMMAND walletd_seed_boot_test)
 
   add_executable(walletd_lifecycle_test test/walletd_lifecycle_test.cpp)
@@ -229,6 +233,12 @@ if(BUILD_TESTING)
   target_compile_options(walletd_datadir_lock_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_datadir_lock_test COMMAND walletd_datadir_lock_test)
 
+  add_executable(walletd_installation_identity_test test/walletd_installation_identity_test.cpp)
+  target_link_libraries(walletd_installation_identity_test PRIVATE specie_walletd)
+  target_compile_definitions(walletd_installation_identity_test PRIVATE SPECIE_WALLETD_BIN="$<TARGET_FILE:walletd_boot_fixture>")
+  add_dependencies(walletd_installation_identity_test walletd_boot_fixture)
+  add_test(NAME walletd_installation_identity_test COMMAND walletd_installation_identity_test)
+
   add_executable(walletd_vault_test test/walletd_vault_test.cpp)
   target_link_libraries(walletd_vault_test PRIVATE specie_walletd)
   target_compile_options(walletd_vault_test PRIVATE -w -UNDEBUG)
@@ -329,6 +339,13 @@ if(BUILD_TESTING)
     DIRECTORY
     PROPERTY TESTS)
   if(_walletd_tests)
+    # Model devices choose their own identity. Live boot tests supply an isolated
+    # installation shared by their daemon processes. Production resolves the OS account.
+    foreach(_t IN LISTS _walletd_tests)
+      if(TARGET ${_t})
+        target_sources(${_t} PRIVATE $<TARGET_OBJECTS:walletd_fixture_installation>)
+      endif()
+    endforeach()
     set_tests_properties(${_walletd_tests}
                          PROPERTIES ENVIRONMENT "SPECIE_AT_REST_FAST_KDF=1;SPECIE_TEST_TREE_CACHE=${CMAKE_BINARY_DIR}/test-tree-cache")
     set(_walletd_live_daemon_tests

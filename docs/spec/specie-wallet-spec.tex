@@ -565,6 +565,14 @@ Successful-sync accounting depends on enrollment topology:
   initial window of $W$ blocks and MUST persist that window's start height immediately.
 \end{itemize}
 
+\paragraph{Installation identity.}
+An installation MUST bind each seed to one network across its data directories and wallet accounts.
+It MUST refuse the seed on a different network before creating or replacing signing state.
+Opening a copy of a signing directory MUST require a new device identity and authenticated grants
+on both branches before signing. An installation MUST retain enough state outside the signing
+directory to distinguish a copy from its original. Copying a directory MUST NOT duplicate
+authority over its original device's leaves.
+
 \section{Leaf-range claims}\label{sec:ranges}
 Per-device leaf ranges partition signing authority across devices sharing a seed (Wallet
 Rule~\ref{wr:multidevice}). A range claim is a write-once record

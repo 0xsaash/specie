@@ -89,7 +89,11 @@ void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes) {
     fail("rename");
   fire("post_rename");
 
-  int dfd = ::open(dirname_of(path).c_str(), O_RDONLY);
+  sync_directory(dirname_of(path));
+}
+
+void sync_directory(const std::string& path) {
+  int dfd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (dfd < 0)
     fail("open dir");
   flush_and_close(dfd, "flush dir");

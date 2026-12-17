@@ -3,6 +3,30 @@
 The wallet talks to one node and does not validate blocks itself. This page explains what that
 means after a restore from the recovery phrase, and when receiving payments.
 
+## Opening a seed on a second network or device
+
+On a given OS user account, walletd reserves each seed for its first network, across all wallet
+directories and wallet accounts. The reservation lives in `~/.specie-wallet-installation`, outside
+the data directory. `SEED_NETWORK_MISMATCH` means the seed is already registered for another
+network. Use the original network for that seed and a separately generated seed for the other network.
+
+If you copy or move an enrolled wallet directory, opening it can report
+`DEVICE_ENROLMENT_REQUIRED` with a new device ID and a vault path. The path, filesystem and
+directory inode identify the local directory. The old device keeps its grants.
+
+1. On an active enrolled wallet, run `enroldevice` with the **new** ID and the number of leaves
+   to grant on each branch.
+2. Place the resulting authenticated vault at the exact path in the unlock message.
+3. Retry unlock on the copy. It can select leaves in its new ranges. The ID in the refusal stays
+   the same across retries at that location.
+
+Directories created before installation registration also need a fresh grant from an enrolled
+wallet. If no enrolled signer or authenticated grant survives, the copy stays locked. Keep the
+original signing directory and installation state intact. These checks cover one OS user's
+installation and ordinary directory copies. A separate installation opening only a mnemonic has
+no record of the first installation's network. Rolling back or cloning the entire OS account,
+including its installation state, can also remove the evidence used to distinguish copies.
+
 ## When an enrolled wallet's vault is missing
 
 If unlock reports that the configured signing-range vault is missing, keep the wallet data
