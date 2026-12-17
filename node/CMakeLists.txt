@@ -111,7 +111,6 @@ set(SPECIE_CHAINSTATE_SRC
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/block_commit.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/ledger_block_view.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/block_transition.cpp
-    ${PROJECT_SOURCE_DIR}/node/src/chainstate/bridge_abi.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/bridge_state.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/state_recovery.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/recovery.cpp

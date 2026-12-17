@@ -26,7 +26,7 @@ namespace {
 W12 Mk(uint32_t s) {
   W12 w{};
   for (int i = 0; i < 12; ++i)
-    w[i] = s * 0x9e3779b1u + (uint32_t)i;
+    w[i] = (s * 0x9e3779b1u + (uint32_t)i) % specie_core::KB::P;
   return w;
 }
 

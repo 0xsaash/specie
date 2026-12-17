@@ -229,37 +229,53 @@ unsafe fn read_kp_tree(p: *const u8) -> Option<crate::xmss_w24::KpSeed> {
 
 
 // spec: def:hash
-/// Two-to-one hash of two 48-byte words.
+/// Two-to-one hash of two canonical 48-byte words; returns SPECIE_ERR on null or non-canonical limbs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn specie_hash_h2(x: *const u8, y: *const u8, out: *mut u8) -> i32 {
     ffi_guard(move || {
     if x.is_null() || y.is_null() || out.is_null() { return SPECIE_ERR; }
-    let r = h2_bytes(&unsafe { rd48(x) }, &unsafe { rd48(y) });
+    let (xb, yb) = unsafe { (rd48(x), rd48(y)) };
+    let (Some(xw), Some(yw)) = (
+        crate::tx_wire::word_from_bytes_checked_12(&xb),
+        crate::tx_wire::word_from_bytes_checked_12(&yb),
+    ) else { return SPECIE_ERR };
+    let r = word_to_bytes_12(&hash_two_n12(consts(), &xw, &yw));
     unsafe { core::ptr::copy_nonoverlapping(r.as_ptr(), out, 48) };
     SPECIE_OK
     })
 }
 
-/// Coin commitment from amount, owner and salt; amount must not exceed 2^32 - 1.
+/// Coin commitment from amount, owner and salt; returns SPECIE_ERR on null or non-canonical limbs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn specie_commit(amount: u64, owner: *const u8, salt: *const u8, out: *mut u8) -> i32 {
     ffi_guard(move || {
     if owner.is_null() || salt.is_null() || out.is_null() { return SPECIE_ERR; }
     if amount > A_MAX { return SPECIE_INVALID; }
-    let r = commit_bytes(amount, &unsafe { rd48(owner) }, &unsafe { rd48(salt) });
+    let (ob, sb) = unsafe { (rd48(owner), rd48(salt)) };
+    let (Some(ow), Some(sw)) = (
+        crate::tx_wire::word_from_bytes_checked_12(&ob),
+        crate::tx_wire::word_from_bytes_checked_12(&sb),
+    ) else { return SPECIE_ERR };
+    let r = word_to_bytes_12(&commitment_of_12(consts(), amount, &ow, &sw));
     unsafe { core::ptr::copy_nonoverlapping(r.as_ptr(), out, 48) };
     SPECIE_OK
     })
 }
 
 // spec: def:mintcommit
-/// Bridge-lock mint commitment for a transaction; chain_id is a full 48-byte word.
+/// Bridge-lock mint commitment; returns SPECIE_ERR on null, mint_selector >= p, or non-canonical limbs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn specie_mint_commitment(chain_id: *const u8, mint_selector: u32, dest: *const u8, nonce: *const u8, out: *mut u8) -> i32 {
     ffi_guard(move || {
     if chain_id.is_null() || dest.is_null() || nonce.is_null() || out.is_null() { return SPECIE_ERR; }
     if mint_selector >= crate::tx_wire::P { return SPECIE_ERR; }
-    let r = mint_commitment_bytes(&unsafe { rd48(chain_id) }, mint_selector, &unsafe { rd48(dest) }, &unsafe { rd48(nonce) });
+    let (cb, db, nb) = unsafe { (rd48(chain_id), rd48(dest), rd48(nonce)) };
+    let (Some(cw), Some(dw), Some(nw)) = (
+        crate::tx_wire::word_from_bytes_checked_12(&cb),
+        crate::tx_wire::word_from_bytes_checked_12(&db),
+        crate::tx_wire::word_from_bytes_checked_12(&nb),
+    ) else { return SPECIE_ERR };
+    let r = word_to_bytes_12(&crate::hash::mint_commitment_12(consts(), mint_selector, &cw, &dw, &nw));
     unsafe { core::ptr::copy_nonoverlapping(r.as_ptr(), out, 48) };
     SPECIE_OK
     })
@@ -302,5 +318,32 @@ mod ffi_guard_tests {
         let got = ffi_guard(|| panic!("intentional: a primitive guard fired"));
         std::panic::set_hook(prev);
         assert_eq!(got, SPECIE_ERR, "a panic is contained and mapped to SPECIE_ERR");
+    }
+
+    #[test]
+    fn hash_commit_and_mint_reject_noncanonical_limbs_and_selector() {
+        use super::{specie_commit, specie_hash_h2, specie_mint_commitment};
+        let canon = [0u8; 48];
+        let mut noncanon_p = [0u8; 48];
+        noncanon_p[..4].copy_from_slice(&crate::tx_wire::P.to_le_bytes());
+        let mut noncanon_max = [0u8; 48];
+        noncanon_max[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let mut out = [0u8; 48];
+
+        unsafe {
+            assert_eq!(specie_hash_h2(canon.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_OK);
+            assert_eq!(specie_hash_h2(noncanon_p.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+            assert_eq!(specie_hash_h2(canon.as_ptr(), noncanon_max.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+
+            assert_eq!(specie_commit(100, canon.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_OK);
+            assert_eq!(specie_commit(100, noncanon_p.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+            assert_eq!(specie_commit(100, canon.as_ptr(), noncanon_max.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+
+            assert_eq!(specie_mint_commitment(canon.as_ptr(), 0, canon.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_OK);
+            assert_eq!(specie_mint_commitment(canon.as_ptr(), crate::tx_wire::P, canon.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+            assert_eq!(specie_mint_commitment(noncanon_p.as_ptr(), 0, canon.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+            assert_eq!(specie_mint_commitment(canon.as_ptr(), 0, noncanon_max.as_ptr(), canon.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+            assert_eq!(specie_mint_commitment(canon.as_ptr(), 0, canon.as_ptr(), noncanon_p.as_ptr(), out.as_mut_ptr()), SPECIE_ERR);
+        }
     }
 }

@@ -1587,4 +1587,44 @@ BOOST_AUTO_TEST_CASE(has_complete_reg_words_detects_missing_registration_params)
                       "registered chain lacking reg_words must fail completeness so startup rebuilds");
 }
 
+BOOST_AUTO_TEST_CASE(decode_rejects_noncanonical_word_in_bridge_dat) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-decode-noncanon-limb";
+  sfs::remove_all(dir);
+  {
+    BridgeState disk(dir);
+    (void)FundedChain(disk, 0x97, 500'000);
+    std::array<uint8_t, 32> bh{};
+    bh.fill(0x5B);
+    BOOST_REQUIRE(disk.Persist(9, bh));
+  }
+  const sfs::path f = dir / "bridge.dat";
+  std::vector<uint8_t> raw;
+  {
+    std::ifstream in(f, std::ios::binary);
+    raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  // File header (96 B) + blob header (magic 4 + ver 4 + reg.H 8 + reg.n 8 = 24 B) +
+  // sentinel entry 0 (172 B) + entry 1 idx (8 B) + entry 1 chain_id (48 B) -> entry 1 anchor_state limb 0.
+  constexpr size_t kFileHdr = 96;
+  constexpr size_t kRegEntry0 = 24;
+  constexpr size_t kRegEntrySize = 8 + 48 + 48 + 4 + 8 + 8 + 48;
+  constexpr size_t kAnchorLimb0 = kFileHdr + kRegEntry0 + kRegEntrySize + 8 + 48;
+  BOOST_REQUIRE(raw.size() > kAnchorLimb0 + 4);
+  constexpr uint32_t kP = specie_core::KB::P;
+  for (size_t i = 0; i < 4; ++i)
+    raw[kAnchorLimb0 + i] = static_cast<uint8_t>((kP >> (8 * i)) & 0xffu);
+  {
+    std::ofstream out(f, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+  }
+  {
+    BridgeState reloaded(dir);
+    BridgeState::Binding b{};
+    BOOST_CHECK_MESSAGE(!reloaded.LoadBound(b),
+                        "non-canonical word limb (== P) in bridge.dat must fail LoadBound so startup rebuilds");
+    BOOST_CHECK(!b.present);
+  }
+  sfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

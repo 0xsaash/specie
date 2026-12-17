@@ -58,8 +58,9 @@ checks = [
         "if n_rel == 0 || n_rel > specie_prover::registry_w24::MAX_BRIDGE_PROOFS as usize {",
         "if rb.len() != 4 + n_rel * REC_LEN {",
         "if pis.len() < 2 * RW + 3 * GW + 1 {",
-        "if vk.common.num_public_inputs < NET_OFF_CLASSED + NET_LIMBS {",
-        "if vk.common.num_public_inputs < HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS {",
+        "if vk.common.num_public_inputs < NET_OFF_CLASSED + NET_LIMBS || pis.len() < NET_OFF_CLASSED + NET_LIMBS {",
+        "if vk.common.num_public_inputs < HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS",
+        "|| pis.len() < HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS",
         "if pis.len() < hist_off + 12 + 12 * HIST_PEAKS { return Err(5); }",
     ]),
 ]
@@ -68,7 +69,7 @@ expected_shas = {
     "encoding.rs": "62ce393b1ad7d81fae9a1aef8fb10b53bdc3d31329d1ed10e12ce778bd8488a5",
     "canonicity.rs": "29368fe71bbb6906f370ee5a7ef186d9f9c1f5cca65d852491044faf6c6873e5",
     "history_w24.rs": "9b9cbc367b7ed7c1c620de60465fbf7266566ccc2e05b664e0fb541c91c9e304",
-    "abi.rs": "a2f84d06f6baeddc55fcdb40899175ca090c86a0ddc5ba9203f515563d029079",
+    "abi.rs": "36fad622750a380e033fc1c21287eac44517a56bc75c92b806cd5d7ad01fdea9",
 }
 for name, text, required in checks:
     actual = hashlib.sha256(text.encode()).hexdigest()

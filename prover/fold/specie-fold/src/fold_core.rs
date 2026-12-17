@@ -675,25 +675,31 @@ impl FoldCore {
         let class_index = SIG_CLASSES
             .iter()
             .position(|&cl| cl == load_class)
-            .ok_or(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound))?;
+            .ok_or(FoldFailReason::RuleScreenDisagreement(crate::fold_rc::RuleScreenSub::LoadClassInvalid))?;
 
         let matured: Vec<(u64, Word12, Word12)> =
             bundle.matured.iter().map(|m| (m.amount, m.owner, m.salt)).collect();
         let ParsedBlock {
             emission, coinbase, txs, releases, segs, sigmas, digits, kps, auths, leaf_indices, kp_trees,
             n_real, n_real_segs: _, active, txfe, slots,
-        } = crate::prove::parse_block_body(&c, body, h, &matured, load_class)
-            .ok_or(FoldFailReason::BundleDecode(BundleDecodeError::Truncated))?;
+        } = crate::prove::parse_block_body(&c, body, h, &matured, load_class).map_err(|e| match e {
+            crate::prove::BodyParseError::WireDecode => FoldFailReason::BundleDecode(BundleDecodeError::Truncated),
+            crate::prove::BodyParseError::RuleScreen(sub) => FoldFailReason::RuleScreenDisagreement(sub),
+        })?;
 
         if coinbase.is_empty() || coinbase.len() > specie_prover::state_machine::MAXCB {
-            return Err(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound));
+            return Err(FoldFailReason::RuleScreenDisagreement(
+                crate::fold_rc::RuleScreenSub::CoinbaseCountOutOfRange,
+            ));
         }
 
         let n_locks = txs.iter().filter(|t| t.lock.is_some()).count();
         let n_regs = txs.iter().filter(|t| t.reg_params.is_some()).count();
         let n_bridge_ops = specie_prover::registry_w24::bridge_op_count(n_locks, n_regs, releases.len());
         if !specie_prover::registry_w24::within_bridge_op_ceiling(n_locks, n_regs, releases.len()) {
-            return Err(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound));
+            return Err(FoldFailReason::RuleScreenDisagreement(
+                crate::fold_rc::RuleScreenSub::BridgeOpCeilingExceeded,
+            ));
         }
         if n_bridge_ops != bundle.bridge.len() {
             return Err(FoldFailReason::BundleDecode(BundleDecodeError::BridgeWitnessMismatch));

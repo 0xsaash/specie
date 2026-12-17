@@ -11,6 +11,7 @@
 #include <ledger/i_coin_state.hpp>
 #include <consensus/consensus_constants.h>
 
+#include <leveldb/db.h>
 #include <leveldb/env.h>
 #include <leveldb/status.h>
 #include <leveldb/slice.h>
@@ -271,6 +272,59 @@ BOOST_AUTO_TEST_CASE(read_paths_refuse_on_a_poisoned_engine) {
   BOOST_CHECK(!mp.present);
   BOOST_CHECK(cs.PeekCreates(1, slots) && slots.size() == 1 && slots[0] == 0);
   BOOST_CHECK(cs.TestAllocatorSnapshot(snap));
+  cfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(noncanonical_node_hash_in_leveldb_reports_corrupt) {
+  const cfs::path dir = FreshDir("specie-cs-noncanon-hash");
+  const int depth = static_cast<int>(specie::consensus::TREE_DEPTH);
+
+  const auto c1 = OneInsert(11), c2 = OneInsert(22);
+  {
+    CoinState cs(dir, depth);
+    BOOST_REQUIRE(!cs.FailedOpen());
+    Word r{};
+    BOOST_REQUIRE_EQUAL(RC(ApplySeed(cs, c1, r)), RC(CoinStateStatus::OK));
+    BOOST_REQUIRE_EQUAL(RC(ApplySeed(cs, c2, r)), RC(CoinStateStatus::OK));
+    BOOST_REQUIRE_EQUAL(RC(cs.Checkpoint()), RC(CoinStateStatus::OK));
+  }
+
+  // Corrupt limb 0 of the stored hash in every leaf node record ('n' key, leaf flag 1, 99 bytes)
+  // to the field modulus P = 0x7F000001. Layout: flag(1) + height(2) + key(48) + hash(48).
+  {
+    leveldb::Options opts;
+    leveldb::DB* raw_db = nullptr;
+    BOOST_REQUIRE(leveldb::DB::Open(opts, dir.string(), &raw_db).ok());
+    std::unique_ptr<leveldb::DB> db(raw_db);
+    std::unique_ptr<leveldb::Iterator> it(db->NewIterator(leveldb::ReadOptions()));
+    size_t mutated = 0;
+    for (it->Seek("n"); it->Valid(); it->Next()) {
+      const leveldb::Slice k = it->key();
+      if (k.empty() || k[0] != 'n')
+        break;
+      std::string v = it->value().ToString();
+      if (v.size() == 3 + 96 && (static_cast<uint8_t>(v[0]) & 1u) != 0) {
+        constexpr uint32_t kP = 0x7F000001u;
+        for (size_t i = 0; i < 4; ++i)
+          v[3 + 48 + i] = static_cast<char>((kP >> (8 * i)) & 0xffu);
+        BOOST_REQUIRE(db->Put(leveldb::WriteOptions(), k, v).ok());
+        ++mutated;
+      }
+    }
+    BOOST_REQUIRE_EQUAL(mutated, 2u);
+  }
+
+  {
+    CoinState cs(dir, depth);
+    BOOST_REQUIRE(!cs.FailedOpen());
+    specie::ledger::PlacedBlock spend;
+    Word w1{};
+    std::memcpy(w1.data(), c1.data() + 5, 48);
+    spend.txs.push_back({{{w1, 0}}, {}});
+    Word out_root{};
+    std::vector<uint8_t> rec;
+    BOOST_CHECK_EQUAL(RC(cs.ApplyPlaced(spend, out_root, rec)), RC(CoinStateStatus::CORRUPT));
+  }
   cfs::remove_all(dir);
 }
 

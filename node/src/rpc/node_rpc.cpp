@@ -117,6 +117,19 @@ specie::tx::Word WordFromHexParam(const UniValue& v, const char* name) {
   return w;
 }
 
+void RequireCanonicalWord(const specie::tx::Word& w, const char* name) {
+  if (!specie::tx::IsCanonicalWord(w))
+    throw JSONRPCError(RPC_INVALID_PARAMETER,
+                       std::string(name) +
+                           " is not a canonical Word (each 4-byte little-endian limb must be below the field modulus)");
+}
+
+specie::tx::Word CanonicalWordFromHexParam(const UniValue& v, const char* name) {
+  const specie::tx::Word w = WordFromHexParam(v, name);
+  RequireCanonicalWord(w, name);
+  return w;
+}
+
 const char* AcceptReason(specie::mempool::AcceptResult r) {
   using A = specie::mempool::AcceptResult;
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
@@ -1093,19 +1106,15 @@ RPCMethod submitreleaseblock() {
         auto& node = EnsureNodeContext(req.context);
         if (!node.IsRegtest() && !node.IsTestnet())
           throw JSONRPCError(RPC_METHOD_NOT_FOUND, "submitreleaseblock is refused on mainnet (test/relayer path)");
-        const specie::tx::Word owner = WordFromHexParam(req.params[0], "owner");
-        if (!specie::tx::IsCanonicalWord(owner))
-          throw JSONRPCError(
-              RPC_INVALID_PARAMETER,
-              "owner is not a canonical Word (each 4-byte little-endian limb must be below the field modulus)");
+        const specie::tx::Word owner = CanonicalWordFromHexParam(req.params[0], "owner");
         specie::tx::BlockRelease r;
-        r.chain_id = WordFromHexParam(req.params[1], "chain_id");
+        r.chain_id = CanonicalWordFromHexParam(req.params[1], "chain_id");
         const int64_t gross = req.params[2].getInt<int64_t>();
         if (gross < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be >= 0");
         r.gross = static_cast<uint64_t>(gross);
-        r.dest = WordFromHexParam(req.params[3], "dest");
-        r.nf = WordFromHexParam(req.params[4], "nf");
+        r.dest = CanonicalWordFromHexParam(req.params[3], "dest");
+        r.nf = CanonicalWordFromHexParam(req.params[4], "nf");
         r.index = req.params[8].isNull() ? 0u : static_cast<uint32_t>(req.params[8].getInt<int64_t>());
         std::vector<specie::tx::BlockRelease> releases{r};
         if (!req.params[9].isNull()) {
@@ -1116,8 +1125,8 @@ RPCMethod submitreleaseblock() {
             if (g < 0)
               throw JSONRPCError(RPC_INVALID_PARAMETER, "extra: gross must be >= 0");
             x.gross = static_cast<uint64_t>(g);
-            x.dest = WordFromHexParam(e.find_value("dest"), "dest");
-            x.nf = WordFromHexParam(e.find_value("nf"), "nf");
+            x.dest = CanonicalWordFromHexParam(e.find_value("dest"), "extra.dest");
+            x.nf = CanonicalWordFromHexParam(e.find_value("nf"), "extra.nf");
             releases.push_back(x);
           }
         }
@@ -1146,8 +1155,10 @@ RPCMethod submitreleaseblock() {
           const std::vector<unsigned char> pw = ParseHexV(req.params[7], "param_words");
           if (pw.size() != specie::tx::pw::COUNT * 48)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "param_words must be 5x48 = 240 bytes (480 hex)");
-          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i) {
             std::copy(pw.begin() + i * 48, pw.begin() + (i + 1) * 48, w.params[i].begin());
+            RequireCanonicalWord(w.params[i], "param_words");
+          }
         }
         std::vector<specie::tx::ReleaseWitness> witnesses;
         for (const uint32_t n : b_cnts) {
@@ -1217,19 +1228,15 @@ RPCMethod stagerelease() {
         auto& node = EnsureNodeContext(req.context);
         if (!node.IsRegtest() && !node.IsTestnet())
           throw JSONRPCError(RPC_METHOD_NOT_FOUND, "stagerelease is refused on mainnet (test/relayer path)");
-        const specie::tx::Word owner = WordFromHexParam(req.params[0], "owner");
-        if (!specie::tx::IsCanonicalWord(owner))
-          throw JSONRPCError(
-              RPC_INVALID_PARAMETER,
-              "owner is not a canonical Word (each 4-byte little-endian limb must be below the field modulus)");
+        const specie::tx::Word owner = CanonicalWordFromHexParam(req.params[0], "owner");
         specie::tx::BlockRelease r;
-        r.chain_id = WordFromHexParam(req.params[1], "chain_id");
+        r.chain_id = CanonicalWordFromHexParam(req.params[1], "chain_id");
         const int64_t gross = req.params[2].getInt<int64_t>();
         if (gross < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be >= 0");
         r.gross = static_cast<uint64_t>(gross);
-        r.dest = WordFromHexParam(req.params[3], "dest");
-        r.nf = WordFromHexParam(req.params[4], "nf");
+        r.dest = CanonicalWordFromHexParam(req.params[3], "dest");
+        r.nf = CanonicalWordFromHexParam(req.params[4], "nf");
         r.index = req.params[8].isNull() ? 0u : static_cast<uint32_t>(req.params[8].getInt<int64_t>());
         specie::tx::ReleaseWitness w;
         w.b_cnt = 1;
@@ -1245,8 +1252,10 @@ RPCMethod stagerelease() {
           const std::vector<unsigned char> pw = ParseHexV(req.params[7], "param_words");
           if (pw.size() != specie::tx::pw::COUNT * 48)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "param_words must be 5x48 = 240 bytes (480 hex)");
-          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i) {
             std::copy(pw.begin() + i * 48, pw.begin() + (i + 1) * 48, w.params[i].begin());
+            RequireCanonicalWord(w.params[i], "param_words");
+          }
         }
         if (!node.StageRelease(owner, {r}, {w}))
           throw JSONRPCError(
@@ -1334,13 +1343,13 @@ RPCMethod verifyrelease() {
         if (!node.IsRegtest() && !node.IsTestnet())
           throw JSONRPCError(RPC_METHOD_NOT_FOUND, "verifyrelease is refused on mainnet (test/relayer path)");
         specie::tx::BlockRelease r;
-        r.chain_id = WordFromHexParam(req.params[0], "chain_id");
+        r.chain_id = CanonicalWordFromHexParam(req.params[0], "chain_id");
         const int64_t gross = req.params[1].getInt<int64_t>();
         if (gross < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be >= 0");
         r.gross = static_cast<uint64_t>(gross);
-        r.dest = WordFromHexParam(req.params[2], "dest");
-        r.nf = WordFromHexParam(req.params[3], "nf");
+        r.dest = CanonicalWordFromHexParam(req.params[2], "dest");
+        r.nf = CanonicalWordFromHexParam(req.params[3], "nf");
         specie::tx::ReleaseWitness w;
         w.b_cnt = 1;
         {
@@ -1355,8 +1364,10 @@ RPCMethod verifyrelease() {
           const std::vector<unsigned char> pw = ParseHexV(req.params[6], "param_words");
           if (pw.size() != specie::tx::pw::COUNT * 48)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "param_words must be 5x48 = 240 bytes (480 hex)");
-          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i) {
             std::copy(pw.begin() + i * 48, pw.begin() + (i + 1) * 48, w.params[i].begin());
+            RequireCanonicalWord(w.params[i], "param_words");
+          }
         }
         std::string reason;
         const int32_t code = node.VerifyReleaseBundle(r, w, reason);

@@ -164,7 +164,7 @@ fn verify_aggregate_impl(
     {
         use crate::canonicity::{NET_LIMBS, NET_OFF_CLASSED};
         let net = crate::network_pins::network_of_genesis(gid_arr).ok_or(5)?;
-        if vk.common.num_public_inputs < NET_OFF_CLASSED + NET_LIMBS {
+        if vk.common.num_public_inputs < NET_OFF_CLASSED + NET_LIMBS || pis.len() < NET_OFF_CLASSED + NET_LIMBS {
             return Err(5);
         }
         let id = net.network_id();
@@ -179,7 +179,9 @@ fn verify_aggregate_impl(
     {
         use crate::canonicity::HIST_OFF_CLASSED;
         use specie_prover::history_w24::HIST_PEAKS;
-        if vk.common.num_public_inputs < HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS {
+        if vk.common.num_public_inputs < HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS
+            || pis.len() < HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS
+        {
             return Err(5);
         }
         let c24 = specie_prover::poseidon2_w24::Consts24::frozen();
@@ -680,58 +682,52 @@ pub unsafe extern "C" fn specie_accept_batch_release_stateless(
     reg_burn_contract: *const u8,
     reg_anchor: *const u8,
 ) -> i32 {
-    if releases_bytes.is_null() || proof_bytes.is_null() || vk_bytes.is_null()
-        || param_words.is_null() || reg_vk_commit.is_null() || reg_burn_contract.is_null() || reg_anchor.is_null()
-        || releases_len < 4 || proof_len == 0 || vk_len == 0
-    {
-        return -1;
-    }
-    let word = |p: *const u8| -> Option<specie_prover::poseidon2_w24::Word12> {
-        let a: &[u8; ROOT_LEN] = unsafe { &*(p as *const [u8; ROOT_LEN]) };
-        specie_prover::tx_wire::word_from_bytes_checked_12(a)
-    };
-    let (Some(rc_vk), Some(rc_burn), Some(rc_anchor)) = (word(reg_vk_commit), word(reg_burn_contract), word(reg_anchor))
-    else { return -2 };
-    debug_assert!(
-        rc_vk != specie_prover::poseidon2_w24::ZERO12
-            && rc_burn != specie_prover::poseidon2_w24::ZERO12
-            && rc_anchor != specie_prover::poseidon2_w24::ZERO12,
-        "specie_accept_batch_release_stateless: a registration-record word is ZERO12"
-    );
-    let pw_bytes = unsafe { &*(param_words as *const [u8; specie_prover::tx_wire::pw::COUNT * ROOT_LEN]) };
-    let Some(params) = parse_release_param_words(pw_bytes) else { return -2 };
-
-    let rb = unsafe { core::slice::from_raw_parts(releases_bytes, releases_len) };
-    let n_rel = u32::from_le_bytes([rb[0], rb[1], rb[2], rb[3]]) as usize;
-    const REC_LEN: usize = 48 + 8 + 48 + 48 + 4;
-    if n_rel == 0 || n_rel > specie_prover::registry_w24::MAX_BRIDGE_PROOFS as usize {
-        return crate::screen::ReleaseScreenVerdict::Malformed.code() as i32;
-    }
-    if rb.len() != 4 + n_rel * REC_LEN {
-        return crate::screen::ReleaseScreenVerdict::Malformed.code() as i32;
-    }
-    let mut releases = Vec::with_capacity(n_rel);
-    for k in 0..n_rel {
-        let off = 4 + k * REC_LEN;
-        let Some(chain_id) = specie_prover::tx_wire::word_from_bytes_checked_12(rb[off..off + 48].try_into().unwrap()) else { return -2 };
-        let gross = u64::from_le_bytes(rb[off + 48..off + 56].try_into().unwrap());
-        let Some(dest) = specie_prover::tx_wire::word_from_bytes_checked_12(rb[off + 56..off + 104].try_into().unwrap()) else { return -2 };
-        let Some(nf) = specie_prover::tx_wire::word_from_bytes_checked_12(rb[off + 104..off + 152].try_into().unwrap()) else { return -2 };
-        let idx = u32::from_le_bytes(rb[off + 152..off + 156].try_into().unwrap());
-        releases.push(specie_prover::tx_wire::WireReleaseGross { chain_id, gross, dest, nf, idx });
-    }
-    let witness = specie_prover::tx_wire::WireBatchWitness {
-        b_cnt: n_rel as u32,
-        proof_bytes: unsafe { core::slice::from_raw_parts(proof_bytes, proof_len) }.to_vec(),
-        vk_bytes: unsafe { core::slice::from_raw_parts(vk_bytes, vk_len) }.to_vec(),
-        param_words: params,
-    };
-    let c = specie_prover::poseidon2_w24::Consts24::frozen();
-    let common = crate::pipeline::canonical_batch_burn_common();
     match catch_unwind(AssertUnwindSafe(|| {
-        crate::screen::accept_batch_release_stateless(&c, &common, height, &releases, &witness, &rc_vk, &rc_burn, &rc_anchor)
+        if releases_bytes.is_null() || proof_bytes.is_null() || vk_bytes.is_null()
+            || param_words.is_null() || reg_vk_commit.is_null() || reg_burn_contract.is_null() || reg_anchor.is_null()
+            || releases_len < 4 || proof_len == 0 || vk_len == 0
+        {
+            return -1;
+        }
+        let word = |p: *const u8| -> Option<specie_prover::poseidon2_w24::Word12> {
+            let a: &[u8; ROOT_LEN] = unsafe { &*(p as *const [u8; ROOT_LEN]) };
+            specie_prover::tx_wire::word_from_bytes_checked_12(a)
+        };
+        let (Some(rc_vk), Some(rc_burn), Some(rc_anchor)) = (word(reg_vk_commit), word(reg_burn_contract), word(reg_anchor))
+        else { return -2 };
+        let pw_bytes = unsafe { &*(param_words as *const [u8; specie_prover::tx_wire::pw::COUNT * ROOT_LEN]) };
+        let Some(params) = parse_release_param_words(pw_bytes) else { return -2 };
+
+        let rb = unsafe { core::slice::from_raw_parts(releases_bytes, releases_len) };
+        let n_rel = u32::from_le_bytes([rb[0], rb[1], rb[2], rb[3]]) as usize;
+        const REC_LEN: usize = 48 + 8 + 48 + 48 + 4;
+        if n_rel == 0 || n_rel > specie_prover::registry_w24::MAX_BRIDGE_PROOFS as usize {
+            return crate::screen::ReleaseScreenVerdict::Malformed.code() as i32;
+        }
+        if rb.len() != 4 + n_rel * REC_LEN {
+            return crate::screen::ReleaseScreenVerdict::Malformed.code() as i32;
+        }
+        let mut releases = Vec::with_capacity(n_rel);
+        for k in 0..n_rel {
+            let off = 4 + k * REC_LEN;
+            let Some(chain_id) = specie_prover::tx_wire::word_from_bytes_checked_12(rb[off..off + 48].try_into().unwrap()) else { return -2 };
+            let gross = u64::from_le_bytes(rb[off + 48..off + 56].try_into().unwrap());
+            let Some(dest) = specie_prover::tx_wire::word_from_bytes_checked_12(rb[off + 56..off + 104].try_into().unwrap()) else { return -2 };
+            let Some(nf) = specie_prover::tx_wire::word_from_bytes_checked_12(rb[off + 104..off + 152].try_into().unwrap()) else { return -2 };
+            let idx = u32::from_le_bytes(rb[off + 152..off + 156].try_into().unwrap());
+            releases.push(specie_prover::tx_wire::WireReleaseGross { chain_id, gross, dest, nf, idx });
+        }
+        let witness = specie_prover::tx_wire::WireBatchWitness {
+            b_cnt: n_rel as u32,
+            proof_bytes: unsafe { core::slice::from_raw_parts(proof_bytes, proof_len) }.to_vec(),
+            vk_bytes: unsafe { core::slice::from_raw_parts(vk_bytes, vk_len) }.to_vec(),
+            param_words: params,
+        };
+        let c = specie_prover::poseidon2_w24::Consts24::frozen();
+        let common = crate::pipeline::canonical_batch_burn_common();
+        crate::screen::accept_batch_release_stateless(&c, &common, height, &releases, &witness, &rc_vk, &rc_burn, &rc_anchor).code() as i32
     })) {
-        Ok(v) => v.code() as i32,
+        Ok(rc) => rc,
         // A caught panic is a local verifier fault (negative), never a positive submitter-fault reject.
         Err(_) => -3,
     }
@@ -802,5 +798,42 @@ mod history_receipt_abi_tests {
             verify_history_receipt_against_pis(&pis, HIST_OFF_CLASSED, net, 0, &bad_bytes, &[]),
             Err(8)
         );
+    }
+}
+
+#[cfg(test)]
+mod release_abi_tests {
+    use super::specie_accept_batch_release_stateless;
+
+    #[test]
+    fn zero_registration_words_return_reject_not_abort_in_debug_profile() {
+        let mut rel = vec![0u8; 4 + 156];
+        rel[0..4].copy_from_slice(&1u32.to_le_bytes());
+        rel[4 + 48..4 + 56].copy_from_slice(&100_000u64.to_le_bytes());
+        let proof = [0xABu8; 16];
+        let vk = [0xCDu8; 16];
+        let params = [0u8; specie_prover::tx_wire::pw::COUNT * 48];
+        let mut nonzero = [0u8; 48];
+        nonzero[0] = 1;
+        let zero = [0u8; 48];
+
+        for (vk_c, burn_c, anc) in [(&zero, &nonzero, &nonzero), (&nonzero, &zero, &nonzero), (&nonzero, &nonzero, &zero)] {
+            let rc = unsafe {
+                specie_accept_batch_release_stateless(
+                    specie_prover::state_machine::AGG_LAG + 2,
+                    rel.as_ptr(),
+                    rel.len(),
+                    proof.as_ptr(),
+                    proof.len(),
+                    vk.as_ptr(),
+                    vk.len(),
+                    params.as_ptr(),
+                    vk_c.as_ptr(),
+                    burn_c.as_ptr(),
+                    anc.as_ptr(),
+                )
+            };
+            assert!(rc > 0, "zero registration word must yield deterministic positive reject, not abort or {rc}");
+        }
     }
 }

@@ -4637,36 +4637,28 @@ void NodeContext::ProduceBundleUpTo() {
   case specie::consensus::fold::DriveResult::Cancelled:
     m_producer_failed_height.store(-1);
     break;
-  case specie::consensus::fold::DriveResult::Halted:
-  case specie::consensus::fold::DriveResult::Stalled:
+  case specie::consensus::fold::DriveResult::Halted: {
+    const int failed_h = static_cast<int>(new_cov) + 1;
+    m_producer_failed_height.store(failed_h);
+    LOG_ERROR("aggproof(bundle): producer HALTED at block@{} — prover disagreed with the node's "
+              "consensus verdict (permanent fault; coverage withheld above cov+AGG_LAG until resolved).",
+              failed_h);
+    break;
+  }
+  case specie::consensus::fold::DriveResult::Stalled: {
+    const int failed_h = static_cast<int>(new_cov) + 1;
+    m_producer_failed_height.store(failed_h);
+    LOG_WARN("aggproof(bundle): producer STALLED at block@{} after bundle reconcile — coverage "
+             "withheld above cov+AGG_LAG until it clears (relay / retry / operator).",
+             failed_h);
+    break;
+  }
   case specie::consensus::fold::DriveResult::SystemError: {
     const int failed_h = static_cast<int>(new_cov) + 1;
     m_producer_failed_height.store(failed_h);
-    bool is_bridge = false;
-    {
-      LOCK(::cs_main);
-      uint256 fid;
-      specie::tx::BlockBody bb;
-      int bh{};
-      if (ActiveBlockId(failed_h, fid) && GetBlockBody(fid.ToString(), bb, bh)) {
-        is_bridge = !bb.releases.empty();
-        for (const auto& t : bb.txs)
-          if (t.version == 2 || t.version == 3) {
-            is_bridge = true;
-            break;
-          }
-      }
-    }
-    if (is_bridge)
-      LOG_WARN("aggproof(bundle): producer STALLED at block@{} — it carries bridge ops "
-               "(register/lock/release) and the daemon rejected the stream-2 bridge witness "
-               "(RegPath/RegSplice/NullSplice against R_{{H-1}}). Non-bridge production is unaffected.",
-               failed_h);
-    else
-      LOG_WARN("aggproof(bundle): producer could not cover block@{} (DriveResult {}) — production "
-               "withholds coverage above cov+AGG_LAG until it clears (relay / retry / operator).",
-               failed_h,
-               static_cast<int>(r));
+    LOG_WARN("aggproof(bundle): producer hit local/daemon SystemError at block@{} — coverage "
+             "withheld above cov+AGG_LAG until the prover recovers.",
+             failed_h);
     break;
   }
   }

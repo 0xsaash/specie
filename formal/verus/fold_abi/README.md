@@ -9,9 +9,9 @@ Isolated, zero-trust (`verus --no-cheating`) **verified model** of the C-ABI fra
   - Enforced file SHA-256 pins + layout/guard anchors in `verify.sh` across all 4 production files.
   - Automated differential test `formal/verus/diff_tests/tests/diff_all.rs::diff_02_fold_abi` verifying exact production constants (`AGG_MAGIC`, `AGG_VERSION`, `MAX_AGG_SIZE`, `NET_OFF_CLASSED`, `HIST_OFF_CLASSED`, `HIST_PEAKS`) and C-ABI fail-closed null-input rejection (`specie_verify_aggregate`).
 - **Caller / enforcement scope:** `specie-fold/src/{encoding, canonicity, abi}.rs` is live production code linked by the C++ node.
-- **Noted static boundaries:**
-  - `verify_aggregate_impl` in `abi.rs` checks `vk.common.num_public_inputs` (which `vk.verify()` binds to `proof.public_inputs.len()`) before indexing `pis`.
-  - `verify_history_receipt_against_pis` in `abi.rs` computes `hist_off + 12 + 12 * HIST_PEAKS` without `checked_add` on the `pub fn` argument `hist_off` (callers pass `HIST_OFF_CLASSED = 151`).
+- **Bounds checked in production:**
+  - `verify_aggregate_impl` in `abi.rs` checks both `vk.common.num_public_inputs` (which `vk.verify()` binds to `proof.public_inputs.len()`) and `pis.len()` before indexing `pis`.
+  - `verify_history_receipt_against_pis` in `abi.rs` rejects a `hist_off` whose `checked_add` overflows, and a `pis` shorter than the history block.
 - **Mutant scope:** The 5 negative mutation controls mutate the Verus model and verify specification strength; production constants and C-ABI fail-closed behavior are checked by `diff_02_fold_abi`.
 
 ## Proved Properties (of the Verified Model)
@@ -34,5 +34,5 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_02_fold_abi
   - `encoding.rs`: `62ce393b1ad7d81fae9a1aef8fb10b53bdc3d31329d1ed10e12ce778bd8488a5`
   - `canonicity.rs`: `29368fe71bbb6906f370ee5a7ef186d9f9c1f5cca65d852491044faf6c6873e5`
   - `history_w24.rs`: `9b9cbc367b7ed7c1c620de60465fbf7266566ccc2e05b664e0fb541c91c9e304`
-  - `abi.rs`: `a2f84d06f6baeddc55fcdb40899175ca090c86a0ddc5ba9203f515563d029079`
+  - `abi.rs`: `36fad622750a380e033fc1c21287eac44517a56bc75c92b806cd5d7ad01fdea9`
 - Result: `35 verified, 0 errors` (`~0.63 s`), `5/5` model mutants killed, `0` trusted directives.

@@ -98,8 +98,10 @@ static inline void internal_linear_layer_24(uint32_t* s) {
   for (int i = 0; i < 24; i++)
     s[i] = F::add(scaled_full, F::mul(s[i], DIAG24[i]));
 }
-// In-place width-24 Poseidon2 permutation.
+// In-place width-24 Poseidon2 permutation; every input limb must be a canonical residue < P.
 static inline void permute24(uint32_t* s) {
+  for (int i = 0; i < 24; i++)
+    SPECIE_ENSURE(s[i] < KB::P, "permute24: non-canonical limb (>= p) -- consensus input violation");
   external_linear_layer_24(s);
   for (int k = 0; k < 4; k++) {
     for (int i = 0; i < 24; i++)

@@ -239,6 +239,13 @@ impl Drop for TraceSlotsGuard {
     fn drop(&mut self) { specie_prover::air::block_tx24::set_trace_slots(self.0.take()); }
 }
 
+/// Typed failure from `parse_block_body`, separating wire framing from duplicated consensus rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyParseError {
+    WireDecode,
+    RuleScreen(crate::fold_rc::RuleScreenSub),
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn parse_block_body(
     c: &specie_prover::poseidon2_w24::Consts24,
@@ -246,7 +253,8 @@ pub(crate) fn parse_block_body(
     h: u64,
     matured: &[(u64, Word12, Word12)],
     load_class: usize,
-) -> Option<ParsedBlock> {
+) -> Result<ParsedBlock, BodyParseError> {
+    use crate::fold_rc::RuleScreenSub;
     use specie_prover::air::block_tx24::{Op, Seg};
     use specie_prover::digest_w24::message_digits;
     use specie_prover::hash::coinbase_salt_12;
@@ -254,7 +262,8 @@ pub(crate) fn parse_block_body(
     use specie_prover::wots_w24::{KpSeed, CHAINS};
     use specie_prover::xmss_sig;
         let (_coinbase_total, coinbase, matured_slots, txs, mut releases, _batch_witnesses) =
-            specie_prover::tx_wire::deserialize_producer_body_batch_v2(body)?;
+            specie_prover::tx_wire::deserialize_producer_body_batch_v2(body)
+                .ok_or(BodyParseError::WireDecode)?;
         let emission = specie_prover::state_machine::emission(h);
         // spec: rule:releaseheight
         if h <= specie_prover::state_machine::AGG_LAG {
@@ -273,7 +282,8 @@ pub(crate) fn parse_block_body(
             slots.push(0);
         }
         if matured_slots.len() != matured.len() {
-            return { fold_reject_at(line!()); None };
+            fold_reject_at(line!());
+            return Err(BodyParseError::RuleScreen(RuleScreenSub::MaturedCountMismatch));
         }
         // spec: def:execroot
         for ((amt, owner, salt), slot) in matured.iter().zip(&matured_slots) {
@@ -287,7 +297,11 @@ pub(crate) fn parse_block_body(
         let mut leaf_indices: Vec<u32> = Vec::new();
         let mut kp_trees: Vec<specie_prover::xmss_w24::KpSeed> = Vec::new();
         for tx in &txs {
-            let d = dig(&c, tx, specie_prover::signing_domain::trace_signing_domain()).ok()?;
+            let d = dig(&c, tx, specie_prover::signing_domain::trace_signing_domain())
+                .map_err(|_| {
+                    fold_reject_at(line!());
+                    BodyParseError::RuleScreen(RuleScreenSub::TxDigestFailed)
+                })?;
             let md = message_digits(&c, &d);
             let del_op = if tx.lock.is_some() { Op::InputDeleteLock } else { Op::InputDelete };
             for inp in &tx.inputs {
@@ -307,14 +321,18 @@ pub(crate) fn parse_block_body(
                 slots.push(0);
             }
             for inp in &tx.inputs {
-                let sig = xmss_sig::deserialize(&inp.sig)?;
+                let sig = xmss_sig::deserialize(&inp.sig).ok_or_else(|| {
+                    fold_reject_at(line!());
+                    BodyParseError::RuleScreen(RuleScreenSub::SignatureInvalid)
+                })?;
                 if !xmss_sig::verify(&c, &inp.owner, &d, &sig) {
                     if std::env::var("FOLD_BUILD_WHY").is_ok() {
                         eprintln!("FOLD_BUILD_WHY: sig verify FAILED  domain={:?} amount={} owner[0]={:?} dig[0..3]={:?}",
                             specie_prover::signing_domain::trace_signing_domain(),
                             inp.amount, inp.owner[0], &d[..3]);
                     }
-                    return { fold_reject_at(line!()); None };
+                    fold_reject_at(line!());
+                    return Err(BodyParseError::RuleScreen(RuleScreenSub::SignatureInvalid));
                 }
                 sigmas.push(sig.wots.sigma);
                 kps.push(sig.wots.kp);
@@ -333,10 +351,12 @@ pub(crate) fn parse_block_body(
         let n_real = sigmas.len();
         let n_real_segs = segs.len();
         let Some(max_segs) = load_class.checked_mul(8).and_then(|x| x.checked_sub(1)) else {
-            return { fold_reject_at(line!()); None };
+            fold_reject_at(line!());
+            return Err(BodyParseError::RuleScreen(RuleScreenSub::CapacityClassExceeded));
         };
         if n_real > load_class || n_real_segs > max_segs {
-            return { fold_reject_at(line!()); None };
+            fold_reject_at(line!());
+            return Err(BodyParseError::RuleScreen(RuleScreenSub::CapacityClassExceeded));
         }
         {
             use specie_prover::poseidon2::F;
@@ -367,7 +387,7 @@ pub(crate) fn parse_block_body(
 
         let txfe: Vec<(u64, u64)> = txs.iter().map(|tx| (tx.fee_max, tx.expiry_height)).collect();
     slots.resize(segs.len(), 0);
-    Some(ParsedBlock {
+    Ok(ParsedBlock {
         emission, coinbase, txs, releases, segs, sigmas, digits, kps, auths, leaf_indices, kp_trees,
         n_real, n_real_segs, active, txfe, slots,
     })
@@ -396,7 +416,7 @@ pub fn place_body_against(
         }
     }
     let pre = serialize_producer_body_batch_v2(&coinbase, &vec![0u32; matured.len()], &txs, &releases, &witnesses);
-    let parsed = parse_block_body(&c, &pre, h, matured, load_class)?;
+    let parsed = parse_block_body(&c, &pre, h, matured, load_class).ok()?;
     let slots = policy_slots(&c, &parsed.segs, tree, &parsed.active);
     let mut si = coinbase.len();
     let matured_slots: Vec<u32> = (0..matured.len()).map(|k| slots[si + k]).collect();
@@ -566,7 +586,7 @@ impl FoldProver {
     pub fn derive_bundle_from_body(&self, body: &[u8], h: u64, load_class: usize) -> Option<crate::bundle::WitnessBundle> {
         let c = specie_prover::poseidon2_w24::Consts24::frozen();
         let mat_slot = self.ring.slot_of(h);
-        let ParsedBlock { segs, active, txs, releases, slots, .. } = parse_block_body(&c, body, h, &self.matured_buf[mat_slot], load_class)?;
+        let ParsedBlock { segs, active, txs, releases, slots, .. } = parse_block_body(&c, body, h, &self.matured_buf[mat_slot], load_class).ok()?;
         specie_prover::air::block_tx24::check_placement(&c, &segs, &self.tree, &active, &slots).ok()?;
         let _slots_guard = TraceSlotsGuard::set(slots);
         let mut bundle = derive_witness_bundle(&self.tree, &self.ring, &self.matured_buf, &segs, &active, h);
@@ -920,8 +940,8 @@ impl FoldProver {
             emission, coinbase, txs, releases, segs, sigmas, digits, kps, auths, leaf_indices, kp_trees,
             n_real, n_real_segs: _, active, txfe, slots,
         } = match parse_block_body(&c, body, h, &self.matured_buf[mat_slot], load_class) {
-            Some(x) => x,
-            None => { fold_reject_at(line!()); return None }
+            Ok(x) => x,
+            Err(_) => { fold_reject_at(line!()); return None }
         };
         if let Err(e) = specie_prover::air::block_tx24::check_placement(&c, &segs, &self.tree, &active, &slots) {
             if std::env::var("SPECIE_FOLD_DEBUG").is_ok() {
@@ -1428,14 +1448,36 @@ mod coinbase_subsidy_tests {
                 WireTx::v1(realized + security, height + 1000, vec![input], vec![output])
             });
             let total = emission(height) + security;
-            let body = tx_wire::serialize_producer_body(&[(total, rng.word())], &[tx]);
+            let body = tx_wire::serialize_producer_body(&[(total, rng.word())], &[tx.clone()]);
             let parsed = super::parse_block_body(&c, &body, height, &[], 128).expect("fee-bearing body parses");
             assert_eq!(parsed.coinbase.iter().map(|(a, _)| a).sum::<u64>(), total);
             assert_eq!(parsed.emission, emission(height), "the AIR adds fees to its scheduled-subsidy input");
 
-            let mut bad_total = body;
+            let mut bad_total = body.clone();
             bad_total[..8].copy_from_slice(&(total + 1).to_le_bytes());
-            assert!(super::parse_block_body(&c, &bad_total, height, &[], 128).is_none());
+            assert_eq!(super::parse_block_body(&c, &bad_total, height, &[], 128).err(), Some(super::BodyParseError::WireDecode));
+
+            // Matured count mismatch is a typed RuleScreen error, not WireDecode.
+            let dummy_matured = [(100u64, rng.word(), rng.word())];
+            assert_eq!(
+                super::parse_block_body(&c, &body, height, &dummy_matured, 128).err(),
+                Some(super::BodyParseError::RuleScreen(crate::fold_rc::RuleScreenSub::MaturedCountMismatch)),
+            );
+
+            // Capacity class exceeded (load_class = 0 for a 1-sig block) is a typed RuleScreen error.
+            assert_eq!(
+                super::parse_block_body(&c, &body, height, &[], 0).err(),
+                Some(super::BodyParseError::RuleScreen(crate::fold_rc::RuleScreenSub::CapacityClassExceeded)),
+            );
+
+            // Signature corruption is a typed RuleScreen error, not WireDecode.
+            let mut bad_sig_tx = tx.clone();
+            bad_sig_tx.inputs[0].sig[0] ^= 0x01;
+            let bad_sig_body = tx_wire::serialize_producer_body(&[(total, rng.word())], &[bad_sig_tx]);
+            assert_eq!(
+                super::parse_block_body(&c, &bad_sig_body, height, &[], 128).err(),
+                Some(super::BodyParseError::RuleScreen(crate::fold_rc::RuleScreenSub::SignatureInvalid)),
+            );
         }
     }
 }
@@ -1751,7 +1793,7 @@ mod op_stream_diff_export {
         use p3_field::PrimeField32;
         let producer = tx_wire::serialize_producer_body_batch_v2(coinbase, matured_slots, txs, releases, witnesses);
         let p = super::parse_block_body(c, &producer, h, matured, load_class)
-            .unwrap_or_else(|| panic!("production parse_block_body rejected vector {name}"));
+            .unwrap_or_else(|e| panic!("production parse_block_body rejected vector {name}: {e:?}"));
 
         let msgs: Vec<Word12> = p.digits.iter().take(p.n_real).map(|d| mb::sig_message(c, d)).collect();
         assert_eq!(p.slots.len(), p.segs.len(), "{name}: one recorded slot per segment");

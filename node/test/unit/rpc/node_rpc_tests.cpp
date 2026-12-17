@@ -676,6 +676,98 @@ BOOST_AUTO_TEST_CASE(getbridgemembership_ties_response_to_block_hash_and_header)
   std::filesystem::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(node_rpc_release_rpcs_reject_noncanonical_words) {
+  const std::any ctx = &m_node;
+  const std::string canon = CANONICAL_OWNER;
+  const std::string noncanon = "0100007f" + std::string(88, '0');  // limb 0 == KoalaBear P
+  const std::string canon_pw(480, '0');
+  const std::string bad_pw_first = noncanon + std::string(384, '0');
+  const std::string bad_pw_last = std::string(384, '0') + noncanon;
+
+  auto expect_noncanon = [&](const std::string& method, const UniValue& params, const char* label) {
+    JSONRPCRequest req;
+    req.context = ctx;
+    req.strMethod = method;
+    req.params = params;
+    if (RPCIsInWarmup(nullptr))
+      SetRPCWarmupFinished();
+    bool threw = false;
+    try {
+      tableRPC.execute(req);
+    } catch (const UniValue& e) {
+      threw = true;
+      BOOST_CHECK_MESSAGE(e.find_value("code").getInt<int>() == RPC_INVALID_PARAMETER,
+                          label << ": expected RPC_INVALID_PARAMETER");
+      BOOST_CHECK_MESSAGE(e.find_value("message").get_str().find("not a canonical Word") != std::string::npos,
+                          label << ": unexpected message: " << e.find_value("message").get_str());
+    }
+    BOOST_CHECK_MESSAGE(threw, label << ": expected RPC_INVALID_PARAMETER throw");
+  };
+
+  // submitreleaseblock: chain_id, dest, nf, param_words (first & last), and extra[].dest / extra[].nf.
+  expect_noncanon("submitreleaseblock",
+                  Params({canon, noncanon, 40000, canon, canon, "00", "00", canon_pw}),
+                  "submitreleaseblock chain_id");
+  expect_noncanon("submitreleaseblock",
+                  Params({canon, canon, 40000, noncanon, canon, "00", "00", canon_pw}),
+                  "submitreleaseblock dest");
+  expect_noncanon("submitreleaseblock",
+                  Params({canon, canon, 40000, canon, noncanon, "00", "00", canon_pw}),
+                  "submitreleaseblock nf");
+  expect_noncanon("submitreleaseblock",
+                  Params({canon, canon, 40000, canon, canon, "00", "00", bad_pw_first}),
+                  "submitreleaseblock param_words[0]");
+  expect_noncanon("submitreleaseblock",
+                  Params({canon, canon, 40000, canon, canon, "00", "00", bad_pw_last}),
+                  "submitreleaseblock param_words[4]");
+  {
+    UniValue extra_bad_dest(UniValue::VARR);
+    UniValue e(UniValue::VOBJ);
+    e.pushKV("gross", 40000);
+    e.pushKV("dest", noncanon);
+    e.pushKV("nf", canon);
+    extra_bad_dest.push_back(e);
+    expect_noncanon("submitreleaseblock",
+                    Params({canon, canon, 40000, canon, canon, "00", "00", canon_pw, 0, extra_bad_dest}),
+                    "submitreleaseblock extra.dest");
+  }
+  {
+    UniValue extra_bad_nf(UniValue::VARR);
+    UniValue e(UniValue::VOBJ);
+    e.pushKV("gross", 40000);
+    e.pushKV("dest", canon);
+    e.pushKV("nf", noncanon);
+    extra_bad_nf.push_back(e);
+    expect_noncanon("submitreleaseblock",
+                    Params({canon, canon, 40000, canon, canon, "00", "00", canon_pw, 0, extra_bad_nf}),
+                    "submitreleaseblock extra.nf");
+  }
+
+  // stagerelease: chain_id, dest, nf, param_words.
+  expect_noncanon("stagerelease",
+                  Params({canon, noncanon, 40000, canon, canon, "00", "00", canon_pw}),
+                  "stagerelease chain_id");
+  expect_noncanon("stagerelease",
+                  Params({canon, canon, 40000, noncanon, canon, "00", "00", canon_pw}),
+                  "stagerelease dest");
+  expect_noncanon("stagerelease",
+                  Params({canon, canon, 40000, canon, noncanon, "00", "00", canon_pw}),
+                  "stagerelease nf");
+  expect_noncanon("stagerelease",
+                  Params({canon, canon, 40000, canon, canon, "00", "00", bad_pw_last}),
+                  "stagerelease param_words");
+
+  // verifyrelease: chain_id, dest, nf, param_words.
+  expect_noncanon("verifyrelease",
+                  Params({noncanon, 40000, canon, canon, "00", "00", canon_pw}),
+                  "verifyrelease chain_id");
+  expect_noncanon("verifyrelease", Params({canon, 40000, noncanon, canon, "00", "00", canon_pw}), "verifyrelease dest");
+  expect_noncanon("verifyrelease", Params({canon, 40000, canon, noncanon, "00", "00", canon_pw}), "verifyrelease nf");
+  expect_noncanon("verifyrelease",
+                  Params({canon, 40000, canon, canon, "00", "00", bad_pw_last}),
+                  "verifyrelease param_words");
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(submitblock_reason)

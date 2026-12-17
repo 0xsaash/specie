@@ -162,8 +162,8 @@ fn bundle_entry_negatives_dev_fri() {
 
     assert_eq!(
         prover.fold_stateless(Some(&p1), &hdr2.serialize(), &body2, &bundle2, 200),
-        Err(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound)),
-        "a non-SIG_CLASSES load_class must reject pre-prove (CountExceedsBound), never panic at the class wrap"
+        Err(FoldFailReason::RuleScreenDisagreement(specie_fold::fold_rc::RuleScreenSub::LoadClassInvalid)),
+        "a non-SIG_CLASSES load_class must reject pre-prove as RuleScreenDisagreement (HALT, rc > 0)"
     );
     eprintln!("NEG ok: bad load_class (pre-prove, no panic)");
 
@@ -190,10 +190,11 @@ fn bundle_entry_negatives_dev_fri() {
     bundle2_forgemat.matured.push(specie_fold::bundle::CoinbasePreimage { amount: 999_999, owner: r.word(), salt: r.word() });
     let rc_forge = cabi_fold_rc(&mut prover, Some(&encode_aggregate(&p1)), &hdr2.serialize(), &body2, &encode_bundle(&bundle2_forgemat));
     assert_eq!(
-        rc_forge, FoldFailReason::BundleDecode(BundleDecodeError::Truncated).signed_rc(),
-        "an extra matured preimage in the bundle disagrees with the body's matured-slot section: typed decode reject (reconcile), never rc 0, got {rc_forge}"
+        rc_forge,
+        FoldFailReason::RuleScreenDisagreement(specie_fold::fold_rc::RuleScreenSub::MaturedCountMismatch).signed_rc(),
+        "matured count mismatch surfaces as positive RuleScreenDisagreement (rc 19), never rc 0 or -10, got {rc_forge}"
     );
-    assert!(rc_forge < 0 && rc_forge != 0, "a node-side bundle/body disagreement is a retry, not a halt");
+    assert!(rc_forge > 0, "a rule-screen disagreement is a positive HALT");
     eprintln!("NEG ok: forged maturation → R′ unreachable (rc={rc_forge})");
 
 
@@ -231,8 +232,8 @@ fn bundle_entry_negatives_dev_fri() {
     let over_k_body = tx_wire::serialize_producer_body(&vec![(emission + over_k_sec, r.word())], &over_k_locks);
     assert_eq!(
         prover.fold_stateless(Some(&p1), &hdr2.serialize(), &over_k_body, &bundle2, CLASS),
-        Err(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound)),
-        "a (K+1)-bridge-op body must reject over-K (CountExceedsBound) pre-prove on the FOLD path"
+        Err(FoldFailReason::RuleScreenDisagreement(specie_fold::fold_rc::RuleScreenSub::BridgeOpCeilingExceeded)),
+        "a (K+1)-bridge-op body must reject over-K as RuleScreenDisagreement (HALT, rc > 0)"
     );
     eprintln!("NEG ok: over-K ({over_k} lock txs) rejected pre-prove");
 

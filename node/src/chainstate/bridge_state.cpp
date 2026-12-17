@@ -82,9 +82,10 @@ bool GetU64(std::istream& i, uint64_t& v) {
   return true;
 }
 bool GetW(std::istream& i, W12& w) {
-  for (auto& limb : w)
-    if (!GetU32(i, limb))
+  for (auto& limb : w) {
+    if (!GetU32(i, limb) || limb >= specie_core::KB::P)
       return false;
+  }
   return true;
 }
 
