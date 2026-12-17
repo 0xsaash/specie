@@ -6,7 +6,7 @@ current implementation, not a cross-wallet interchange format.
 
 | File | Eight-byte magic | Current contents |
 |---|---|---|
-| `bindings.dat` | `SPCBINDF` | Seed fingerprint, immutable signing records and seed-keyed MAC. |
+| `bindings.dat` | `SPCBINDF` | Seed fingerprint, immutable signing records, frozen branches and addresses from vault conflicts (usually empty) and seed-keyed MAC. |
 | XMSS tree cursor | `SPCTREEF` | Seed fingerprint, AEAD-sealed tree state and seed-keyed MAC. The seal binds the address path as associated data. |
 | `keychain` | `SPCKEYCH` | Seed fingerprint, owner roots, active indices and seed-keyed MAC. |
 | `keys/highwater` | `SPCHWTR1` | Wallet birthday, last scanned height and hash, per-address leaf floors and seed-keyed MAC. |

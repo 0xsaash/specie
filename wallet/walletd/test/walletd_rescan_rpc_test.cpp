@@ -226,6 +226,21 @@ int main() {
     Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path) && ctx.recovered_height == 0,
           "unsynced recovery leaves the pending state intact");
 
+    // A background scan sees a prior spend before it reaches the chain tip.
+    sfs::remove(ctx.recovered_path);
+    sfs::remove(ctx.highwater_path);
+    ctx.recovered_height = -1;
+    ctx.provenance_unknown = false;
+    ctx.vault_synced = false;
+    tracker.scan_range(chain, 0, 1);
+    specie::walletd::maybe_mark_recovery_pending(ctx);
+    Check(ctx.provenance_unknown && ctx.recovered_height == -1 &&
+              sfs::exists(specie::walletd::restore_pending_path(ctx)),
+          "partial scan records state loss without starting the cooldown");
+    specie::walletd::wallet_lock(ctx);
+    Check(specie::walletd::wallet_unlock(ctx, PASS, err) && ctx.provenance_unknown && ctx.recovered_height == -1,
+          "pending recovery survives a restart before the tip is reached");
+
     chain.synced = true;
     Check(!rpc.call(ctx, "rescan", params(std::nullopt), e).isNull() && e.empty(),
           "a routine scan can rediscover wallet coins");

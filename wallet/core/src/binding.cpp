@@ -240,9 +240,36 @@ void BindOnceSigner::set_device(std::string device_id, std::function<std::vector
   ranges_for_ = std::move(ranges_for);
 }
 
+void BindOnceSigner::freeze_conflicts(const std::set<uint32_t>& branches,
+                                      const std::set<std::pair<uint32_t, uint32_t>>& owners) {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  frozen_branches_.insert(branches.begin(), branches.end());
+  frozen_owners_.insert(owners.begin(), owners.end());
+  // Keep the live freeze on I/O failure. A retry must persist it before publishing the merge.
+  persist();
+}
+
+std::set<uint32_t> BindOnceSigner::frozen_branches() const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  return frozen_branches_;
+}
+
+bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  return frozen_owners_.count({change, index}) != 0;
+}
+
+void BindOnceSigner::require_unfrozen(uint32_t change, uint32_t index) const {
+  if (frozen_branches_.count(change))
+    throw NoLeafRange();
+  if (frozen_owners_.count({change, index}))
+    throw std::runtime_error("VAULT_BINDING_CONFLICT: signing is frozen for this address");
+}
+
 // Returns the next unused leaf for an address within this device's enrolled range.
 uint64_t BindOnceSigner::next_leaf_for(uint32_t change, uint32_t index) const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(change, index);
   if (!tree_for_)
     throw CursorUnavailable();
 
@@ -292,6 +319,7 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
                                                    const ReplayBlob& replay,
                                                    bool freshness_prechecked) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(p.change, p.index);
   auto it = map_.find(p);
   if (it != map_.end()) {
     // Signing a second digest under a one-time key would disclose it, so there is no override.
@@ -355,6 +383,7 @@ std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) 
 // Reproduces the byte-identical signature for an already-bound path.
 std::vector<uint8_t> BindOnceSigner::resign(const Path& p) const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(p.change, p.index);
   auto it = map_.find(p);
   if (it == map_.end())
     throw Unbound();
@@ -388,6 +417,15 @@ void BindOnceSigner::persist() const {
     const std::vector<uint8_t> rb = b.replay.serialize();
     put_u32(v, uint32_t(rb.size()));
     v.insert(v.end(), rb.begin(), rb.end());
+  }
+  // Vault conflict freezes (normally empty): frozen branches, then frozen (branch, index) owners.
+  put_u32(v, uint32_t(frozen_branches_.size()));
+  for (uint32_t branch : frozen_branches_)
+    put_u32(v, branch);
+  put_u32(v, uint32_t(frozen_owners_.size()));
+  for (const auto& [branch, index] : frozen_owners_) {
+    put_u32(v, branch);
+    put_u32(v, index);
   }
   wallet_mac_append(v, seed_for_);
   atomic_write(store_path_, v);
@@ -444,6 +482,21 @@ void BindOnceSigner::load() {
     p += rblen;
     map_[path] = std::move(b);
   }
+  auto read_word = [&]() {
+    if (end - p < 4)
+      throw std::runtime_error("BindOnceSigner: truncated vault conflict record");
+    const auto word = get_u32(p);
+    p += 4;
+    return word;
+  };
+  for (uint32_t nbranch = read_word(); nbranch; --nbranch)
+    frozen_branches_.insert(read_word());
+  for (uint32_t nowner = read_word(); nowner; --nowner) {
+    const auto branch = read_word();
+    frozen_owners_.emplace(branch, read_word());
+  }
+  if (p != end)
+    throw std::runtime_error("BindOnceSigner: unexpected data in binding store");
 }
 
 }

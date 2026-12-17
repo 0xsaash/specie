@@ -76,7 +76,7 @@ void require_sign_freshness(WalletContext& w, uint64_t tip) {
         RPC_WALLET_ERROR,
         "RESTORE_PROVENANCE_UNKNOWN: this wallet's restore marker is missing and it carries no fresh-wallet "
         "attestation, so it may be a restored wallet whose protection was deleted. Signing is refused; the "
-        "next sync re-arms the recovery cool-down, after which a recovery scan is required before signing.");
+        "wallet requires a recovery scan through a synced tip before signing.");
   if (w.recovered_height >= 0 && !w.restore_fence_applied)
     throw JSONRPCError(
         RPC_WALLET_ERROR,
@@ -317,7 +317,7 @@ uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget = SYNC_W
     for (const auto& c : w.tracker->coins())
       if (c.spent)
         w.pending_spends.erase(c.commitment);
-  maybe_arm_lost_freeze(w, tip);
+  maybe_mark_recovery_pending(w);
   release_expired_freezes(w, tip);
   if (w.chain && w.chain_check_pending) {
     try {
@@ -368,6 +368,11 @@ bool coin_bound_in_replay(const WalletContext& w, const Hash& commitment) {
 }
 
 bool coin_committed(const WalletContext& w, const Coin& c) {
+  if (w.km && w.signer) {
+    auto owner = w.km->locate_owner(c.owner);
+    if (owner && w.signer->owner_conflicted(owner->first, owner->second))
+      return true;
+  }
   return w.pending_spends.count(c.commitment) != 0 || w.used_coins.count(c.commitment) != 0 ||
          coin_bound_in_replay(w, c.commitment);
 }
@@ -828,36 +833,26 @@ bool trusted_highwater_present(const WalletContext& w) {
   }
 }
 
-void maybe_arm_lost_freeze(WalletContext& w, uint64_t tip) {
-  if (w.km && should_arm_unknown_provenance(w.provenance_unknown, w.recovered_height)) {
-    w.recovered_height = int64_t(tip);
-    persist_recovered(w);
-    w.provenance_unknown = false;
-    wlog(LogLevel::Info,
-         "restore",
-         "neither recovered.marker nor origin.fresh attested this wallet's provenance (a deleted restore "
-         "marker, or a datadir that predates the attestation) — arming the Tier-2 recovery cool-down at "
-         "height " +
-             std::to_string(tip) + " so pre-restore coins stay quarantined and signing waits for a fence.");
+void maybe_mark_recovery_pending(WalletContext& w) {
+  if (!w.km || w.recovered_height >= 0)
+    return;
+  if (!should_arm_unknown_provenance(w.provenance_unknown, w.recovered_height)) {
+    if (!w.tracker || !w.signer || w.highwater_path.empty())
+      return;
+    const bool have_highwater = trusted_highwater_present(w);
+    size_t max_spend = 0;
+    if (!have_highwater && !w.vault_synced && w.signer->size() == 0)
+      for (const auto& owner : w.km->all_roots())
+        max_spend = std::max(max_spend, w.tracker->distinct_spend_txids_for(owner));
+    if (!should_arm_lost_freeze(w.recovered_height, w.vault_synced, w.signer->size(), have_highwater, max_spend))
+      return;
   }
-  if (w.km == nullptr || w.tracker == nullptr || w.signer == nullptr)
-    return;
-  if (w.highwater_path.empty())
-    return;
-  const bool hw_present = trusted_highwater_present(w);
-  size_t max_spend = 0;
-  if (w.recovered_height < 0 && !w.vault_synced && w.signer->size() == 0 && !hw_present)
-    for (const auto& owner : w.km->all_roots())
-      max_spend = std::max(max_spend, w.tracker->distinct_spend_txids_for(owner));
-  if (!should_arm_lost_freeze(w.recovered_height, w.vault_synced, w.signer->size(), hw_present, max_spend))
-    return;
-  w.recovered_height = int64_t(tip);
-  persist_recovered(w);
-  wlog(LogLevel::Info,
-       "restore",
-       "keys/highwater + bindings are missing but the chain shows prior spends — the one-time-key freeze was "
-       "lost (deleted files or a partial backup restore). Arming the Tier-2 recovery cool-down at height " +
-           std::to_string(tip) + " so a dropped-but-unconfirmed spend's leaf cannot be re-signed until it clears.");
+  // Persist the intent before sync can replace the missing high-water record.
+  w.provenance_unknown = true;
+  w.restore_fence_applied = false;
+  const auto pending = restore_pending_path(w);
+  if (!pending.empty() && !std::filesystem::exists(pending))
+    specie::wallet::atomic_write(pending, {'1'});
 }
 void persist_vault_synced(WalletContext& w, bool advance_clock) {
   if (w.vault_synced_path.empty() || !w.km)
@@ -869,7 +864,8 @@ void persist_vault_synced(WalletContext& w, bool advance_clock) {
   marker_frame_write(w.vault_synced_path, VSYN_MAGIC, std::vector<uint8_t>(h.begin(), h.end()), marker_seed_for(w));
 }
 std::set<uint32_t> frozen_branches_of(const WalletContext& w) {
-  std::set<uint32_t> out = w.frozen_branches;
+  std::set<uint32_t> out = w.signer ? w.signer->frozen_branches() : std::set<uint32_t>{};
+  out.insert(w.frozen_branches.begin(), w.frozen_branches.end());
   for (size_t i = 0; i < w.ranges.size(); ++i)
     for (size_t j = i + 1; j < w.ranges.size(); ++j)
       if (specie::wallet::ranges_conflict(w.ranges[i], w.ranges[j]))
@@ -1138,6 +1134,20 @@ void preserve_unreadable_replica(const std::string& path, const std::vector<uint
   }
 }
 
+void record_vault_conflicts(WalletContext& w,
+                            const std::vector<MergeConflict>& bindings,
+                            const std::vector<RangeConflict>& ranges) {
+  if (bindings.empty() && ranges.empty())
+    return;
+  std::set<uint32_t> branches;
+  std::set<std::pair<uint32_t, uint32_t>> owners;
+  for (const auto& conflict : ranges)
+    branches.insert(conflict.change);
+  for (const auto& conflict : bindings)
+    owners.emplace(conflict.path.change, conflict.path.index);
+  w.signer->freeze_conflicts(branches, owners);
+}
+
 std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path) {
   VaultContent vc;
   vc.bindings = w.signer ? w.signer->bindings() : std::map<Path, Binding>{};
@@ -1147,12 +1157,13 @@ std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path
     if (auto disk = Vault::open(w.vault_key, existing)) {
       std::vector<specie::wallet::RangeConflict> rconf;
       const auto conflicts = Vault::merge(vc, *disk, &rconf);
+      record_vault_conflicts(w, conflicts, rconf);
       if (!conflicts.empty() || !rconf.empty())
         wlog(LogLevel::Info,
              "vault",
              "*** ALARM *** vault write-merge: " + std::to_string(conflicts.size()) + " binding + " +
                  std::to_string(rconf.size()) +
-                 " range conflict(s) with the replica on disk — union written; freeze applies on next load");
+                 " range conflict(s) with the replica on disk — conflicting owners and branches frozen");
     } else {
       preserve_unreadable_replica(path, existing);
       wlog(LogLevel::Info,
@@ -1239,11 +1250,13 @@ std::vector<MergeConflict> autoload_vault(WalletContext& w) {
   local.ranges = w.ranges;
   std::vector<specie::wallet::RangeConflict> rconf;
   conflicts = Vault::merge(local, *incoming, &rconf);
+  record_vault_conflicts(w, conflicts, rconf);
   w.signer->adopt_bindings(local.bindings);
   w.ranges = local.ranges;
   if (!rconf.empty())
     freeze_on_conflicts(w, rconf, "autoload");
-  if (!w.vault_synced && !w.vault_synced_path.empty() && w.recovered_height < 0 && w.km) {
+  if (!w.vault_synced && !w.vault_synced_path.empty() && w.recovered_height < 0 && w.km &&
+      (restore_pending_path(w).empty() || !std::filesystem::exists(restore_pending_path(w)))) {
     w.vault_synced = true;
     persist_vault_synced(w, false);
   }
@@ -1923,7 +1936,7 @@ RPCMethod rescan() {
         }
         // On a first vault-less (Tier-2) single-device restore, jump every touched address past
         // leaves that may have signed expired unconfirmed or unbroadcast transactions.
-        if (is_restore && !w.vault_synced && !w.restore_fence_applied && whole_tree_owned) {
+        if (is_restore && !w.vault_synced && (!w.restore_fence_applied || w.provenance_unknown) && whole_tree_owned) {
           size_t strided = 0;
           for (uint32_t change = 0; change <= 1; ++change) {
             const auto it = rr.highest_index.find({w.account, change});
@@ -4351,6 +4364,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   std::vector<specie::wallet::RangeConflict> rconf;
   VaultImportResult res;
   res.conflicts = Vault::merge(local, *incoming, &rconf);
+  record_vault_conflicts(w, res.conflicts, rconf);
   res.added = w.signer->adopt_bindings(local.bindings);
   w.ranges = local.ranges;
   if (!rconf.empty())
@@ -4374,7 +4388,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
          "but it is not evidence of a newer peer write, so the freshness clock stays at " +
              std::to_string(w.vault_sync_height));
   autosave_vault(w);
-  if (!res.conflicts.empty()) {
+  if (!res.conflicts.empty() && w.tracker && w.km) {
     for (const auto& cm : conflicted_owner_coins(w.tracker->coins(), *w.km, res.conflicts))
       if (w.used_coins.insert(cm).second)
         res.frozen_coins.push_back(cm);
@@ -4798,7 +4812,7 @@ static void resolve_no_restore_marker(WalletContext& w) {
   wlog(LogLevel::Info,
        "unlock",
        "provenance UNKNOWN: no valid recovered.marker and no valid origin.fresh — treating this as a restored "
-       "wallet whose restore marker was removed; signing is refused until the next sync arms the cool-down.");
+       "wallet whose restore marker was removed; signing requires a recovery scan through a synced tip.");
 }
 void load_recovered(WalletContext& w) {
   w.recovered_height = -1;
@@ -4936,20 +4950,8 @@ void build_bind_signer(WalletContext& w) {
     }
   }
   const auto conflicts = autoload_vault(w);
-  if (!conflicts.empty()) {
-    size_t froze = 0;
-    if (w.tracker && w.km) {
-      for (const auto& cm : conflicted_owner_coins(w.tracker->coins(), *w.km, conflicts))
-        if (w.used_coins.insert(cm).second)
-          froze++;
-      if (froze)
-        persist_used(w);
-    }
-    wlog(LogLevel::Info,
-         "vault",
-         "*** DOUBLE-SIGN ALARM *** on vault autoload: " + std::to_string(conflicts.size()) +
-             " conflicting binding(s); froze " + std::to_string(froze) + " coin(s) at the affected branch(es)");
-  }
+  if (!conflicts.empty())
+    wlog(LogLevel::Info, "vault", "*** DOUBLE-SIGN ALARM *** conflicting owners frozen during vault load");
   ensure_device_enrolled(w);
   {
     WalletContext* wr = &w;

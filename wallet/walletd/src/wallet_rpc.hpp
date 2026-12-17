@@ -150,8 +150,8 @@ void require_sign_freshness(WalletContext& w, uint64_t tip);
 // True only if a readable, correctly authenticated anti-rollback floor file exists.
 bool trusted_highwater_present(const WalletContext& w);
 
-// Arms the Tier-2 cool-down when state loss is evident; runs before the highwater is rewritten.
-void maybe_arm_lost_freeze(WalletContext& w, uint64_t tip);
+// Records that verified recovery is required before sync rewrites a missing high-water file.
+void maybe_mark_recovery_pending(WalletContext& w);
 
 bool should_arm_lost_freeze(int64_t recovered_height,
                             bool vault_synced,

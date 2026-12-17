@@ -942,10 +942,11 @@ int main() {
     std::string err;
     auto w = make_ctx(dv);
     w.device_id = "device-A";
-    Check(specie::walletd::wallet_unlock(w, PASS, err), "vimport: unlock");
-    w.ranges.clear();
-    w.ranges.push_back(RangeRecord{"device-A", 0, LeafRange{0, 30000}});
-    w.ranges.push_back(RangeRecord{"device-A", 1, LeafRange{0, 30000}});
+    VaultContent initial;
+    initial.ranges.push_back(RangeRecord{"device-A", 0, LeafRange{0, 30000}});
+    initial.ranges.push_back(RangeRecord{"device-A", 1, LeafRange{0, 30000}});
+    atomic_write(w.vault_path, Vault::seal(derive_vault_key(bip39_to_seed(mnem)), initial));
+    Check(specie::walletd::wallet_unlock(w, PASS, err), "vimport: unlock with the assigned ranges");
     VaultContent disj;
     disj.ranges.push_back(RangeRecord{"device-B", 0, LeafRange{30000, LEAF_CAPACITY}});
     const auto vr1 = specie::walletd::import_vault(w, specie::wallet::Vault::seal(w.vault_key, disj));
@@ -991,6 +992,65 @@ int main() {
     }
     specie::walletd::wallet_lock(w);
     fs::remove_all(dv);
+  }
+
+  {
+    const fs::path alarm_dir = dir / "save-conflict";
+    fs::create_directories(alarm_dir / "keys");
+    seal_seed((alarm_dir / "seed.enc").string(), PASS, seed);
+    auto w = make_ctx(alarm_dir);
+    w.device_id = "device-A";
+    std::string err;
+    Check(specie::walletd::wallet_unlock(w, PASS, err), "open wallet for write-merge");
+    const Path bound{1, 0, 0};
+    Binding local;
+    local.dig = dig1;
+    w.signer->adopt_bindings({{bound, local}});
+    VaultContent peer;
+    peer.ranges.push_back({"device-B", 0, {0, LEAF_CAPACITY}});
+    peer.bindings[bound] = local;
+    peer.bindings[bound].dig = dig2;
+    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, peer));
+    specie::walletd::autosave_vault(w);
+    auto check_freezes = [&](auto& wallet) {
+      Check(wallet.signer->frozen_branches() == std::set<uint32_t>{0}, "overlapping range freezes branch zero");
+      Check(wallet.signer->owner_conflicted(1, 0), "different binding freezes the affected address tree");
+      for (Path path : {Path{0, 2, 1}, Path{1, 0, 1}}) {
+        bool refused = false;
+        try {
+          wallet.signer->next_leaf_for(path.change, path.index);
+        } catch (const std::runtime_error&) {
+          refused = true;
+        }
+        Check(refused, "no leaf can be selected on an alarmed tree");
+        refused = false;
+        try {
+          wallet.signer->bind_and_sign(path, dig1, local.replay, true);
+        } catch (const std::runtime_error&) {
+          refused = true;
+        }
+        Check(refused && !wallet.signer->replay_of(path), "direct signing also refuses a new binding");
+      }
+      bool replay_refused = false;
+      try {
+        wallet.signer->resign(bound);
+      } catch (const std::runtime_error&) {
+        replay_refused = true;
+      }
+      Check(replay_refused, "an alarmed address cannot regenerate a signature");
+      Check(wallet.signer->next_leaf_for(1, 1) == 0, "another address on the unaffected branch remains usable");
+    };
+    check_freezes(w);
+    VaultContent old_replica;
+    old_replica.ranges = w.ranges;
+    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, old_replica));
+    specie::walletd::wallet_lock(w);
+    auto reopened = make_ctx(alarm_dir);
+    reopened.device_id = w.device_id;
+    Check(specie::walletd::wallet_unlock(reopened, PASS, err), "cold start with an older vault replica");
+    check_freezes(reopened);
+    specie::walletd::wallet_lock(reopened);
+    fs::remove_all(alarm_dir);
   }
 
   std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);

@@ -2684,7 +2684,7 @@
 "B",
 3
 ],
-"outcome": "OK",
+"outcome": "REFUSED_FROZEN",
 "real_leaves": 65472,
 "leaf": null,
 "iv": null
@@ -2707,7 +2707,7 @@
 "A",
 2
 ],
-"outcome": "REFUSED_WHOLE",
+"outcome": "REFUSED_FROZEN",
 "real_leaves": 64,
 "leaf": null,
 "iv": null
@@ -3030,7 +3030,7 @@
 "B",
 1
 ],
-"outcome": "OK",
+"outcome": "REFUSED_FROZEN",
 "real_leaves": 65344,
 "leaf": null,
 "iv": null
