@@ -117,10 +117,10 @@ export function Settings() {
     try {
       const r = await wallet.exportmnemonic(revealPw);
       setPhrase(r.mnemonic);
-      setRevealPw("");
     } catch (e) {
       setRevealErr((e as Error).message);
     } finally {
+      setRevealPw("");
       setRevealBusy(false);
     }
   };

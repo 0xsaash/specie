@@ -51,18 +51,50 @@ export function Stat({ k, v }: { k: string; v: ReactNode }) {
 export function Copy({ text, secret = false, clearAfterMs = 45_000 }: { text: string; secret?: boolean; clearAfterMs?: number }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => { if (timer.current !== undefined) window.clearTimeout(timer.current); }, []);
+  const active = useRef(0);
+  const secretCopied = useRef(false);
+  const clearSecret = () => {
+    if (secretCopied.current) {
+      secretCopied.current = false;
+      navigator.clipboard?.writeText("").catch(() => {});
+    }
+  };
+  useEffect(() => {
+    const hide = () => {
+      active.current++;
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+      clearSecret();
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        hide();
+        setCopied(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      hide();
+    };
+  }, [text, secret]);
   async function onCopy() {
+    const generation = active.current;
     try {
-      await navigator.clipboard?.writeText(text);
+      if (!navigator.clipboard) return;
+      await navigator.clipboard.writeText(text);
     } catch {
+      return;
+    }
+    secretCopied.current = secret;
+    if (generation !== active.current) {
+      clearSecret();
       return;
     }
     setCopied(true);
     if (timer.current !== undefined) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       setCopied(false);
-      if (secret) navigator.clipboard?.writeText("").catch(() => {});
+      clearSecret();
     }, secret ? clearAfterMs : 1200);
   }
   return (
