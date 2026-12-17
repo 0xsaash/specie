@@ -22,6 +22,7 @@ pub struct BridgeEligibility {
     pub chain: String,
     pub tip_hash: String,
     pub tip_height: i64,
+    pub finality_floor: i64,
     pub next_height: u64,
     pub release_height_eligible: bool,
     pub registered: bool,
@@ -346,6 +347,10 @@ impl NodeRpc for HttpNodeRpc {
                 .get("tip_height")
                 .and_then(|x| x.as_i64())
                 .ok_or_else(|| RpcError::Protocol("missing tip_height".to_string()))?,
+            finality_floor: v
+                .get("finality_floor")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0),
             next_height: u64_field("next_height")?,
             release_height_eligible: bool_field("release_height_eligible")?,
             registered,

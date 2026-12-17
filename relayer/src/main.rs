@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use specie_prover::poseidon2_w24::Word12;
@@ -85,6 +85,11 @@ fn parse_args() -> Result<CliArgs, String> {
                     .parse::<u64>()
                     .map_err(|e| format!("invalid --retention-secs: {e}"))?;
             }
+            "--retention-blocks" => {
+                cfg.retention_blocks = take_val("--retention-blocks")?
+                    .parse::<u64>()
+                    .map_err(|e| format!("invalid --retention-blocks: {e}"))?;
+            }
             "--poll-interval-ms" => {
                 cfg.poll_interval_ms = take_val("--poll-interval-ms")?
                     .parse::<u64>()
@@ -162,7 +167,8 @@ fn print_usage() {
            --mock-params-json=<path>           REGTEST/TEST ONLY: register MockChainBackend from param_words JSON\n\
            --prove-fri=<0|1>                   FRI mode: 0=production (default), 1=dev (regtest only)\n\
            --print-mock-vk-commit              REGTEST/TEST ONLY: print mock translator VK commit (96 hex) and exit\n\
-           --retention-secs=<u64>              Operational spent-burn retention (default: 86400)\n\
+           --retention-secs=<u64>              Operational spent-burn retention in secs (default: 86400)\n\
+           --retention-blocks=<u64>            Min blocks before unanchored spent-burn GC (default: 144)\n\
            --poll-interval-ms=<u64>            Poll cadence in ms (default: 2000)\n\
            --batch-window-secs=<u64>           Max wait for partial batch flush (default: 120)\n\
            --rebroadcast-interval-secs=<u64>   Cached batch rebroadcast interval (default: 60)\n\
@@ -223,9 +229,11 @@ fn run() -> Result<(), String> {
         engine.register_backend(Box::new(backend))?;
     }
 
+    let start_mono = Instant::now();
     let mut is_startup = true;
     loop {
         let now = unix_now();
+        let mono_secs = start_mono.elapsed().as_secs();
         if let Some(ref spool) = cli.spool_dir {
             match ingest_spool_dir(spool, engine.journal_mut(), now) {
                 Ok(n) if n > 0 => eprintln!("specie-relayer: ingested {n} burn(s) from {}", spool.display()),
@@ -234,7 +242,7 @@ fn run() -> Result<(), String> {
             }
         }
 
-        for (cid, res) in engine.tick_all(now, is_startup) {
+        for (cid, res) in engine.tick_all_at(now, mono_secs, is_startup) {
             match res {
                 Ok(outcome) => {
                     eprintln!("specie-relayer: chain={} outcome={:?}", &cid[..16], outcome);

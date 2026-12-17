@@ -5023,6 +5023,7 @@ NodeContext::BridgeEligibility NodeContext::GetBridgeEligibility(const specie::t
 
   e.tip_hash = tip->GetBlockHash().ToString();
   e.tip_height = static_cast<int64_t>(tip->nHeight);
+  e.finality_floor = m_chainstate->FinalityFloor();
   e.next_height = static_cast<uint64_t>(tip->nHeight) + 1;
   e.release_height_eligible = (e.next_height > specie::consensus::AGG_LAG);
   e.release_fee_bps = specie_release_fee_bps(e.next_height);

@@ -122,6 +122,7 @@ struct SimNodeState {
     chain: String,
     tip_hash: String,
     tip_height: i64,
+    finality_floor: i64,
     registered: bool,
     vk_commit: Word12,
     burn_contract: Word12,
@@ -160,6 +161,7 @@ impl NodeRpc for SimRpc {
             chain: st.chain.clone(),
             tip_hash: tip,
             tip_height: st.tip_height,
+            finality_floor: st.finality_floor,
             next_height: next_h,
             release_height_eligible: next_h > 6,
             registered: st.registered,
@@ -209,6 +211,7 @@ fn make_sim_node(param_words: [Word12; 5], balance: u64) -> SimRpc {
         chain: "regtest".to_string(),
         tip_hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
         tip_height: 150,
+        finality_floor: 0,
         registered: true,
         vk_commit: param_words[3],
         burn_contract: param_words[0],
@@ -483,7 +486,12 @@ fn scenario_e_partial_rival_rebatch_shorter_heavier_reorg_and_rpc_failover() {
         node_b.0.borrow_mut().pool.clear();
         let _ = engine.tick_chain(&cid, 1310, false).unwrap();
         assert_eq!(engine.journal().burn_count(&word_to_hex(&cid)), 3);
+        // Time alone without confirmation depth or finality floor keeps spent burns retained.
         let _ = engine.tick_chain(&cid, 1310 + 86_400, false).unwrap();
+        assert_eq!(engine.journal().burn_count(&word_to_hex(&cid)), 3);
+        // Once confirmation depth reaches retention_blocks past first_seen_spent_height, GC drops them.
+        node_b.0.borrow_mut().tip_height = 150 + 144;
+        let _ = engine.tick_chain(&cid, 1310 + 86_400 + 10, false).unwrap();
         assert_eq!(engine.journal().burn_count(&word_to_hex(&cid)), 0);
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -801,6 +809,134 @@ fn scenario_h_vk_change_and_permanent_vs_retryable_reject_cache_policy() {
     assert!(matches!(o_vk, TickOutcome::Deferred(_)));
     assert!(engine.journal().cached_batch(&cid_hex).is_none());
     assert_eq!(prove_calls.load(Ordering::SeqCst), 3);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn scenario_gc_respects_monotonic_clock_finality_floor_and_confirmation_depth() {
+    let dir = temp_dir("scen_gc");
+    let jpath = dir.join("journal.json");
+    let pw = [w(19), w(29), w(39), w(49), conformant_cfg_word(100)];
+    let cid = chain_id_12(&Consts24::frozen(), &pw);
+    let cid_hex = word_to_hex(&cid);
+    let prove_calls = Arc::new(AtomicUsize::new(0));
+    let node = make_sim_node(pw, 10_000_000);
+
+    let mut cfg = RelayerConfig::default();
+    cfg.network = Network::Regtest;
+    cfg.immediate = true;
+    cfg.retention_secs = 86_400;
+    cfg.retention_blocks = 144;
+    cfg.min_batch_fee = 0;
+
+    let journal = RelayerJournal::load_or_create(&jpath).unwrap();
+    let mut engine = RelayerEngine::new(cfg, node.clone(), journal);
+    engine
+        .register_backend(Box::new(CountingMockBackend::new(pw, prove_calls.clone())))
+        .unwrap();
+
+    let b_clock = make_valid_burn(&pw, &cid, 1, 100_000);
+    let b_depth = make_valid_burn(&pw, &cid, 2, 100_000);
+    let nf_clock = word_to_hex(&b_clock.derived_nf());
+    let nf_depth = word_to_hex(&b_depth.derived_nf());
+    engine.ingest_burn(&b_clock, 1_000).unwrap();
+    engine.ingest_burn(&b_depth, 1_000).unwrap();
+
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 200;
+        st.finality_floor = 0;
+        st.spent_nfs.insert(nf_clock.clone());
+        st.spent_nfs.insert(nf_depth.clone());
+    }
+
+    // 1. Pre-epoch wall clock (now_unix = 0) must not anchor retention at 0.
+    assert_eq!(engine.tick_chain_at(&cid, 0, 5, true).unwrap(), TickOutcome::Idle);
+    assert_eq!(engine.journal().burn_count(&cid_hex), 2);
+    assert_eq!(engine.gc_count(), 0);
+
+    // 2. Clock steps from 0 to stale 1_000: stamps first_seen_spent_unix = 1_000, height = 200.
+    assert_eq!(engine.tick_chain_at(&cid, 1_000, 10, false).unwrap(), TickOutcome::Idle);
+    assert_eq!(engine.journal().burn_count(&cid_hex), 2);
+    assert_eq!(engine.gc_count(), 0);
+
+    // 3. NTP jumps wall clock forward by 10 days while monotonic clock advances by only 2s,
+    //    even if the chain is deep enough: monotonic jump guard prevents premature GC.
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 500;
+    }
+    let after_jump = 1_000 + 864_000;
+    assert_eq!(
+        engine.tick_chain_at(&cid, after_jump, 12, false).unwrap(),
+        TickOutcome::Idle
+    );
+    assert_eq!(engine.journal().burn_count(&cid_hex), 2);
+    assert_eq!(engine.gc_count(), 0);
+
+    // 4. Un-spending b_clock after a reorg still recovers and proves it.
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 201;
+        st.spent_nfs.remove(&nf_clock);
+    }
+    let reorg_out = engine.tick_chain_at(&cid, after_jump + 5, 17, false).unwrap();
+    assert!(matches!(reorg_out, TickOutcome::ProvedAndSubmitted { b_cnt: 1, .. }));
+
+    // Re-spend b_clock at height 202.
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 202;
+        st.pool.clear();
+        st.spent_nfs.insert(nf_clock.clone());
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, after_jump + 10, 22, false).unwrap(),
+        TickOutcome::Idle
+    );
+    assert_eq!(engine.journal().burn_count(&cid_hex), 2);
+
+    // 5. Real monotonic time passes >= retention_secs, but chain tip barely advanced (unanchored):
+    //    neither burn is GC'd because depth_ok is false (blocks_elapsed < 144, finality_floor = 0).
+    let t_retained = after_jump + 10 + 86_400;
+    let m_retained = 22 + 86_400;
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 210;
+        st.finality_floor = 0;
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, t_retained, m_retained, false).unwrap(),
+        TickOutcome::Idle
+    );
+    assert_eq!(engine.journal().burn_count(&cid_hex), 2);
+    assert_eq!(engine.gc_count(), 0);
+
+    // 6. Raising finality_floor to 200 makes b_depth (first_seen_height=200 <= 200) anchored-final
+    //    and GC-eligible, while b_clock (first_seen_height=202 > 200) stays retained.
+    {
+        let mut st = node.0.borrow_mut();
+        st.finality_floor = 200;
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, t_retained + 5, m_retained + 5, false).unwrap(),
+        TickOutcome::Idle
+    );
+    assert_eq!(engine.journal().burn_count(&cid_hex), 1);
+    assert_eq!(engine.gc_count(), 1);
+
+    // 7. Advancing tip_height to 202 + 144 = 346 satisfies retention_blocks for b_clock and GCs it.
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 202 + 144;
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, t_retained + 10, m_retained + 10, false).unwrap(),
+        TickOutcome::Idle
+    );
+    assert_eq!(engine.journal().burn_count(&cid_hex), 0);
+    assert_eq!(engine.gc_count(), 2);
 
     let _ = std::fs::remove_dir_all(dir);
 }

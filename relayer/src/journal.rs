@@ -53,6 +53,8 @@ pub struct JournalBurn {
     pub record: StoredBurnRecord,
     pub ingested_unix: u64,
     pub first_seen_spent_unix: Option<u64>,
+    #[serde(default)]
+    pub first_seen_spent_height: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,7 +181,11 @@ impl RelayerJournal {
                 .map(|cb| cb.member_nfs.iter().any(|m| m == &nf_hex))
                 .unwrap_or(false);
             // Replace the record in place and keep ingested_unix so a corrected witness does not reset age.
-            if existing.first_seen_spent_unix.is_none() && !in_cached && existing.record != stored {
+            if existing.first_seen_spent_unix.is_none()
+                && existing.first_seen_spent_height.is_none()
+                && !in_cached
+                && existing.record != stored
+            {
                 existing.record = stored;
                 return true;
             }
@@ -192,6 +198,7 @@ impl RelayerJournal {
                 record: stored,
                 ingested_unix: now_unix,
                 first_seen_spent_unix: None,
+                first_seen_spent_height: None,
             },
         );
         true
@@ -213,6 +220,24 @@ impl RelayerJournal {
         self.burns
             .remove(&(chain_id_hex.to_string(), nf_hex.to_string()))
             .is_some()
+    }
+
+    /// Shift all non-zero first_seen_spent_unix timestamps forward by jump_secs so a forward
+    /// wall-clock jump does not shorten spent-burn retention.
+    pub fn shift_spent_timestamps_forward(&mut self, jump_secs: u64) -> usize {
+        if jump_secs == 0 {
+            return 0;
+        }
+        let mut shifted = 0usize;
+        for entry in self.burns.values_mut() {
+            if let Some(t) = entry.first_seen_spent_unix {
+                if t > 0 {
+                    entry.first_seen_spent_unix = Some(t.saturating_add(jump_secs));
+                    shifted += 1;
+                }
+            }
+        }
+        shifted
     }
 
     pub fn burn_count(&self, chain_id_hex: &str) -> usize {

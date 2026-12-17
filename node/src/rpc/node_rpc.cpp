@@ -1419,6 +1419,7 @@ RPCMethod getbridgeeligibility() {
               {RPCResult::Type::STR, "chain", "current network name (main, test, regtest)"},
               {RPCResult::Type::STR_HEX, "tip_hash", "the active tip block hash"},
               {RPCResult::Type::NUM, "tip_height", "the active tip height"},
+              {RPCResult::Type::NUM, "finality_floor", "Bitcoin-anchored finality floor height (0 when unanchored)"},
               {RPCResult::Type::NUM, "next_height", "next candidate block height (tip_height + 1)"},
               {RPCResult::Type::BOOL, "release_height_eligible", "true iff next_height > AGG_LAG"},
               {RPCResult::Type::BOOL, "registered", "true iff chain_id is registered with reg_words and anchor"},
@@ -1455,6 +1456,7 @@ RPCMethod getbridgeeligibility() {
         o.pushKV("chain", e.chain);
         o.pushKV("tip_hash", e.tip_hash);
         o.pushKV("tip_height", e.tip_height);
+        o.pushKV("finality_floor", e.finality_floor);
         o.pushKV("next_height", e.next_height);
         o.pushKV("release_height_eligible", e.release_height_eligible);
         o.pushKV("registered", e.registered);

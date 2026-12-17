@@ -233,6 +233,7 @@ public:
     std::string chain;
     std::string tip_hash;
     int64_t tip_height{0};
+    int64_t finality_floor{0};
     uint64_t next_height{0};
     bool release_height_eligible{false};
     bool registered{false};
