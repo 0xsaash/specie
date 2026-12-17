@@ -35,12 +35,12 @@ fn main() {
         triple.0, triple.1, triple.2, specie_fold::D, specie_fold::D_INNER,
     );
     let serializer = SpecieGateSerializer;
-    let common = specie_fold::pipeline::canonical_batch_burn_common();
+    let common = specie_fold::pipeline::build_canonical_batch_burn_common();
     assert_eq!(common.num_public_inputs, specie_prover::bridge_verify::BATCH_WRAP_NUM_PIS);
     let bytes = common.to_bytes(&serializer).unwrap();
     let decoded = CommonCircuitData::<KoalaBear, D, NHO>::from_bytes(bytes.clone(), &serializer).unwrap();
     assert_eq!(decoded, common);
-    let repeated = specie_fold::pipeline::canonical_batch_burn_common();
+    let repeated = specie_fold::pipeline::build_canonical_batch_burn_common();
     assert_eq!(bytes, repeated.to_bytes(&serializer).unwrap());
     std::fs::write(out.join("release-common.bin"), bytes).unwrap();
     let commitment = specie_fold::pipeline::batch_release_preproc_commitment().map(|x| x.as_canonical_u32());

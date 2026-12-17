@@ -26,7 +26,7 @@ from test_framework import bridge_tx, wots
 from test_framework.miniwallet import Coin
 from test_framework.test_framework import SpecieTestFramework
 from test_framework.test_node import TestNode
-from test_framework.util import COINBASE_MATURITY, assert_equal, p2p_port, rpc_port, wait_until
+from test_framework.util import COINBASE_MATURITY, assert_equal, p2p_port, rpc_port
 
 AGG_LAG = 6
 MATURITY = COINBASE_MATURITY
@@ -257,14 +257,7 @@ class BridgeInRelayerTest(SpecieTestFramework):
         batch_id_1 = cached["batch_id"]
         cached_raw_1 = cached["raw_batch_hex"]
 
-        # The RPC can return busy while its worker continues verifying the submitted batch.
-        def wait_for_admission():
-            wait_until(lambda: any(b["batch_id"] == batch_id_1 for b in n0.getreleasemempool()["batches"]),
-                       timeout=180, check_interval=0.25)
-
-        if "broadcast_ok: true" not in p1.stderr:
-            assert "broadcast_ok: false" in p1.stderr and "RPC error -25: busy: VerifyWaitTimeout" in p1.stderr, p1.stderr
-            wait_for_admission()
+        assert "broadcast_ok: true" in p1.stderr, p1.stderr
 
         rm1 = n0.getreleasemempool()
         assert_equal(len(rm1["batches"]), 1)
@@ -278,11 +271,7 @@ class BridgeInRelayerTest(SpecieTestFramework):
 
         p2 = _run_relayer(relayer_bin, relayer_common_args)
         assert "ProvedAndSubmitted" not in p2.stderr, p2.stderr
-        if "Deferred(" in p2.stderr:
-            assert "rebroadcast sendreleasebatch: RPC error -25: busy: VerifyWaitTimeout" in p2.stderr, p2.stderr
-            wait_for_admission()
-        else:
-            assert "CachedBatchHeld" in p2.stderr and "rebroadcasted: true" in p2.stderr, p2.stderr
+        assert "CachedBatchHeld" in p2.stderr and "rebroadcasted: true" in p2.stderr, p2.stderr
 
         rm2 = n0.getreleasemempool()
         assert_equal(len(rm2["batches"]), 1)
