@@ -33,6 +33,8 @@
 #include <cstdlib>
 #include <filesystem>
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <fstream>
@@ -117,11 +119,29 @@ int main(int argc, char** argv) {
   specie::wallet::Bip39Seed seed{};
   specie::walletd::fill_demo_seed(seed.data(), seed.size());
   bool seed_from_cli = false;
+  bool passphrase_from_cli = false;
   bool allow_insecure_seed = false;
 
   auto read_pw_file = [](const std::string& path) -> std::string {
-    std::ifstream f(path);
-    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+      return {};
+    struct stat st{};
+    if (::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & (S_IRWXG | S_IRWXO))) {
+      ::close(fd);
+      return {};
+    }
+    std::string s;
+    char buf[1024];
+    ssize_t n;
+    while ((n = ::read(fd, buf, sizeof(buf))) > 0)
+      s.append(buf, size_t(n));
+    sodium_memzero(buf, sizeof(buf));
+    ::close(fd);
+    if (n < 0) {
+      sodium_memzero(s.data(), s.size());
+      return {};
+    }
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
       s.pop_back();
     return s;
@@ -141,9 +161,9 @@ int main(int argc, char** argv) {
           "  --allow-insecure-node-rpc     permit plaintext RPC to a NON-loopback node (unsafe: the\n"
           "                                node cookie + your queries travel in the clear; prefer an\n"
           "                                SSH tunnel or TLS proxy so the endpoint stays loopback)\n"
-          "  --seed-hex=<128hex>           BIP39 seed (default: demo)\n"
-          "  --passphrase=<pw>             encrypt the seed at <datadir>/seed.enc \n"
-          "  --passphrase-file=<path>      read the passphrase from a file (headless)\n"
+          "  --seed-hex=<128hex>           regtest only: BIP39 seed\n"
+          "  --passphrase=<pw>             regtest only: encrypt or unlock seed.enc\n"
+          "  --passphrase-file=<path>      read from an owner-only regular file\n"
           "  --idle-lock=<seconds>         auto-relock after N idle seconds (0 = off)\n"
           "  --min-peers=<n>               anti-rollback sign-gate connection floor (default: "
           "regtest 0 / testnet 1 / mainnet 3)\n"
@@ -155,7 +175,7 @@ int main(int argc, char** argv) {
     if (a.rfind("--chain=", 0) == 0) {
       auto n = ParseNet(val("--chain="));
       if (!n) {
-        Log("unknown --chain (expected mainnet / testnet / regtest): " + val("--chain="));
+        Log("unknown --chain (expected mainnet / testnet / regtest)");
         return 1;
       }
       net = *n;
@@ -189,13 +209,14 @@ int main(int argc, char** argv) {
     } else if (a == "--i-know-this-is-insecure")
       allow_insecure_seed = true;
     else if (a.rfind("--passphrase=", 0) == 0) {
+      passphrase_from_cli = true;
       passphrase = val("--passphrase=");
       Log("WARNING: --passphrase is a SECRET on the command line — visible in `ps` and shell history. "
           "Prefer --passphrase-file=<path> (headless) instead.");
     } else if (a.rfind("--passphrase-file=", 0) == 0) {
       passphrase = read_pw_file(val("--passphrase-file="));
       if (passphrase.empty()) {
-        Log("bad/empty --passphrase-file");
+        Log("--passphrase-file must be a nonempty regular file owned and readable only by this user");
         return 1;
       }
     } else if (a.rfind("--idle-lock=", 0) == 0) {
@@ -225,9 +246,16 @@ int main(int argc, char** argv) {
     else if (a == "--debug")
       debug = true;
     else {
-      std::fprintf(stderr, "specie-walletd: unknown option '%s' (try --help)\n", a.c_str());
+      std::fputs("specie-walletd: unknown option (try --help)\n", stderr);
       return 1;
     }
+  }
+  if (net != specie::wallet::Network::Regtest && (seed_from_cli || passphrase_from_cli)) {
+    sodium_memzero(seed.data(), seed.size());
+    sodium_memzero(passphrase.data(), passphrase.size());
+    Log("--seed-hex and --passphrase are restricted to regtest. Use --await-setup to create or restore a wallet "
+        "and --passphrase-file to unlock it.");
+    return 1;
   }
   if (debug)
     specie::walletd::set_log_level(specie::walletd::LogLevel::Debug);
@@ -359,8 +387,7 @@ int main(int argc, char** argv) {
                                                 await_setup)) {
     Log(std::string("FATAL: refusing to boot a signing wallet from the compiled-in demo seed on ") + NetChain(net) +
         " — this seed is PUBLIC, so any funds sent to its addresses can be swept by anyone. Provide a real "
-        "seed: --seed-hex=<128hex>, or --passphrase (seals an encrypted seed.enc), or --await-setup "
-        "(GUI first-run). For testing only, use --chain=regtest or --i-know-this-is-insecure.");
+        "seed with --await-setup to create or restore a wallet. Use regtest for the public demo seed.");
     return 1;
   }
 
@@ -370,6 +397,10 @@ int main(int argc, char** argv) {
     Log("--await-setup: no wallet at " + seed_path + "; awaiting createwallet/importmnemonic over RPC");
   } else if (!passphrase.empty()) {
     if (!fs::exists(seed_path)) {
+      if (net != specie::wallet::Network::Regtest && specie::walletd::is_demo_seed(seed.data(), seed.size())) {
+        Log("refusing to seal the public demo seed on this network; use --await-setup");
+        return 1;
+      }
       if (specie::walletd::datadir_has_history(ctx)) {
         Log("FATAL: no seed.enc at " + seed_path +
             " but the datadir carries wallet history (bindings / used.dat / "
