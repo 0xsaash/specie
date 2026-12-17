@@ -1436,4 +1436,18 @@ BOOST_AUTO_TEST_CASE(zero_chain_id_lock_and_release_are_rejected_as_not_register
   }
 }
 
+BOOST_AUTO_TEST_CASE(salted_nullifier_key_index_tracks_spent_and_reverts_cleanly) {
+  BridgeState b;
+  const specie::tx::Word cid = FundedChain(b, 0x95, 10'000'000);
+  const auto m0 = b.Checkpoint();
+  const auto bb = KReleases(cid, 4, 100'000, {4});
+  BOOST_REQUIRE(b.ApplyBlock(bb, ExactFee, kPostRamp) == BridgeState::ApplyError::Ok);
+  for (const auto& r : bb.releases)
+    BOOST_CHECK(b.IsNullifierSpent(cid, r.nf));
+
+  b.RevertTo(m0);
+  for (const auto& r : bb.releases)
+    BOOST_CHECK(!b.IsNullifierSpent(cid, r.nf));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

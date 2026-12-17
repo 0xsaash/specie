@@ -9,6 +9,11 @@
 // and also check that a getblock-style framed block submits like the raw form.
 
 #include <node/node_context.hpp>
+#include <rpc/node_rpc.hpp>
+#include <rpc/request.h>
+#include <rpc/server.h>
+#include <util/strencodings.h>
+#include <univalue.h>
 #include <chainstate/block.hpp>
 #include <chainstate/pow.hpp>
 #include <chainstate/chainparams.hpp>
@@ -321,13 +326,26 @@ BOOST_AUTO_TEST_CASE(bad_signature_block_writes_no_body) {
       "counter that never moves");
 }
 
-BOOST_AUTO_TEST_CASE(submitblock_accepts_getblock0_compactsize_framing) {
+BOOST_AUTO_TEST_CASE(submitblock_enforces_single_canonical_framing_and_rpc_minimal_prefix_only) {
   Fixture f("specie-sbdos-f3-framing");
   std::vector<uint8_t> raw = f.tmpl;
   Grind(raw);
 
   const size_t H = CBlockHeader::HEADER_SIZE;
   const uint64_t body_len = raw.size() - H;
+
+  // Non-minimal 0xFF 8-byte CompactSize prefix must be rejected by both NodeContext::SubmitBlock
+  // and the submitblock RPC handler.
+  std::vector<uint8_t> nonminimal(raw.begin(), raw.begin() + H);
+  nonminimal.push_back(0xFF);
+  for (int i = 0; i < 8; ++i)
+    nonminimal.push_back(static_cast<uint8_t>((body_len >> (8 * i)) & 0xff));
+  nonminimal.insert(nonminimal.end(), raw.begin() + H, raw.end());
+  BOOST_CHECK_MESSAGE(f.node->SubmitBlock(nonminimal) == O::INVALID,
+                      "NodeContext::SubmitBlock must reject non-minimal inner CompactSize framing");
+
+  // Minimal getblock-verbosity-0 CompactSize framing is rejected by NodeContext::SubmitBlock
+  // (P2P BLOCK carries header || raw_body with no inner prefix) but accepted by RPC submitblock.
   std::vector<uint8_t> cs;
   if (body_len < 0xFD)
     cs = {static_cast<uint8_t>(body_len)};
@@ -338,15 +356,30 @@ BOOST_AUTO_TEST_CASE(submitblock_accepts_getblock0_compactsize_framing) {
     for (int i = 0; i < 4; ++i)
       cs.push_back(static_cast<uint8_t>((body_len >> (8 * i)) & 0xff));
   }
-
   std::vector<uint8_t> framed(raw.begin(), raw.begin() + H);
   framed.insert(framed.end(), cs.begin(), cs.end());
   framed.insert(framed.end(), raw.begin() + H, raw.end());
 
-  BOOST_CHECK_MESSAGE(
-      f.node->SubmitBlock(framed) == O::CONNECTED,
-      "submitblock must accept the getblock-verbosity-0 CompactSize framing (register variant round-trip); without the "
-      "strip the length prefix is misread as cb_present and the body fails to parse");
+  BOOST_CHECK_MESSAGE(f.node->SubmitBlock(framed) == O::INVALID,
+                      "NodeContext::SubmitBlock has one canonical grammar (header || body) with no inner prefix");
+  BOOST_CHECK_EQUAL(f.node->Height(), 2);
+
+  CRPCTable table;
+  specie::rpc::RegisterNodeRpc(table);
+  if (RPCIsInWarmup(nullptr))
+    SetRPCWarmupFinished();
+  auto rpc_submit = [&](const std::vector<uint8_t>& bytes) -> UniValue {
+    JSONRPCRequest req;
+    req.context = f.node.get();
+    req.strMethod = "submitblock";
+    req.params = UniValue(UniValue::VARR);
+    req.params.push_back(HexStr(bytes));
+    return table.execute(req);
+  };
+  BOOST_CHECK_MESSAGE(!rpc_submit(nonminimal).isNull(), "RPC submitblock must reject non-minimal 0xFF prefix");
+  BOOST_CHECK_EQUAL(f.node->Height(), 2);
+  BOOST_CHECK_MESSAGE(rpc_submit(framed).isNull(),
+                      "RPC submitblock accepts minimal getblock-verbosity-0 CompactSize framing");
   BOOST_CHECK_EQUAL(f.node->Height(), 3);
 }
 
@@ -375,19 +408,6 @@ BOOST_AUTO_TEST_CASE(body_size_cap_is_enforced_at_exactly_the_cap_before_any_oth
   BOOST_CHECK_MESSAGE(f.node->SubmitBlock(at_cap) == O::INVALID, "a body of MAX_PAYLOAD_BYTES + 1 is over the cap");
   at_cap.clear();
   at_cap.shrink_to_fit();
-
-  // With the getblock framing the cap applies to the body after the length prefix.
-  for (const size_t body_len : {cap, cap + 1}) {
-    std::vector<uint8_t> framed(blk.begin(), blk.begin() + H);
-    framed.push_back(0xFE);
-    for (int i = 0; i < 4; ++i)
-      framed.push_back(static_cast<uint8_t>((body_len >> (8 * i)) & 0xff));
-    framed.insert(framed.end(), blk.begin() + H, blk.end());
-    framed.resize(H + 5 + body_len, 0);
-    const O want = body_len == cap ? O::ALREADY_HAVE : O::INVALID;
-    BOOST_CHECK_MESSAGE(f.node->SubmitBlock(framed) == want,
-                        "framed body of " << body_len << " bytes: the prefix does not count toward the cap");
-  }
 
   // An unknown-parent header with a body over the cap is INVALID, not ORPHAN: the size check runs first.
   std::vector<uint8_t> orphan = f.tmpl;

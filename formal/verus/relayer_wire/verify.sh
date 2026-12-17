@@ -29,9 +29,9 @@ verus = pathlib.Path(sys.argv[2]).read_text()
 
 required_prod = [
     "pub const MAX_BRIDGE_PROOFS: usize = 32;",
-    "pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 21;",
+    "pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 19;",
     "pub const MAX_RELEASE_VK_BYTES: usize = 1 << 18;",
-    "pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;",
+    "pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 791_548;",
     "if items.is_empty() || items.len() > MAX_BRIDGE_PROOFS {",
     "if proof.is_empty() || proof.len() > MAX_RELEASE_PROOF_BYTES {",
     "if vk.is_empty() || vk.len() > MAX_RELEASE_VK_BYTES {",
@@ -52,7 +52,7 @@ for forbidden in ("assume(", "admit(", "external_body", "assume_specification", 
     if forbidden in verus:
         raise SystemExit(f"ERROR: forbidden trusted directive '{forbidden}' in {sys.argv[2]}")
 
-expected_sha = "18ccd8ccee96c251593a0f04fb06bdb01e12925e0ced8669c8147821824a95aa"
+expected_sha = "f52724d507269390c054a6dad4c09221c4e86dd14d9a3f162f98e17b78ee2208"
 actual_sha = hashlib.sha256(prod.encode()).hexdigest()
 if actual_sha != expected_sha:
     raise SystemExit(f"ERROR: relayer/src/wire.rs SHA-256 drifted: got {actual_sha}, expected {expected_sha}")

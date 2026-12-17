@@ -32,7 +32,7 @@ EXEMPT = {
     262144: "2^18 — the trace-height bound `hT18 : t.T <= 262144` in AuthorizationModP. Coincides "
             "with MAX_RELEASE_VK_BYTES.",
     2097152: "2^21 — a bit weight in a 24-bit decomposition (ExtractedMsgLane) and an omega "
-             "magnitude bound in the base-fee proofs. Coincides with MAX_RELEASE_PROOF_BYTES.",
+             "magnitude bound in the base-fee proofs.",
     536870912: "2^29 — an omega magnitude bound on the base-fee intermediates. Coincides with "
                "SCHEDULE_HEIGHT_MAX.",
     4294967296: "2^32 — the u32 modulus, used where a 32-bit wire field is reduced.",

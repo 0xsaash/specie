@@ -2341,32 +2341,7 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   using O = specie::chainstate::BlockSubmitOutcome;
   if (block_bytes.size() < CBlockHeader::HEADER_SIZE)
     return O::INVALID;
-  size_t body_start = CBlockHeader::HEADER_SIZE;
-  if (block_bytes.size() > CBlockHeader::HEADER_SIZE) {
-    const size_t o = CBlockHeader::HEADER_SIZE;
-    const uint8_t fb = block_bytes[o];
-    if (fb != 0 && fb != 1) {
-      uint64_t declared = 0;
-      size_t prefix = 0;
-      if (fb < 0xFD) {
-        declared = fb;
-        prefix = 1;
-      } else if (fb == 0xFD && block_bytes.size() >= o + 3) {
-        declared = static_cast<uint64_t>(block_bytes[o + 1]) | (static_cast<uint64_t>(block_bytes[o + 2]) << 8);
-        prefix = 3;
-      } else if (fb == 0xFE && block_bytes.size() >= o + 5) {
-        for (int i = 0; i < 4; ++i)
-          declared |= static_cast<uint64_t>(block_bytes[o + 1 + i]) << (8 * i);
-        prefix = 5;
-      } else if (fb == 0xFF && block_bytes.size() >= o + 9) {
-        for (int i = 0; i < 8; ++i)
-          declared |= static_cast<uint64_t>(block_bytes[o + 1 + i]) << (8 * i);
-        prefix = 9;
-      }
-      if (prefix != 0 && declared == block_bytes.size() - o - prefix)
-        body_start = o + prefix;
-    }
-  }
+  const size_t body_start = CBlockHeader::HEADER_SIZE;
   // spec: rule:bodysize
   if (block_bytes.size() - body_start > static_cast<size_t>(specie::consensus::MAX_PAYLOAD_BYTES))
     return O::INVALID;

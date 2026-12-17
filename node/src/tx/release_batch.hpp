@@ -36,15 +36,15 @@ struct ReleaseBatch {
   ReleaseWitness witness;
 };
 
-// Pre-parse wire ceiling of 2,364,412 bytes for a 32-record unplaced batch.
+// Pre-parse wire ceiling of 791,548 bytes for a 32-record unplaced batch.
 inline constexpr std::size_t MAX_RELEASE_BATCH_WIRE_BYTES =
     4u +
     static_cast<std::size_t>(specie::consensus::MAX_BRIDGE_PROOFS) *
         static_cast<std::size_t>(specie::consensus::RELEASE_VBYTES) +
     4u + MAX_RELEASE_PROOF_BYTES + 4u + MAX_RELEASE_VK_BYTES + pw::COUNT * sizeof(Word);
 
-static_assert(MAX_RELEASE_BATCH_WIRE_BYTES == 2364412u,
-              "MAX_RELEASE_BATCH_WIRE_BYTES must match BRIDGE-IN-RELAYER.md §2.1 (2,364,412 B)");
+static_assert(MAX_RELEASE_BATCH_WIRE_BYTES == 791548u,
+              "MAX_RELEASE_BATCH_WIRE_BYTES must match BRIDGE-IN-RELAYER.md §2.1 (791,548 B)");
 
 // Canonical unplaced encoding of a ReleaseBatch.
 std::vector<uint8_t> SerializeUnplaced(const ReleaseBatch& batch);

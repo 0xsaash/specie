@@ -6,8 +6,8 @@
 //!      rejection of any limb >= P (KoalaBear modulus 0x7f00_0001).
 //!   2. `encode_unplaced` panic-freedom (unconditional, zero preconditions), exact output length
 //!      (`out.len() == total`, discharging `debug_assert_eq!(out.len(), total)`), strict
-//!      acceptance domain (`1 <= items.len() <= 32`, `1 <= proof.len() <= 2 MiB`,
-//!      `1 <= vk.len() <= 256 KiB`, `total <= 2_364_412`), and exact byte layout matching
+//!      acceptance domain (`1 <= items.len() <= 32`, `1 <= proof.len() <= 512 KiB`,
+//!      `1 <= vk.len() <= 256 KiB`, `total <= 791_548`), and exact byte layout matching
 //!      `BRIDGE-IN-RELAYER.md` section 2.1.
 //!   3. Lossless round-trip: `decode_unplaced(encode_unplaced(...))` recovers every item, proof,
 //!      VK, and all 5 param words identically.
@@ -23,21 +23,21 @@ pub const P: u32 = 0x7F00_0001;
 pub const N2: usize = 12;
 pub const WORD_BYTES: usize = 48;
 pub const MAX_BRIDGE_PROOFS: usize = 32;
-pub const MAX_RELEASE_PROOF_BYTES: usize = 2_097_152; // 1 << 21
+pub const MAX_RELEASE_PROOF_BYTES: usize = 524_288; // 1 << 19
 pub const MAX_RELEASE_VK_BYTES: usize = 262_144; // 1 << 18
-pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;
+pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 791_548;
 pub const ITEM_BYTES: usize = 152;
 pub const PARAM_WORD_COUNT: usize = 5;
 
 pub proof fn lemma_wire_cap_identity()
     ensures
-        MAX_RELEASE_PROOF_BYTES == (1usize << 21),
+        MAX_RELEASE_PROOF_BYTES == (1usize << 19),
         MAX_RELEASE_VK_BYTES == (1usize << 18),
         4 + MAX_BRIDGE_PROOFS * ITEM_BYTES + 4 + MAX_RELEASE_PROOF_BYTES + 4
             + MAX_RELEASE_VK_BYTES + PARAM_WORD_COUNT * WORD_BYTES
             == MAX_RELEASE_BATCH_WIRE_BYTES,
 {
-    assert((1usize << 21) == 2_097_152usize) by (bit_vector);
+    assert((1usize << 19) == 524_288usize) by (bit_vector);
     assert((1usize << 18) == 262_144usize) by (bit_vector);
 }
 
@@ -502,7 +502,7 @@ pub enum WireErr {
 }
 
 /// Verified mirror of `relayer/src/wire.rs::encode_unplaced`.
-/// Per-field caps (`1..=32` items, `1..=2 MiB` proof, `1..=256 KiB` VK) match C++
+/// Per-field caps (`1..=32` items, `1..=512 KiB` proof, `1..=256 KiB` VK) match C++
 /// `DeserializeUnplaced` and guarantee `total <= MAX_RELEASE_BATCH_WIRE_BYTES` without overflow.
 pub fn encode_unplaced(
     items: &[UnplacedReleaseItem],

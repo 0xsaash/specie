@@ -153,6 +153,9 @@ const char* AcceptReason(specie::mempool::AcceptResult r) {
 
 bool AcceptRejectIsTerminal(specie::mempool::AcceptResult r) {
   using A = specie::mempool::AcceptResult;
+  // Terminal rejects require rebuilding under a FRESH one-time leaf (never re-sign the bound
+  // leaf). For REJECT_EXPIRED, wait until expiry + 128 blocks before considering the old tx dead,
+  // because a shallow reorg can un-expire it.
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
   switch (r) {
   case A::REJECT_STRUCTURE:
@@ -548,8 +551,10 @@ RPCMethod sendrawtransaction() {
       "The same reject also carries a machine-readable error.data:\n"
       "  reject   the token above, so a caller never has to parse the human message\n"
       "  terminal true if NO forward chain progress can ever admit these bytes (structure, conservation,\n"
-      "           fee, floor, signature, expiry) -> abandon and rebuild. false if the verdict depends on\n"
-      "           state that can change (membership, conflict, duplicate, pool-full) -> keep and retry.\n",
+      "           fee, floor, signature, expiry) -> abandon and rebuild under a FRESH leaf (never re-sign\n"
+      "           the bound leaf); after tx-expired wait expiry + 128 blocks because a reorg can un-expire\n"
+      "           the old tx. false if the verdict depends on state that can change (membership, conflict,\n"
+      "           duplicate, pool-full) -> keep and retry.\n",
       {{"hexstring", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The hex-encoded transaction"},
        {"maxfeerate",
         RPCArg::Type::NUM,
@@ -901,7 +906,36 @@ RPCMethod submitblock() {
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         auto& node = EnsureNodeContext(req.context);
         const std::vector<unsigned char> b = ParseHexV(req.params[0], "blockhex");
-        return specie::rpc::SubmitBlockReply(node.SubmitBlock(std::vector<uint8_t>(b.begin(), b.end())));
+        std::vector<uint8_t> raw(b.begin(), b.end());
+        // RPC compatibility for getblock verbosity-0 output (header || minimal CompactSize(|body|) || body):
+        // strip ONLY a minimal CompactSize prefix whose declared length matches the remaining bytes.
+        // Non-minimal prefixes (e.g. 0xFD for < 0xFD, 0xFE for <= 0xFFFF, or 0xFF) are never stripped.
+        constexpr size_t kHdr = CBlockHeader::HEADER_SIZE;
+        if (raw.size() > kHdr) {
+          const uint8_t fb = raw[kHdr];
+          uint64_t declared = 0;
+          size_t prefix = 0;
+          bool minimal = false;
+          if (fb >= 2 && fb < 0xFD) {
+            declared = fb;
+            prefix = 1;
+            minimal = true;
+          } else if (fb == 0xFD && raw.size() >= kHdr + 3) {
+            declared = static_cast<uint64_t>(raw[kHdr + 1]) | (static_cast<uint64_t>(raw[kHdr + 2]) << 8);
+            prefix = 3;
+            minimal = (declared >= 0xFD);
+          } else if (fb == 0xFE && raw.size() >= kHdr + 5) {
+            for (int i = 0; i < 4; ++i)
+              declared |= static_cast<uint64_t>(raw[kHdr + 1 + i]) << (8 * i);
+            prefix = 5;
+            minimal = (declared > 0xFFFF);
+          }
+          if (minimal && prefix != 0 && declared == raw.size() - kHdr - prefix) {
+            raw.erase(raw.begin() + static_cast<std::ptrdiff_t>(kHdr),
+                      raw.begin() + static_cast<std::ptrdiff_t>(kHdr + prefix));
+          }
+        }
+        return specie::rpc::SubmitBlockReply(node.SubmitBlock(raw));
       }};
 }
 

@@ -20,8 +20,8 @@ open Specie.Protocol Specie.Machines.LockAuth
 open Specie.CV2 (BodyBytes Decoded WireWitness)
 open Specie.Block.BodyWireDecode (take? leNat decodeBodyExact payloadVbytesOf)
 
-/-- Size cap on a release proof (2 MiB), matching the native witness parser. -/
-def MAX_RELEASE_PROOF_BYTES : Nat := 2097152
+/-- Size cap on a release proof (512 KiB), matching the native witness parser. -/
+def MAX_RELEASE_PROOF_BYTES : Nat := 524288
 def MAX_RELEASE_VK_BYTES : Nat := 262144
 
 /-- Decodes a body; at the release height it enforces the one-item batch layout. -/

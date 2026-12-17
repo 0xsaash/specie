@@ -15,7 +15,7 @@ Isolated, zero-trust (`verus --no-cheating`) **verified model** of `relayer/src/
 ## Proved Properties (of the Verified Model)
 
 1. **48-byte LE `Word12` canonicality:** exact bijection between canonical `[u32; 12]` (`< P = 0x7F00_0001`) and 48-byte LE slices.
-2. **Framing & caps:** `1 <= items.len() <= 32`, `1 <= proof.len() <= 2 MiB (1 << 21)`, `1 <= vk.len() <= 256 KiB (1 << 18)`, unconditional `out.len() == total <= MAX_RELEASE_BATCH_WIRE_BYTES (2_364_412)`, strict trailing-byte rejection.
+2. **Framing & caps:** `1 <= items.len() <= 32`, `1 <= proof.len() <= 512 KiB (1 << 19)`, `1 <= vk.len() <= 256 KiB (1 << 18)`, unconditional `out.len() == total <= MAX_RELEASE_BATCH_WIRE_BYTES (791_548)`, strict trailing-byte rejection.
 3. **Round-trip & wire injectivity:** lossless decode-encode round-trip and injectivity (no batch-id aliasing across distinct unplaced batches).
 
 ## Running
@@ -28,5 +28,5 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_01_relayer_wi
 ## Recorded Run
 
 - Verus `0.2026.12.13.c2ee748` (Z3 `4.16.0`, Rust `1.100.1-aarch64-apple-darwin`)
-- Enforced SHA-256 pin: `relayer/src/wire.rs`: `18ccd8ccee96c251593a0f04fb06bdb01e12925e0ced8669c8147821824a95aa`
+- Enforced SHA-256 pin: `relayer/src/wire.rs`: `f52724d507269390c054a6dad4c09221c4e86dd14d9a3f162f98e17b78ee2208`
 - Result: `50 verified, 0 errors` (`~3.7 s`), `6/6` model mutants killed, `0` trusted directives.

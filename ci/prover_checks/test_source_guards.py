@@ -149,6 +149,26 @@ class SourceGuards(unittest.TestCase):
         self.assertEqual((1, ["2: return None;"]), unnamed_refusals("fn f() {\nreturn None;\n}"))
         self.assertEqual((1, []), unnamed_refusals("fn f() {\nfold_reject_at(line!());\nreturn None;\n}"))
 
+    def test_release_proof_cap_agrees_across_cpp_and_rust(self):
+        cpp = (ROOT / "node/src/tx/transaction.hpp").read_text()
+        vk_rs = (ROOT / "prover/fold/specie-fold/src/vk.rs").read_text()
+        tx_rs = (ROOT / "prover/validity/src/tx_wire.rs").read_text()
+        rel_rs = (ROOT / "relayer/src/wire.rs").read_text()
+        fuzz_sh = (ROOT / "ci/release_batch_fuzz.sh").read_text()
+        m_cpp = re.search(r"MAX_RELEASE_PROOF_BYTES\s*=\s*1u?\s*<<\s*(\d+)", cpp)
+        m_vk = re.search(r"MAX_WRAP_PROOF_BYTES:\s*usize\s*=\s*1\s*<<\s*(\d+)", vk_rs)
+        m_tx = re.search(r"MAX_RELEASE_PROOF_BYTES:\s*usize\s*=\s*1\s*<<\s*(\d+)", tx_rs)
+        m_rel = re.search(r"MAX_RELEASE_PROOF_BYTES:\s*usize\s*=\s*1\s*<<\s*(\d+)", rel_rs)
+        self.assertIsNotNone(m_cpp, "MAX_RELEASE_PROOF_BYTES shift not found in transaction.hpp")
+        self.assertIsNotNone(m_vk, "MAX_WRAP_PROOF_BYTES shift not found in vk.rs")
+        self.assertIsNotNone(m_tx, "MAX_RELEASE_PROOF_BYTES shift not found in tx_wire.rs")
+        self.assertIsNotNone(m_rel, "MAX_RELEASE_PROOF_BYTES shift not found in relayer/src/wire.rs")
+        shifts = {int(m_cpp.group(1)), int(m_vk.group(1)), int(m_tx.group(1)), int(m_rel.group(1))}
+        self.assertEqual(len(shifts), 1, f"release proof cap shifts disagree across C++/Rust/relayer: {shifts}")
+        expected_wire_cap = 4 + 32 * 152 + 4 + (1 << int(m_cpp.group(1))) + 4 + (1 << 18) + 240
+        self.assertIn(f"MAX_LEN=$(({expected_wire_cap} + 1))", fuzz_sh,
+                      "ci/release_batch_fuzz.sh MAX_LEN must track MAX_RELEASE_BATCH_WIRE_BYTES")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@
 // Tests for the unplaced release-batch wire codec, ABI adapters, and CheckRelease.
 // SerializeUnplaced / DeserializeUnplaced round-trip a batch, ComputeBatchId is
 // stable, and the parser rejects a trailing byte, a truncated buffer, a buffer
-// over MAX_RELEASE_BATCH_WIRE_BYTES (2,364,412), b_cnt of 0 or 33, empty proof
+// over MAX_RELEASE_BATCH_WIRE_BYTES (791,548), b_cnt of 0 or 33, empty proof
 // or vk, and a non-canonical Word. Gross above the release cap or above 2^32-1
 // still decodes, so later checks can emit AmountLimitExceeded vs AmountRange. The wire layout is
 // pinned against hand-built bytes, every Word field is checked for canonical limbs, and the proof
@@ -69,7 +69,8 @@ ReleaseBatch MakeSampleBatch(uint32_t count, uint8_t seed) {
 BOOST_AUTO_TEST_SUITE(release_batch_codec_tests)
 
 BOOST_AUTO_TEST_CASE(unplaced_roundtrip_and_boundaries) {
-  BOOST_CHECK_EQUAL(MAX_RELEASE_BATCH_WIRE_BYTES, 2364412u);
+  BOOST_CHECK_EQUAL(MAX_RELEASE_PROOF_BYTES, 1u << 19);
+  BOOST_CHECK_EQUAL(MAX_RELEASE_BATCH_WIRE_BYTES, 791548u);
 
   const ReleaseBatch b = MakeSampleBatch(3, 0x11);
   const auto raw = SerializeUnplaced(b);

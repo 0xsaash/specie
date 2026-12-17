@@ -3339,6 +3339,11 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         uint256 ancestor;
         std::vector<uint8_t> agg;
         vRecv >> ancestor >> agg;
+        if (!vRecv.empty()) {
+            LogDebug(BCLog::NET, "aggproof: trailing bytes from peer=%d\n", pfrom.GetId());
+            Misbehaving(peer, "aggproof trailing bytes");
+            return;
+        }
 
         if (!peer.m_agg_pull_outstanding.exchange(false)) {
             const auto now = std::chrono::steady_clock::now();
@@ -3608,6 +3613,11 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
         std::vector<uint8_t> txbytes;
         vRecv >> txbytes;
+        if (!vRecv.empty()) {
+            LogDebug(BCLog::NET, "tx: trailing bytes from peer=%d\n", pfrom.GetId());
+            Misbehaving(peer, "tx trailing bytes");
+            return;
+        }
 
         {
             const double secs = std::chrono::duration<double>(time_received - peer.m_tx_tokens_refilled).count();
@@ -3909,6 +3919,11 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
         std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
         vRecv >> TX_WITH_WITNESS(*pblock);
+        if (!vRecv.empty()) {
+            LogDebug(BCLog::NET, "block: trailing bytes from peer=%d\n", pfrom.GetId());
+            Misbehaving(peer, "block trailing bytes");
+            return;
+        }
 
         LogDebug(BCLog::NET, "received block %s peer=%d\n", pblock->GetHash().ToString(), pfrom.GetId());
 

@@ -2,7 +2,7 @@
 # Fuzzes the unplaced ReleaseBatch wire codec, the decoder for bridge-in batches relayed by peers.
 # Builds a seed writer and a libFuzzer binary from the same source, seeds batches of 1 to 32 records
 # plus the release batches of the bridge-release fixture and its K-scale bodies, then fuzzes with
-# inputs up to one byte past the 2,364,412-byte wire ceiling, so the oversize check is reachable.
+# inputs up to one byte past the 791,548-byte wire ceiling, so the oversize check is reachable.
 # Runs in the nightly lane; skips if no fuzzer-capable clang is found.
 #
 # Usage:
@@ -61,7 +61,7 @@ done
 "$SEEDER" "$CORPUS" ${BODIES[@]+"${BODIES[@]}"} || { echo "FAILED: seed writer"; exit 1; }
 head -c 4 /dev/zero > "$CORPUS/seed_zero_count"
 
-MAX_LEN=$((2364412 + 1))
+MAX_LEN=$((791548 + 1))
 echo "== fuzzing ($LIMIT, -max_len=$MAX_LEN) — abort on the first crash or non-canonical round-trip =="
 "$BIN" "$CORPUS" $LIMIT -max_len=$MAX_LEN -artifact_prefix="$WORK/" -print_final_stats=1
 rc=$?

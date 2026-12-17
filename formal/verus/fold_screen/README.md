@@ -28,6 +28,6 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_04_fold_scree
   - `screen.rs`: `4ab25e9e460c1f7ccc8660e67fd18a6125e27d34cd5e4d38432e132fad091b30`
   - `state_machine.rs`: `afa64d4ca290792152ec904073d3b1eecf464177540116a127d2278b7786faea`
   - `bridge_verify.rs`: `574f7f43d96bdf2ad52a4f2c2b37284cb72a1af406f39cfff73f0175f52d2cd7`
-  - `tx_wire.rs`: `63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184`
+  - `tx_wire.rs`: `16a887256a736c9e5ef9b50fcef95a248eece262e4a435123cd623c56d8ff651`
   - `registry_w24.rs`: `8af676e04448597e21f0bda33832b06d62e0eb34c7cbc0f7927197d8180c9521`
 - Result: `35 verified, 0 errors` (`~0.66 s`), `6/6` mutants killed (`1` on byte-exact `from_code`, `5` on verified model gate), `0` trusted directives.
