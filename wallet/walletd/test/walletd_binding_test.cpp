@@ -437,8 +437,14 @@ int main() {
     specie::walletd::load_vault_location(offline);
     Check(offline.vault_path == ctx.vault_path, "an offline vault location never falls back to the default replica");
     std::string err;
-    Check(!specie::walletd::wallet_unlock(offline, PASS, err) && !offline.signer,
+    Check(!specie::walletd::wallet_unlock(offline, PASS, err) && !offline.signer &&
+              err.find(ctx.vault_path) != std::string::npos,
           "an enrolled wallet stays locked when its configured directory is offline");
+    fs::create_directories(dir / "cloud");
+    fs::copy_file(def, offline.vault_path);
+    Check(specie::walletd::wallet_unlock(offline, PASS, err) && offline.signer,
+          "restoring an authentic vault at the reported location permits unlock");
+    specie::walletd::wallet_lock(offline);
   }
 
   fs::remove_all(dir);
@@ -957,6 +963,9 @@ int main() {
     auto missing = open_peer();
     Check(!specie::walletd::wallet_unlock(missing, PASS, err) && !missing.signer,
           "an enrolled wallet stays locked with its replica missing");
+    Check(!specie::walletd::restore_from_mnemonic(missing, mnem, PASS, err) && !missing.signer &&
+              err.find(missing.vault_path) != std::string::npos,
+          "same-seed import in the enrolled data directory still requires the configured vault");
     atomic_write(b.vault_path, {1, 2, 3});
     auto corrupt = open_peer();
     Check(!specie::walletd::wallet_unlock(corrupt, PASS, err) && !corrupt.signer,
@@ -969,7 +978,50 @@ int main() {
     for (const auto& g : grants)
       Check(stale.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
             "the stale replica cannot widen or erase B's assignment");
+    const LeafRange slice{LEAF_CAPACITY - 50, LEAF_CAPACITY};
+    VaultContent concurrent;
+    concurrent.ranges = stale.ranges;
+    concurrent.ranges.push_back({"device-C", 0, slice});
+    atomic_write(stale.vault_path, Vault::seal(stale.vault_key, concurrent));
+    std::string grant_error;
+    try {
+      specie::walletd::enroll_device(stale, "device-D", 50);
+    } catch (const UniValue& e) {
+      grant_error = e["message"].get_str();
+    }
+    Check(grant_error.find("recorded locally and in the vault") != std::string::npos &&
+              grant_error.find("FROZEN") != std::string::npos,
+          "a conflict discovered while saving enrolment reports that the claims were recorded and signing froze");
+    auto recorded = [&](const std::vector<RangeRecord>& ranges) {
+      std::set<uint32_t> branches;
+      for (const auto& r : ranges)
+        if (r.device_id == "device-D" && r.range.lo == slice.lo && r.range.hi == slice.hi)
+          branches.insert(r.change);
+      return branches == std::set<uint32_t>{0, 1};
+    };
+    std::vector<uint8_t> saved;
+    Check(read_file(stale.vault_path, saved), "read the vault after the enrolment error");
+    const auto replica = Vault::open(stale.vault_key, saved);
+    Check(replica && recorded(replica->ranges), "the vault contains both grants after the enrolment error");
     specie::walletd::wallet_lock(stale);
+    atomic_write(stale.vault_path, after_grant);
+    auto reopened = open_peer();
+    Check(specie::walletd::wallet_unlock(reopened, PASS, err) && reopened.signer,
+          "reopen device B with a vault backup from before the enrolment conflict");
+    if (!reopened.signer)
+      return 1;
+    Check(recorded(reopened.ranges) && specie::walletd::frozen_branches_of(reopened) == std::set<uint32_t>{0},
+          "both grants survive restart and only the branch with the competing claim is frozen");
+    bool signing_frozen = false;
+    try {
+      reopened.signer->next_leaf_for(0, 0);
+    } catch (const std::runtime_error&) {
+      signing_frozen = true;
+    }
+    Check(signing_frozen, "the reopened signer refuses a leaf on the frozen branch");
+    Check(reopened.signer->next_leaf_for(1, 0) == grants[1].grantee.range.lo,
+          "the reopened signer can still use its range on the unaffected branch");
+    specie::walletd::wallet_lock(reopened);
     atomic_write((peer / "keys" / "ranges.dat").string(), {0});
     auto bad_local = open_peer();
     Check(!specie::walletd::wallet_unlock(bad_local, PASS, err) && !bad_local.signer,

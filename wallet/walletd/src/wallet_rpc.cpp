@@ -1326,7 +1326,8 @@ std::vector<MergeConflict> autoload_vault(WalletContext& w) {
   const auto status = read_file_status(w.vault_path, blob);
   if (status == ReadStatus::Absent) {
     if (!w.ranges.empty() || has_state_file(w.vault_location_path))
-      throw std::runtime_error("configured signing-range vault is missing");
+      throw std::runtime_error("configured signing-range vault is missing: restore this wallet's vault.bin at " +
+                               w.vault_path + " and retry unlock");
     return conflicts;
   }
   auto incoming = status == ReadStatus::Ok ? Vault::open(w.vault_key, blob) : std::nullopt;
@@ -4594,7 +4595,9 @@ std::vector<specie::wallet::RangeGrant> enroll_device(WalletContext& w, const st
     w.ranges.push_back(g.grantee);
   save_range_assignment(w, true);
   if (!frozen_branches_of(w).empty())
-    throw JSONRPCError(RPC_WALLET_ERROR, "enrolment refused: conflicting claims in the replica are FROZEN");
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "Enrolment claims recorded locally and in the vault. Conflicting claims were found in the "
+                       "replica. Signing is FROZEN on the affected branches.");
   return grants;
 }
 
@@ -4815,10 +4818,11 @@ bool restore_from_mnemonic(WalletContext& w,
     if (tip < 0)
       w.provenance_unknown = true;
   }
-  wlog(LogLevel::Info,
-       "importmnemonic",
-       same_seed ? "wallet re-imported (same seed; safety state preserved) + unlocked"
-                 : "wallet restored from recovery phrase + unlocked");
+  if (ok)
+    wlog(LogLevel::Info,
+         "importmnemonic",
+         same_seed ? "wallet re-imported (same seed; safety state preserved) + unlocked"
+                   : "wallet restored from recovery phrase + unlocked");
   return ok;
 }
 
