@@ -110,6 +110,7 @@ private:
   void RecoverCoinState();
   void EmitFatalError(const std::string& what);
   bool OurStateProvenSoundBeforeCondemn(const char* trigger);
+  bool OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger);
 
   specie::chainstate::BlockCommit& m_commit;
   specie::ledger::ICoinState& m_state;

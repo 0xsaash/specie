@@ -214,8 +214,8 @@ independent verdict: it tells the sink the fault is already known to be local, a
 | `STRUCTURE_FAIL` | block-invalid | `REJECT_INVALID` | `INVALID` |
 | `SIGNATURE_FAIL` | block-invalid | `REJECT_INVALID` | `INVALID` |
 | `EXPIRED_FAIL` | block-invalid | `REJECT_INVALID` | `INVALID` |
-| `BRIDGE_MISMATCH` | block-invalid | `REJECT_INVALID` | `INVALID` |
-| `COINSTATE_REJECTED` | block-invalid | `REJECT_INVALID` | `INVALID` |
+| `BRIDGE_MISMATCH` | block-invalid iff local bridge sound | `REJECT_INVALID`; `ENGINE_POISONED` if the bridge check fails | `INVALID` / `FATAL` |
+| `COINSTATE_REJECTED` | block-invalid iff local state sound | `REJECT_INVALID`; `ENGINE_POISONED` if the self-check fails | `INVALID` / `FATAL` |
 | `VALUE_FAIL` | block-invalid iff local state sound | `REJECT_INVALID`; `ENGINE_POISONED` if the self-check fails | `INVALID` / `FATAL` |
 | `STATE_MISMATCH` | block-invalid iff local state sound | `REJECT_INVALID`; `ENGINE_POISONED` if the self-check fails | `INVALID` / `FATAL` |
 | `STATE_MISMATCH_POISONED` | local-fault | `ENGINE_POISONED` | `FATAL` |

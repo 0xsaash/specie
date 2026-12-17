@@ -134,6 +134,7 @@ void CoinStateCommitSink::PersistBridgeBestEffort(uint64_t height,
 
 void CoinStateCommitSink::RecoverCoinState() {
   m_state.Reopen();
+  m_state_self_checked = false;
 }
 
 bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) {
@@ -167,6 +168,40 @@ bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) 
     return false;
   }
   m_state_self_checked = true;
+  return true;
+}
+
+bool CoinStateCommitSink::OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger) {
+  if (!m_bridge || !m_verify_bridge_root || !index.pprev)
+    return true;
+  bool ok = false;
+  try {
+    ok = m_verify_bridge_root(*index.pprev);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr,
+                 "FATAL: %s — the local bridge-state check FAULTED (%s). Treating as OUR "
+                 "corruption; refusing to condemn the chain; halting. Rebuild: delete the derived "
+                 "stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                 trigger,
+                 e.what());
+    return false;
+  } catch (...) {
+    std::fprintf(stderr,
+                 "FATAL: %s — the local bridge-state check FAULTED (unknown error). Treating as OUR "
+                 "corruption; refusing to condemn the chain; halting. Rebuild: delete the derived "
+                 "stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                 trigger);
+    return false;
+  }
+  if (!ok) {
+    std::fprintf(stderr,
+                 "FATAL: %s WITH a divergent local bridge state (does not match parent bridgeRoot) — "
+                 "this is OUR corruption, not the block's. Refusing to condemn the chain; halting. "
+                 "Rebuild: delete the derived stores and resync: "
+                 "<datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                 trigger);
+    return false;
+  }
   return true;
 }
 
@@ -241,11 +276,16 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
   case specie::chainstate::CommitResult::STRUCTURE_FAIL:
   case specie::chainstate::CommitResult::SIGNATURE_FAIL:
   case specie::chainstate::CommitResult::EXPIRED_FAIL:
+    return Result::REJECT_INVALID;
+
   case specie::chainstate::CommitResult::BRIDGE_MISMATCH:
+    if (!OurBridgeProvenSoundBeforeCondemn(index, "bridge mismatch"))
+      return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
 
   case specie::chainstate::CommitResult::VALUE_FAIL:
-    if (!OurStateProvenSoundBeforeCondemn("value/membership rejection"))
+    if (!OurStateProvenSoundBeforeCondemn("value/membership rejection") ||
+        !OurBridgeProvenSoundBeforeCondemn(index, "value/membership rejection"))
       return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
 
@@ -254,6 +294,8 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
       return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
   case specie::chainstate::CommitResult::COINSTATE_REJECTED:
+    if (!OurStateProvenSoundBeforeCondemn("coin-state slot rejection"))
+      return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
   case specie::chainstate::CommitResult::STATE_MISMATCH_POISONED:
     RecoverCoinState();

@@ -556,4 +556,158 @@ BOOST_AUTO_TEST_CASE(rebuild_bridge_exception_on_disconnect_restores_bridge_and_
 
   sfs::remove_all(tmp);
 }
+
+BOOST_AUTO_TEST_CASE(bridge_mismatch_poisons_when_local_bridge_diverges_from_parent) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-sink-bridge-soundness";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BridgeState bridge(tmp / "bridge");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  commit.SetBridge(&bridge);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+  sink.SetBridge(&bridge);
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  const std::vector<uint8_t> fx1(4, 0x00);
+  const specie::tx::Word broot = bridge.BridgeRoot(specie::tx::Word{});
+  specie::tx::Word bad_broot = broot;
+  bad_broot[0] ^= 0xFF;
+
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  genesis.bridgeRoot = U384(broot);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x10);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(rgen);
+  blk1.bridgeRoot = U384(bad_broot);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+
+  // Local bridge disagrees with parent -> must poison rather than condemn.
+  int verify_calls = 0;
+  sink.SetBridgeRootVerifier([&](const ::CBlockIndex& target) {
+    ++verify_calls;
+    BOOST_CHECK_EQUAL(target.nHeight, 0);
+    return false;
+  });
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::ENGINE_POISONED,
+                      "BRIDGE_MISMATCH with divergent local bridge must return ENGINE_POISONED");
+  BOOST_CHECK_EQUAL(verify_calls, 1);
+
+  // Local bridge matches parent -> genuinely bad block condemns cleanly.
+  sink.SetBridgeRootVerifier([&](const ::CBlockIndex&) {
+    ++verify_calls;
+    return true;
+  });
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::REJECT_INVALID,
+                      "BRIDGE_MISMATCH with sound local bridge must return REJECT_INVALID");
+  BOOST_CHECK_EQUAL(verify_calls, 2);
+
+  // Bridge verifier throws -> fail closed as ENGINE_POISONED.
+  sink.SetBridgeRootVerifier([&](const ::CBlockIndex&) -> bool {
+    ++verify_calls;
+    throw std::runtime_error("injected bridge check fault");
+  });
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::ENGINE_POISONED,
+                      "throwing bridge check on BRIDGE_MISMATCH must return ENGINE_POISONED");
+  BOOST_CHECK_EQUAL(verify_calls, 3);
+
+  sfs::remove_all(tmp);
+}
+
+BOOST_AUTO_TEST_CASE(coinstate_rejected_runs_local_soundness_check_before_condemn) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-sink-coinstate-rejected";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  struct SlotRejectCoinState final : specie::ledger::ICoinState {
+    Consistency consistency{Consistency::MapTreeMismatch};
+    int deep_checks{0};
+    specie::ledger::CoinStateStatus ApplyPlaced(const specie::ledger::PlacedBlock&,
+                                                specie::ledger::Word&,
+                                                std::vector<uint8_t>&) override {
+      return specie::ledger::CoinStateStatus::REJECTED;
+    }
+    specie::ledger::CoinStateStatus Checkpoint() override { return specie::ledger::CoinStateStatus::OK; }
+    specie::ledger::Word PersistedRoot() const override { return specie::consensus::RGenesisStateRootBytes(); }
+    bool Contains(const uint8_t*) const override { return true; }
+    specie::ledger::Word Root() const override { return specie::consensus::RGenesisStateRootBytes(); }
+    bool Reopen() override { return true; }
+    Consistency CheckConsistency(bool deep) override {
+      if (deep)
+        ++deep_checks;
+      return consistency;
+    }
+  };
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  SlotRejectCoinState eng;
+  specie::chainstate::BridgeState bridge(tmp / "bridge");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  commit.SetBridge(&bridge);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+  sink.SetBridge(&bridge);
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  const std::vector<uint8_t> fx1(4, 0x00);
+  const specie::tx::Word broot = bridge.BridgeRoot(specie::tx::Word{});
+
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  genesis.bridgeRoot = U384(broot);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x10);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(rgen);
+  blk1.bridgeRoot = U384(broot);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+
+  // Torn local coin state -> COINSTATE_REJECTED must poison rather than condemn.
+  eng.consistency = specie::ledger::ICoinState::Consistency::MapTreeMismatch;
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::ENGINE_POISONED,
+                      "COINSTATE_REJECTED with torn local coin state must return ENGINE_POISONED");
+  BOOST_CHECK_EQUAL(eng.deep_checks, 1);
+
+  // Sound local coin state -> COINSTATE_REJECTED condemns the bad block.
+  eng.consistency = specie::ledger::ICoinState::Consistency::Ok;
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::REJECT_INVALID,
+                      "COINSTATE_REJECTED with sound local coin state must return REJECT_INVALID");
+  BOOST_CHECK_EQUAL(eng.deep_checks, 2);
+
+  sfs::remove_all(tmp);
+}
 BOOST_AUTO_TEST_SUITE_END()
