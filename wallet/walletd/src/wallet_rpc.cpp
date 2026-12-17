@@ -792,7 +792,7 @@ ReplayOutcome classify_replay(bool threw, const std::string& msg) {
     return ReplayOutcome::Confirmed;
   if (has("tx-expired"))
     return ReplayOutcome::Expired;
-  if (has("bad-signature") || has("tx-structure") || has("bad-txns-conservation"))
+  if (has("tx-structure") || has("bad-txns-conservation"))
     return ReplayOutcome::Abandoned;
   if (has("missing-or-spent") || has("missingorspent") || has("spent-input") || has("missing input") ||
       has("missing-input") || has("already in mempool") || has("already-in-mempool") || has("txn-already-known") ||
@@ -2094,23 +2094,38 @@ RPCMethod rebroadcast() {
       "the same signature is safe; re-signing a one-time key discloses it. Omit txid = replay all\n"
       "pending. A tx detected as settled on-chain is pruned. Needs no unlock (no key use).\n",
       {{"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "specific txid (omit = all pending)"}},
-      RPCResult{RPCResult::Type::ARR,
-                "",
-                "",
-                {{RPCResult::Type::OBJ,
-                  "",
-                  "",
-                  {
-                      {RPCResult::Type::STR_HEX, "txid", ""},
-                      {RPCResult::Type::STR, "status", "resent | confirmed | pending | failed"},
-                      {RPCResult::Type::NUM, "wire_bytes", ""},
-                  }}}},
+      RPCResult{
+          RPCResult::Type::ARR,
+          "",
+          "",
+          {{RPCResult::Type::OBJ,
+            "",
+            "",
+            {
+                {RPCResult::Type::STR_HEX, "txid", ""},
+                {RPCResult::Type::STR,
+                 "status",
+                 "resent | confirming | confirmed | pending | expired | abandoned | domain-not-applicable | failed"},
+                {RPCResult::Type::NUM, "wire_bytes", ""},
+            }}}},
       RPCExamples{HelpExampleCli("rebroadcast", "")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         RpcTrace _rpct{req};
         auto& w = EnsureWalletContext(req.context);
         if (!w.chain)
           throw JSONRPCError(RPC_WALLET_ERROR, "no chain client");
+        const NodeStatus node = w.chain->node_status();
+        if (!node.known || node.chain != node_chain_name(w.net) || node.blocks < 0)
+          throw JSONRPCError(RPC_WALLET_ERROR, "NODE_CHAIN_MISMATCH: cannot establish the wallet's chain for replay");
+        const uint64_t tip = sync_logged(w);
+        if (tip != uint64_t(node.blocks))
+          throw JSONRPCError(RPC_WALLET_ERROR, "NODE_TIP_CHANGED: retry replay after the wallet catches up");
+        std::set<std::string> included;
+        for (const auto& coin : w.tracker->coins()) {
+          included.insert(hexa(coin.txid));
+          if (coin.spent)
+            included.insert(hexa(coin.spent_txid));
+        }
         std::vector<std::pair<std::string, std::vector<uint8_t>>> targets;
         if (!req.params.empty() && !req.params[0].isNull()) {
           const std::string want = req.params[0].get_str();
@@ -2162,18 +2177,25 @@ RPCMethod rebroadcast() {
             }
           }
         }
-        const uint64_t tip = sync_logged(w);
         const std::set<std::string> settled = settled_spend_txids(w, tip);
         UniValue arr(UniValue::VARR);
         for (const auto& [txid, wire] : targets) {
-          if (settled.count(txid)) {
-            prune_wire(w, txid);
-            UniValue e(UniValue::VOBJ);
-            e.pushKV("txid", txid);
-            e.pushKV("status", "confirmed");
-            e.pushKV("wire_bytes", int64_t(wire.size()));
-            arr.push_back(e);
-            wlog(LogLevel::Info, "rebroadcast", txid.substr(0, 16) + "… -> confirmed (deep-spent)");
+          const auto prospective = wire_txid(wire, w.net, tip + 1);
+          const bool applicable = prospective && hexa(*prospective) == txid;
+          if (!applicable || included.count(txid)) {
+            const char* status = "domain-not-applicable";
+            if (applicable) {
+              status = "confirming";
+              if (settled.count(txid)) {
+                prune_wire(w, txid);
+                status = "confirmed";
+              }
+            }
+            UniValue entry(UniValue::VOBJ);
+            entry.pushKV("txid", txid);
+            entry.pushKV("status", status);
+            entry.pushKV("wire_bytes", int64_t(wire.size()));
+            arr.push_back(entry);
             continue;
           }
           bool threw = false;

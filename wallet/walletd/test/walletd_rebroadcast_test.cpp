@@ -7,7 +7,7 @@
 //   - listpending enumerates the persisted wires, sorted by txid, with correct sizes;
 //   - rebroadcast re-submits the exact stored bytes;
 //   - a wire is pruned only on an unambiguous in-chain signal or a terminal structural reject
-//     (bad-signature, tx-structure, bad-txns-conservation), and kept otherwise: accepted -> resent,
+//     (tx-structure, bad-txns-conservation), and kept otherwise: accepted -> resent,
 //     in block chain -> confirmed, missing-or-spent-input (a reorg may restore it) and already in
 //     mempool or baseFee-dependent fee rejects -> pending, tx-expired -> expired, other -> failed;
 //   - a replay with a txid touches only that tx, and an unknown txid errors.
@@ -22,6 +22,8 @@
 #include "specie/wallet/coin_tracker.h"
 #include "specie/wallet/salt_source.h"
 
+#include <crypto/hex_base.h>
+
 #include <event2/buffer.h>
 #include <event2/event.h>
 #include <event2/http.h>
@@ -29,6 +31,7 @@
 #include <stdexcept>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -112,14 +115,15 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
 }
 
 struct FakeChain : public ChainClient {
+  NodeStatus node_status() override { return {true, false, 0, 0, 1, "regtest"}; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   std::mutex mu;
   std::vector<std::vector<uint8_t>> sent;
   std::string throw_msg;
-  uint64_t get_block_count() override { return 0; }
+  uint64_t get_block_count() override { return 1; }
   Hash get_best_block_hash() override { return Hash{}; }
-  WBlock get_block(uint64_t) override { throw std::runtime_error("no blocks"); }
+  WBlock get_block(uint64_t) override { return {}; }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>& raw) override {
     std::string msg;
@@ -151,9 +155,22 @@ int main() {
   const fs::path pending = dir / "pending";
   fs::create_directories(pending);
 
-  const std::string txA(64, 'a'), txB(64, 'b'), txC(64, 'c');
-  const std::string txMissing = std::string(63, 'd') + "e";
-  const std::vector<uint8_t> wA(4, 0x11), wB(8, 0x22), wC(16, 0x33);
+  auto fixture = [](uint8_t tag) {
+    SignedTx st;
+    st.tx.fee = tag + 10;
+    st.tx.expiry_height = 100;
+    Coin input;
+    input.amount = 100'000;
+    st.tx.inputs.push_back({input});
+    st.tx.outputs.push_back({100'000 - st.tx.fee, {}, {}});
+    st.sigs.push_back(std::vector<uint8_t>(tag, 0));
+    specie::walletd::stamp_signing_domain(st.tx, Network::Regtest, 0);
+    return std::pair{HexStr(specie::walletd::node_digest(st.tx)), specie::walletd::node_serialize(st)};
+  };
+  const auto [txA, wA] = fixture(1);
+  const auto [txB, wB] = fixture(2);
+  const auto [txC, wC] = fixture(3);
+  const std::string txMissing(96, 'd');
   write_wire(pending, txA, wA);
   write_wire(pending, txB, wB);
   write_wire(pending, txC, wC);
@@ -201,9 +218,11 @@ int main() {
   {
     const std::string r = call("listpending", "[]");
     Check(Has(r, txA) && Has(r, txB) && Has(r, txC), "listpending lists all 3 persisted wires");
-    Check(Has(r, "\"wire_bytes\":4") && Has(r, "\"wire_bytes\":8") && Has(r, "\"wire_bytes\":16"),
-          "listpending reports each wire's exact byte size");
-    Check(r.find(txA) < r.find(txB) && r.find(txB) < r.find(txC), "listpending is sorted by txid (deterministic)");
+    for (auto size : {wA.size(), wB.size(), wC.size()})
+      Check(Has(r, "\"wire_bytes\":" + std::to_string(size)), "listpending reports the wire size");
+    std::vector<std::string> ids = {txA, txB, txC};
+    std::sort(ids.begin(), ids.end());
+    Check(r.find(ids[0]) < r.find(ids[1]) && r.find(ids[1]) < r.find(ids[2]), "listpending is sorted by txid");
   }
 
   {
@@ -254,10 +273,12 @@ int main() {
   {
     chain.throw_msg = "RPC error in sendrawtransaction: bad-signature";
     const std::string r = call("rebroadcast", "[\"" + txC + "\"]");
-    Check(Has(r, "\"status\":\"abandoned\"") && Has(r, "bad-signature"),
-          "terminal 'bad-signature' -> abandoned + error surfaced");
-    Check(!Has(call("listpending", "[]"), txC),
-          "abandoned wire PRUNED (a structural reject can never be accepted -> stop retrying)");
+    Check(Has(r, "\"status\":\"failed\"") && Has(r, "bad-signature") && Has(call("listpending", "[]"), txC),
+          "a signature rejection preserves the pending wire");
+    chain.throw_msg = "tx-structure";
+    const auto terminal = call("rebroadcast", "[\"" + txC + "\"]");
+    Check(Has(terminal, "\"status\":\"abandoned\"") && !Has(call("listpending", "[]"), txC),
+          "a terminal structure rejection prunes the wire");
   }
 
   {
