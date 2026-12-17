@@ -344,6 +344,94 @@ fn exact_fill_trailing_delete_unprovable_and_honest_exact_fill_proves() {
     eprintln!("exact-fill boundary OK: honest 64-row block accepted; trailing-delete-on-last-row rejected");
 }
 
+#[test]
+fn exact_fill_lock_tx_on_last_row_rejected_and_padded_control_proves() {
+    use specie_prover::indexed_tree_w24::BlockStateTree;
+    use specie_prover::air::block_tx24::WIDTH;
+    use specie_prover::state_machine::{realized_fee, sec_fee, vsize, BASE_FEE_GENESIS, MIN_LOCK_AMOUNT};
+    let c = Consts24::frozen();
+    let depth = 14usize;
+    let emission = 50u64;
+    // `tx_ends` places the tx-end marker (STXEW) on a v2 lock tx's last segment BEFORE the bridge
+    // op — the change output when present, else the last delete — never on the lock op itself. A
+    // complete lock tx `[delLock, out, lock]` therefore carries no tx-end on the trace's last row
+    // when the lock op ends the block, and the new gate cannot bite there (STXEW = 0). The gate
+    // bites when the block's final row IS a lock/register tx's end marker: a lock-tx run without
+    // its lock op, so the tx-end segment is the block's last segment. That truncated shape has no
+    // native analog (the builder refuses it), so a test-only seam constructs it. It is rejected
+    // with or without padding — first by the v2 lock message rail (its schedule expects the
+    // missing lock op's fields), with the new last-row STXEW·SLKTX product gate also necessarily
+    // firing on row 63 (STXEW = 1, SLKTX = 1). The padded control is a COMPLETE lock block: it
+    // must prove, and shows the gate never touches honest traces.
+    let build = |segs: Vec<Seg>| {
+        let ops: Vec<Op> = segs.iter().map(|s| s.op).collect();
+        let mut tree = BlockStateTree::new(c.clone(), depth);
+        for s in &segs { if matches!(s.op, Op::InputDelete | Op::InputDeleteLock) { tree.insert(commitment_of_12(&c, s.amount, &s.owner, &s.salt)); } }
+        let (trace, r_old, r_new) = block::build_trace_on_height(&c, depth, emission, &segs, &tree, 0);
+        let pis = block::public_inputs(&c, &r_old, &r_new, emission, &segs);
+        let air = BlockAir { c: c.clone(), depth, segs: segs.len(), ops, economics: true, derive_emission: false, height: 0 };
+        (air, trace, pis)
+    };
+
+    // Negative: a truncated v2 lock tx (deletes + change, no lock op), exact-filled so its
+    // tx-end — the change output, STXEW = 1, SLKTX = 1 — is the trace's last row.
+    let rfee_trunc = realized_fee(BASE_FEE_GENESIS, vsize(2, 2, 1));
+    let change = 50_000u64;
+    let del_lock = MIN_LOCK_AMOUNT;
+    let mut a_in = change + rfee_trunc;
+    while a_in + del_lock - sec_fee(0, a_in + del_lock) < change + rfee_trunc {
+        a_in += 1;
+    }
+    let sec = sec_fee(0, a_in + del_lock);
+    let truncated = vec![
+        Seg { op: Op::CoinbaseInsert, amount: emission + sec, owner: w(0x1), salt: block::standalone_cb_salt(&c, 0) },
+        Seg { op: Op::InputDelete, amount: a_in, owner: w(0x0DE1), salt: w(0x5A17_0001) },
+        Seg { op: Op::InputDeleteLock, amount: del_lock, owner: w(0x0DE2), salt: w(0x5A17_0003) },
+        Seg { op: Op::OutputInsert, amount: change, owner: w(0x0074), salt: w(0x5A17_0002) },
+    ];
+    let (air, trace, pis) = {
+        let prev = specie_prover::air::block_tx24::set_forge_truncated_lock_for_test(true);
+        let built = build(truncated);
+        specie_prover::air::block_tx24::set_forge_truncated_lock_for_test(prev);
+        built
+    };
+    assert_eq!(
+        trace.values.len() / WIDTH, 64,
+        "4 segs × 16 rows: exact fill, the truncated v2 lock tx's end (change output) is the trace's last row"
+    );
+    common::assert_rejects!(
+        common::constraint_rejects(&air, &trace, &pis),
+        "exact-fill: a truncated v2 lock tx whose end (STXEW = 1, SLKTX = 1) sits on the trace's LAST row must be REJECTED"
+    );
+
+    // Control: a complete v2 lock block with a padding tail (the production shape); the gate must
+    // not touch honest traces, padded or exact.
+    let rfee_v2 = realized_fee(BASE_FEE_GENESIS, vsize(2, 1, 1));
+    let a_lock = MIN_LOCK_AMOUNT + 10_000;
+    let needed = a_lock + rfee_v2 + change;
+    let mut a_fund = needed;
+    while a_fund - sec_fee(0, a_fund) < needed {
+        a_fund += 1;
+    }
+    let sec = sec_fee(0, a_fund);
+    let complete = vec![
+        Seg { op: Op::CoinbaseInsert, amount: emission + sec, owner: w(0x1), salt: block::standalone_cb_salt(&c, 0) },
+        Seg { op: Op::InputDeleteLock, amount: a_fund, owner: w(0x0DE1), salt: w(0x5A17_0001) },
+        Seg { op: Op::OutputInsert, amount: change, owner: w(0x0074), salt: w(0x5A17_0002) },
+        Seg { op: Op::BridgeLock, amount: a_lock, owner: w(0x1C0), salt: ZERO12 },
+        Seg { op: Op::MaturedCoinbaseInsert, amount: 50_000_000, owner: w(0x0A70), salt: w(0x5A17) },
+    ];
+    let (air, trace, pis) = build(complete);
+    assert_eq!(
+        trace.values.len() / WIDTH, 128,
+        "5 segs × 16 = 80 real rows padded to 128: the production shape"
+    );
+    common::assert_proves(
+        "a complete v2 lock block with a padding tail (production shape) must satisfy every constraint",
+        common::constraint_outcome(&air, &trace, &pis),
+    );
+}
+
 fn forged_terminal_stxe_fixture() -> (BlockAir, p3_matrix::dense::RowMajorMatrix<F>, Vec<F>, usize) {
     use specie_prover::indexed_tree_w24::BlockStateTree;
     use specie_prover::air::block_tx24::{PI_FEE, PI_HAS2, PI_PAYLOAD_LEN, RELACC_COL, STXEW_COL, VSACC_COL, WIDTH};
