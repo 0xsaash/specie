@@ -1,6 +1,6 @@
 {
   "status": "production",
-  "fold_vk_sha256": "73f3a44a8b760bb1d32896fa77a490ea14ce8f811e863146c2659e58239090ef",
+  "fold_vk_sha256": "060db0266c21b2bc11541edb35824ac6e33112934b27bb5d7140ac9e4d7eb67e",
   "classes": [128, 256, 512],
   "fri": { "log_blowup": 4, "num_queries": 57, "pow_bits": 16 },
   "outer_fri": { "rate_bits": 4, "num_query_rounds": 54, "pow_bits": 22, "cap_height": 4 },
