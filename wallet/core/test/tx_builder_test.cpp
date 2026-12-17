@@ -295,5 +295,24 @@ int main() {
               "build_autosized grows the fee with the input count -> selects enough for change >= FLOOR");
   }
 
+  {
+    Coin first = mkcoin(5000000, 1), second = first;
+    first.slot = 3;
+    second.slot = 5;
+    const BuildRequest req{R, 1000000, CHG, std::nullopt, 0};
+    const auto tx = b.build({first, second}, req);
+    CHECK(tx.inputs.size() == 2 && tx.inputs[0].coin.slot != tx.inputs[1].coin.slot);
+    CHECK(tx.conserves());
+    try {
+      std::vector<Coin> many(MAX_INPUTS + 1, first);
+      for (uint32_t slot = 0; slot < many.size(); ++slot)
+        many[slot].slot = slot;
+      b.build(many, req);
+      CHECK(false);
+    } catch (const BuildError& e) {
+      CHECK(std::string(e.what()).find("TWIN_INPUT_LIMIT") != std::string::npos);
+    }
+  }
+
   TU_DONE();
 }

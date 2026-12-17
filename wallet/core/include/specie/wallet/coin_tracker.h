@@ -65,11 +65,9 @@ public:
 
   // All known coins, including spent and immature ones.
   std::vector<Coin> coins() const;
-  uint32_t duplicate_sightings(const Hash& commitment) const {
-    auto it = duplicates_.find(commitment);
-    return it == duplicates_.end() ? 0 : uint32_t(it->second.size());
-  }
-  size_t duplicate_commitments() const { return duplicates_.size(); }
+  size_t live_count(const Hash& commitment) const;
+  uint32_t duplicate_sightings(const Hash& commitment) const;
+  size_t duplicate_commitments() const;
 
   // Count of distinct confirmed txids spending coins of owner: a lower bound on leaves used.
   size_t distinct_spend_txids_for(const OwnerRoot& owner) const;
@@ -88,18 +86,18 @@ public:
   void reset() {
     owners_.clear();
     coins_.clear();
+    coinbase_at_.clear();
     invoices_.clear();
-    duplicates_.clear();
     block_hashes_.clear();
     last_scanned_ = -1;
   }
 
 private:
   std::set<OwnerRoot> owners_;
-  std::map<Hash, Coin> coins_;
+  std::multimap<Hash, Coin> coins_;
+  std::map<uint64_t, std::set<Hash>> coinbase_at_;
   uint64_t last_node_count_ = 0;
   std::map<Hash, Invoice> invoices_;
-  std::map<Hash, std::map<Hash, uint64_t>> duplicates_;
   std::map<uint64_t, Hash> block_hashes_;
   int64_t last_scanned_ = -1;
   std::function<void(const std::string&)> reorg_log_;

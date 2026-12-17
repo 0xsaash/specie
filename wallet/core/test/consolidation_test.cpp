@@ -255,5 +255,21 @@ int main() {
               "Σ == fee+FLOOR: output - sec < FLOOR -> carried forward (was: sec=0 minted output == FLOOR)");
   }
 
+  {
+    CounterSalt salts;
+    ConsolidationPlanner planner(salts);
+    auto coins = coins_n(MAX_INPUTS, 20000);
+    coins.push_back(coins.back());
+    const auto twin = coins.back().commitment;
+    auto plan = planner.plan(coins, DEST, ConsolidationBudget{});
+    bool paired = false;
+    for (const auto& tx : plan.txs) {
+      auto count = std::count(tx.input_commitments.begin(), tx.input_commitments.end(), twin);
+      CHECK(count != 1);
+      paired |= count == 2;
+    }
+    CHECK(paired);
+  }
+
   TU_DONE();
 }

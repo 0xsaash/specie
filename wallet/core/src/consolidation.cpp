@@ -40,6 +40,9 @@ ConsolidationPlan ConsolidationPlanner::plan(const std::vector<Coin>& spendable,
     bool progressed = false;
     bool stop = false;
 
+    std::stable_sort(work.begin(), work.end(), [](const auto& a, const auto& b) {
+      return a.commitment < b.commitment;
+    });
     for (size_t i = 0; i < work.size();) {
       const size_t avail = std::min<size_t>(size_t(MAX_INPUTS), work.size() - i);
       size_t batch = 0;
@@ -47,6 +50,20 @@ ConsolidationPlan ConsolidationPlanner::plan(const std::vector<Coin>& spendable,
       while (batch < avail && sum + work[i + batch].amount <= uint64_t(A_MAX)) {
         sum += work[i + batch].amount;
         ++batch;
+      }
+      // Move a boundary that would split an equal-commitment group back to its first member.
+      if (i + batch < work.size())
+        while (batch && work[i + batch - 1].commitment == work[i + batch].commitment)
+          --batch;
+      if (!batch) {
+        size_t end = i + 1;
+        while (end < work.size() && work[end].commitment == work[i].commitment)
+          ++end;
+        if (end - i > size_t(MAX_INPUTS))
+          throw std::runtime_error("TWIN_INPUT_LIMIT: consolidation group exceeds MAX_INPUTS");
+        next.insert(next.end(), work.begin() + i, work.begin() + end);
+        i = end;
+        continue;
       }
       if (batch < 2) {
         next.push_back(work[i]);

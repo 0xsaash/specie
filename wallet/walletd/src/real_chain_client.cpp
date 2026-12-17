@@ -14,6 +14,11 @@
 #include <event2/http.h>
 
 #include <univalue.h>
+#include <chainstate/block.hpp>
+#include <consensus/xmss_w24.hpp>
+#include <ledger/payload_root.hpp>
+#include <streams.h>
+#include <util/strencodings.h>
 
 #include "specie/wallet/abi.h"
 #include "specie/wallet/consts.h"
@@ -467,7 +472,7 @@ WBlock RealChainClient::get_block(uint64_t height) {
   if (!hr.isStr() || !is_hex(hr.get_str()))
     throw std::runtime_error("RealChainClient: non-hex block hash from getblockhash");
   const std::string hash_hex = hr.get_str();
-  const UniValue b = rpc_call(host_, port_, cookie_path_, "getblock", "[\"" + hash_hex + "\",2]");
+  const UniValue b = rpc_call(host_, port_, cookie_path_, "getblock", "[\"" + hash_hex + "\",1]");
 
   verify_block_identity(b, hash_hex, height);
 
@@ -479,30 +484,58 @@ WBlock RealChainClient::get_block(uint64_t height) {
   if (b.exists("mediantime"))
     blk.mediantime = b["mediantime"].getInt<int64_t>();
 
-  const UniValue& txs = b["tx"];
-  for (size_t i = 0; i < txs.size(); ++i) {
-    const UniValue& t = txs[i];
-    if (!t.isObject())
-      continue;
-    WTx wt;
-    if (parse_tx_obj(t, wt))
-      blk.txs.push_back(std::move(wt));
+  // The verbose RPC omits placement, which is essential when openings are identical.
+  const UniValue raw = rpc_call(host_, port_, cookie_path_, "getblock", "[\"" + hash_hex + "\",0]");
+  const auto bytes = TryParseHex<uint8_t>(raw.get_str());
+  if (!bytes || bytes->size() <= CBlockHeader::HEADER_SIZE)
+    throw std::runtime_error("getblock: invalid raw block");
+  SpanReader reader{*bytes};
+  CBlockHeader header;
+  reader >> header;
+  const auto body_size = ReadCompactSize(reader, false);
+  if (header.GetHash().GetHex() != hash_hex || body_size != reader.size())
+    throw std::runtime_error("getblock: raw block identity or length mismatch");
+  specie::tx::BlockBody body;
+  if (reader.empty() && !header.payloadRoot.IsNull())
+    throw std::runtime_error("getblock: missing committed body");
+  if (!reader.empty()) {
+    if (!specie::tx::DeserializeBlockBody(std::span(*bytes).last(reader.size()), body))
+      throw std::runtime_error("getblock: invalid block body");
+    const auto root = specie::ledger::ComputePayloadRoot(body);
+    if (!std::equal(root.begin(), root.end(), header.payloadRoot.begin()))
+      throw std::runtime_error("getblock: payload root mismatch");
   }
-
-  const UniValue& cb = b["coinbase"];
-  if (cb.isArray() && cb.size() > 0) {
-    WTx ct;
-    ct.coinbase = true;
-    ct.txid = blk.hash;
-    for (size_t k = 0; k < cb.size(); ++k) {
-      const UniValue& e = cb[k];
-      WOutput out;
-      out.amount = parse_amount(e["amount"]);
-      need_word(e["owner"], out.owner, "coinbase owner");
-      need_word(e["salt"], out.salt, "coinbase salt");
-      ct.outputs.push_back(out);
+  const UniValue& ids = b["tx"];
+  if (!ids.isArray() || ids.size() != body.txs.size())
+    throw std::runtime_error("getblock: transaction count mismatch");
+  blk.matured_slots = body.matured_slots;
+  for (size_t i = 0; i < body.txs.size(); ++i) {
+    WTx tx;
+    need_word(ids[i], tx.txid, "txid");
+    for (const auto& in : body.txs[i].inputs) {
+      WInput input;
+      input.owner = in.owner;
+      input.slot = in.index;
+      if (specie_commit(in.amount, in.owner.data(), in.salt.data(), input.commitment.data()) != SPECIE_SIG_VALID)
+        throw std::runtime_error("getblock: invalid input opening");
+      specie_xmss::WireSignature sig;
+      if (specie_xmss::deserialize(in.sig, sig))
+        input.leaf_index = sig.leaf_index;
+      tx.inputs.push_back(input);
     }
-    blk.txs.push_back(std::move(ct));
+    for (const auto& o : body.txs[i].outputs)
+      tx.outputs.push_back({o.amount, o.owner, o.salt, o.index});
+    blk.txs.push_back(std::move(tx));
+  }
+  if (!body.coinbase.empty()) {
+    WTx cb;
+    cb.coinbase = true;
+    cb.txid = blk.hash;
+    for (uint32_t j = 0; j < body.coinbase.size(); ++j) {
+      const auto& o = body.coinbase[j];
+      cb.outputs.push_back({o.amount, o.owner, specie::tx::CoinbaseSalt(height, j), std::nullopt});
+    }
+    blk.txs.push_back(std::move(cb));
   }
   return blk;
 }

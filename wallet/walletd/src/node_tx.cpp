@@ -48,6 +48,7 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   for (size_t i = 0; i < tx.inputs.size(); ++i) {
     specie::tx::TxInput in;
     in.amount = tx.inputs[i].coin.amount;
+    in.index = tx.inputs[i].coin.slot.value_or(0);
     in.owner = W48(tx.inputs[i].coin.owner);
     in.salt = W48(tx.inputs[i].coin.salt);
     if (sigs && i < sigs->size())

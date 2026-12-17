@@ -380,7 +380,16 @@ bool coin_committed(const WalletContext& w, const Coin& c) {
 namespace {
 
 std::vector<Coin> exclude_pending(std::vector<Coin> coins, const WalletContext& w) {
-  coins.erase(std::remove_if(coins.begin(), coins.end(), [&](const Coin& c) { return coin_committed(w, c); }),
+  std::map<Hash, size_t> available;
+  for (const auto& coin : coins)
+    ++available[coin.commitment];
+  std::set<Hash> incomplete;
+  for (const auto& [commitment, count] : available)
+    if (w.tracker && count != w.tracker->live_count(commitment))
+      incomplete.insert(commitment);
+  coins.erase(std::remove_if(coins.begin(),
+                             coins.end(),
+                             [&](const Coin& c) { return incomplete.count(c.commitment) || coin_committed(w, c); }),
               coins.end());
   return coins;
 }
@@ -557,13 +566,20 @@ void recover_paid_from_bindings(WalletContext& w) {
   }
 }
 void guard_duplicate_invoice(const WalletContext& w, const specie::wallet::Hash& commitment) {
-  if (!w.paid_invoices.count(commitment))
-    return;
-  throw JSONRPCError(
-      RPC_WALLET_ERROR,
-      "INVOICE_ALREADY_PAID: this wallet has already paid (or has a payment in flight to) this invoice's commitment. "
-      "A second payment would create the SAME commitment on chain and the receiver's wallet cannot see or spend "
-      "it (the value would be stranded). Ask the receiver for a fresh invoice.");
+  if (w.paid_invoices.count(commitment) || (w.chain && w.chain->get_coin(commitment).live))
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "INVOICE_ALREADY_PAID: this invoice was already paid or has a live output on chain. "
+                       "Ask the receiver for a fresh invoice.");
+}
+
+void guard_output_collisions(const WalletContext& w, const Tx& tx) {
+  for (const auto& out : tx.outputs) {
+    Hash commitment{};
+    if (specie_commit(out.amount, out.owner.data(), out.salt.data(), commitment.data()) != SPECIE_SIG_VALID)
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid wallet output opening");
+    if (w.tracker->live_count(commitment))
+      throw JSONRPCError(RPC_WALLET_ERROR, "INVOICE_ALREADY_PAID: this output matches a live wallet coin.");
+  }
 }
 
 namespace {
@@ -607,7 +623,18 @@ void load_used(WalletContext& w) {
   }
 }
 
+void guard_complete_inputs(const WalletContext& w, const Tx& tx) {
+  std::map<Hash, size_t> counts;
+  for (const auto& in : tx.inputs)
+    ++counts[in.coin.commitment];
+  for (const auto& [commitment, count] : counts) {
+    if (w.tracker->live_count(commitment) != count)
+      throw JSONRPCError(RPC_WALLET_ERROR, "TWIN_GROUP_INCOMPLETE: all live instances must be spent together.");
+  }
+}
+
 void guard_inputs_unused(const WalletContext& w, const Tx& tx) {
+  guard_complete_inputs(w, tx);
   for (const auto& in : tx.inputs)
     if (w.used_coins.count(in.coin.commitment))
       throw JSONRPCError(RPC_WALLET_ERROR,
@@ -682,9 +709,9 @@ std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, const Msg
   if (!rb || (rb->version != 1 && rb->version != 2))
     return std::nullopt;
 
-  std::map<Hash, Coin> by_commit;
+  std::map<Hash, std::vector<Coin>> by_commit;
   for (const auto& c : w.tracker->coins())
-    by_commit[c.commitment] = c;
+    by_commit[c.commitment].push_back(c);
   Tx tx;
   tx.version = rb->version;
   tx.fee = rb->fee_max;
@@ -701,9 +728,10 @@ std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, const Msg
   }
   for (const auto& cin : rb->inputs) {
     auto it = by_commit.find(cin);
-    if (it == by_commit.end())
+    if (it == by_commit.end() || it->second.empty())
       return std::nullopt;
-    tx.inputs.push_back(TxIn{it->second});
+    tx.inputs.push_back(TxIn{it->second.back()});
+    it->second.pop_back();
   }
   if (!tx.outputs.empty()) {
     const uint64_t in_sum = tx.input_sum();
@@ -1321,9 +1349,9 @@ std::set<std::string> settled_spend_txids(WalletContext& w, uint64_t tip) {
   std::set<std::string> out;
   if (!w.signer || !w.tracker)
     return out;
-  std::map<Hash, Coin> by_commit;
+  std::map<Hash, std::vector<Coin>> by_commit;
   for (const auto& c : w.tracker->coins())
-    by_commit[c.commitment] = c;
+    by_commit[c.commitment].push_back(c);
   std::set<std::string> seen;
   for (const auto& [path, b] : w.signer->bindings()) {
     (void)path;
@@ -1336,7 +1364,9 @@ std::set<std::string> settled_spend_txids(WalletContext& w, uint64_t tip) {
     bool all_deep = true;
     for (const auto& cin : rb.inputs) {
       auto it = by_commit.find(cin);
-      if (it == by_commit.end() || !it->second.spent || tip < it->second.spent_height + CONFIRM_DEPTH_D) {
+      if (it == by_commit.end() || !std::all_of(it->second.begin(), it->second.end(), [&](const Coin& c) {
+            return c.spent && tip >= c.spent_height && tip - c.spent_height >= CONFIRM_DEPTH_D;
+          })) {
         all_deep = false;
         break;
       }
@@ -1373,9 +1403,9 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
   std::map<std::string, PaymentStatus> out;
   if (!w.signer || !w.tracker)
     return out;
-  std::map<Hash, Coin> by_commit;
+  std::map<Hash, std::vector<Coin>> by_commit;
   for (const auto& c : w.tracker->coins())
-    by_commit[c.commitment] = c;
+    by_commit[c.commitment].push_back(c);
   std::set<std::string> wires;
   for (const auto& [txid, wire] : load_pending_wires(w)) {
     (void)wire;
@@ -1399,13 +1429,18 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
     uint64_t h = 0;
     for (const auto& cin : rb.inputs) {
       auto it = by_commit.find(cin);
-      if (it == by_commit.end() || !it->second.spent)
+      if (it == by_commit.end())
         continue;
-      if (hexa(it->second.spent_txid) == txid) {
-        by_this = true;
-        h = h ? std::min(h, it->second.spent_height) : it->second.spent_height;
-      } else
-        by_other = true;
+      for (const Coin& coin : it->second) {
+        if (!coin.spent)
+          continue;
+        if (hexa(coin.spent_txid) == txid) {
+          by_this = true;
+          h = h ? std::min(h, coin.spent_height) : coin.spent_height;
+        } else if (w.tracker->live_count(cin) == 0) {
+          by_other = true;
+        }
+      }
     }
     if (by_this) {
       ps.height = h;
@@ -1547,7 +1582,7 @@ RPCMethod getinfo() {
                "the loaded chain record has not been verified against the node yet (signing refuses CHAIN_CHECK_PENDING)"},
               {RPCResult::Type::NUM,
                "duplicate_commitments",
-               "commitments that received MORE than one on-chain payment (an invoice paid twice) — the extra value is invisible to this wallet"},
+               "commitments that received MORE than one on-chain payment (an invoice paid twice); each live slot contributes to the balance"},
               {RPCResult::Type::BOOL,
                "chain_diverged",
                "the node is on a different chain than the record (signing refuses NODE_FORKED)"},
@@ -2175,6 +2210,13 @@ RPCMethod rebroadcast() {
                    }};
 }
 
+std::string coin_selector(const CoinTracker& tracker, const Coin& coin) {
+  auto id = hexa(coin.commitment);
+  if (tracker.duplicate_sightings(coin.commitment))
+    id += "/" + std::to_string(coin.height) + "/" + std::to_string(coin.tx_position) + "/" + std::to_string(coin.vout);
+  return id;
+}
+
 RPCMethod listcoins() {
   return RPCMethod{
       "listcoins",
@@ -2187,7 +2229,7 @@ RPCMethod listcoins() {
                   "",
                   "",
                   {
-                      {RPCResult::Type::STR, "coinId", "stable selector (commitment hex)"},
+                      {RPCResult::Type::STR, "coinId", "coin selector; selecting one twin selects its entire group"},
                       {RPCResult::Type::STR_HEX, "commitment", ""},
                       {RPCResult::Type::STR, "value", "integer units as string"},
                       {RPCResult::Type::STR, "address", "owning address (bech32m)"},
@@ -2211,7 +2253,9 @@ RPCMethod listcoins() {
             continue;
           const bool maturing = c.coinbase && !c.mature(tip);
           UniValue o(UniValue::VOBJ);
-          o.pushKV("coinId", hexa(c.commitment));
+          o.pushKV("coinId", coin_selector(*w.tracker, c));
+          if (c.slot)
+            o.pushKV("slot", uint64_t(*c.slot));
           o.pushKV("commitment", hexa(c.commitment));
           o.pushKV("value", std::to_string(c.amount));
           o.pushKV("address", encode_address(w.net, c.owner));
@@ -2235,34 +2279,52 @@ RPCMethod listcoins() {
 
 std::vector<Coin> resolve_selection(WalletContext& w, const UniValue& coinsArr, uint64_t tip) {
   std::vector<Coin> all = w.tracker->coins();
-  std::map<std::string, const Coin*> by_hex;
-  for (const auto& c : all)
-    by_hex.emplace(hexa(c.commitment), &c);
+  std::map<std::string, std::vector<const Coin*>> by_id;
+  std::map<std::string, std::string> instances;
+  for (const auto& c : all) {
+    auto group = hexa(c.commitment);
+    by_id[group].push_back(&c);
+    if (!c.spent)
+      instances.emplace(coin_selector(*w.tracker, c), group);
+  }
+  std::set<std::string> requested;
   std::vector<Coin> out;
   for (size_t i = 0; i < coinsArr.size(); ++i) {
-    const std::string id = coinsArr[i].get_str();
-    const Coin* found = nullptr;
-    if (auto it = by_hex.find(id); it != by_hex.end())
-      found = it->second;
-    if (!found)
-      throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_NOT_SPENDABLE: unknown coin " + id.substr(0, 12) + "…");
-    if (found->spent)
-      throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_ALREADY_SPENT: " + id.substr(0, 12) + "…");
-    if (found->coinbase && !found->mature(tip))
-      throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_NOT_SPENDABLE: maturing " + id.substr(0, 12) + "…");
-    if (coin_quarantined(w, *found, tip))
-      throw JSONRPCError(RPC_INVALID_PARAMETER,
-                         "COIN_SETTLING: this reappeared coin is still settling after your wallet restore (" +
-                             std::to_string(settle_blocks_left(w, tip)) +
-                             " block(s) left) so any in-flight spend of it can "
-                             "re-confirm first. It becomes spendable once settled, or immediately if you import your "
-                             "binding vault (Tier-1) and it proves the coin never signed.");
-    if (coin_bound_in_replay(w, found->commitment))
-      throw JSONRPCError(RPC_INVALID_PARAMETER,
-                         "COIN_ALREADY_COMMITTED: this coin is already committed to a transaction; use `rebroadcast` "
-                         "to resend that transaction, or select a different coin.");
-    out.push_back(*found);
+    auto id = coinsArr[i].get_str();
+    if (auto slot = instances.find(id); slot != instances.end())
+      id = slot->second;
+    if (!requested.insert(id).second)
+      continue;
+    auto it = by_id.find(id);
+    if (it == by_id.end())
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_NOT_SPENDABLE: unknown coin " + id);
+    const auto before = out.size();
+    for (const auto* found : it->second) {
+      const auto& coin = *found;
+      if (coin.spent)
+        continue;
+      if (w.tracker->live_count(coin.commitment) > 1 && !coin.confirmed(tip, CONFIRM_DEPTH_D))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "TWIN_NOT_READY: wait for every matching coin to confirm.");
+      if (found->coinbase && !found->mature(tip))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_NOT_SPENDABLE: maturing " + id.substr(0, 12) + "…");
+      if (coin_quarantined(w, *found, tip))
+        throw JSONRPCError(RPC_INVALID_PARAMETER,
+                           "COIN_SETTLING: this reappeared coin is still settling after your wallet restore (" +
+                               std::to_string(settle_blocks_left(w, tip)) +
+                               " block(s) left) so any in-flight spend of it can "
+                               "re-confirm first. It becomes spendable once settled, or immediately if you import your "
+                               "binding vault (Tier-1) and it proves the coin never signed.");
+      if (coin_bound_in_replay(w, found->commitment))
+        throw JSONRPCError(RPC_INVALID_PARAMETER,
+                           "COIN_ALREADY_COMMITTED: this coin is already committed to a transaction; use `rebroadcast` "
+                           "to resend that transaction, or select a different coin.");
+      out.push_back(*found);
+    }
+    if (before == out.size())
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "COIN_ALREADY_SPENT: " + id);
   }
+  if (out.size() > size_t(MAX_INPUTS))
+    throw JSONRPCError(RPC_INVALID_PARAMETER, "INPUT_LIMIT: selection including all twins exceeds MAX_INPUTS.");
   return out;
 }
 
@@ -2366,6 +2428,8 @@ Tx plan_tx(WalletContext& w,
     }
     Tx planned = builder.build_from(selected, br);
     specie::walletd::stamp_signing_domain(planned, w.net, tip);
+    guard_complete_inputs(w, planned);
+    guard_output_collisions(w, planned);
     return planned;
   } catch (const BuildError& e) {
     const std::string m = e.what();
@@ -2436,7 +2500,7 @@ UniValue tx_preview(WalletContext& w, const Tx& tx, uint64_t requested_amount, u
   std::string raw;
   for (const auto& in : tx.inputs) {
     UniValue o(UniValue::VOBJ);
-    o.pushKV("coinId", hexa(in.coin.commitment));
+    o.pushKV("coinId", coin_selector(*w.tracker, in.coin));
     o.pushKV("value", std::to_string(in.coin.amount));
     ins.push_back(o);
     raw += hexa(in.coin.commitment);
@@ -2526,7 +2590,7 @@ RPCMethod buildtx() {
         RPCArg::Type::ARR,
         RPCArg::Optional::OMITTED,
         "coinIds to spend (omit = auto-select)",
-        {{"coinId", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "commitment hex"}}},
+        {{"coinId", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "coin selector or commitment hex"}}},
        {"fee", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "exact fee in units (omit = sized)"},
        {"salt",
         RPCArg::Type::STR_HEX,
@@ -2626,7 +2690,7 @@ RPCMethod send() {
         RPCArg::Type::ARR,
         RPCArg::Optional::OMITTED,
         "coinIds to spend (omit = auto-select)",
-        {{"coinId", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "commitment hex"}}},
+        {{"coinId", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "coin selector or commitment hex"}}},
        {"fee", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "exact fee in units (omit = sized)"},
        {"allow_recovery_risk",
         RPCArg::Type::BOOL,
@@ -2688,10 +2752,7 @@ RPCMethod send() {
         guard_withheld_risk(w, tx, armed_recovery_risk(req, 4));
         guard_inputs_no_pending_spend(w, tx);
         require_sign_freshness(w, tip);
-        if (inv) {
-          w.paid_invoices.insert(inv->commitment);
-          persist_invoices(w);
-        }
+        record_paid_outputs(w, {tx.outputs.front()});
         SignedTx st;
         try {
           st = sign_tx(tx, *w.km, w.digest, w.signer.get());
@@ -2870,10 +2931,12 @@ RPCMethod bridgelock() {
         br.base_fee = w.chain ? w.chain->get_base_fee() : 0;
         br.fee = fee_ceiling_for(1, 1, br.base_fee, 2);
         auto spend = unattended_pool(w, tip);
-        std::sort(spend.begin(), spend.end(), [](const Coin& a, const Coin& b) { return a.amount > b.amount; });
+        std::sort(spend.begin(), spend.end(), [](const Coin& a, const Coin& b) {
+          return a.amount != b.amount ? a.amount > b.amount : a.commitment < b.commitment;
+        });
         std::vector<Coin> picked;
         uint64_t sum = 0;
-        for (const auto& c : spend) {
+        for (auto first = spend.begin(); first != spend.end();) {
           if (!picked.empty()) {
             const uint64_t cur_fee = fee_ceiling_for(picked.size(), 1, br.base_fee, 2);
             const uint64_t cur_sec = sec_fee_at_height(sum, tip);
@@ -2881,8 +2944,14 @@ RPCMethod bridgelock() {
             if (sum >= br.a_lock + cur_fee + cur_sec + uint64_t(FLOOR_UNITS))
               break;
           }
-          picked.push_back(c);
-          sum += c.amount;
+          auto end = std::find_if(first, spend.end(), [&](const Coin& c) { return c.commitment != first->commitment; });
+          if (picked.size() + size_t(end - first) > size_t(MAX_INPUTS))
+            throw JSONRPCError(RPC_INVALID_PARAMETER,
+                               "INPUT_LIMIT: bridge selection including all twins exceeds MAX_INPUTS.");
+          for (; first != end; ++first) {
+            picked.push_back(*first);
+            sum += first->amount;
+          }
         }
         br.fee = fee_ceiling_for(picked.size() ? picked.size() : 1, 1, br.base_fee, 2);
         if (picked.empty())
@@ -2921,6 +2990,7 @@ RPCMethod bridgelock() {
                                derived_commitment.data());
         const std::string derived_mc = hexa(derived_commitment);
 
+        guard_output_collisions(w, tx);
         if (preview) {
           UniValue p(UniValue::VOBJ);
           p.pushKV("preview", true);
@@ -3272,9 +3342,9 @@ RPCMethod consolidate() {
         require_keys(w);
         const uint64_t tip = sync_logged(w);
         const auto spend = unattended_pool(w, tip);
-        std::map<Hash, Coin> by_commitment;
+        std::map<Hash, std::vector<Coin>> by_commitment;
         for (const auto& c : spend)
-          by_commitment[c.commitment] = c;
+          by_commitment[c.commitment].push_back(c);
         ConsolidationPlanner planner(*w.salts);
         ConsolidationBudget budget;
         budget.height = tip;
@@ -3288,11 +3358,12 @@ RPCMethod consolidate() {
           bool ok = true;
           for (const auto& ic : ct.input_commitments) {
             auto it = by_commitment.find(ic);
-            if (it == by_commitment.end()) {
+            if (it == by_commitment.end() || it->second.empty()) {
               ok = false;
               break;
             }
-            tx.inputs.push_back(TxIn{it->second});
+            tx.inputs.push_back(TxIn{it->second.back()});
+            it->second.pop_back();
           }
           if (!ok)
             continue;
@@ -3311,6 +3382,7 @@ RPCMethod consolidate() {
           tx.fee = ct.fee;
           tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
           specie::walletd::stamp_signing_domain(tx, w.net, tip);
+          guard_output_collisions(w, tx);
           guard_inputs_unused(w, tx);
           guard_inputs_not_quarantined(w, tx);
           guard_withheld_risk(w, tx, false);
@@ -3345,6 +3417,113 @@ RPCMethod consolidate() {
              "broadcast " + std::to_string(sent) + " round-0 tx(s) of " + std::to_string(plan.txs.size()) + " planned");
         return consolidation_status(w);
       }};
+}
+
+// Reserve enough outputs even if a later block charges the minimum realized fee.
+uint32_t sweep_output_count(uint64_t value) {
+  return uint32_t(std::max<uint64_t>(1, (value + A_MAX - 1) / A_MAX));
+}
+
+UniValue sweep_selected(WalletContext& w,
+                        const std::vector<Coin>& sel,
+                        size_t considered,
+                        uint64_t tip,
+                        uint64_t base_fee,
+                        bool allow_risk) {
+  uint64_t sum = 0;
+  Tx tx;
+  for (const auto& c : sel) {
+    tx.inputs.push_back(TxIn{c});
+    sum += c.amount;
+  }
+  const uint32_t outputs = sweep_output_count(sum);
+  if (outputs > MAX_OUTPUTS)
+    throw JSONRPCError(RPC_WALLET_ERROR, "TWIN_OUTPUT_LIMIT: sweep exceeds the available output capacity");
+  tx.fee = fee_ceiling_for(sel.size(), outputs, base_fee);
+  tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
+  specie::walletd::stamp_signing_domain(tx, w.net, tip);
+  const uint64_t sec = specie::wallet::sec_fee_at_height(sum, tip);
+  const uint64_t fixed = sum / outputs;
+  if (tx.fee > uint64_t(A_MAX) || fixed < tx.fee + uint64_t(FLOOR_UNITS) + sec)
+    throw JSONRPCError(RPC_WALLET_ERROR, "NOTHING_TO_SWEEP: swept value does not clear fee + FLOOR + security fee");
+  const auto owner = w.km->peek_change().owner;
+  const auto path = w.km->locate_owner(sel.front().owner);
+  for (uint32_t j = 0; j < outputs; ++j) {
+    // Give each fixed output one extra unit until the remainder is exhausted. This keeps
+    // every output within A_MAX even when the total fills every output to capacity.
+    const uint64_t share = fixed + (j < sum % outputs ? 1 : 0);
+    TxOut out;
+    out.amount = j + 1 == outputs ? share - tx.fee : share;
+    out.owner = owner;
+    if (path && w.signer)
+      out.salt = derive_recipient_salt(w.km->derive_path_seed(path->first, path->second),
+                                       uint32_t(w.signer->next_leaf_for(path->first, path->second)),
+                                       j);
+    else
+      out.salt = w.salts->next();
+    tx.outputs.push_back(out);
+  }
+
+  guard_output_collisions(w, tx);
+  guard_inputs_unused(w, tx);
+  guard_inputs_not_quarantined(w, tx);
+  guard_withheld_risk(w, tx, allow_risk);
+  guard_inputs_no_pending_spend(w, tx);
+  require_sign_freshness(w, tip);
+  w.km->commit_change_address();
+  w.tracker->watch_owner(owner);
+  SignedTx st;
+  try {
+    st = sign_tx(tx, *w.km, w.digest, w.signer.get(), true);
+  } catch (const AlreadyBoundToOther&) {
+    throw JSONRPCError(
+        RPC_WALLET_ERROR,
+        "COIN_FROZEN: this owner's one-time key was already bound to a different spend. Use rebroadcast.");
+  }
+  autosave_vault(w);
+  if (w.serialize_signed) {
+    const std::vector<uint8_t> wire = w.serialize_signed(st);
+    try {
+      record_used(w, tx);
+      persist_wire(w, hexa(st.txid), wire);
+      w.chain->broadcast(wire);
+      for (const auto& in : tx.inputs)
+        w.pending_spends.insert(in.coin.commitment);
+    } catch (const std::exception& e) {
+      throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("sweep broadcast rejected: ") + e.what());
+    }
+  }
+  wlog(LogLevel::Info,
+       "sweepowner",
+       "swept " + std::to_string(sel.size()) + " coin(s), " + std::to_string(considered - sel.size()) + " stranded");
+  UniValue r(UniValue::VOBJ);
+  r.pushKV("txid", hexa(st.txid));
+  r.pushKV("swept_coins", int64_t(sel.size()));
+  r.pushKV("swept_units", int64_t(sum));
+  r.pushKV("stranded_coins", int64_t(considered - sel.size()));
+  return r;
+}
+
+void sweep_ready_twins(WalletContext& w, uint64_t tip) {
+  if (!w.km || !w.signer || !w.serialize_signed || !w.salts || !w.tracker->duplicate_commitments() || backup_pending(w))
+    return;
+  std::map<Hash, std::vector<Coin>> groups;
+  for (const auto& coin : unattended_pool(w, tip))
+    if (w.tracker->live_count(coin.commitment) > 1)
+      groups[coin.commitment].push_back(coin);
+  if (groups.empty())
+    return;
+  const auto base_fee = w.chain->get_base_fee();
+  for (const auto& [commitment, group] : groups) {
+    if (group.size() != w.tracker->live_count(commitment) || group.size() > size_t(MAX_INPUTS))
+      continue;
+    const auto outputs = sweep_output_count(group.front().amount * group.size());
+    const auto selected = select_sweep(group, tip, outputs, base_fee);
+    if (selected.size() == group.size()) {
+      sweep_selected(w, selected, group.size(), tip, base_fee, false);
+      return;
+    }
+  }
 }
 
 RPCMethod sweepowner() {
@@ -3388,73 +3567,19 @@ RPCMethod sweepowner() {
               w.pending_spends.count(c.commitment) == 0)
             at.push_back(c);
         const uint64_t base_fee = w.chain ? w.chain->get_base_fee() : 0;
-        const std::vector<Coin> sel = specie::wallet::select_sweep(at, tip, 1, base_fee);
+        uint32_t outputs = 1;
+        std::map<Hash, uint64_t> totals;
+        for (const auto& coin : at) {
+          totals[coin.commitment] += coin.amount;
+          outputs = std::max(outputs, sweep_output_count(totals[coin.commitment]));
+        }
+        const std::vector<Coin> sel = specie::wallet::select_sweep(at, tip, outputs, base_fee);
         if (sel.empty())
           throw JSONRPCError(RPC_WALLET_ERROR,
                              "NOTHING_TO_SWEEP: no coins at this address clear the confirmation gate at a value worth "
                              "their fee (or none are planted). Coins shallower than D are excluded by design.");
 
-        uint64_t sum = 0;
-        Tx tx;
-        for (const auto& c : sel) {
-          tx.inputs.push_back(TxIn{c});
-          sum += c.amount;
-        }
-        tx.fee = fee_ceiling_for(sel.size(), 1, base_fee);
-        tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
-        specie::walletd::stamp_signing_domain(tx, w.net, tip);
-        const uint64_t sec = specie::wallet::sec_fee_at_height(sum, tip);
-        if (sum < tx.fee + uint64_t(FLOOR_UNITS) + sec)
-          throw JSONRPCError(RPC_WALLET_ERROR,
-                             "NOTHING_TO_SWEEP: swept value does not clear fee + FLOOR + security fee");
-        TxOut out;
-        out.amount = sum - tx.fee;
-        out.owner = w.km->commit_change_address();
-        if (auto ip0 = tx.inputs.empty() ? std::nullopt : w.km->locate_owner(tx.inputs[0].coin.owner); ip0 && w.signer)
-          out.salt = specie::wallet::derive_recipient_salt(w.km->derive_path_seed(ip0->first, ip0->second),
-                                                           uint32_t(w.signer->next_leaf_for(ip0->first, ip0->second)),
-                                                           0);
-        else
-          out.salt = w.salts->next();
-        w.tracker->watch_owner(out.owner);
-        tx.outputs.push_back(out);
-
-        guard_inputs_unused(w, tx);
-        guard_inputs_not_quarantined(w, tx);
-        guard_withheld_risk(w, tx, armed_recovery_risk(req, 1));
-        guard_inputs_no_pending_spend(w, tx);
-        require_sign_freshness(w, tip);
-        SignedTx st;
-        try {
-          st = sign_tx(tx, *w.km, w.digest, w.signer.get(), true);
-        } catch (const AlreadyBoundToOther&) {
-          throw JSONRPCError(
-              RPC_WALLET_ERROR,
-              "COIN_FROZEN: this owner's one-time key was already bound to a different spend. Use rebroadcast.");
-        }
-        autosave_vault(w);
-        if (w.serialize_signed) {
-          const std::vector<uint8_t> wire = w.serialize_signed(st);
-          try {
-            record_used(w, tx);
-            persist_wire(w, hexa(st.txid), wire);
-            w.chain->broadcast(wire);
-            for (const auto& in : tx.inputs)
-              w.pending_spends.insert(in.coin.commitment);
-          } catch (const std::exception& e) {
-            throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("sweep broadcast rejected: ") + e.what());
-          }
-        }
-        wlog(LogLevel::Info,
-             "sweepowner",
-             "swept " + std::to_string(sel.size()) + " coin(s), " + std::to_string(at.size() - sel.size()) +
-                 " stranded");
-        UniValue r(UniValue::VOBJ);
-        r.pushKV("txid", hexa(st.txid));
-        r.pushKV("swept_coins", int64_t(sel.size()));
-        r.pushKV("swept_units", int64_t(sum));
-        r.pushKV("stranded_coins", int64_t(at.size() - sel.size()));
-        return r;
+        return sweep_selected(w, sel, at.size(), tip, base_fee, armed_recovery_risk(req, 1));
       }};
 }
 
@@ -5093,6 +5218,13 @@ bool wallet_sync_tick(WalletContext& w, int64_t interval_ms) {
     if (capped)
       w.sync_tick_next = std::chrono::steady_clock::now() +
                          std::chrono::milliseconds(std::min<int64_t>(interval_ms, SYNC_TICK_CATCHUP_GAP_MS));
+    if (!capped) {
+      try {
+        sweep_ready_twins(w, reached);
+      } catch (const UniValue& err) {
+        wlog(LogLevel::Debug, "sweep", err.write());
+      }
+    }
     if (reached > before + 100)
       wlog(LogLevel::Info,
            "sync",

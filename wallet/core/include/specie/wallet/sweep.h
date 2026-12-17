@@ -17,7 +17,7 @@ namespace specie::wallet {
 
 // Take the most valuable subset fitting n_out*A_max + fee, not the top MAX_INPUTS coins,
 // which overflows capacity for near-A_max coins.
-// Selects the coins a single sweep to n_out self outputs may spend (depth-gated, deduplicated).
+// Selects the coins a single sweep to n_out self outputs may spend (depth-gated, grouped by commitment).
 std::vector<Coin> select_sweep(std::vector<Coin> at_owner, uint64_t tip, int n_out, uint64_t base_fee = 0);
 
 }

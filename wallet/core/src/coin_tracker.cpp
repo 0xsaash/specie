@@ -60,13 +60,47 @@ constexpr size_t REORG_TRACK_DEPTH = 2016;
 
 // Applies one block: marks spent coins, records coins to watched owners, marks paid invoices.
 void CoinTracker::process_block(const WBlock& b) {
-  for (const auto& tx : b.txs) {
-    for (const auto& in : tx.inputs) {
-      auto it = coins_.find(in.commitment);
-      if (it != coins_.end() && !it->second.spent) {
-        it->second.spent = true;
-        it->second.spent_height = b.height;
-        it->second.spent_txid = tx.txid;
+  if (!b.matured_slots.empty() && b.height >= g_coinbase_maturity) {
+    const auto created = b.height - g_coinbase_maturity;
+    auto cb = coinbase_at_.find(created);
+    if (cb != coinbase_at_.end()) {
+      for (const auto& commitment : cb->second) {
+        const auto [first, end] = coins_.equal_range(commitment);
+        for (auto it = first; it != end; ++it) {
+          auto& coin = it->second;
+          if (coin.coinbase && coin.height == created)
+            coin.slot = b.matured_slots.at(coin.vout);
+        }
+      }
+    }
+  }
+  for (uint32_t pos = 0; pos < b.txs.size(); ++pos) {
+    const auto& tx = b.txs[pos];
+    for (uint32_t vin = 0; vin < tx.inputs.size(); ++vin) {
+      const auto& input = tx.inputs[vin];
+      const auto [first, end] = coins_.equal_range(input.commitment);
+      auto candidate = end;
+      for (auto it = first; it != end; ++it) {
+        const auto& coin = it->second;
+        if (coin.spent && coin.spent_height == b.height && coin.spent_txid == tx.txid &&
+            coin.spent_tx_position == pos && coin.spent_input == vin) {
+          candidate = end;
+          break;
+        }
+        if (coin.spent || coin.height > b.height || (coin.height == b.height && coin.tx_position >= pos))
+          continue;
+        if (input.slot && coin.slot != input.slot)
+          continue;
+        if (candidate == end)
+          candidate = it;
+      }
+      if (candidate != end) {
+        auto& coin = candidate->second;
+        coin.spent = true;
+        coin.spent_height = b.height;
+        coin.spent_txid = tx.txid;
+        coin.spent_tx_position = pos;
+        coin.spent_input = vin;
       }
     }
     for (uint32_t vout = 0; vout < tx.outputs.size(); ++vout) {
@@ -86,9 +120,17 @@ void CoinTracker::process_block(const WBlock& b) {
         coin.vout = vout;
         coin.height = b.height;
         coin.coinbase = tx.coinbase;
-        const auto ins = coins_.emplace(c, coin);
-        if (!ins.second && ins.first->second.txid != tx.txid)
-          duplicates_[c][tx.txid] = b.height;
+        coin.slot = o.slot;
+        coin.tx_position = pos;
+        const auto [first, end] = coins_.equal_range(c);
+        if (std::none_of(first, end, [&](const auto& entry) {
+              const auto& prior = entry.second;
+              return prior.height == b.height && prior.tx_position == pos && prior.txid == tx.txid &&
+                     prior.vout == vout;
+            }))
+          coins_.emplace(c, coin);
+        if (tx.coinbase)
+          coinbase_at_[b.height].insert(c);
       }
       auto inv = invoices_.find(c);
       if (inv != invoices_.end() && !inv->second.paid) {
@@ -104,7 +146,10 @@ void CoinTracker::process_block(const WBlock& b) {
 
 // Undoes everything the block at height did, for reorg rollback.
 void CoinTracker::disconnect_block(uint64_t height) {
+  coinbase_at_.erase(height);
   for (auto it = coins_.begin(); it != coins_.end();) {
+    if (it->second.coinbase && height >= g_coinbase_maturity && it->second.height == height - g_coinbase_maturity)
+      it->second.slot.reset();
     if (it->second.height == height) {
       it = coins_.erase(it);
       continue;
@@ -122,18 +167,6 @@ void CoinTracker::disconnect_block(uint64_t height) {
       inv.paid = false;
       inv.paid_height = 0;
     }
-  }
-  for (auto it = duplicates_.begin(); it != duplicates_.end();) {
-    for (auto jt = it->second.begin(); jt != it->second.end();) {
-      if (jt->second == height)
-        jt = it->second.erase(jt);
-      else
-        ++jt;
-    }
-    if (it->second.empty())
-      it = duplicates_.erase(it);
-    else
-      ++it;
   }
   block_hashes_.erase(height);
   if (last_scanned_ >= int64_t(height))
@@ -178,12 +211,12 @@ uint64_t CoinTracker::sync(ChainClient& c, uint64_t max_blocks, std::chrono::ste
           reorg_log_("reorg deeper than REORG_TRACK_DEPTH (" + std::to_string(REORG_TRACK_DEPTH) + ") below height " +
                      std::to_string(h) + " — forcing a full rescan from genesis");
         coins_.clear();
+        coinbase_at_.clear();
         for (auto& [comm, inv] : invoices_) {
           (void)comm;
           inv.paid = false;
           inv.paid_height = 0;
         }
-        duplicates_.clear();
         block_hashes_.clear();
         last_scanned_ = -1;
       }
@@ -222,10 +255,40 @@ CoinTracker::Balance CoinTracker::balance(uint64_t tip) const {
 // Lists unspent coins deep enough to be offered for signing.
 std::vector<Coin> CoinTracker::spendable(uint64_t tip) const {
   std::vector<Coin> out;
-  for (const auto& [c, coin] : coins_)
-    if (!coin.spent && coin.height <= tip && coin.confirmed(tip, CONFIRM_DEPTH_D))
-      out.push_back(coin);
+  for (auto first = coins_.begin(); first != coins_.end();) {
+    const auto end = coins_.upper_bound(first->first);
+    if (std::all_of(first, end, [&](const auto& entry) {
+          const auto& coin = entry.second;
+          return coin.spent || coin.confirmed(tip, CONFIRM_DEPTH_D);
+        })) {
+      for (auto it = first; it != end; ++it)
+        if (!it->second.spent)
+          out.push_back(it->second);
+    }
+    first = end;
+  }
   return out;
+}
+
+size_t CoinTracker::live_count(const Hash& commitment) const {
+  const auto [first, end] = coins_.equal_range(commitment);
+  return std::count_if(first, end, [](const auto& item) { return !item.second.spent; });
+}
+
+uint32_t CoinTracker::duplicate_sightings(const Hash& commitment) const {
+  const auto count = coins_.count(commitment);
+  return count ? uint32_t(count - 1) : 0;
+}
+
+size_t CoinTracker::duplicate_commitments() const {
+  size_t count = 0;
+  for (auto it = coins_.begin(); it != coins_.end();) {
+    const auto end = coins_.upper_bound(it->first);
+    if (std::next(it) != end)
+      ++count;
+    it = end;
+  }
+  return count;
 }
 
 std::vector<Coin> CoinTracker::coins() const {

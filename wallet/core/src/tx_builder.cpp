@@ -42,17 +42,25 @@ Tx TxBuilder::build(const std::vector<Coin>& spendable, const BuildRequest& req)
   const uint64_t need = target + uint64_t(FLOOR_UNITS);
 
   std::vector<Coin> coins = spendable;
-  std::sort(coins.begin(), coins.end(), [](const Coin& a, const Coin& b) { return a.amount > b.amount; });
+  std::stable_sort(coins.begin(), coins.end(), [](const Coin& a, const Coin& b) {
+    if (a.amount != b.amount)
+      return a.amount > b.amount;
+    return a.commitment < b.commitment;
+  });
 
   std::vector<TxIn> selected;
   uint64_t sum = 0;
-  for (const auto& c : coins) {
-    if (sum >= need + sec_fee_at_height(sum, req.height))
+  for (auto first = coins.begin(); first != coins.end() && sum < need + sec_fee_at_height(sum, req.height);) {
+    auto end = std::find_if(first, coins.end(), [&](const Coin& c) { return c.commitment != first->commitment; });
+    if (selected.size() + size_t(end - first) > size_t(MAX_INPUTS)) {
+      if (end - first > 1)
+        throw BuildError("TWIN_INPUT_LIMIT: equal-commitment coins must fit together within MAX_INPUTS");
       break;
-    if (selected.size() == size_t(MAX_INPUTS))
-      break;
-    selected.push_back(TxIn{c});
-    sum += c.amount;
+    }
+    for (; first != end; ++first) {
+      selected.push_back(TxIn{*first});
+      sum += first->amount;
+    }
   }
   if (sum < target) {
     uint64_t total = 0;
