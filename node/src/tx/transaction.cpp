@@ -262,7 +262,7 @@ static bool ReadTxFrom(Reader& r, SpecieTransaction& out) {
   if (tx.expiry_height > static_cast<uint64_t>(A_MAX))
     return false;
   if (version == specie::consensus::TX_VERSION_BRIDGE_LOCK) {
-    if (n_out > 1)
+    if (n_out != 1)
       return false;
     if (!r.word(tx.chain_id) || !IsCanonicalWord(tx.chain_id))
       return false;
@@ -277,7 +277,7 @@ static bool ReadTxFrom(Reader& r, SpecieTransaction& out) {
   }
   if (version == TX_VERSION_BRIDGE_REGISTER) {
     // spec: def:register
-    if (n_out > 1)
+    if (n_out != 1)
       return false;
     auto& p = tx.reg_params;
     for (Word* w : {&p.burn_contract, &p.anchor_genesis, &p.recovery_rule, &p.release_vk_commit})
@@ -602,7 +602,8 @@ bool DeserializeBlockBody(std::span<const uint8_t> body, BlockBody& out) {
   uint8_t cbn = 0;
   if (!r.u8(cbn))
     return false;
-  if (cbn < 1 || cbn > MAX_OUTPUTS)
+  // spec: def:bodygrammar
+  if (cbn < 1 || cbn > specie_core::MAXCB)
     return false;
   for (int i = 0; i < cbn; ++i) {
     CoinbaseOutput o;

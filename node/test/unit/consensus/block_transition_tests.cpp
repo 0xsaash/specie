@@ -129,9 +129,32 @@ BOOST_AUTO_TEST_CASE(build_block_ops_pairs_matured_slots_positionally_and_checks
   }
   {
     std::vector<TransitionOp> ops;
-    BOOST_CHECK_MESSAGE(
-        BuildBlockOps({}, body({7}), h, ops),
-        "BuildBlockOps' empty-matured path ignores recorded slots (the zero-count instance is a deferred category)");
+    BOOST_CHECK_MESSAGE(!BuildBlockOps({}, body({7}), h, ops),
+                        "empty matured_cb with spurious recorded matured slots must be rejected");
+  }
+  {
+    const std::vector<Word> three = {W(0x10), W(0x11), W(0x12)};
+    std::vector<TransitionOp> ops;
+    BOOST_CHECK_MESSAGE(!BuildBlockOps(three, body({1, 2, 3}), h, ops),
+                        "matured_cb count above MAXCB must be rejected");
+  }
+  {
+    specie::tx::BlockBody bb = body({7, 3});
+    specie::tx::SpecieTransaction lk;
+    lk.version = specie::consensus::TX_VERSION_BRIDGE_LOCK;
+    lk.chain_id = W(0x33);
+    lk.a_lock = 21000;
+    lk.mint_selector = 1;
+    lk.dest = W(0x90);
+    lk.nonce = W(0x91);
+    lk.inputs = {In(1)};
+    lk.outputs = {Out(1)};
+    bb.txs = {lk};
+    std::vector<TransitionOp> full_ops, bridge_ops;
+    BOOST_REQUIRE(BuildBlockOps(two, bb, h, full_ops));
+    BOOST_REQUIRE(specie::chainstate::BuildBridgeOps(bb, h, bridge_ops));
+    BOOST_CHECK(specie::chainstate::ComputeBridgeOpDigest(bridge_ops) ==
+                specie::chainstate::ComputeBridgeOpDigest(full_ops));
   }
 }
 

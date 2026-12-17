@@ -278,8 +278,7 @@ BOOST_AUTO_TEST_CASE(v2_bridge_lock_wire_and_txid) {
     auto no_out = MakeV2();
     no_out.outputs.clear();
     SpecieTransaction o;
-    BOOST_CHECK_MESSAGE(Deserialize(Serialize(no_out), o) && o.outputs.empty(),
-                        "v2 with n_out == 0 is valid (lock has no dedicated output) and round-trips");
+    BOOST_CHECK_MESSAGE(!Deserialize(Serialize(no_out), o), "v2 with n_out == 0 rejected at the codec");
 
     auto two_out = MakeV2();
     two_out.outputs.push_back({0, Wd(0x51), Wd(0x61)});
@@ -354,8 +353,8 @@ BOOST_AUTO_TEST_CASE(v2_bridge_lock_wire_and_txid) {
     auto no_out = MakeV3();
     no_out.outputs.clear();
     SpecieTransaction o0;
-    BOOST_CHECK_MESSAGE(Deserialize(Serialize(no_out), o0) && o0.outputs.empty(),
-                        "v3 with n_out == 0 (full-consumption register) is valid and round-trips");
+    BOOST_CHECK_MESSAGE(!Deserialize(Serialize(no_out), o0),
+                        "v3 BRIDGE_REGISTER with n_out == 0 rejected at the codec");
 
     auto two_out = MakeV3();
     two_out.outputs.push_back({0, Wd(0x51), Wd(0x61)});

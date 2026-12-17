@@ -253,6 +253,7 @@ BOOST_AUTO_TEST_CASE(receipt_rejects_and_marks_header_before_parent_body_arrives
       body.coinbase.push_back({specie::tx::Emission(2), W(0x11)});
       SpecieTransaction ordinary, bridge;
       bridge.version = version;
+      bridge.outputs.push_back({1000, W(0x40), W(0x41)});
       body.txs = {bridge, ordinary};
       auto header = parent_header;
       header.hashPrevBlock = parent_header.GetHash();
@@ -302,7 +303,9 @@ BOOST_AUTO_TEST_CASE(receipt_rejects_a_non_tail_bridge_tx_and_k_plus_one_bridge_
 
   SpecieTransaction ordinary, lock, reg;
   lock.version = 2;
+  lock.outputs.push_back({1000, W(0x40), W(0x41)});
   reg.version = 3;
+  reg.outputs.push_back({1000, W(0x42), W(0x43)});
 
   {
     const auto [out, index] = submit({lock, ordinary, reg});

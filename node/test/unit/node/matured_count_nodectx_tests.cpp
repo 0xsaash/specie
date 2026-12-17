@@ -16,6 +16,7 @@
 #include <chainstate/block_transition.hpp>
 #include <chainstate/chainparams.hpp>
 #include <chainstate/chainstate_manager.hpp>
+#include <chainstate/validation.hpp>
 #include <chainstate/chain.h>
 #include <chainstate/pow.hpp>
 #include <chainstate/block_submit_outcome.h>
@@ -171,27 +172,53 @@ BOOST_AUTO_TEST_CASE(a_padded_slot_release_in_the_zero_matured_window_is_rejecte
   bb_pad.matured_slots.push_back(1000u);
   std::vector<uint8_t> padded = Reassemble(*honest, bb_pad, r_single_w);
   GrindTemplate(padded);
-  uint256 padded_id;
-  {
-    CBlockHeader dh;
-    BOOST_REQUIRE(dh.Deserialize(padded.data(), CBlockHeader::HEADER_SIZE));
-    padded_id = dh.GetHash();
-  }
+  CBlockHeader padded_hdr;
+  BOOST_REQUIRE(padded_hdr.Deserialize(padded.data(), CBlockHeader::HEADER_SIZE));
+  const uint64_t writes0 = node->BodyWriteCount();
   const O out_b = node->SubmitBlock(padded);
   BOOST_CHECK_MESSAGE(
       out_b == O::INVALID,
-      "a padded matured-slot section (recorded 1 != derived 0) is refused by the derived-count check -> INVALID "
+      "a padded matured-slot section (recorded 1 != derived 0) is refused in pre-persist derivation -> INVALID "
       "— got "
           << static_cast<int>(out_b));
   BOOST_CHECK_EQUAL(node->Height(), LAG);
+  BOOST_CHECK_MESSAGE(node->BodyWriteCount() == writes0,
+                      "the zero-matured count check refuses the block before its body is persisted");
   {
     LOCK(::cs_main);
-    const ::CBlockIndex* bi = node->Chainstate().LookupBlockIndex(padded_id);
-    BOOST_REQUIRE_MESSAGE(bi != nullptr, "the refused block is indexed (payloadRoot was valid; it reached connect)");
+    specie::validation::ValidationState vs;
+    BOOST_CHECK_MESSAGE(node->Chainstate().AcceptBlockHeader(padded_hdr, vs) == nullptr,
+                        "the refused padded header is remembered as invalid and cannot be re-indexed");
+  }
+
+  // Pre-indexed path: a second padded block with its own header, indexed before its body arrives.
+  std::vector<uint8_t> padded_pre = padded;
+  {
+    CBlockHeader h;
+    BOOST_REQUIRE(h.Deserialize(padded_pre.data(), CBlockHeader::HEADER_SIZE));
+    h.nTime += 1;
+    const auto ser = h.Serialize();
+    std::copy(ser.begin(), ser.end(), padded_pre.begin());
+  }
+  GrindTemplate(padded_pre);
+  CBlockHeader pre_hdr;
+  BOOST_REQUIRE(pre_hdr.Deserialize(padded_pre.data(), CBlockHeader::HEADER_SIZE));
+  const uint256 pre_id = pre_hdr.GetHash();
+  {
+    LOCK(::cs_main);
+    specie::validation::ValidationState vs;
+    BOOST_REQUIRE(node->Chainstate().AcceptBlockHeader(pre_hdr, vs) != nullptr);
+  }
+  BOOST_CHECK_MESSAGE(node->SubmitBlock(padded_pre) == O::INVALID,
+                      "the padded body against a pre-indexed header must return INVALID");
+  BOOST_CHECK_MESSAGE(node->BodyWriteCount() == writes0, "neither padded body is persisted");
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* bi = node->Chainstate().LookupBlockIndex(pre_id);
+    BOOST_REQUIRE_MESSAGE(bi != nullptr, "the pre-indexed padded header remains in the block index");
     BOOST_CHECK_MESSAGE(
         bi->nStatus & BLOCK_FAILED_VALID,
-        "the padded candidate is marked BLOCK_FAILED_VALID in the block index — a real index mutation, not "
-        "merely an absent entry (in-memory status; restart persistence is not asserted here)");
+        "a pre-indexed header whose body fails the zero-matured count check is marked BLOCK_FAILED_VALID");
   }
 
   std::vector<uint8_t> accepted = *honest;
@@ -282,6 +309,46 @@ BOOST_AUTO_TEST_CASE(a_padded_slot_with_a_nonzero_matured_count_is_refused_by_pa
   BOOST_CHECK_EQUAL(node->Height(), tip + 1);
   BOOST_CHECK_MESSAGE(node->BodyWriteCount() == writes0,
                       "the pairing guard refuses the block before its body is persisted");
+
+  node.reset();
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(submit_block_rejects_over_maxcb_coinbase_before_persist) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-matured-nodectx-maxcb";
+  sfs::remove_all(dir);
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  const specie::tx::Word owner = W(0x11);
+  node->SetMiningOwner(owner);
+
+  auto tmpl = node->AssembleTemplateBlockBytes(owner);
+  BOOST_REQUIRE(tmpl.has_value());
+
+  specie::tx::BlockBody bb;
+  const size_t hdr = CBlockHeader::HEADER_SIZE;
+  BOOST_REQUIRE(specie::tx::DeserializeBlockBody(std::span<const uint8_t>(tmpl->data() + hdr, tmpl->size() - hdr), bb));
+  const uint64_t total = bb.coinbase[0].amount;
+  bb.coinbase.clear();
+  bb.coinbase.push_back({total - 2, W(0x11)});
+  bb.coinbase.push_back({1, W(0x22)});
+  bb.coinbase.push_back({1, W(0x33)});
+
+  CBlockHeader h;
+  BOOST_REQUIRE(h.Deserialize(tmpl->data(), hdr));
+  const auto pr = specie::ledger::ComputePayloadRoot(bb);
+  std::memcpy(h.payloadRoot.begin(), pr.data(), 32);
+  const auto hs = h.Serialize();
+  std::vector<uint8_t> blk(hs.begin(), hs.end());
+  const auto body = specie::tx::SerializeBlockBody(bb);
+  blk.insert(blk.end(), body.begin(), body.end());
+  GrindTemplate(blk);
+
+  const uint64_t writes0 = node->BodyWriteCount();
+  BOOST_CHECK_MESSAGE(node->SubmitBlock(blk) == O::INVALID,
+                      "a body with > MAXCB coinbase outputs must be rejected at parse before reaching ring derivation");
+  BOOST_CHECK_EQUAL(node->BodyWriteCount(), writes0);
+  BOOST_CHECK_EQUAL(node->Height(), 0);
 
   node.reset();
   sfs::remove_all(dir);

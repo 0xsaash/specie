@@ -2647,8 +2647,8 @@ BOOST_AUTO_TEST_CASE(receipt_capacity_gate_counts_coinbase_bridge_txs_and_releas
     bb.coinbase.push_back({1000ull, ShapeWord(0x01, 0)});
     bb.coinbase.push_back({1000ull, ShapeWord(0x01, 1)});
     AddOutputFiller(bb, n_plain_out, 100);
-    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 0, 7));
-    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 0, 8));
+    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 1, 7));
+    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 1, 8));
     AddShapeReleases(bb, 8);
     CBlockHeader h = ph;
     h.hashPrevBlock = ph.GetHash();
@@ -2657,9 +2657,9 @@ BOOST_AUTO_TEST_CASE(receipt_capacity_gate_counts_coinbase_bridge_txs_and_releas
     return HeaderPlusBody(h, bb);
   };
 
-  // 2 coinbase + 4084 outputs + 1 lock + 1 register + 8 releases = 4096 segments.
-  const auto over = child(4084);
-  const auto fit = child(4083);
+  // 2 coinbase + 4082 plain outputs + 2 bridge tx outputs + 1 lock + 1 register + 8 releases = 4096 segments.
+  const auto over = child(4082);
+  const auto fit = child(4081);
   BOOST_CHECK_MESSAGE(node.SubmitBlock(over) == Outcome::INVALID, "4096 segments are over the top class");
   const Outcome fo = node.SubmitBlock(fit);
   BOOST_CHECK_MESSAGE(fo == Outcome::STORED, "4095 segments fit and the body is stored; got " << static_cast<int>(fo));
@@ -2727,8 +2727,8 @@ BOOST_AUTO_TEST_CASE(connect_capacity_gate_counts_the_matured_coinbase) {
     bb.coinbase = tbb.coinbase;
     bb.matured_slots = tbb.matured_slots;
     AddOutputFiller(bb, n_plain_out, 100);
-    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 0, 7));
-    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 0, 8));
+    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 1, 7));
+    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 1, 8));
     AddShapeReleases(bb, 8);
     CBlockHeader h = th;
     SetPayloadRoot(h, bb);
@@ -2736,9 +2736,9 @@ BOOST_AUTO_TEST_CASE(connect_capacity_gate_counts_the_matured_coinbase) {
     return HeaderPlusBody(h, bb);
   };
 
-  // 1 coinbase + 4084 outputs + 1 lock + 1 register + 8 releases = 4095 at receipt, 4096 with the matured output.
-  const auto over = child(4084);
-  const auto fit = child(4083);
+  // 1 coinbase + 4082 plain + 2 bridge outputs + 1 lock + 1 register + 8 releases = 4095 at receipt, 4096 with matured.
+  const auto over = child(4082);
+  const auto fit = child(4081);
   const Outcome oo = node.SubmitBlock(over);
   BOOST_CHECK_MESSAGE(oo == Outcome::INVALID,
                       "the matured output pushes the body over the top class; got " << static_cast<int>(oo));

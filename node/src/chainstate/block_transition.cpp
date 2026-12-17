@@ -11,6 +11,7 @@
 #include <consensus/exec_root.hpp>
 #include <consensus/consensus_constants.h>
 #include <consensus/bridge_release_gate.hpp>
+#include <consensus/ledger.hpp>
 
 #include <cstdint>
 
@@ -36,32 +37,25 @@ static_assert(!TouchesStateTree(specie::consensus::OP_BRIDGE_LOCK_RESERVE) &&
 static_assert(TouchesStateTree(specie::consensus::OP_BRIDGE_RELEASE),
               "op-4 MUST reach the effects batch: it materialises the released coin in S, and omitting it "
               "makes executionRoot and stateRoot describe different blocks");
-}
-
-bool BuildBlockOps(const std::vector<Word>& matured_cb,
-                   const specie::tx::BlockBody& bb,
+bool AppendBodyOps(const specie::tx::BlockBody& bb,
                    uint64_t height,
+                   bool include_coin_ops,
                    std::vector<TransitionOp>& out) {
-  out.clear();
-  out.reserve(matured_cb.size() + bb.txs.size() * 2);
   Word c{};
-  // spec: def:execroot
-  if (!matured_cb.empty() && bb.matured_slots.size() != matured_cb.size())
-    return false;
   uint32_t txi = 0;
-  for (size_t j = 0; j < matured_cb.size(); ++j)
-    out.push_back({specie::consensus::OP_COINBASE_INSERT, matured_cb[j], {}, 0, bb.matured_slots[j]});
   for (const auto& t : bb.txs) {
     ++txi;
-    for (const auto& in : t.inputs) {
-      if (!specie::tx::Commitment(in.amount, in.owner, in.salt, c))
-        return false;
-      out.push_back({specie::consensus::OP_INPUT_DELETE, c, {}, txi, in.index});
-    }
-    for (const auto& o : t.outputs) {
-      if (!specie::tx::Commitment(o.amount, o.owner, o.salt, c))
-        return false;
-      out.push_back({specie::consensus::OP_OUTPUT_INSERT, c, {}, txi, o.index});
+    if (include_coin_ops) {
+      for (const auto& in : t.inputs) {
+        if (!specie::tx::Commitment(in.amount, in.owner, in.salt, c))
+          return false;
+        out.push_back({specie::consensus::OP_INPUT_DELETE, c, {}, txi, in.index});
+      }
+      for (const auto& o : t.outputs) {
+        if (!specie::tx::Commitment(o.amount, o.owner, o.salt, c))
+          return false;
+        out.push_back({specie::consensus::OP_OUTPUT_INSERT, c, {}, txi, o.index});
+      }
     }
     // spec: def:execroot
     // Fold each bridge op at its own tx_index, not in a trailing loop; a suffix of several bridge
@@ -88,6 +82,26 @@ bool BuildBlockOps(const std::vector<Word>& matured_cb,
     }
   }
   return true;
+}
+}
+
+bool BuildBlockOps(const std::vector<Word>& matured_cb,
+                   const specie::tx::BlockBody& bb,
+                   uint64_t height,
+                   std::vector<TransitionOp>& out) {
+  out.clear();
+  // spec: def:execroot, def:bodygrammar
+  if (matured_cb.size() > specie_core::MAXCB || bb.matured_slots.size() != matured_cb.size())
+    return false;
+  out.reserve(matured_cb.size() + bb.txs.size() * 2);
+  for (size_t j = 0; j < matured_cb.size(); ++j)
+    out.push_back({specie::consensus::OP_COINBASE_INSERT, matured_cb[j], {}, 0, bb.matured_slots[j]});
+  return AppendBodyOps(bb, height, true, out);
+}
+
+bool BuildBridgeOps(const specie::tx::BlockBody& bb, uint64_t height, std::vector<TransitionOp>& out) {
+  out.clear();
+  return AppendBodyOps(bb, height, false, out);
 }
 
 bool AssignPlacement(specie::tx::BlockBody& bb,
@@ -249,7 +263,7 @@ bool BridgeOpDigestFromBody(std::span<const uint8_t> body, uint64_t height, Word
   if (!specie::tx::DeserializeBlockBody(body, bb))
     return false;
   std::vector<TransitionOp> ops;
-  if (!BuildBlockOps({}, bb, height, ops))
+  if (!BuildBridgeOps(bb, height, ops))
     return false;
   out = ComputeBridgeOpDigest(ops);
   return true;

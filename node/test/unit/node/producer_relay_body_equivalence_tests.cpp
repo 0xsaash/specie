@@ -200,4 +200,50 @@ BOOST_AUTO_TEST_CASE(the_two_framings_are_distinct_and_each_rejects_the_other) {
   }
 }
 
+BOOST_AUTO_TEST_CASE(both_codecs_reject_over_maxcb_and_zero_output_bridge_txs) {
+  auto both_reject = [](const BlockBody& bb, const char* label) {
+    BlockBody out;
+    BOOST_CHECK_MESSAGE(!specie::tx::DeserializeBlockBody(specie::tx::SerializeBlockBody(bb), out),
+                        label << ": relay codec must reject");
+    BOOST_CHECK_MESSAGE(!DeserializeProducerBody(SerializeProducerBody(bb), out),
+                        label << ": producer codec must reject");
+  };
+
+  {
+    BlockBody bb;
+    bb.coinbase.push_back({1000, Wd(0x10)});
+    bb.coinbase.push_back({1000, Wd(0x20)});
+    bb.coinbase.push_back({1000, Wd(0x30)});
+    both_reject(bb, "n_cb == 3 (> MAXCB)");
+  }
+  {
+    BlockBody bb;
+    bb.coinbase.push_back({5000, Wd(0x10)});
+    SpecieTransaction v2 = OneInOneOut(0x20);
+    v2.version = specie::consensus::TX_VERSION_BRIDGE_LOCK;
+    v2.chain_id = Wd(0x33);
+    v2.a_lock = 21000;
+    v2.mint_selector = 1;
+    v2.dest = Wd(0x90);
+    v2.nonce = Wd(0x91);
+    v2.outputs.clear();
+    bb.txs.push_back(v2);
+    both_reject(bb, "v2 BRIDGE_LOCK with n_out == 0");
+  }
+  {
+    BlockBody bb;
+    bb.coinbase.push_back({5000, Wd(0x10)});
+    SpecieTransaction v3 = OneInOneOut(0x40);
+    v3.version = specie::consensus::TX_VERSION_BRIDGE_REGISTER;
+    v3.reg_params.burn_contract = Wd(0x83);
+    v3.reg_params.anchor_genesis = Wd(0x84);
+    v3.reg_params.recovery_rule = Wd(0x85);
+    v3.reg_params.release_vk_commit = Wd(0x86);
+    v3.reg_params.envelope_version = 1;
+    v3.outputs.clear();
+    bb.txs.push_back(v3);
+    both_reject(bb, "v3 BRIDGE_REGISTER with n_out == 0");
+  }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

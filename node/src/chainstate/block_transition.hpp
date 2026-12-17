@@ -35,11 +35,17 @@ struct TransitionOp {
 // spec: rule:releaseheight
 // A release at height <= AGG_LAG is a ramp no-op and is dropped here, at the single source, so
 // effects, executionRoot and the bridge digest all agree. height has no default.
-// Builds the canonical op list for a block; false if a commitment cannot be derived.
+// Builds the canonical op list for a block; false if matured_cb and bb.matured_slots disagree in
+// count or exceed MAXCB, a commitment cannot be derived, or a release fails its gate.
 bool BuildBlockOps(const std::vector<specie::tx::Word>& matured_cb,
                    const specie::tx::BlockBody& bb,
                    uint64_t height,
                    std::vector<TransitionOp>& out);
+
+// Builds only the bridge-op subset (locks, registrations and ramp-gated releases) from a block
+// body, with the same tx_index numbering and release gate as BuildBlockOps, without requiring
+// the ring's matured coinbase commitments.
+bool BuildBridgeOps(const specie::tx::BlockBody& bb, uint64_t height, std::vector<TransitionOp>& out);
 
 // Producer-side: fills every input and create slot in the body from the coin-state view.
 bool AssignPlacement(specie::tx::BlockBody& bb,

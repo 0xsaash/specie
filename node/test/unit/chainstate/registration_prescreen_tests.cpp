@@ -41,6 +41,7 @@ specie::tx::BlockBody BodyWithRegistration(uint32_t envelope_version, uint64_t h
   t.version = specie::consensus::TX_VERSION_BRIDGE_REGISTER;
   t.expiry_height = height + 1'000'000;
   t.reg_params.envelope_version = envelope_version;
+  t.outputs.push_back({1000, Pat(0x30), Pat(0x40)});
   bb.txs.push_back(t);
   return bb;
 }

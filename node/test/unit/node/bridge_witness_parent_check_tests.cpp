@@ -56,7 +56,7 @@ const BridgeState::FeeBurnedFn ExactFee = [](const specie::tx::SpecieTransaction
 
 specie::tx::Word BdAt(const specie::tx::BlockBody& bb, uint64_t height) {
   std::vector<specie::chainstate::TransitionOp> ops;
-  if (!specie::chainstate::BuildBlockOps({}, bb, height, ops))
+  if (!specie::chainstate::BuildBridgeOps(bb, height, ops))
     return specie::tx::Word{};
   return specie::chainstate::ComputeBridgeOpDigest(ops);
 }

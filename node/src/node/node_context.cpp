@@ -340,7 +340,7 @@ std::optional<specie::tx::Word> NodeContext::ProjectedBridgeRootOn(specie::chain
                                                                    uint64_t height) const {
   std::vector<specie::chainstate::TransitionOp> bd_ops;
   specie::tx::Word bd{};
-  if (specie::chainstate::BuildBlockOps({}, bb, height, bd_ops))
+  if (specie::chainstate::BuildBridgeOps(bb, height, bd_ops))
     bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
   return scratch.ProjectOnto(bb, specie::chainstate::BridgeState::BurnedFeeAt(base_fee, height), bd, height);
 }
@@ -755,7 +755,7 @@ bool NodeContext::Startup() {
       int got_h = 0;
       if (GetBlockBody(tip_hash.ToString(), tip_bb, got_h)) {
         std::vector<specie::chainstate::TransitionOp> tip_ops;
-        if (specie::chainstate::BuildBlockOps({}, tip_bb, static_cast<uint64_t>(got_h), tip_ops))
+        if (specie::chainstate::BuildBridgeOps(tip_bb, static_cast<uint64_t>(got_h), tip_ops))
           bd_tip = specie::chainstate::ComputeBridgeOpDigest(tip_ops);
       }
       agrees = (b.height == static_cast<uint64_t>(tip->nHeight)) &&
@@ -884,7 +884,7 @@ bool NodeContext::BridgeMatchesCommittedRoot(const ::CBlockIndex* target) const 
     if (!GetBlockBody(target->GetBlockHash().ToString(), bb, got_h))
       return false;
     std::vector<specie::chainstate::TransitionOp> ops;
-    if (!specie::chainstate::BuildBlockOps({}, bb, static_cast<uint64_t>(target->nHeight), ops))
+    if (!specie::chainstate::BuildBridgeOps(bb, static_cast<uint64_t>(target->nHeight), ops))
       return false;
     bd = specie::chainstate::ComputeBridgeOpDigest(ops);
   }
@@ -964,7 +964,7 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
     }
     if ((prime_full_path && h >= prime_from) || has_bridge_ops || idx == target) {
       std::vector<specie::chainstate::TransitionOp> bd_ops;
-      if (!specie::chainstate::BuildBlockOps({}, bb, height, bd_ops)) {
+      if (!specie::chainstate::BuildBridgeOps(bb, height, bd_ops)) {
         LOG_ERROR("bridge rebuild: failed to derive bridge ops at height {}", h);
         return false;
       }
@@ -1428,7 +1428,7 @@ NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string
     return m;
   }
   std::vector<specie::chainstate::TransitionOp> ops;
-  if (!specie::chainstate::BuildBlockOps({}, bb, static_cast<uint64_t>(got_h), ops)) {
+  if (!specie::chainstate::BuildBridgeOps(bb, static_cast<uint64_t>(got_h), ops)) {
     m.reason = "block body does not form an op stream";
     return m;
   }
@@ -2877,6 +2877,8 @@ bool NodeContext::ComputeRingTransition(const ::CBlockIndex* parent,
                                         uint384& ringroot_out,
                                         bool* io_error) const {
   AssertLockHeld(::cs_main);
+  if (this_cb.size() > specie_core::MAXCB)
+    return false;
   using specie::chainstate::W12;
   using specie::chainstate::WordToW12;
   const int N = m_params.GetConsensus().nCoinbaseMaturity;
@@ -2955,6 +2957,9 @@ bool NodeContext::DeriveV9Transition(const ::CBlockIndex* parent,
   AssertLockHeld(::cs_main);
   if (io_error)
     *io_error = false;
+  // spec: def:bodygrammar
+  if (bb.coinbase.empty() || bb.coinbase.size() > specie_core::MAXCB)
+    return false;
   std::vector<specie::tx::Word> this_cb;
   for (uint32_t j = 0; j < bb.coinbase.size(); ++j) {
     specie::tx::Word c{};
@@ -3229,7 +3234,7 @@ bool ExtractBridgeOps(const specie::tx::BlockBody& bb,
   using namespace specie::consensus;
   out.clear();
   std::vector<specie::chainstate::TransitionOp> ops;
-  if (!specie::chainstate::BuildBlockOps({}, bb, height, ops))
+  if (!specie::chainstate::BuildBridgeOps(bb, height, ops))
     return false;
 
   size_t rel_cursor = 0;
@@ -3313,7 +3318,7 @@ bool BridgeReplayMatchesParentCommit(const specie::chainstate::BridgeState& scra
     if (!parent_body)
       return false;
     std::vector<specie::chainstate::TransitionOp> pops;
-    if (!specie::chainstate::BuildBlockOps({}, *parent_body, parent_height, pops))
+    if (!specie::chainstate::BuildBridgeOps(*parent_body, parent_height, pops))
       return false;
     parent_bd = specie::chainstate::ComputeBridgeOpDigest(pops);
   }

@@ -11,6 +11,7 @@
 // chain history and keeps no separate durable ring store.
 #pragma once
 
+#include <consensus/ring.hpp>
 #include <consensus/state_tree.hpp>
 
 #include <array>
@@ -49,15 +50,21 @@ struct CoinbaseMaturityRing {
 
   // The leaf is arity-binding: leaf([]) = h2(0,0), leaf([c0]) = h2(c0,0), leaf([c0,c1]) = h2(c0,c1).
   // Two lanes suffice because a block carries at most two coinbase outputs.
-  // Slot leaf: h2 over exactly two lanes, padding missing commitments with zero.
+  // Slot leaf: h2 over exactly two lanes, padding missing commitments with zero; fails closed above MAXCB.
   static W12 leaf_of(const std::vector<W12>& items) {
+    SPECIE_ENSURE(items.size() <= specie_core::RING_SLOT_LANES,
+                  "ring slot holds at most RING_SLOT_LANES == MAXCB coinbase commitments");
     const W12 c0 = items.size() > 0 ? items[0] : specie_core::W12ZERO;
     const W12 c1 = items.size() > 1 ? items[1] : specie_core::W12ZERO;
     return specie_core::h2(c0, c1);
   }
   W12 leaf(size_t i) const { return leaf_of(data[i]); }
 
-  void push(size_t i, const std::vector<W12>& coins) { data[i] = coins; }
+  void push(size_t i, const std::vector<W12>& coins) {
+    SPECIE_ENSURE(coins.size() <= specie_core::RING_SLOT_LANES,
+                  "ring slot holds at most RING_SLOT_LANES == MAXCB coinbase commitments");
+    data[i] = coins;
+  }
   std::vector<W12> pop(size_t i) {
     std::vector<W12> v = std::move(data[i]);
     data[i].clear();

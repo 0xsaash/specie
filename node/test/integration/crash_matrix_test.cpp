@@ -538,7 +538,7 @@ struct ChainSim {
       if (bridge->ApplyBlock(bb, fee_burned, height) != specie::chainstate::BridgeState::ApplyError::Ok)
         return false;
       std::vector<specie::chainstate::TransitionOp> bd_ops;
-      if (specie::chainstate::BuildBlockOps({}, bb, height, bd_ops))
+      if (specie::chainstate::BuildBridgeOps(bb, height, bd_ops))
         target_bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
     }
     const specie::tx::Word rebuilt = bridge->BridgeRoot(target_bd);
@@ -1789,7 +1789,7 @@ bool ReleaseStillApplies(const specie::chainstate::BridgeState& b, uint64_t heig
   bb.releases.push_back(Release(i));
   bb.witnesses.push_back(specie::tx::ReleaseWitness{});
   std::vector<specie::chainstate::TransitionOp> ops;
-  if (!specie::chainstate::BuildBlockOps({}, bb, height, ops))
+  if (!specie::chainstate::BuildBridgeOps(bb, height, ops))
     return false;
   return b.ProjectedRootFor(bb, ExactFeeZero, specie::chainstate::ComputeBridgeOpDigest(ops), height).has_value();
 }
