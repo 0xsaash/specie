@@ -598,7 +598,7 @@ and models only; C++ consensus enforcement and circuit-to-key provenance
 remain governed by the boundary obligations above.
 
 \subsection{Open security obligations}
-Seven concrete obligations remain open (summarized in
+Six concrete obligations remain open (summarized in
 Appendix~\ref{app:open}):
 \begin{enumerate}
 \item \emph{Composed soundness bound and external review.} Complete
@@ -614,11 +614,6 @@ Appendix~\ref{app:open}):
 \item \emph{Proof-trusting light client.} Specify and audit the
   chain-selection and body-acceptance guarantee for clients that
   verify aggregates without full re-execution.
-\item \emph{Wallet slot-keyed coin tracking.} Consensus allows equal
-  commitments at distinct slots, whereas the current wallet tracker
-  keys coins by commitment and logs duplicates without crediting
-  subsequent sightings; full recovery requires slot-indexed node
-  scanning.
 \item \emph{Formal authorization and decoder links.} Extend Lean
   authorization theorems to cover \fld{fee_max} and expiry, and prove
   full-domain wire-decoder correspondence.
@@ -767,12 +762,12 @@ P2P release admission bounds & 5/s FRI bucket (burst 10), 32 global / 4 per-peer
 \end{tabularx}
 \endgroup
 
-\section{Open security obligations}\label{app:open}
+\section{Status of security obligations}\label{app:open}
 \begingroup
 \small
 \setlength{\tabcolsep}{4pt}
 \renewcommand{\arraystretch}{1.12}
-\tabtitle{tab:open}{Open security obligations and what closes each.}
+\tabtitle{tab:open}{Security obligations and their closing conditions.}
 \noindent\begin{tabularx}{\linewidth}{@{}L{.31\linewidth}L{.21\linewidth}Y@{}}
 \toprule
 \textbf{Obligation} & \textbf{Classification} & \textbf{Closing condition}\\
@@ -781,7 +776,8 @@ Composed proof-system soundness & Conditional / open & Opening batching, multi-l
 Production proof-to-model link & Conditional & Discharge \fld{modpremises_supplied_by_production} (soundness, key provenance and acceptance path).\\
 Destination-chain settlement consumer & Open (off-chain) & Production consumer enforcing finality policy and duplicate-lock-commitment handling, with adversarial tests.\\
 Proof-trusting light client & Open & Stated chain-selection and body-acceptance guarantee reviewed against malicious peers and reorgs.\\
-Wallet equal-commitment tracking & Open (wallet) & Expose output slots on node scan endpoints and key wallet coin tracking by slot.\\
+Wallet equal-commitment tracking & Closed (wallet) & The wallet reads placement from raw blocks, counts each live slot and reverses the corresponding spend on disconnect.\\
+Equal-input relay and placement & Closed (node) & The mempool admits equal inputs up to the live instance count and the producer assigns each a distinct live slot.\\
 Lean auth bounds \& wire decoder & Open & Extend Lean auth theorems to \fld{fee_max}/expiry and prove wire-decoder correspondence.\\
 External audit \& release gate & Open & Independent security audit and full release-gate verification on the tagged release candidate.\\
 \bottomrule
