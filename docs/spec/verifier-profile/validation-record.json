@@ -1,12 +1,12 @@
 {
   "source_revision": "see source_tree_objects",
   "host": "Linux x86-64",
-  "date": "2026-12-15",
+  "date": "2026-12-17",
   "build": {
     "command": "cargo +nightly build --locked --release -p specie-fold --lib --bin export_verifier_profile",
     "passed": true
   },
-  "export_version": 119,
+  "export_version": 120,
   "reference_verifier_cases": {
     "report": "acceptance.json",
     "passed": 23,
@@ -17,7 +17,7 @@
     "serialization_round_trip": "passed",
     "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073"
   },
-  "log_archive_sha256": "9c5a7b75302a8474c5e37e6b4e45acf03c80dbafdea56c9b5650c3211a0fe0dc",
+  "log_archive_sha256": "b663dbaa6363f141d8f8637a0f47b03377a8d3c77888db57854783f94f19d276",
   "capacity": {
     "sig_classes": [
       128,
@@ -30,7 +30,7 @@
   },
   "prover_pin": {
     "regenerated": true,
-    "prover_source_tree": "3f2fc5ba6c74d0b2697d95695a3d64f9169fef55",
+    "prover_source_tree": "7e11b5d26be091050598bbe679e8eec33bf94174",
     "agreement_tests": [
       "derust_equivalence_test",
       "wallet_signer_kat_test",
@@ -43,7 +43,7 @@
   },
   "deployment": {
     "fresh_genesis_required": true,
-    "note": "Fold keys mainnet 9582f9fb..., regtest 73f3a44a...; release common data 2606d318...."
+    "note": "Fold keys mainnet e1582045..., regtest 060db026...; release common data 2606d318...."
   },
   "scope": "Verifier profile export with no source overlay: the release common data, the mainnet and regtest aggregate KATs, 9 production-FRI release acceptance vectors, and 23/23 C-ABI acceptance cases replayed through the portable x86-64 reference verifier."
 }
