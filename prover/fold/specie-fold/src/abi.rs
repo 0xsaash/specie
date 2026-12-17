@@ -148,7 +148,9 @@ fn verify_aggregate_impl(
     if pis[2 * RW..2 * RW + GW] != id_groups_kb(gid_arr)[..] {
         return Err(5);
     }
-    if pis[2 * RW + GW..2 * RW + 2 * GW] != id_groups_kb(&hdr.id())[..] {
+    let c24_tip = specie_prover::poseidon2_w24::Consts24::frozen();
+    let tip_id = hdr.pow_hash(&c24_tip).ok_or(5)?;
+    if pis[2 * RW + GW..2 * RW + 2 * GW] != id_groups_kb(&tip_id)[..] {
         return Err(5);
     }
     let mut cum_le = *cum_arr;
@@ -213,6 +215,9 @@ pub fn verify_history_receipt_against_pis(
     use specie_prover::history_w24::{Frontier, HistError, HIST_PEAKS};
     const RW: usize = 12;
     const GW: usize = 16;
+    if hist_off.checked_add(12 + 12 * HIST_PEAKS).is_none() || pis.len() <= 2 * RW + 3 * GW {
+        return Err(5);
+    }
     if pis.len() < hist_off + 12 + 12 * HIST_PEAKS { return Err(5); }
     {
         let net_off = hist_off.checked_sub(NET_LIMBS).ok_or(5)?;
@@ -230,7 +235,7 @@ pub fn verify_history_receipt_against_pis(
     match frontier.verify_receipt(&c24, claim_height, &hdr, path) {
         Ok(id) => Ok(id),
         Err(HistError::HeightNotInFrontier) => Err(7),
-        Err(HistError::PathLength) => Err(8),
+        Err(HistError::PathLength) | Err(HistError::NonCanonicalHeader) => Err(8),
         Err(HistError::PeakMismatch) => Err(9),
         Err(HistError::OutOfRange) => Err(7),
     }
@@ -742,4 +747,60 @@ pub extern "C" fn specie_fold_set_fri_mode(fri_mode: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn specie_fold_active_fri_mode() -> u32 {
     crate::config::active_fri_mode()
+}
+
+#[cfg(all(test, feature = "history"))]
+mod history_receipt_abi_tests {
+    use super::{verify_history_receipt_against_pis, KoalaBear};
+    use crate::canonicity::{HIST_OFF_CLASSED, NET_LIMBS};
+    use p3_field::{AbstractField, PrimeField32};
+    use specie_prover::header::{Header, HEADER_LEN};
+    use specie_prover::history_w24::{Frontier, HIST_PEAKS};
+    use specie_prover::poseidon2_w24::Consts24;
+    use specie_prover::signing_domain::Network;
+
+    #[test]
+    fn receipt_pis_rejects_overflow_short_and_noncanonical_claim_header() {
+        let net = Network::Regtest;
+        let base_hdr_bytes = [0u8; HEADER_LEN];
+        let c24 = Consts24::frozen();
+        let base_hdr = Header::deserialize(&base_hdr_bytes);
+        let base_id = base_hdr.pow_hash(&c24).unwrap();
+        let frontier = Frontier::genesis(&c24, &base_id);
+
+        let mut pis = vec![KoalaBear::zero(); HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS];
+        let net_id = net.network_id();
+        pis[HIST_OFF_CLASSED - NET_LIMBS] = KoalaBear::from_canonical_u32(net_id & 0xffff);
+        pis[HIST_OFF_CLASSED - NET_LIMBS + 1] = KoalaBear::from_canonical_u32(net_id >> 16);
+        for s in 0..HIST_PEAKS {
+            for i in 0..12 {
+                pis[HIST_OFF_CLASSED + 12 + s * 12 + i] =
+                    KoalaBear::from_canonical_u32(frontier.peaks[s][i].as_canonical_u32());
+            }
+        }
+
+        // Control: valid header at height 0 verifies.
+        assert_eq!(
+            verify_history_receipt_against_pis(&pis, HIST_OFF_CLASSED, net, 0, &base_hdr_bytes, &[]),
+            Ok(base_id)
+        );
+        // Overflowing hist_off must return Err(5), not panic.
+        assert_eq!(
+            verify_history_receipt_against_pis(&pis, usize::MAX, net, 0, &base_hdr_bytes, &[]),
+            Err(5)
+        );
+        // Short pis must return Err(5), not panic.
+        assert_eq!(
+            verify_history_receipt_against_pis(&pis[..HIST_OFF_CLASSED + 12], HIST_OFF_CLASSED, net, 0, &base_hdr_bytes, &[]),
+            Err(5)
+        );
+        // Non-canonical root limb in claim_header must fail explicitly with rc 8, not rc 9 (PeakMismatch).
+        let mut bad_hdr = base_hdr.clone();
+        bad_hdr.state_root[0..4].copy_from_slice(&specie_prover::tx_wire::P.to_le_bytes());
+        let bad_bytes = bad_hdr.serialize();
+        assert_eq!(
+            verify_history_receipt_against_pis(&pis, HIST_OFF_CLASSED, net, 0, &bad_bytes, &[]),
+            Err(8)
+        );
+    }
 }

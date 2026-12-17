@@ -33,6 +33,6 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_02_fold_abi
 - Enforced SHA-256 pins:
   - `encoding.rs`: `62ce393b1ad7d81fae9a1aef8fb10b53bdc3d31329d1ed10e12ce778bd8488a5`
   - `canonicity.rs`: `29368fe71bbb6906f370ee5a7ef186d9f9c1f5cca65d852491044faf6c6873e5`
-  - `history_w24.rs`: `f55ca3a6224cc8fe89353e2d31ec13ef857b3526e68e5f57995d028553628143`
-  - `abi.rs`: `aad5de6119b6f49e843dd8f8051689c06da86266204f79a20f8ab7e309235ba9`
+  - `history_w24.rs`: `9b9cbc367b7ed7c1c620de60465fbf7266566ccc2e05b664e0fb541c91c9e304`
+  - `abi.rs`: `a2f84d06f6baeddc55fcdb40899175ca090c86a0ddc5ba9203f515563d029079`
 - Result: `35 verified, 0 errors` (`~0.63 s`), `5/5` model mutants killed, `0` trusted directives.

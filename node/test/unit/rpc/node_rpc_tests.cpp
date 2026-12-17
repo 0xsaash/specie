@@ -593,9 +593,11 @@ BOOST_AUTO_TEST_CASE(membership_rpc_response_per_outcome) {
     p.index = 7;
     p.leaf = specie::ledger::Word{};
     p.siblings = std::vector<specie::ledger::Word>{specie::ledger::Word{}, specie::ledger::Word{}};
-    const UniValue r = specie::rpc::BuildMembershipResponse(PO::Ok, p, 20);
+    const std::string fake_bh(64, 'a');
+    const UniValue r = specie::rpc::BuildMembershipResponse(PO::Ok, p, 20, fake_bh);
     BOOST_CHECK_EQUAL(r.find_value("present").get_bool(), true);
     BOOST_CHECK_EQUAL(r.find_value("height").getInt<int64_t>(), 20);
+    BOOST_CHECK_EQUAL(r.find_value("blockhash").get_str(), fake_bh);
     BOOST_CHECK_EQUAL(r.find_value("index").getInt<int64_t>(), 7);
     BOOST_CHECK(r.find_value("leaf").isStr() && r.find_value("leaf").get_str().size() == 96u);
     BOOST_REQUIRE(r.find_value("siblings").isArray());
@@ -629,6 +631,49 @@ BOOST_AUTO_TEST_CASE(membership_rpc_response_per_outcome) {
     }
     BOOST_CHECK_MESSAGE(threw, "a detected-corruption outcome must throw an RPC error, not report present:false");
   }
+}
+
+BOOST_AUTO_TEST_CASE(getbridgemembership_ties_response_to_block_hash_and_header) {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "specie-rpc-bridge-membership-anchor";
+  std::filesystem::remove_all(dir);
+
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+  BOOST_REQUIRE(node.MineTo(2));
+
+  const std::string bh = *node.BlockHashAtHeightHex(2);
+  CRPCTable table;
+  specie::rpc::RegisterNodeRpc(table);
+  if (RPCIsInWarmup(nullptr))
+    SetRPCWarmupFinished();
+
+  JSONRPCRequest req;
+  req.context = &node;
+  req.strMethod = "getbridgemembership";
+  req.params = UniValue(UniValue::VARR);
+  req.params.push_back(bh);
+  const UniValue r = table.execute(req);
+
+  BOOST_CHECK_EQUAL(r.find_value("hash").get_str(), bh);
+  BOOST_CHECK_EQUAL(r.find_value("on_active_chain").get_bool(), true);
+  BOOST_CHECK_EQUAL(r.find_value("height").getInt<int>(), 2);
+  const std::string hdr_hex = r.find_value("header").get_str();
+  BOOST_REQUIRE_EQUAL(hdr_hex.size(), CBlockHeader::HEADER_SIZE * 2);
+
+  const auto hdr_bytes = TryParseHex<uint8_t>(hdr_hex);
+  BOOST_REQUIRE(hdr_bytes.has_value() && hdr_bytes->size() == CBlockHeader::HEADER_SIZE);
+  CBlockHeader hdr;
+  BOOST_REQUIRE(hdr.Deserialize(hdr_bytes->data(), hdr_bytes->size()));
+  BOOST_CHECK_EQUAL(hdr.GetHash().ToString(), bh);
+  BOOST_CHECK_EQUAL(HexStr(hdr.bridgeRoot), r.find_value("bridge_root").get_str());
+
+  // Negative consumer check: a self-consistent fabricated bridge_root differs from the authenticated header's bridgeRoot.
+  std::string forged_root = r.find_value("bridge_root").get_str();
+  forged_root[0] = (forged_root[0] == '0') ? '1' : '0';
+  BOOST_CHECK_NE(HexStr(hdr.bridgeRoot), forged_root);
+
+  std::filesystem::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

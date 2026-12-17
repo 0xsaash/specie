@@ -384,4 +384,111 @@ BOOST_AUTO_TEST_CASE(gethistoryproof_served_response_is_a_verifiable_contract) {
   hfs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(gethistoryproof_checks_aggregate_frontier_when_verifier_installed) {
+  struct StubHistoryVerifier final : specie::consensus::fold::HistoryReceiptVerifier {
+    int32_t rc{0};
+    int calls{0};
+    uint64_t last_claim_height{0};
+    std::vector<uint8_t> last_claim_header;
+    std::vector<uint8_t> last_path_words;
+    size_t last_path_len{0};
+    int32_t Verify(std::span<const uint8_t>,
+                   std::span<const uint8_t>,
+                   uint64_t,
+                   std::span<const uint8_t>,
+                   std::span<const uint8_t>,
+                   std::span<const uint8_t>,
+                   std::span<const uint8_t>,
+                   uint64_t claim_height,
+                   std::span<const uint8_t> claim_header,
+                   std::span<const uint8_t> path_words,
+                   size_t path_len,
+                   uint8_t out_id32[32]) override {
+      ++calls;
+      last_claim_height = claim_height;
+      last_claim_header.assign(claim_header.begin(), claim_header.end());
+      last_path_words.assign(path_words.begin(), path_words.end());
+      last_path_len = path_len;
+      if (rc == 0 && out_id32)
+        std::memset(out_id32, 0x42, 32);
+      return rc;
+    }
+  };
+
+  const hfs::path dir = hfs::temp_directory_path() / "specie-hist-agg-anchor";
+  hfs::remove_all(dir);
+
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  node.SetServeHistory(true);
+  BOOST_REQUIRE(node.Startup());
+  OkVerifier mock_agg;
+  node.SetAggregateVerifier(&mock_agg);
+  StubHistoryVerifier hist_ver;
+  node.SetHistoryReceiptVerifier(&hist_ver);
+
+  int mid_hook_calls = 0;
+  node.SetHistoryServeMidHookForTest([&] { ++mid_hook_calls; });
+
+  const int N = static_cast<int>(specie::consensus::AGG_LAG) + 5;
+  BOOST_REQUIRE(node.MineTo(N));
+  BOOST_REQUIRE(WaitUntil([&] { return node.History()->Count() == static_cast<uint64_t>(N) + 1; }));
+
+  const int La = N - 2;
+  const std::string La_disp = *node.BlockHashAtHeightHex(La);
+  BOOST_REQUIRE(node.AggStore()->Write(IdFromDisplayHex(La_disp), std::vector<uint8_t>(600, 0x5a)));
+
+  CRPCTable table;
+  specie::rpc::RegisterNodeRpc(table);
+  if (RPCIsInWarmup(nullptr))
+    SetRPCWarmupFinished();
+  auto call = [&](const UniValue& p) -> UniValue {
+    JSONRPCRequest req;
+    req.context = &node;
+    req.strMethod = "gethistoryproof";
+    req.params = p;
+    return table.execute(req);
+  };
+
+  {
+    UniValue p(UniValue::VARR);
+    p.push_back(1);
+    const UniValue r = call(p);
+    BOOST_CHECK_EQUAL(hist_ver.calls, 1);
+    BOOST_CHECK_EQUAL(mid_hook_calls, 0);
+    BOOST_CHECK_EQUAL(r["tip_id"].get_str(), La_disp);
+    BOOST_CHECK_EQUAL(r["agg_available"].get_bool(), true);
+    BOOST_CHECK_EQUAL(hist_ver.last_claim_height, static_cast<uint64_t>(r["height"].getInt<int64_t>()));
+    BOOST_CHECK_EQUAL(ToHexStr(hist_ver.last_claim_header), r["header_h"].get_str());
+    BOOST_CHECK_EQUAL(hist_ver.last_path_len, r["path"].size());
+    std::vector<uint8_t> expected_path(r["path"].size() * 48);
+    for (size_t i = 0; i < r["path"].size(); ++i)
+      specie::consensus::fold::HistPackWordLE(WordFromBEHex(r["path"][i].get_str()), expected_path.data() + 48 * i);
+    BOOST_CHECK(hist_ver.last_path_words == expected_path);
+  }
+
+  // When the aggregate frontier verifier rejects (e.g. rc 9 PeakMismatch), gethistoryproof refuses to serve.
+  hist_ver.rc = 9;
+  {
+    UniValue p(UniValue::VARR);
+    p.push_back(1);
+    bool threw = false;
+    try {
+      call(p);
+    } catch (const UniValue& e) {
+      threw = true;
+      BOOST_CHECK_EQUAL(e.find_value("code").getInt<int>(), RPC_INTERNAL_ERROR);
+      BOOST_CHECK(e.find_value("message").get_str().find("rc=9") != std::string::npos);
+    }
+    BOOST_CHECK_MESSAGE(threw, "gethistoryproof must refuse to serve when aggregate frontier verification fails");
+    BOOST_CHECK_EQUAL(hist_ver.calls, 2);
+    BOOST_CHECK_EQUAL(mid_hook_calls, 0);
+  }
+
+  node.SetHistoryServeMidHookForTest(nullptr);
+  node.SetHistoryReceiptVerifier(nullptr);
+  node.SetAggregateVerifier(nullptr);
+  hfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

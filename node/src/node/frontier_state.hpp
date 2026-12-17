@@ -2,10 +2,11 @@
 // Distributed under the MIT software license.
 // FrontierState: a follower that trails the active tip by a fixed lag (AGG_LAG).
 //
-// The recursive aggregate proof lags mining, so the newest aggregate attests the state root at the
-// confirmed frontier f = tip - AGG_LAG. A light client trusts only that proven root, never a header's
-// claimed state root. FrontierState keeps a second coin state replaying confirmed blocks one lag
-// behind, so membership proofs taken from it fold to the client's aggregate-verified root.
+// It replays confirmed blocks at height f = max(0, tip - AGG_LAG) and checks its coin-state root
+// against that block's header. It does not inspect or select aggregates itself: a light client
+// MUST verify the chain aggregate for the returned blockhash (or authenticate that header via a
+// verified history receipt) and fold membership proofs against the aggregate's attested state-root
+// public input, never against an unauthenticated header stateRoot or a node-reported root.
 //
 // This is the functional core: it depends only on ICoinState and the IConfirmedChain and
 // IDurableBlockSource seams, so it can be driven in isolation. FrontierFollower supplies the

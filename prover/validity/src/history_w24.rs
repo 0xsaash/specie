@@ -25,6 +25,7 @@ pub enum HistError {
     HeightNotInFrontier,
     PathLength,
     PeakMismatch,
+    NonCanonicalHeader,
 }
 
 /// Splits a 32-byte hashPow into 16 little-endian 16-bit limbs.
@@ -118,7 +119,7 @@ impl Frontier {
     }
     /// Recomputes the id from the full header, verifies its leaf at h, and returns the id.
     pub fn verify_receipt(&self, c: &Consts24, h: u64, header: &crate::header::Header, path: &[Word12]) -> Result<[u8; 32], HistError> {
-        let id = header.id();
+        let id = header.pow_hash(c).ok_or(HistError::NonCanonicalHeader)?;
         self.verify_leaf_at(c, h, &leaf(c, &id), path)?;
         Ok(id)
     }
@@ -292,5 +293,32 @@ mod tests {
         assert_ne!(leaf(&c, &idn(1)), node(&c, &ZERO12, &ZERO12));
         let (_, mut s) = chain(20); s.truncate(13);
         assert_eq!(s.frontier(), chain(13).0);
+    }
+
+    #[test]
+    fn verify_receipt_rejects_noncanonical_header_roots_explicitly() {
+        use crate::header::{Header, HEADER_LEN};
+        let c = c();
+        let base_hdr = Header::deserialize(&[0u8; HEADER_LEN]);
+        let base_id = base_hdr.pow_hash(&c).expect("zero-filled header has canonical roots");
+        let f = Frontier::genesis(&c, &base_id);
+        assert_eq!(f.verify_receipt(&c, 0, &base_hdr, &[]), Ok(base_id));
+
+        let noncanon = crate::tx_wire::P.to_le_bytes();
+        for field in 0..4 {
+            let mut h = base_hdr.clone();
+            match field {
+                0 => h.state_root[0..4].copy_from_slice(&noncanon),
+                1 => h.ring_root[0..4].copy_from_slice(&noncanon),
+                2 => h.execution_root[0..4].copy_from_slice(&noncanon),
+                _ => h.bridge_root[0..4].copy_from_slice(&noncanon),
+            }
+            assert!(h.pow_hash(&c).is_none());
+            assert_eq!(
+                f.verify_receipt(&c, 0, &h, &[]),
+                Err(HistError::NonCanonicalHeader),
+                "non-canonical root field {field} must fail closed as NonCanonicalHeader, not PeakMismatch"
+            );
+        }
     }
 }

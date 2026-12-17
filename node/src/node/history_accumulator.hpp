@@ -6,9 +6,11 @@
 //   * Authentication. The store authenticates nothing at the byte level. The adapter rebuilds the
 //     archive from the header ancestry (hashing each block id through history_w24) and reconciles the
 //     store to it, so every node handed to the store is consistent by construction.
-//   * Independent receipt roots. BuildReceipt takes the anchor root from the caller: the attested
-//     aggregate's public inputs in production, or the header-rebuilt root in recovery and tests.
-//     A store-loaded root is never substituted.
+//   * Receipt roots. BuildReceipt checks the stored archive nodes against the caller-supplied
+//     root (the header-rebuilt archive root in ServeProofAtTip). A store-loaded root is never
+//     substituted. On the RPC path (gethistoryproof), when a fold receipt verifier is installed
+//     and an aggregate is stored for tip_id, the node additionally checks the served receipt
+//     against the aggregate's authenticated history frontier via VerifyHistoryReceiptForTip.
 // The header ancestry is injected as a ChainReads seam, so recovery and reorg logic is testable.
 #ifndef SPECIE_NODE_HISTORY_ACCUMULATOR_HPP
 #define SPECIE_NODE_HISTORY_ACCUMULATOR_HPP

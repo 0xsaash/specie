@@ -303,6 +303,12 @@ public:
   FrontierFollower* Frontier() { return m_frontier.get(); }
   void SetServeHistory(bool v) { m_serve_history = v; }
   HistoryService* History() { return m_history.get(); }
+  int32_t VerifyHistoryReceiptForTip(specie::consensus::fold::HistoryReceiptVerifier& v,
+                                     const std::string& tip_hex,
+                                     uint64_t claim_height,
+                                     std::span<const uint8_t> claim_header,
+                                     const std::vector<std::array<uint32_t, 12>>& path,
+                                     uint8_t out_id32[32]);
   int32_t VerifyServedHistoryReceipt(specie::consensus::fold::HistoryReceiptVerifier& v,
                                      uint64_t claim_height,
                                      const std::optional<std::string>& explicit_tip_hex,
@@ -362,6 +368,9 @@ public:
     bool found{false};
     bool serveable{false};
     std::string reason;
+    std::string hash;
+    std::string header;
+    bool on_active_chain{false};
     int height{0};
     std::string bridge_root;
     std::string bridge_state_root;
@@ -452,6 +461,9 @@ public:
   void SetOwnedAggregateVerifier(std::unique_ptr<specie::consensus::fold::AggregateVerifier> v);
   void SetReleaseVerifier(specie::consensus::fold::ReleaseVerifier* v);
   void SetOwnedReleaseVerifier(std::unique_ptr<specie::consensus::fold::ReleaseVerifier> v);
+  void SetHistoryReceiptVerifier(specie::consensus::fold::HistoryReceiptVerifier* v);
+  void SetOwnedHistoryReceiptVerifier(std::unique_ptr<specie::consensus::fold::HistoryReceiptVerifier> v);
+  specie::consensus::fold::HistoryReceiptVerifier* GetHistoryReceiptVerifier() const { return m_history_verifier; }
   void SetRequireReleaseVerifyForTest(bool require);
   void BuildProducerEnv();
   void SetFoldClient(std::unique_ptr<specie::consensus::fold::IStatelessFold> fc);
@@ -771,6 +783,8 @@ private:
   specie::consensus::fold::AggregateVerifier* m_agg_verifier{nullptr};
   std::unique_ptr<specie::consensus::fold::ReleaseVerifier> m_owned_release_verifier;
   specie::consensus::fold::ReleaseVerifier* m_release_verifier{nullptr};
+  std::unique_ptr<specie::consensus::fold::HistoryReceiptVerifier> m_owned_history_verifier;
+  specie::consensus::fold::HistoryReceiptVerifier* m_history_verifier{nullptr};
   bool m_require_release_verify{false};
   // spec: rule:aggproof
   bool m_aggproof_enforce{false};

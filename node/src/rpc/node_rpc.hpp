@@ -49,7 +49,8 @@ UniValue BuildWarnings(specie::node::NodeContext* unode, const ::node::Warnings*
 // Builds the getmembershipproof reply, or throws a JSON-RPC error for a non-Ok outcome.
 UniValue BuildMembershipResponse(specie::node::FrontierFollower::ProofOutcome outcome,
                                  const specie::ledger::MembershipProof& proof,
-                                 int64_t height);
+                                 int64_t height,
+                                 const std::string& blockhash = {});
 
 // Maps a block-submit outcome to submitblock's result string, throwing only for node-side faults.
 UniValue SubmitBlockReply(specie::chainstate::BlockSubmitOutcome outcome);

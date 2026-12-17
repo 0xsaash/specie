@@ -42,6 +42,7 @@
 #include <util/signalinterrupt.h>
 #include <util/tokenpipe.h>
 #include <tinyformat.h>
+#include <consensus/fold/history_receipt_verifier.hpp>
 #include <tx/transaction.hpp>
 
 #include <chrono>
@@ -178,7 +179,7 @@ void SetupNodeArgs(ArgsManager& args)
     args.AddArg("-minreleasebatchfee=<units>", strprintf("Minimum total release fee (in base units) required for admission to the Bridge-IN release mempool (default: %llu on mainnet/testnet, 0 on regtest; set 0 to disable)", (unsigned long long)specie::mempool::DEFAULT_MIN_RELEASE_BATCH_FEE), ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-aggproof", "ENFORCE rule:aggproof at connect: reject blocks above AGG_LAG without a held+valid aggregate (default: ON for mainnet/testnet, off = observe-and-log for regtest). With no aggregate producer this halts the chain at AGG_LAG (the k-deferred halt, not a fork).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-prove", "Run the aggregate PRODUCER: after connecting a block, produce the aggregate its descendant AGG_LAG blocks later need (off the critical path), so the node can mine THROUGH the -aggproof gate. Requires a fold build; inert otherwise (default: off = validator, no production).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-servemembership", "Run the membership follower: maintain a durable trailing coin state at tip - AGG_LAG so light clients can be served inclusion proofs against the aggregate-proven frontier. Adds a second (small) state DB and a per-connect update. Off by default; independent of -lightserve.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-servemembership", "Run the membership follower: maintain a durable trailing coin state at max(0, tip - AGG_LAG) so light clients can be served inclusion proofs along with the frontier blockhash. Light clients MUST fetch and verify the aggregate for that blockhash and fold proofs to the aggregate's state-root public input (never to an unauthenticated header stateRoot). Adds a second (small) state DB and a per-connect update. Off by default; independent of -lightserve.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-servehistory", "Run the history accumulator: maintain a durable Poseidon2 MMR over block ids so clients can be served position-derived history receipts (gethistoryproof). Recovery/reorg I/O runs on a dedicated worker thread, off cs_main; works on validators and producers alike. Adds a small state DB. Off by default.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-provefri=<n>", "FRI parameter set the producer proves under: 0 = production (the pinned VK, what a mainnet -prove node must emit), 1 = dev (fast, DIFFERENT VK — vertical-slice testing only). Only meaningful with -prove (default: 0).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-provemock", "REGTEST ONLY: satisfy the -aggproof gate with a cheap MOCK aggregate (no proving) so functional/regtest tests can mine THROUGH the gate instantly. Installs a mock producer+verifier and implies -prove. Rejected off regtest (the mock is NOT a proof).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
@@ -473,6 +474,9 @@ bool AppInitMain(NodeInitState& state, const ArgsManager& args, const fs::path& 
     if (want_release_verify) {
         state.node->SetOwnedReleaseVerifier(specie::consensus::fold::MakeFoldReleaseVerifier());
         LogInfo("hand-off B: tip release accept screen installed (fri=%u)", prove_fri);
+    }
+    if (!args.GetBoolArg("-provemock", false) && !args.GetBoolArg("-verifymock", false)) {
+        state.node->SetOwnedHistoryReceiptVerifier(specie::consensus::fold::MakeFoldHistoryReceiptVerifier());
     }
 #else
     // spec: rule:aggproof

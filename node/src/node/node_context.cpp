@@ -1430,6 +1430,9 @@ NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string
     m.height = idx->nHeight;
     std::memcpy(header_root.data(), idx->bridgeRoot.data(), 48);
     target_hash = idx->GetBlockHash().ToString();
+    m.hash = target_hash;
+    m.header = HexStr(idx->GetBlockHeader().Serialize());
+    m.on_active_chain = m_chainstate->IsOnActiveChain(idx);
     for (const ::CBlockIndex* a = idx; a && a->nHeight > 0; a = a->pprev)
       chain.push_back({a->GetBlockHash().ToString(), static_cast<uint64_t>(a->nHeight), a->baseFee});
     std::reverse(chain.begin(), chain.end());
@@ -3703,6 +3706,15 @@ void NodeContext::SetOwnedReleaseVerifier(std::unique_ptr<specie::consensus::fol
   SetReleaseVerifier(m_owned_release_verifier.get());
 }
 
+void NodeContext::SetHistoryReceiptVerifier(specie::consensus::fold::HistoryReceiptVerifier* v) {
+  m_history_verifier = v;
+}
+
+void NodeContext::SetOwnedHistoryReceiptVerifier(std::unique_ptr<specie::consensus::fold::HistoryReceiptVerifier> v) {
+  m_owned_history_verifier = std::move(v);
+  SetHistoryReceiptVerifier(m_owned_history_verifier.get());
+}
+
 void NodeContext::SetRequireReleaseVerifyForTest(bool require) {
   m_require_release_verify = require;
   if (m_commit)
@@ -4916,6 +4928,51 @@ std::optional<uint64_t> NodeContext::HeightOfBlockHex(const std::string& hash_he
   return static_cast<uint64_t>(bi->nHeight);
 }
 
+int32_t NodeContext::VerifyHistoryReceiptForTip(specie::consensus::fold::HistoryReceiptVerifier& v,
+                                                const std::string& tip_hex,
+                                                uint64_t claim_height,
+                                                std::span<const uint8_t> claim_header,
+                                                const std::vector<specie_core::W12>& path,
+                                                uint8_t out_id32[32]) {
+  namespace F = specie::consensus::fold;
+  if (!m_agg_store || !m_chainstate)
+    return F::HISTORY_RECEIPT_UNAVAILABLE;
+  const auto tipu = uint256::FromHex(tip_hex);
+  if (!tipu)
+    return F::HISTORY_RECEIPT_UNAVAILABLE;
+
+  AggVerifyInputs in;
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* tip = m_chainstate->LookupBlockIndex(*tipu);
+    if (!tip || claim_height > static_cast<uint64_t>(tip->nHeight))
+      return F::HISTORY_RECEIPT_UNAVAILABLE;
+    in = DeriveAggVerifyInputs(tip);
+  }
+  std::vector<uint8_t> agg;
+  if (!m_agg_store->Read(*tipu, agg) || agg.empty())
+    return F::HISTORY_RECEIPT_UNAVAILABLE;
+  const std::span<const uint8_t> vk = F::FoldVkFor(in.rules_version, RingDepth());
+  if (vk.empty())
+    return F::HISTORY_VK_UNAVAILABLE;
+
+  const int32_t rc = F::CheckHistoryReceipt(v,
+                                            vk,
+                                            std::span<const uint8_t>(in.header.data(), in.header.size()),
+                                            in.height,
+                                            std::span<const uint8_t>(in.cum_work.data(), in.cum_work.size()),
+                                            std::span<const uint8_t>(in.groot.data(), in.groot.size()),
+                                            std::span<const uint8_t>(in.gid.data(), in.gid.size()),
+                                            std::span<const uint8_t>(agg.data(), agg.size()),
+                                            claim_height,
+                                            claim_header,
+                                            path,
+                                            out_id32);
+  if (rc == F::HISTORY_ABI_VK_DECODE)
+    return F::HISTORY_VK_UNAVAILABLE;
+  return rc;
+}
+
 int32_t NodeContext::VerifyServedHistoryReceipt(specie::consensus::fold::HistoryReceiptVerifier& v,
                                                 uint64_t claim_height,
                                                 const std::optional<std::string>& explicit_tip_hex,
@@ -4952,42 +5009,19 @@ int32_t NodeContext::VerifyServedHistoryReceipt(specie::consensus::fold::History
   if (m_history_serve_mid_hook)
     m_history_serve_mid_hook();
 
-  AggVerifyInputs in;
   std::vector<uint8_t> claim_header;
   {
     LOCK(::cs_main);
     const ::CBlockIndex* tip = m_chainstate->LookupBlockIndex(*tipu);
     if (!tip || claim_height > static_cast<uint64_t>(tip->nHeight))
       return F::HISTORY_RECEIPT_UNAVAILABLE;
-    in = DeriveAggVerifyInputs(tip);
     const ::CBlockIndex* claim = tip->GetAncestor(static_cast<int>(claim_height));
     if (!claim)
       return F::HISTORY_RECEIPT_UNAVAILABLE;
     const auto hdr = claim->GetBlockHeader().Serialize();
     claim_header.assign(hdr.begin(), hdr.end());
   }
-  std::vector<uint8_t> agg;
-  if (!m_agg_store->Read(*tipu, agg) || agg.empty())
-    return F::HISTORY_RECEIPT_UNAVAILABLE;
-  const std::span<const uint8_t> vk = F::FoldVkFor(in.rules_version, RingDepth());
-  if (vk.empty())
-    return F::HISTORY_VK_UNAVAILABLE;
-
-  const int32_t rc = F::CheckHistoryReceipt(v,
-                                            vk,
-                                            std::span<const uint8_t>(in.header.data(), in.header.size()),
-                                            in.height,
-                                            std::span<const uint8_t>(in.cum_work.data(), in.cum_work.size()),
-                                            std::span<const uint8_t>(in.groot.data(), in.groot.size()),
-                                            std::span<const uint8_t>(in.gid.data(), in.gid.size()),
-                                            std::span<const uint8_t>(agg.data(), agg.size()),
-                                            claim_height,
-                                            std::span<const uint8_t>(claim_header.data(), claim_header.size()),
-                                            proof->path,
-                                            out_id32);
-  if (rc == F::HISTORY_ABI_VK_DECODE)
-    return F::HISTORY_VK_UNAVAILABLE;
-  return rc;
+  return VerifyHistoryReceiptForTip(v, tip_hex, claim_height, claim_header, proof->path, out_id32);
 }
 
 std::optional<std::string> NodeContext::AncestorHashHex(const std::string& tip_hash_hex, uint64_t height) const {
