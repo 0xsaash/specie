@@ -54,10 +54,29 @@ PINS = {
     "formal/kat/accept_vectors.json":
         ("2f5165abc4a2", "8bbb67d1dc35"),
     "node/test/fixtures/release_accept.json":
-        ("684b53372b81", "8bbb67d1dc35"),
+        ("027439ce9f3c", "d5cb0c27d8bb"),
 }
 
-BASELINE = {}
+# Wrapper-derived fixtures that are stale against the current tree because the circuit-rebake
+# rotated the baked fold VKs and these fixtures regenerate only at the one bake (ci/circuit.sh
+# bake on the merged branch). Every entry MUST be removed when the bake refreshes it — the gate
+# fails a baselined fixture that is fresh again.
+BASELINE = {
+    "formal/kat/chain130_register_vectors.json":
+        "2026-12-18: bytes regenerate at the circuit-bake-batch merge bake (wrapper rotates there)",
+    "formal/kat/chain131_lock_vectors.json":
+        "2026-12-18: bytes regenerate at the circuit-bake-batch merge bake (wrapper rotates there)",
+    "formal/kat/chain132_release_vectors.json":
+        "2026-12-18: bytes regenerate at the circuit-bake-batch merge bake (wrapper rotates there)",
+    "formal/instances/RefChain130Register.lean":
+        "2026-12-18: regenerates at the circuit-bake-batch merge bake (wrapper rotates there)",
+    "formal/instances/RefChain131Lock.lean":
+        "2026-12-18: regenerates at the circuit-bake-batch merge bake (wrapper rotates there)",
+    "formal/instances/RefChain132Release.lean":
+        "2026-12-18: regenerates at the circuit-bake-batch merge bake (wrapper rotates there)",
+    "formal/kat/accept_vectors.json":
+        "2026-12-18: bytes regenerate at the circuit-bake-batch merge bake (wrapper rotates there)",
+}
 
 class ScopeError(Exception):
     pass
