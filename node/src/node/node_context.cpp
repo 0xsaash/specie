@@ -548,6 +548,9 @@ bool NodeContext::Startup() {
       return t ? static_cast<int64_t>(t->nHeight) : 0;
     };
     reads.get_state_root = [this](int64_t h, specie::ledger::Word& out) -> bool {
+      const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+      if (!tip || h < 0 || h > static_cast<int64_t>(tip->nHeight))
+        return false;
       const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(h));
       if (!idx)
         return false;
@@ -1139,6 +1142,9 @@ std::optional<specie::anchor::AnchorId> NodeContext::HeaderIdAtHeight(uint64_t h
   if (!m_chainstate)
     return std::nullopt;
   LOCK(::cs_main);
+  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+  if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
+    return std::nullopt;
   const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(height));
   if (!idx)
     return std::nullopt;
@@ -1166,6 +1172,9 @@ bool NodeContext::RaiseFinalityFloor(uint64_t height, const specie::anchor::Anch
   if (!m_chainstate)
     return false;
   LOCK(::cs_main);
+  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+  if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
+    return false;
   const int64_t cur = m_chainstate->FinalityFloor();
   if (static_cast<int64_t>(height) <= cur)
     return false;
@@ -1199,7 +1208,8 @@ bool NodeContext::RaiseFinalityFloorForBtcAnchor(uint64_t height,
   // spec: rule:btcfinality
   const ::CBlockIndex* tip = m_chainstate->ActiveTip();
   const int64_t tip_h = tip ? tip->nHeight : -1;
-  if (tip_h < static_cast<int64_t>(height) + specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH)
+  if (tip_h < 0 || height > static_cast<uint64_t>(tip_h) ||
+      static_cast<uint64_t>(tip_h) - height < static_cast<uint64_t>(specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH))
     return false;
 
   return RaiseFinalityFloor(height, expected_id);
