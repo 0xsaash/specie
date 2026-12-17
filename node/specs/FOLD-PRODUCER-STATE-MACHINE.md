@@ -318,7 +318,7 @@ from the deposit/insert path and is pinned by a maturity-spanning KAT (§7c).
 independent of total live-coin count, but it can be several MB: a ~100-byte tx input expands to a
 ~1.4 KB depth-30 path, so a full class-1024 block reaches `MAX_BUNDLE_SIZE ≈ 25 MB` (prover spec §5.1). The node
 emitter MUST produce bundles within `MAX_BUNDLE_SIZE`. The bundle is local to the producer: the node feeds it
-to its own fold daemon (loopback or same host), and it is never relayed over p2p; only `prev_agg` (≤ 256 KiB)
+to its own fold daemon (loopback or same host), and it is never relayed over p2p; only `prev_agg` (≤ 512 KiB)
 and the block bytes are relayed.
 
 The emitter proves against a producer-trailing CoinState at `R_{H-1}`, not the live tip. It

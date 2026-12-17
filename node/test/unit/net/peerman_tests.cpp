@@ -6,6 +6,7 @@
 #include <chainparams.h>
 #include <chainstate/aggregate_relay.h>
 #include <chainstate/release_batch_relay.h>
+#include <consensus/consensus_constants.h>
 #include <consensus/fold/aggregate_verifier.hpp>
 #include <consensus/params.h>
 #include <crypto/sha256.h>
@@ -343,19 +344,23 @@ BOOST_AUTO_TEST_CASE(aggproof_unsolicited_flood_and_solicited_verdicts)
 
     stub.pull = true;
 
-    // A solicited reply over 2 MiB is dropped unverified without blame; exactly 2 MiB is verified.
+    // A solicited reply over MAX_AGG_SIZE (524,288 B) is dropped unverified without blame;
+    // exactly MAX_AGG_SIZE is verified.
     {
+        constexpr size_t kCap = static_cast<size_t>(specie::consensus::MAX_AGG_SIZE);
+        static_assert(kCap == 524288u);
+
         CNode& p = add_peer();
-        push_agg(p, 2 * 1024 * 1024 + 1);
+        push_agg(p, kCap + 1);
         BOOST_CHECK(!p.fDisconnect);
         BOOST_CHECK_EQUAL(stub.verify_calls, 0);
 
         CNode& q = add_peer();
         stub.verify_rc = 0;
-        push_agg(q, 2 * 1024 * 1024);
+        push_agg(q, kCap);
         BOOST_CHECK(!q.fDisconnect);
         BOOST_CHECK_EQUAL(stub.verify_calls, 1);
-        BOOST_CHECK_EQUAL(stub.last_size, size_t{2 * 1024 * 1024});
+        BOOST_CHECK_EQUAL(stub.last_size, kCap);
     }
 
     // A missing local verifying key is not the sender's fault.
