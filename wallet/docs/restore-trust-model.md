@@ -23,6 +23,10 @@ and signing records intact.
 
 ## Spending after a restore
 
+Restore from a recovery phrase through `specie-wallet-cli importmnemonic` (the CLI prompts for the
+phrase and the new passphrase; it never takes those values as arguments) or through the same
+`importmnemonic` JSON-RPC on `specie-walletd`.
+
 A wallet restored from its recovery phrase alone, without its binding vault, has lost its local
 record of which one-time keys it has used (`used.dat`, the bindings and `keys/highwater`). It
 rebuilds that record by scanning the blocks of the node it is connected to (`ScanRecoveryView`,

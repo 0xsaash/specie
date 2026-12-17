@@ -57,4 +57,6 @@ that was already used, and a corrupt high-water file is treated as tampering, no
 - `leaf_cursor_test`, `vault_test`: cursor policy and multi-device ranges.
 
 `e2e_test` runs key generation, receiving, building, signing and re-syncing against the mock chain.
-Tests against a live node are under `wallet/walletd/test/`.
+Tests against a live node are under `wallet/walletd/test/`. The daemon's JSON-RPC is driven from a
+shell by `specie-wallet-cli` (built with walletd): `specie-wallet-cli help` lists methods;
+passphrases and mnemonics are prompted and are refused as command-line arguments.
