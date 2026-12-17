@@ -617,23 +617,26 @@ pub fn verify_and_apply_releases(
 /// Emits release derivation KATs at the 372-bit digest.
 pub fn kat_json(c: &Consts24, spec_version: &str) -> String {
     use crate::bridge_register::hexw_12 as hexw;
-    use crate::state_machine::{F_FEE, FLOOR};
+    use crate::state_machine::{release_fee, release_net, AGG_LAG, F_FEE, FLOOR};
+    let height = AGG_LAG + 1;
     let chain_id: Word12 = core::array::from_fn(|i| F::new(0x1000 + i as u32));
     let dest: Word12 = core::array::from_fn(|i| F::new(0x2000 + i as u32));
     let burn_id: Word12 = core::array::from_fn(|i| F::new(0x3000 + i as u32));
     let amount = 25_000u64;
     let nf = expected_nf(c, &chain_id, &burn_id);
     let salt = crate::hash::bridge_derived_salt_12(c, &nf);
-    let net = amount - F_FEE;
+    let fee = release_fee(height, amount);
+    let net = release_net(height, amount).expect("sample_release amount must mint at AGG_LAG+1");
     let coin = crate::hash::bridge_released_coin_12(c, net, &dest, &nf);
     let simple_word = |x: u32| -> Word12 { let mut w = ZERO12; w[0] = F::new(x); w };
     let materialization_samples = [(150u64, simple_word(0xDE0001), simple_word(11)),
                                    (10_000, simple_word(0xDE0002), simple_word(22))]
         .into_iter()
         .map(|(gross, owner, sample_nf)| {
-            let sample_net = gross - F_FEE;
+            let sample_fee = release_fee(height, gross);
+            let sample_net = gross - sample_fee;
             format!(
-                "    {{ \"a\": {gross}, \"f_fee\": {F_FEE}, \"net\": {sample_net}, \"dest_owner\": \"{}\", \"nf\": \"{}\", \"derived_salt\": \"{}\", \"released_coin\": \"{}\" }}",
+                "    {{ \"a\": {gross}, \"f_fee\": {F_FEE}, \"release_fee\": {sample_fee}, \"net\": {sample_net}, \"dest_owner\": \"{}\", \"nf\": \"{}\", \"derived_salt\": \"{}\", \"released_coin\": \"{}\" }}",
                 hexw(&owner), hexw(&sample_nf),
                 hexw(&crate::hash::bridge_derived_salt_12(c, &sample_nf)),
                 hexw(&crate::hash::bridge_released_coin_12(c, sample_net, &owner, &sample_nf)),
@@ -659,6 +662,7 @@ pub fn kat_json(c: &Consts24, spec_version: &str) -> String {
     "burn_id": "{burnid}",
     "nf": "{nf}",
     "derived_salt": "{salt}",
+    "release_fee": {fee},
     "net_amount": {net},
     "released_coin": "{coin}"
   }}
@@ -676,6 +680,7 @@ pub fn kat_json(c: &Consts24, spec_version: &str) -> String {
         burnid = hexw(&burn_id),
         nf = hexw(&nf),
         salt = hexw(&salt),
+        fee = fee,
         net = net,
         coin = hexw(&coin),
         materialization_samples = materialization_samples,
@@ -961,7 +966,9 @@ mod tests {
         let burn_id: Word12 = core::array::from_fn(|i| F::new(0x3000 + i as u32));
         let amount = 25_000u64;
         let nf = expected_nf(&c, &chain_id, &burn_id);
-        let net = amount - crate::state_machine::F_FEE;
+        let height = crate::state_machine::AGG_LAG + 1;
+        let fee = crate::state_machine::release_fee(height, amount);
+        let net = crate::state_machine::release_net(height, amount).expect("sample_release amount must mint");
         let coin = crate::hash::bridge_released_coin_12(&c, net, &dest, &nf);
         let kat = kat_json(&c, "0.18");
         assert!(
@@ -969,6 +976,7 @@ mod tests {
             "KAT pins the admitted verifier profile"
         );
         assert!(!kat.contains("release_vk_envelope"), "the descriptor envelope must be gone from the KAT");
+        assert!(kat.contains(&format!("\"release_fee\": {fee}")), "KAT pins the production release_fee");
         assert!(kat.contains(&hexw_12(&coin)), "KAT pins the front-run-safe released coin");
         assert!(kat.contains(&hexw_12(&crate::hash::bridge_derived_salt_12(&c, &nf))), "KAT pins the derived salt");
     }
