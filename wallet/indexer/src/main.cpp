@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
     std::atomic<bool> run{true};
     const int every = poll > 0 ? poll : 5;
     std::thread poller([&] {
+      uint64_t consecutive_failures = 0;
       while (run.load()) {
         {
           std::lock_guard<std::mutex> lk(mtx);
@@ -136,7 +137,18 @@ int main(int argc, char** argv) {
             ix.sync_mempool();
             if (!snap.empty())
               mem->save(snap);
+            consecutive_failures = 0;
+          } catch (const std::exception& e) {
+            ++consecutive_failures;
+            std::fprintf(stderr,
+                         "[indexer] poll sync failed (consecutive=%llu): %s\n",
+                         (unsigned long long)consecutive_failures,
+                         e.what());
           } catch (...) {
+            ++consecutive_failures;
+            std::fprintf(stderr,
+                         "[indexer] poll sync failed (consecutive=%llu): unknown error\n",
+                         (unsigned long long)consecutive_failures);
           }
         }
         for (int s = 0; s < every && run.load(); ++s)

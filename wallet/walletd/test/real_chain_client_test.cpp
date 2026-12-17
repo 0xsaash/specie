@@ -557,8 +557,13 @@ int main() {
       Check(node->ConnectCoinbaseBlock({{AMT, owner}}) && node->Height() == hh,
             "mine coinbase to mature the height-1 coinbase");
     Check(cli.get_coin(ch).live, "get_coin sees the matured coin live (over HTTP)");
+    specie::wallet::WBlock blk0 = cli.get_block(0);
     specie::wallet::WBlock blk = cli.get_block(1);
+    specie::wallet::WBlock blk2 = cli.get_block(2);
     Check(blk.height == 1, "get_block(1) body-scan returns the block (height 1)");
+    Check(blk0.hash != specie::wallet::Hash{} && blk.prev_hash == blk0.hash,
+          "get_block(1).prev_hash links to get_block(0).hash");
+    Check(blk2.prev_hash == blk.hash, "get_block(2).prev_hash links to get_block(1).hash");
 
     bool bcast_rej = false;
     try {

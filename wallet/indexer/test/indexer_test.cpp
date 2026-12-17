@@ -335,5 +335,90 @@ int main() {
               "/address echoes the raw segment JSON-ESCAPED (was: a raw quote broke/injected the JSON)");
   }
 
+  // Mid-pass reorg must not splice old-branch blocks beneath new-branch blocks.
+  {
+    struct MidPassReorgChain : ChainClient {
+      mock::MockChainClient* a;
+      mock::MockChainClient* b;
+      bool armed = false;
+      bool switched = false;
+      mock::MockChainClient& cur() { return switched ? *b : *a; }
+      uint64_t get_block_count() override { return cur().get_block_count(); }
+      Hash get_best_block_hash() override { return cur().get_best_block_hash(); }
+      bool node_network_synced() override { return true; }
+      uint64_t node_prune_height() override { return 0; }
+      Hash get_block_hash(uint64_t h) override {
+        const Hash r = cur().get_block_hash(h);
+        // Flip to branch B right after handle_reorg confirms the old tip at height 3.
+        if (armed && !switched && h == 3)
+          switched = true;
+        return r;
+      }
+      WBlock get_block(uint64_t h) override { return cur().get_block(h); }
+      CoinStatus get_coin(const Hash& c) override { return cur().get_coin(c); }
+    };
+
+    const WBlock r0 = cbBlock(0, A, 0x40, 40);
+    const WBlock r1 = cbBlock(1, A, 0x41, 41);
+    mock::MockChainClient brA;
+    brA.add_block(r0);
+    brA.add_block(r1);
+    brA.add_block(cbBlock(2, A, 0x42, 42));
+    brA.add_block(cbBlock(3, A, 0x43, 43));
+    brA.add_block(cbBlock(4, A, 0x44, 44));
+
+    mock::MockChainClient brB;
+    brB.add_block(r0);
+    brB.add_block(r1);
+    brB.add_block(cbBlock(2, B, 0x52, 52));
+    brB.add_block(cbBlock(3, B, 0x53, 53));
+    brB.add_block(cbBlock(4, B, 0x54, 54));
+    brB.add_block(cbBlock(5, B, 0x55, 55));
+
+    // Seed store with A0..A3 first, then let the next pass see count=5 on A and switch to B
+    // right after handle_reorg verifies height 3.
+    mock::MockChainClient brA3;
+    brA3.add_block(r0);
+    brA3.add_block(r1);
+    brA3.add_block(cbBlock(2, A, 0x42, 42));
+    brA3.add_block(cbBlock(3, A, 0x43, 43));
+
+    MemIndexStore sp;
+    Indexer(brA3, sp, Network::Regtest).sync_once();
+    CHECK_MSG(sp.indexed_height() == 3, "precondition: A0..A3 indexed");
+
+    MidPassReorgChain race;
+    race.a = &brA;
+    race.b = &brB;
+    race.armed = true;
+    Indexer(race, sp, Network::Regtest).sync_once();
+
+    CHECK_MSG(race.switched, "mid-pass reorg hook fired after handle_reorg verified height 3");
+    CHECK_MSG(sp.indexed_height() == 5, "mid-pass reorg reconciled to B tip (height 5)");
+    CHECK_MSG(sp.hash_at(2) && *sp.hash_at(2) == mkblockhash(0x52), "height 2 rolled back to B2 (not spliced A2)");
+    CHECK_MSG(sp.hash_at(3) && *sp.hash_at(3) == mkblockhash(0x53), "height 3 rolled back to B3 (not spliced A3)");
+    CHECK_MSG(sp.hash_at(5) && *sp.hash_at(5) == mkblockhash(0x55), "height 5 is B5");
+    auto sa = sp.address(addrA);
+    auto sb = sp.address(addrB);
+    CHECK_MSG(sa && sa->balance == 100'000'000, "A keeps only shared r0+r1 (A2, A3 rolled back)");
+    CHECK_MSG(sb && sb->balance == 200'000'000, "B has all 4 fork coinbases (B2..B5)");
+
+    // Shorter-chain reorg: node reorganizes from height 5 down to a shorter chain at height 3.
+    mock::MockChainClient shorter;
+    shorter.add_block(r0);
+    shorter.add_block(r1);
+    shorter.add_block(cbBlock(2, A, 0x62, 62));
+    shorter.add_block(cbBlock(3, A, 0x63, 63));
+    Indexer(shorter, sp, Network::Regtest).sync_once();
+
+    CHECK_MSG(sp.indexed_height() == 3, "shorter-chain reorg rolls back tip from 5 to 3 without throwing");
+    CHECK_MSG(!sp.block(4) && !sp.block(5), "blocks above the shorter tip are removed");
+    CHECK_MSG(sp.hash_at(2) && *sp.hash_at(2) == mkblockhash(0x62), "height 2 matches shorter branch");
+    CHECK_MSG(sp.hash_at(3) && *sp.hash_at(3) == mkblockhash(0x63), "height 3 matches shorter branch");
+    auto sa2 = sp.address(addrA);
+    CHECK_MSG(sa2 && sa2->balance == 200'000'000, "A has r0, r1 and shorter-branch blocks 2, 3");
+    CHECK_MSG(!sp.address(addrB), "B's coins from the longer abandoned branch are rolled back");
+  }
+
   TU_DONE();
 }

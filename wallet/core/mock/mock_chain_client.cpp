@@ -17,16 +17,19 @@ namespace specie::wallet::mock {
 void MockChainClient::add_block(const WBlock& b) {
   if (b.height != blocks_.size())
     throw std::invalid_argument("MockChainClient: non-contiguous block height");
-  for (const auto& tx : b.txs) {
+  WBlock stored = b;
+  if (stored.height > 0 && stored.prev_hash == Hash{})
+    stored.prev_hash = blocks_.back().hash;
+  for (const auto& tx : stored.txs) {
     for (const auto& in : tx.inputs)
       spent_.insert(in.commitment);
     for (const auto& o : tx.outputs) {
       Hash c{};
       specie_commit(o.amount, o.owner.data(), o.salt.data(), c.data());
-      created_[c] = Created{o.amount, b.height, tx.coinbase};
+      created_[c] = Created{o.amount, stored.height, tx.coinbase};
     }
   }
-  blocks_.push_back(b);
+  blocks_.push_back(std::move(stored));
 }
 
 void MockChainClient::add_empty_blocks(uint64_t count) {
