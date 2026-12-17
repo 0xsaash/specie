@@ -3,7 +3,7 @@
   "host": "Linux x86-64",
   "date": "2026-12-17",
   "build": {
-    "command": "cargo +nightly build --locked --release -p specie-fold --lib --bin export_verifier_profile",
+    "command": "cargo +nightly-2026-10-08 build --locked --release -p specie-fold --lib --bin export_verifier_profile",
     "passed": true
   },
   "export_version": 120,
@@ -17,7 +17,7 @@
     "serialization_round_trip": "passed",
     "sha256": "d055e0dfeed413ff1a55a81d411fb23bdcba64b04582d69024f4276761d311ff"
   },
-  "log_archive_sha256": "b663dbaa6363f141d8f8637a0f47b03377a8d3c77888db57854783f94f19d276",
+  "log_archive_sha256": "13908ea8360d6f420b3625004b7627c8500adbf47d363e9cd8b75cab213750f9",
   "capacity": {
     "sig_classes": [
       128,
@@ -30,7 +30,7 @@
   },
   "prover_pin": {
     "regenerated": true,
-    "prover_source_tree": "7e11b5d26be091050598bbe679e8eec33bf94174",
+    "prover_source_tree": "f5ae6516c92c12af29a93678414a45aae42be4a0",
     "agreement_tests": [
       "derust_equivalence_test",
       "wallet_signer_kat_test",

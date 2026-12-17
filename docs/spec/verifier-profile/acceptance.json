@@ -1,6 +1,6 @@
 {
   "scope": "committed aggregate and release C-ABI acceptance vectors; not full protocol conformance",
-  "library_sha256": "8410b29f448af3e148a0af194bd2160c6791a59225d758e0c15a05097ce4c62e",
+  "library_sha256": "341223911fbc6e1c11db2afc0fee2b788a27062cb33fc125f85d171ba9a0b7e8",
   "production_fri_mode": 0,
   "passed": true,
   "cases": [

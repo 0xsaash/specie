@@ -1,10 +1,10 @@
 {
   "profile_version": 1,
-  "profile_id": "specie-v1.7-k32-072f22f4a",
+  "profile_id": "specie-v1.7-k32-072f22f4a-f5ae6516c",
   "source_revision": "see source_tree_objects",
   "source_tree_objects": {
     "prover/fold": "072f22f4a81781dfc5422ef43fdd779851251000",
-    "prover/validity": "7e11b5d26be091050598bbe679e8eec33bf94174",
+    "prover/validity": "f5ae6516c92c12af29a93678414a45aae42be4a0",
     "conformance/mainnet/fold_vk.json": "d5d1ce5c20f1e3517d76fb1c0269cd22a3bfa2fd",
     "conformance/regtest/fold_vk.json": "c447ebd03ea9121491b9624ffa8d97839a2ab66f"
   },
@@ -16,30 +16,31 @@
     "format": "Cargo lockfile"
   },
   "build": {
-    "toolchain": "nightly-2026-10-08-x86_64-unknown-linux-gnu (pinned by rust-toolchain.toml, selected by cargo +nightly)",
+    "toolchain": "nightly-2026-10-08-x86_64-unknown-linux-gnu",
     "rustc": "1.101.0-nightly",
     "rustc_commit": "1d81eb4ad9cd207e3e638bd32b17ec4fce8412a6",
     "cargo": "1.101.0-nightly (f3865b2a4 2026-09-29)",
     "target": "x86_64-unknown-linux-gnu",
     "linker": "gcc-13 (Ubuntu 13.4.0-6ubuntu1~22~ppa2) 13.4.0",
-    "libc": "ldd (Ubuntu GLIBC 2.35-0ubuntu3.10) 2.35",
+    "libc": "ldd (Ubuntu GLIBC 2.35-0ubuntu3.9) 2.35",
     "working_directory": "prover/fold",
-    "command": "cargo +nightly build --locked --release -p specie-fold --lib --bin export_verifier_profile",
+    "command": "cargo +nightly-2026-10-08 build --locked --release -p specie-fold --lib --bin export_verifier_profile",
     "environment": {
       "RUSTFLAGS": "-C target-cpu=x86-64 -C linker=gcc-13 --remap-path-prefix=/build/cargo=/cargo",
-      "CARGO_TARGET_DIR": "/build/specie/prover/fold/target"
+      "CARGO_TARGET_DIR": "/build/specie/prover/fold/target",
+      "CARGO_HOME": "/build/cargo"
     },
     "binary_build_directory": "/build/specie/prover/fold",
-    "toolchain_selection": "cargo +nightly; compiler identity recorded by rustup run nightly rustc -vV",
+    "toolchain_selection": "cargo +nightly-2026-10-08",
     "base_image": "ubuntu:22.04"
   },
   "reference_binary": {
     "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
-    "bytes": 2668580,
-    "sha256": "c3e78ee15651535e8288774ca03c7b02fdd062c5ebeef52adadf440ea65a8c59",
+    "bytes": 2683215,
+    "sha256": "27c714301f87944c5176a5d7fcec6edba57a77d2f4f513605adc453c966dc570",
     "format": "gzip; ELF shared library, Linux x86-64 C ABI",
-    "uncompressed_bytes": 8993296,
-    "uncompressed_sha256": "8410b29f448af3e148a0af194bd2160c6791a59225d758e0c15a05097ce4c62e"
+    "uncompressed_bytes": 9166584,
+    "uncompressed_sha256": "341223911fbc6e1c11db2afc0fee2b788a27062cb33fc125f85d171ba9a0b7e8"
   },
   "entry_points": {
     "aggregate": "specie_verify_aggregate",
@@ -128,7 +129,7 @@
   "acceptance_scope": "Proof decoding, cryptographic verification and public-input checks at the named entry points. Native block validity, registered trust inputs and network selection are independently required. Local process failure is not an acceptance verdict.",
   "acceptance_evidence": {
     "path": "docs/spec/verifier-profile/acceptance.json",
-    "sha256": "75ddf8a170b1f8419254dfcadb564274d1840b4dff4c802e3662c184b1935559",
+    "sha256": "02e3eb4ef0cc7e537ba9fc5336b7d56f603d3a13c3c54de893cb8ce06509d7cd",
     "bytes": 2320,
     "format": "JSON executed C-ABI cases; informative evidence"
   }

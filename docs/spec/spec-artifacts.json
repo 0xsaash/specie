@@ -301,14 +301,14 @@
     },
     {
       "path": "docs/spec/verifier-profile.json",
-      "sha256": "7f1dd272ae49bbdf733a421886554db0549e98351e81be61f1e99466f9f8943c",
-      "bytes": 5338,
+      "sha256": "3a28d2a6b20c8d18bef6dd04e9894cb6b50cd59f2eae8ab9be7067f6ee4df347",
+      "bytes": 5285,
       "normative_scope": "proof verifier source, build, runtime settings, formats and artifact digests"
     },
     {
       "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
-      "sha256": "c3e78ee15651535e8288774ca03c7b02fdd062c5ebeef52adadf440ea65a8c59",
-      "bytes": 2668580,
+      "sha256": "27c714301f87944c5176a5d7fcec6edba57a77d2f4f513605adc453c966dc570",
+      "bytes": 2683215,
       "normative_scope": "designated proof-verifier binary at the profile entry points"
     },
     {
