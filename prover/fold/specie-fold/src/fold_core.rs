@@ -223,6 +223,19 @@ pub fn set_work_witness(
     for (&tg, &v) in t.statement.iter().zip(&values) { pw.set_target(tg, v); }
 }
 
+/// Wrapper row-count bound: 23 challenges give 137.74 bits at 2^19 rows (the
+/// soundness analysis computes the wrapper terms at the block wrapper's real
+/// row count), so no wrapper or component circuit the fold verifies may exceed
+/// it. Asserted at key build.
+pub const MAX_WRAPPER_ROWS_LOG2: usize = 19;
+
+pub(crate) fn assert_wrapper_rows_bounded(label: &str, degree_bits: usize) {
+    assert!(
+        degree_bits <= MAX_WRAPPER_ROWS_LOG2,
+        "{label} wrapper has 2^{degree_bits} rows, above the 2^{MAX_WRAPPER_ROWS_LOG2} bound the 137.74-bit term is computed at"
+    );
+}
+
 impl FoldCore {
     /// Bakes the core and returns it with the genesis-rooted identity bridge aggregate.
     pub fn new(fri_mode: u32, ring_depth: usize) -> (Self, ProofWithPublicInputs<KoalaBear, C, D, NHO>) {
@@ -283,6 +296,13 @@ impl FoldCore {
         dummy_candidates.push(work_data.common.clone());
         dummy_candidates.push(ring_data.common.clone());
         dummy_candidates.push(uniform_bridge.data.common.clone());
+        for (i, common) in class_commons.iter().enumerate() {
+            assert_wrapper_rows_bounded(&format!("block-wrap class {}", classes[i]), common.degree_bits());
+        }
+        assert_wrapper_rows_bounded("work wrap", work_data.common.degree_bits());
+        assert_wrapper_rows_bounded("ring wrap", ring_data.common.degree_bits());
+        assert_wrapper_rows_bounded("bridge block wrap", uniform_bridge.data.common.degree_bits());
+        assert_wrapper_rows_bounded("batch burn", burn_common.degree_bits());
         let (cyc, tgts) = crate::fold_cache::load_or_bake_fixed_point(fri_mode, ring_depth, dummy_candidates, || {
             derive_fold_fixed_point_classed(&class_commons, &work_data.common, &ring_data.common, &class_set, ring_depth, Some(&bridge))
         });
@@ -1066,6 +1086,20 @@ pub(crate) fn precheck_sequential_bridge_witness(
     Ok(())
 }
 
+
+#[cfg(test)]
+mod wrapper_row_bound_tests {
+    use super::{assert_wrapper_rows_bounded, MAX_WRAPPER_ROWS_LOG2};
+
+    #[test]
+    fn bound_accepts_2_pow_19_and_refuses_2_pow_20() {
+        assert_wrapper_rows_bounded("2^19 circuit", MAX_WRAPPER_ROWS_LOG2);
+        let refused = std::panic::catch_unwind(|| {
+            assert_wrapper_rows_bounded("2^20 circuit", MAX_WRAPPER_ROWS_LOG2 + 1)
+        });
+        assert!(refused.is_err(), "a circuit of 2^20 rows must be refused");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
