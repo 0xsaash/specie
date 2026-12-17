@@ -33,6 +33,26 @@ void fire(const char* point) {
 [[noreturn]] void fail(const char* what) {
   throw std::runtime_error(std::string("atomic_file: ") + what + ": " + std::strerror(errno));
 }
+
+// macOS fsync can return while the write is still in the device cache.
+void flush_and_close(int fd, const char* operation) {
+  int rc;
+  do {
+#ifdef __APPLE__
+    rc = ::fcntl(fd, F_FULLFSYNC);
+#else
+    rc = ::fsync(fd);
+#endif
+  } while (rc < 0 && errno == EINTR);
+  const int sync_error = errno;
+  const int closed = ::close(fd);
+  if (rc < 0) {
+    errno = sync_error;
+    fail(operation);
+  }
+  if (closed != 0)
+    fail("close");
+}
 }
 
 // Installs a test hook called at named points inside atomic_write.
@@ -62,12 +82,7 @@ void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes) {
     }
     off += size_t(n);
   }
-  if (::fsync(fd) != 0) {
-    ::close(fd);
-    fail("fsync temp");
-  }
-  if (::close(fd) != 0)
-    fail("close temp");
+  flush_and_close(fd, "flush temp");
 
   fire("pre_rename");
   if (::rename(tmp.c_str(), path.c_str()) != 0)
@@ -77,12 +92,7 @@ void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes) {
   int dfd = ::open(dirname_of(path).c_str(), O_RDONLY);
   if (dfd < 0)
     fail("open dir");
-  if (::fsync(dfd) != 0) {
-    ::close(dfd);
-    fail("fsync dir");
-  }
-  if (::close(dfd) != 0)
-    fail("close dir");
+  flush_and_close(dfd, "flush dir");
 }
 
 // Reads a regular file, distinguishing a missing file from one that cannot be read.
