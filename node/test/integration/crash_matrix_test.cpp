@@ -1125,7 +1125,7 @@ int RecoverThenKill(const stdfs::path& dir) {
 
 void RunDoubleFault(int baseline) {
   Out("  @ c5_pre + recover_repaired (re-crash during recovery):\n");
-  const stdfs::path dir = stdfs::temp_directory_path() / "specie-cm";
+  const stdfs::path dir = stdfs::temp_directory_path() / "specie-cm-double-fault";
   stdfs::remove_all(dir);
   Check(ExitCode(RunChild([&] { return BuildBaseline(dir, baseline); })) == 0, "baseline built");
   const auto ref = ReadChain(dir);
@@ -1140,7 +1140,7 @@ void RunDoubleFault(int baseline) {
 
 void RunDoubleFaultBehind(int baseline) {
   Out("  @ d4_pre + recover_repaired (re-crash during a BEHIND-by-one roll-forward recovery):\n");
-  const stdfs::path dir = stdfs::temp_directory_path() / "specie-cm";
+  const stdfs::path dir = stdfs::temp_directory_path() / "specie-cm-double-fault-behind";
   stdfs::remove_all(dir);
   Check(ExitCode(RunChild([&] { return BuildBaseline(dir, baseline); })) == 0, "baseline built");
   const auto ref = ReadChain(dir);

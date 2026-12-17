@@ -23,7 +23,7 @@ BESPOKE = {
     'FD_D': """/-- **The AIR column the DERIVED FORK LIMBS start at** (`block_tx24::FD_D`; the high limb is `FD_D + 1`).
     Worse to leave as a literal than `PI_NETWORK`: its Rust definition bottoms out through eight PRIVATE
     constants, so not even a qualified `pub const` comparison could reach it. -/""",
-    'PI_NETWORK': """/-- **The public input the network id NETWORK id starts at** (`block_tx24::PI_NETWORK`; its companion limb is
+    'PI_NETWORK': """/-- **The public input the network id starts at** (`block_tx24::PI_NETWORK`; its companion limb is
     `PI_NETWORK + 1`). Statement-side, so it IS substituted: `Protocol.DomainAgrees` and the seed lambdas
     name it and never share an `omega` goal with a generated literal. -/""",
     'PI_HEIGHT': """/-- **The public input the BLOCK HEIGHT starts at** (`block_tx24::PI_HEIGHT`; the high limb is

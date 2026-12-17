@@ -102,7 +102,7 @@ abbrev PI_PARENT_PL : Nat := 162
     163..163, the next named input being `PI_NETWORK`. -/
 abbrev PI_PARENT_LD : Nat := 163
 
-/-- **The public input the network id NETWORK id starts at** (`block_tx24::PI_NETWORK`; its companion limb is
+/-- **The public input the network id starts at** (`block_tx24::PI_NETWORK`; its companion limb is
     `PI_NETWORK + 1`). Statement-side, so it IS substituted: `Protocol.DomainAgrees` and the seed lambdas
     name it and never share an `omega` goal with a generated literal. -/
 abbrev PI_NETWORK : Nat := 164

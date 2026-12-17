@@ -55,9 +55,8 @@ static std::string tohex(const std::vector<uint8_t>& b) {
 int main() {
   std::ifstream f(SPECIE_WALLET_KATS);
   if (!f) {
-    std::printf(
-        "  [FAIL] wallet_kats.json not readable at %s — a KAT test must never pass green on a missing vector (-7)\n",
-        SPECIE_WALLET_KATS);
+    std::printf("  [FAIL] wallet_kats.json not readable at %s — a KAT test must never pass green on a missing vector\n",
+                SPECIE_WALLET_KATS);
     return 1;
   }
   std::stringstream ss;

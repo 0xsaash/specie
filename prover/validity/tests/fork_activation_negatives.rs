@@ -151,7 +151,7 @@ fn keeping_the_retired_fork_after_an_activation_is_rejected() {
     let msg = rejection(&air, &t, &pis);
     assert!(
         msg.contains("left: 2130705932"),
-        "a block at {h} keeping the fork retired at {ACTIVATION} must be rejected by with residual \
+        "a block at {h} keeping the fork retired at {ACTIVATION} must be rejected with residual \
          p−501 = 2130705932 — got: {msg}"
     );
 }
@@ -165,7 +165,7 @@ fn the_two_sides_of_an_activation_carry_different_fork_limbs() {
     assert_ne!(
         lo(&pre),
         lo(&post),
-        "pre- and post-activation blocks must carry different fork limbs, or schedule half would be \
+        "pre- and post-activation blocks must carry different fork limbs, or the fork schedule would be \
          decorative across an activation"
     );
     assert_eq!(lo(&post), F::new(POST_FORK), "the post-activation block must carry the NEW fork");

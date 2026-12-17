@@ -68,8 +68,7 @@ fn nullifier_nonmem_ordering_is_or_isnt_enforced_in_circuit() {
     assert!(
         forged,
         "EXPECTED the known ordering gap (forged splice verifies). If this fails, the in-circuit \
-         nullifier-NonMem ordering weld has been ADDED — invert this test to assert soundness and \
-         close ."
+         nullifier-NonMem ordering weld has been ADDED — invert this test to assert soundness."
     );
 }
 
