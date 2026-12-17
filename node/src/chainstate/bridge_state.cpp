@@ -273,48 +273,52 @@ bool BridgeState::Persist(uint64_t height, std::span<const uint8_t> block_hash32
   if (block_hash32.size() != 32)
     return false;
 
-  const std::filesystem::path final_path = *m_dir / kFile;
-  const std::filesystem::path tmp_path = *m_dir / (std::string(kFile) + ".tmp");
-  {
-    std::ofstream f(tmp_path, std::ios::binary | std::ios::trunc);
-    if (!f)
-      return false;
+  try {
+    const std::filesystem::path final_path = *m_dir / kFile;
+    const std::filesystem::path tmp_path = *m_dir / (std::string(kFile) + ".tmp");
+    {
+      std::ofstream f(tmp_path, std::ios::binary | std::ios::trunc);
+      if (!f)
+        return false;
 
-    std::ostringstream h(std::ios::binary);
-    PutU32(h, kFileMagic);
-    PutU32(h, kFileVersion);
-    PutU64(h, height);
-    h.write(reinterpret_cast<const char*>(block_hash32.data()), 32);
-    const specie::tx::Word root = BridgeStateRoot();
-    h.write(reinterpret_cast<const char*>(root.data()), static_cast<std::streamsize>(root.size()));
-    const std::string hdr = h.str();
-    f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+      std::ostringstream h(std::ios::binary);
+      PutU32(h, kFileMagic);
+      PutU32(h, kFileVersion);
+      PutU64(h, height);
+      h.write(reinterpret_cast<const char*>(block_hash32.data()), 32);
+      const specie::tx::Word root = BridgeStateRoot();
+      h.write(reinterpret_cast<const char*>(root.data()), static_cast<std::streamsize>(root.size()));
+      const std::string hdr = h.str();
+      f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
 
-    const std::vector<uint8_t> blob = Encode();
-    f.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
-    f.flush();
-    if (!f)
-      return false;
-  }
-  {
-    FILE* fp = std::fopen(tmp_path.c_str(), "rb");
-    if (!fp)
-      return false;
-    if (!FileCommit(fp)) {
-      std::fclose(fp);
-      return false;
+      const std::vector<uint8_t> blob = Encode();
+      f.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
+      f.flush();
+      if (!f)
+        return false;
     }
-    std::fclose(fp);
-  }
-  specie::storage::MaybeKill("bridge_persist_pre_rename");
+    {
+      FILE* fp = std::fopen(tmp_path.c_str(), "rb");
+      if (!fp)
+        return false;
+      if (!FileCommit(fp)) {
+        std::fclose(fp);
+        return false;
+      }
+      std::fclose(fp);
+    }
+    specie::storage::MaybeKill("bridge_persist_pre_rename");
 
-  std::error_code ec;
-  std::filesystem::rename(tmp_path, final_path, ec);
-  specie::storage::MaybeKill("bridge_persist_post_rename");
-  if (ec)
+    std::error_code ec;
+    std::filesystem::rename(tmp_path, final_path, ec);
+    specie::storage::MaybeKill("bridge_persist_post_rename");
+    if (ec)
+      return false;
+    DirectoryCommit(*m_dir);
+    return true;
+  } catch (...) {
     return false;
-  DirectoryCommit(*m_dir);
-  return true;
+  }
 }
 
 bool BridgeState::LoadBound(Binding& out) {

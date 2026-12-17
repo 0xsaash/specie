@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -426,6 +427,132 @@ BOOST_AUTO_TEST_CASE(pending_eviction_is_lowest_hash_not_recency) {
                       "the lowest pre-existing hash (the newest insert) is evicted");
   BOOST_CHECK_MESSAGE(sink2.PeekPendingBody(Key(200), out), "the oldest insert survives (eviction is not FIFO)");
   BOOST_CHECK_MESSAGE(sink2.PeekPendingBody(Key(100), out), "the triggering insert survives");
+
+  sfs::remove_all(tmp);
+}
+
+BOOST_AUTO_TEST_CASE(persist_bridge_exception_after_commit_still_returns_committed) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-sink-persist-throw";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BridgeState bridge(tmp / "bridge");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  commit.SetBridge(&bridge);
+
+  struct ThrowingPersistSink : specie::chainstate::CoinStateCommitSink {
+    using CoinStateCommitSink::CoinStateCommitSink;
+    int persist_calls{0};
+    bool PersistBridge(uint64_t, std::span<const uint8_t>) const override {
+      ++const_cast<ThrowingPersistSink*>(this)->persist_calls;
+      throw std::bad_alloc();
+    }
+  };
+
+  ThrowingPersistSink sink(commit, eng);
+  sink.SetBridge(&bridge);
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  const std::vector<uint8_t> fx1(4, 0x00);
+  const specie::tx::Word broot = bridge.BridgeRoot(specie::tx::Word{});
+
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  genesis.bridgeRoot = U384(broot);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x10);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(rgen);
+  blk1.bridgeRoot = U384(broot);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::COMMITTED,
+                      "a bad_alloc in post-commit bridge Persist must not escape OnConnect");
+  BOOST_CHECK_EQUAL(sink.persist_calls, 1);
+
+  BOOST_CHECK_MESSAGE(sink.OnDisconnect(blk1) == Result::COMMITTED,
+                      "a bad_alloc in post-commit bridge Persist must not escape OnDisconnect");
+  BOOST_CHECK_EQUAL(sink.persist_calls, 2);
+
+  sfs::remove_all(tmp);
+}
+
+BOOST_AUTO_TEST_CASE(rebuild_bridge_exception_on_disconnect_restores_bridge_and_poisons) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-sink-rebuild-throw";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BridgeState bridge(tmp / "bridge");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  commit.SetBridge(&bridge);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+  sink.SetBridge(&bridge);
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  const std::vector<uint8_t> fx1(4, 0x00);
+  const specie::tx::Word broot = bridge.BridgeRoot(specie::tx::Word{});
+
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  genesis.bridgeRoot = U384(broot);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x10);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(rgen);
+  blk1.bridgeRoot = U384(broot);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+
+  sink.SetPendingPayload(key, cb_body, fx1);
+  BOOST_REQUIRE(sink.OnConnect(blk1) == Result::COMMITTED);
+
+  // Drop the snapshot so OnDisconnect takes the fallback rebuild path, and throw mid-rebuild.
+  specie::tx::Word h1_word{};
+  std::memcpy(h1_word.data(), h1.data(), 32);
+  bridge.RemoveSnapshot(h1_word);
+  int rebuild_calls = 0;
+  sink.SetBridgeRebuilder([&](const ::CBlockIndex&) -> bool {
+    ++rebuild_calls;
+    bridge.Reset();
+    throw std::bad_alloc();
+  });
+
+  const specie::tx::Word root_before = bridge.BridgeStateRoot();
+  BOOST_CHECK_MESSAGE(sink.OnDisconnect(blk1) == Result::ENGINE_POISONED,
+                      "a bad_alloc in fallback bridge rebuild must return ENGINE_POISONED, not escape");
+  BOOST_CHECK_EQUAL(rebuild_calls, 1);
+  BOOST_CHECK_MESSAGE(bridge.BridgeStateRoot() == root_before,
+                      "pre-disconnect bridge state must be restored after a throwing rebuild");
 
   sfs::remove_all(tmp);
 }

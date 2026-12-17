@@ -102,6 +102,36 @@ void CoinStateCommitSink::SetPendingPayload(const std::array<uint8_t, 32>& block
   m_pending[block_hash] = {std::move(body), std::move(effects)};
 }
 
+bool CoinStateCommitSink::PersistBridge(uint64_t height, std::span<const uint8_t> hash) const {
+  return !m_bridge || m_bridge->Persist(height, hash);
+}
+
+void CoinStateCommitSink::PersistBridgeBestEffort(uint64_t height,
+                                                  std::span<const uint8_t> hash,
+                                                  const char* op) const noexcept {
+  if (!m_bridge)
+    return;
+  try {
+    if (!PersistBridge(height, hash)) {
+      LOG_WARN("bridge: Persist(height {}) FAILED after a committed {} — bridge.dat is now "
+               "stale-behind; recoverable at startup (rebuild from chain), but the disk write is failing",
+               height,
+               op);
+    }
+  } catch (const std::exception& e) {
+    LOG_WARN("bridge: Persist(height {}) threw ({}) after a committed {} — bridge.dat is now "
+             "stale-behind; recoverable at startup (rebuild from chain)",
+             height,
+             e.what(),
+             op);
+  } catch (...) {
+    LOG_WARN("bridge: Persist(height {}) threw an unknown exception after a committed {} — "
+             "bridge.dat is now stale-behind; recoverable at startup (rebuild from chain)",
+             height,
+             op);
+  }
+}
+
 void CoinStateCommitSink::RecoverCoinState() {
   m_state.Reopen();
 }
@@ -205,10 +235,7 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
   switch (r) {
   case specie::chainstate::CommitResult::OK:
-    if (m_bridge && !m_bridge->Persist(height, hash))
-      LOG_WARN("bridge: Persist(height {}) FAILED after a committed tip — bridge.dat is now "
-               "stale-behind; recoverable at startup (rebuild from chain), but the disk write is failing",
-               height);
+    PersistBridgeBestEffort(height, hash, "tip");
     return Result::COMMITTED;
 
   case specie::chainstate::CommitResult::STRUCTURE_FAIL:
@@ -264,14 +291,31 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
   // Save the live bridge state before rewinding so any disconnect failure leaves m_bridge aligned
   // with the still-connected tip instead of stranded at the parent.
   std::vector<uint8_t> pre_bridge;
-  if (m_bridge)
-    pre_bridge = m_bridge->EncodeSnapshotBlob();
+  if (m_bridge) {
+    try {
+      pre_bridge = m_bridge->EncodeSnapshotBlob();
+    } catch (const std::exception& e) {
+      LOG_WARN("bridge: failed to snapshot pre-disconnect bridge state at height {}: {}", height, e.what());
+      return Result::ENGINE_POISONED;
+    } catch (...) {
+      LOG_WARN("bridge: failed to snapshot pre-disconnect bridge state at height {} (unknown exception)", height);
+      return Result::ENGINE_POISONED;
+    }
+  }
 
-  const auto restore_pre_bridge = [&]() {
-    if (m_bridge && !pre_bridge.empty() && !m_bridge->LoadSnapshotBlob(pre_bridge)) {
-      LOG_WARN("bridge: failed to restore pre-disconnect bridge state after disconnect failure "
-               "at height {}",
-               height);
+  const auto restore_pre_bridge = [&]() noexcept {
+    if (!m_bridge || pre_bridge.empty())
+      return;
+    try {
+      if (!m_bridge->LoadSnapshotBlob(pre_bridge)) {
+        LOG_WARN("bridge: failed to restore pre-disconnect bridge state after disconnect failure "
+                 "at height {}",
+                 height);
+      }
+    } catch (const std::exception& e) {
+      LOG_WARN("bridge: restoring pre-disconnect bridge state threw at height {}: {}", height, e.what());
+    } catch (...) {
+      LOG_WARN("bridge: restoring pre-disconnect bridge state threw unknown exception at height {}", height);
     }
   };
 
@@ -284,7 +328,20 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
       restored = false;
     }
     if (!restored) {
-      if (!m_rebuild_bridge || !m_rebuild_bridge(*parent)) {
+      bool rebuilt = false;
+      try {
+        rebuilt = m_rebuild_bridge && m_rebuild_bridge(*parent);
+      } catch (const std::exception& e) {
+        LOG_WARN("bridge: rebuild for disconnect at height {} threw ({}) — restoring pre-disconnect state",
+                 height,
+                 e.what());
+        rebuilt = false;
+      } catch (...) {
+        LOG_WARN("bridge: rebuild for disconnect at height {} threw unknown exception — restoring pre-disconnect state",
+                 height);
+        rebuilt = false;
+      }
+      if (!rebuilt) {
         restore_pre_bridge();
         return Result::ENGINE_POISONED;
       }
@@ -297,10 +354,7 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
   switch (r) {
   case specie::chainstate::CommitResult::OK:
-    if (m_bridge && !m_bridge->Persist(static_cast<uint64_t>(parent->nHeight), parent_hash))
-      LOG_WARN("bridge: Persist(height {}) FAILED after a committed disconnect — bridge.dat is now "
-               "stale-behind; recoverable at startup, but the disk write is failing",
-               parent->nHeight);
+    PersistBridgeBestEffort(static_cast<uint64_t>(parent->nHeight), parent_hash, "disconnect");
     return Result::COMMITTED;
   case specie::chainstate::CommitResult::COINSTATE_ERR:
     RecoverCoinState();

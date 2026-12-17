@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,8 +102,11 @@ public:
 
 protected:
   virtual void GetPayload(const ::CBlockIndex& index, std::vector<uint8_t>& body, std::vector<uint8_t>& effects);
+  // Persists m_bridge after a durable commit; virtual so tests can inject post-commit throws.
+  virtual bool PersistBridge(uint64_t height, std::span<const uint8_t> hash) const;
 
 private:
+  void PersistBridgeBestEffort(uint64_t height, std::span<const uint8_t> hash, const char* op) const noexcept;
   void RecoverCoinState();
   void EmitFatalError(const std::string& what);
   bool OurStateProvenSoundBeforeCondemn(const char* trigger);
