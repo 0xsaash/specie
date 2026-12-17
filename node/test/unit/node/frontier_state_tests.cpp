@@ -588,4 +588,80 @@ BOOST_AUTO_TEST_CASE(prove_carries_present_absent_and_detected_corruption_distin
   }
 }
 
+BOOST_AUTO_TEST_CASE(restart_with_tip_below_checkpoint_requests_rebuild_and_refuses_service) {
+  FakeChain chain;
+  DurEng trailing_{"fs_trailing_below_ckpt"};
+  CoinState& trailing = trailing_.cs;
+
+  uint256 hash14;
+  {
+    FrontierState fs(trailing, chain, chain, LAG);
+    for (uint32_t c = 1; c <= 20; ++c)
+      chain.Extend(c);
+    BOOST_REQUIRE(fs.OnTipAdvanced());
+    BOOST_REQUIRE_EQUAL(fs.Height(), 14);
+    BOOST_REQUIRE(chain.GetBlockHash(14, hash14));
+  }
+
+  // Active tip drops below the persisted checkpoint (e.g. crash during invalidateblock).
+  chain.RewindTo(10);
+  FrontierState resumed(trailing, chain, chain, LAG, 14, hash14);
+  BOOST_CHECK(!resumed.OnReorg(10));
+  BOOST_CHECK(!resumed.OnTipAdvanced());
+  BOOST_CHECK(resumed.NeedsRebuild());
+  BOOST_CHECK(resumed.State() == FrontierState::Health::Stalled);
+  BOOST_CHECK(!resumed.CanServe());
+  MembershipProof p;
+  BOOST_CHECK_MESSAGE(!resumed.Prove(Commitment(12).data(), p),
+                      "unreconciled replica above active tip must not serve invalidated-branch proofs");
+}
+
+BOOST_AUTO_TEST_CASE(restart_with_mismatched_hash_at_same_root_requests_rebuild) {
+  FakeChain chain;
+  DurEng trailing_{"fs_trailing_hash_mismatch"};
+  CoinState& trailing = trailing_.cs;
+
+  uint256 hash14;
+  {
+    FrontierState fs(trailing, chain, chain, LAG);
+    for (uint32_t c = 1; c <= 20; ++c)
+      chain.Extend(c);
+    BOOST_REQUIRE(fs.OnTipAdvanced());
+    BOOST_REQUIRE_EQUAL(fs.Height(), 14);
+    BOOST_REQUIRE(chain.GetBlockHash(14, hash14));
+  }
+
+  uint256 wrong_hash = hash14;
+  wrong_hash.begin()[0] ^= 0xFF;
+  FrontierState resumed(trailing, chain, chain, LAG, 14, wrong_hash);
+  BOOST_CHECK(!resumed.OnTipAdvanced());
+  BOOST_CHECK(resumed.NeedsRebuild());
+  BOOST_CHECK(resumed.State() == FrontierState::Health::Stalled);
+}
+
+BOOST_AUTO_TEST_CASE(on_tip_advanced_reverts_off_branch_cursor_without_on_reorg) {
+  FakeChain chain;
+  DurEng trailing_{"fs_trailing_missed_reorg"};
+  CoinState& trailing = trailing_.cs;
+  FrontierState fs(trailing, chain, chain, LAG);
+
+  for (uint32_t c = 1; c <= 20; ++c)
+    chain.Extend(c);
+  BOOST_REQUIRE(fs.OnTipAdvanced());
+  BOOST_REQUIRE_EQUAL(fs.Height(), 14);
+
+  // Switch branches below the follower's height without calling OnReorg.
+  chain.RewindTo(10);
+  for (uint32_t c = 500; c <= 509; ++c)
+    chain.Extend(c);
+  BOOST_REQUIRE(fs.OnTipAdvanced());
+  BOOST_CHECK(fs.State() == FrontierState::Health::Ok);
+  BOOST_CHECK_EQUAL(fs.Height(), 14);
+  BOOST_CHECK(trailing.Root() == chain.roots[14]);
+  MembershipProof old_coin;
+  BOOST_CHECK(!fs.Prove(Commitment(12).data(), old_coin));
+  MembershipProof new_coin;
+  BOOST_CHECK(fs.Prove(Commitment(501).data(), new_coin));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

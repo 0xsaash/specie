@@ -190,7 +190,7 @@ FrontierFollower::ProofOutcome FrontierFollower::ServeMembership(const uint8_t* 
                                                                  MembershipProof& out,
                                                                  int64_t& height_out) const {
   std::lock_guard<std::mutex> lk(m_mtx);
-  if (m_unavailable || !m_state || m_state->State() != FrontierState::Health::Ok)
+  if (m_unavailable || !m_state || !m_state->CanServe())
     return ProofOutcome::Stalled;
   height_out = m_state->Height();
   try {
@@ -210,7 +210,7 @@ FrontierFollower::StatusSnapshot FrontierFollower::GetStatus() const {
   StatusSnapshot s;
   if (!m_state)
     return s;
-  s.healthy = !m_unavailable && m_state->State() == FrontierState::Health::Ok;
+  s.healthy = !m_unavailable && m_state->CanServe();
   s.height = m_state->Height();
   s.blocked_at = m_state->BlockedAt();
   s.blocked_rounds = m_state->BlockedRounds();
@@ -245,7 +245,7 @@ uint64_t FrontierFollower::BlockedRounds() const {
 }
 bool FrontierFollower::Healthy() const {
   std::lock_guard<std::mutex> lk(m_mtx);
-  return !m_unavailable && m_state && m_state->State() == FrontierState::Health::Ok;
+  return !m_unavailable && m_state && m_state->CanServe();
 }
 
 Word FrontierFollower::Root() const {
