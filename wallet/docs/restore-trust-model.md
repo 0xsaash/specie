@@ -42,16 +42,29 @@ directory intact. Re-importing the same recovery phrase in that directory preser
 signing records and retries the same unlock. It still needs the vault.
 
 1. If the vault is on an external drive or in a synced folder, reconnect it at its original
-   location and wait for `vault.bin` to become available locally.
-2. If the file was lost, restore the latest available `vault.bin` backup for this wallet to the
-   path shown in the unlock error. By default this is the wallet data directory. If you selected
-   a backup folder, its path is recorded in `vault.location` in the data directory.
+   location and wait for the replica shown in the unlock error to become available locally.
+2. If the file was lost, restore the latest authenticated backup for this wallet to that exact
+   path. The default private file is `vault.bin` in the data directory. A selected backup folder
+   holds a separate file for each wallet account, network and device. Keep every device’s file.
 3. Retry unlock. The wallet authenticates the vault with a key derived from the seed and merges
    its signing records with the local records. Overlapping claims keep the affected branches frozen.
 
 If every copy of the vault is permanently lost, recovery of this enrolled wallet is unresolved.
 The phrase alone cannot reconstruct the ranges assigned to other devices. Keep the data directory
 and signing records intact.
+
+## Selecting a backup folder
+
+Unlock the wallet and use `vaultsetlocation` in Settings. Selecting a custom directory requires
+the wallet passphrase. The wallet verifies the available replicas and saves its own file before
+committing the new location in the authenticated local range record. A legacy `vault.location`
+is migrated only after the wallet authenticates the old folder’s vault.
+
+Each writer replaces only its own file. Unlock and signing merge the available files for this
+wallet. Before sending a newly signed transaction to the node, the wallet requires a durable
+save of the binding to its configured replica. If the save fails, the inputs remain bound.
+Restore access to the folder and use exact rebroadcast once the binding has been backed up.
+A successful save confirms a local write. Your sync client determines when other devices see it.
 
 ## Spending after a restore
 

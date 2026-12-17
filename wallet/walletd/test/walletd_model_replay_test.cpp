@@ -280,6 +280,7 @@ int main(int argc, char** argv) {
         sfs::create_directories(dir);
         UniValue p(UniValue::VARR);
         p.push_back(dir.string());
+        p.push_back(PASS);
         std::string e;
         (void)rpc.call(ins.dev->ctx, "vaultsetlocation", std::move(p), e);
         if (!e.empty())

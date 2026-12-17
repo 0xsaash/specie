@@ -145,6 +145,7 @@ fn is_secret_method(method: &str) -> bool {
             | "createwallet"
             | "importmnemonic"
             | "exportmnemonic"
+            | "vaultsetlocation"
             | "generatemnemonic"
             | "walletpassphrasechange"
     )
@@ -296,6 +297,7 @@ mod tests {
             "createwallet",
             "importmnemonic",
             "exportmnemonic",
+            "vaultsetlocation",
             "generatemnemonic",
             "walletpassphrasechange",
         ] {

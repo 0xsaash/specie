@@ -531,6 +531,11 @@ Two bindings for the same signing path with distinct $\dig$ values constitute a 
 the wallet MUST surface the alarm immediately, MUST freeze all coins at the affected owner, and MUST refuse
 all further signing on that path.
 
+Devices sharing a backup directory MUST publish to separate wallet- and device-specific files.
+On load, the wallet MUST authenticate and merge all available replicas for its wallet account and
+network. Before first broadcasting a newly signed transaction it MUST durably save the bindings
+to its configured replica. A failed save MUST leave the inputs bound and withhold the transaction.
+
 \paragraph{Freshness gate.}
 A signer MUST NOT create a new binding unless its vault replica's last successful sync checkpoint is within
 the staleness window $W$, where

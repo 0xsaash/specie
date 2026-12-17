@@ -26,7 +26,7 @@ struct RecoveryChain : FakeChain {
   }
 };
 
-static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc& rpc) {
+static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc& rpc, bool shared) {
   RecoveryChain chain;
   const auto installation = base / "installation";
   Device first, moved, replacement;
@@ -46,6 +46,17 @@ static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc&
     const auto result = rpc.call(d.ctx, "importmnemonic", std::move(params), error);
     return result.isObject() && result["restored"].get_bool();
   };
+  if (shared) {
+    const auto folder = base / "backups";
+    sfs::create_directory(folder);
+    UniValue params(UniValue::VARR);
+    params.push_back(folder.string());
+    params.push_back(PASS);
+    rpc.call(first.ctx, "vaultsetlocation", std::move(params), error);
+    Check(error.empty() && sfs::equivalent(sfs::path(first.ctx.vault_path).parent_path(), folder),
+          "configure a writer-specific backup before moving the sole signer");
+  }
+  const auto previous_replica = first.ctx.vault_path;
   const auto path = base / "moved";
   sfs::rename(first.dir, path);
   moved.reopen("moved", path, chain, rpc, "");
@@ -67,6 +78,10 @@ static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc&
   Check(reclaimed, "reclaim the moved wallet through importmnemonic: " + error);
   if (!reclaimed)
     return;
+  if (shared)
+    Check(previous_replica != moved.ctx.vault_path && sfs::exists(previous_replica) &&
+              sfs::exists(moved.ctx.vault_path),
+          "reclaim preserves the original replica and publishes one for the new ticket");
   Check(moved.ctx.installation_device->id == candidate && moved.ctx.installation_device->primary &&
             moved.ctx.restore_fence_applied && !moved.ctx.vault_synced && moved.ctx.recovered_height == 199,
         "the verified scan promotes the new ticket and starts the Tier-2 recovery window");
@@ -103,7 +118,8 @@ int main() {
   const auto seed = bip39_to_seed(phrase);
   FakeChain chain;
   Rpc rpc;
-  check_reclaim(base / "reclaim", phrase, rpc);
+  check_reclaim(base / "reclaim", phrase, rpc, false);
+  check_reclaim(base / "shared-reclaim", phrase, rpc, true);
   Device original;
   original.setup("original", base / "original", seed, chain, rpc, "");
   original.ctx.installation_dir = installation;

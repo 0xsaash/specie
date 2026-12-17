@@ -233,6 +233,10 @@ if(BUILD_TESTING)
   target_compile_options(walletd_datadir_lock_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_datadir_lock_test COMMAND walletd_datadir_lock_test)
 
+  add_executable(walletd_vault_replicas_test test/walletd_vault_replicas_test.cpp)
+  target_link_libraries(walletd_vault_replicas_test PRIVATE specie_walletd)
+  add_test(NAME walletd_vault_replicas_test COMMAND walletd_vault_replicas_test)
+
   add_executable(walletd_installation_identity_test test/walletd_installation_identity_test.cpp)
   target_link_libraries(walletd_installation_identity_test PRIVATE specie_walletd)
   target_compile_definitions(walletd_installation_identity_test PRIVATE SPECIE_WALLETD_BIN="$<TARGET_FILE:walletd_boot_fixture>")

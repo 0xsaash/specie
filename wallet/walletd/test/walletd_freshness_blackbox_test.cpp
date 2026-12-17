@@ -230,6 +230,7 @@ int main() {
   {
     UniValue p(UniValue::VARR);
     p.push_back((base / "A").string());
+    p.push_back(PASS);
     std::string e;
     (void)rpc.call(C.ctx, "vaultsetlocation", std::move(p), e);
     Check(e.empty(),

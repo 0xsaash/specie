@@ -200,7 +200,7 @@ export class WalletClient {
   vaultlocation() {
     return this.t.call<VaultLocation>("vaultlocation");
   }
-  vaultsetlocation(dir: string) {
-    return this.t.call<{ path: string; bindings: number }>("vaultsetlocation", { dir });
+  vaultsetlocation(dir: string, passphrase?: string) {
+    return this.t.call<{ path: string; bindings: number }>("vaultsetlocation", { dir, passphrase });
   }
 }

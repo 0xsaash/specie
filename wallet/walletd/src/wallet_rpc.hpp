@@ -72,6 +72,10 @@ struct WalletContext {
   specie::wallet::HighWater highwater;
   std::string highwater_path;
   std::string vault_path;
+  // No selection uses the directory-private vault.bin. An empty selection uses
+  // a writer-specific file in the data directory, including after a seed change.
+  std::optional<std::string> vault_directory;
+  bool vault_replica_expected = false;
   std::filesystem::path installation_dir;
   std::filesystem::path signing_installation() const {
     return installation_dir.empty() ? installation_directory() : installation_dir;
@@ -128,7 +132,6 @@ std::set<uint32_t> frozen_branches_of(const WalletContext& w);
 std::vector<specie::wallet::RangeRecord> usable_ranges(const WalletContext& w);
 void persist_vault_fresh(WalletContext& w, uint64_t tip);
 void load_vault_fresh(WalletContext& w);
-std::vector<specie::wallet::MergeConflict> autoload_vault(WalletContext& w);
 
 // Restore tier: 0 never restored, 1 vault-assisted, 2 vault-less blanket cool-down.
 int restore_tier(const WalletContext& w);
@@ -243,11 +246,8 @@ void persist_origin_fresh(const WalletContext& w, bool first_keygen, bool creati
 // Decides whether to arm the cool-down because provenance is unknown and nothing armed it.
 bool should_arm_unknown_provenance(bool provenance_unknown, int64_t recovered_height);
 
-// Loads the chosen vault backup directory and points vault_path at it.
-void load_vault_location(WalletContext& w);
-
 // Builds the bind-once signer over the key manager and loads saved bindings.
-void build_bind_signer(WalletContext& w);
+void build_bind_signer(WalletContext& w, uint32_t initial_receive_index);
 
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
 void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);
