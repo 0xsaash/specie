@@ -69,6 +69,17 @@ int main() {
   const Path p00{0, 0}, p01{0, 1}, p02{0, 2};
 
   Tx tx = builder.build({mkcoin(2000000, 1, o0)}, BuildRequest{R, 1000000, CHG, std::nullopt, 0});
+  for (auto field : {&TxOut::owner, &TxOut::salt}) {
+    Tx invalid = tx;
+    (invalid.outputs.back().*field).back() = 0xff;
+    bool refused = false;
+    try {
+      sign_tx(invalid, km, mock::digest_tx, &signer);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    CHECK(refused && signer.size() == 0);
+  }
   SignedTx st = sign_tx(tx, km, mock::digest_tx, &signer);
   CHECK(st.sigs.size() == 1);
   CHECK_MSG(signer.is_bound(p00).has_value() && *signer.is_bound(p00) == st.txid, "v1 sign binds the key to dig(tx)");

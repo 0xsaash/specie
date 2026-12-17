@@ -243,6 +243,16 @@ int main() {
     p.push_back(with_salt ? UniValue(salt) : UniValue());
     return rpc.call(ctx, method, std::move(p), e);
   };
+  {
+    const std::string noncanonical = "0100007f" + std::string(88, '0');
+    UniValue p(UniValue::VARR);
+    p.push_back("specie:" + addr + "?amount=1&salt=" + noncanonical);
+    rpc.call(ctx, "decodeinvoice", std::move(p), e);
+    Check(e.find("INVOICE_SALT_INVALID") != std::string::npos, "invoice decoding requires a canonical salt");
+    build_with(ctx, cB, noncanonical, "send", true);
+    Check(e.find("INVOICE_SALT_INVALID") != std::string::npos && ctx.signer->bindings().empty(),
+          "a noncanonical invoice salt is refused before binding");
+  }
   const UniValue pv = build("buildtx", true);
   Check(e.empty() && pv["invoice_commitment"].isStr() && pv["invoice_commitment"].get_str() == commitment,
         "buildtx with the invoice salt reports invoice_commitment == the invoice's precomputed commitment");
@@ -270,8 +280,9 @@ int main() {
   Check(try_salt("abcd").find("INVOICE_SALT_INVALID") != std::string::npos, "a short salt -> INVOICE_SALT_INVALID");
   Check(try_salt(std::string(96, 'z')).find("INVOICE_SALT_INVALID") != std::string::npos,
         "non-hex -> INVOICE_SALT_INVALID");
-  Check(try_salt(std::string(96, 'f')).empty(),
-        "any well-formed 48-byte salt is accepted — the daemon cannot detect a salt minted for another invoice");
+  Check(try_salt(std::string(96, 'f')).find("INVOICE_SALT_INVALID") != std::string::npos, "noncanonical salt refused");
+  Check(try_salt(std::string(96, '3')).empty(),
+        "any canonical 48-byte salt is accepted — the daemon cannot detect a salt minted for another invoice");
 
   std::printf(
       "\nthe pin refuses a send that dropped the salt; the salted send is accepted and its output opens the invoice\n");

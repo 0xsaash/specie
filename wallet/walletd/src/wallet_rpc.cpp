@@ -2337,16 +2337,24 @@ struct InvoiceOpening {
   Salt salt;
   Hash commitment;
 };
+Salt decode_invoice_salt(const std::string& hex) {
+  Salt salt{};
+  if (hex.size() != 2 * salt.size() || !IsHex(hex))
+    throw JSONRPCError(RPC_INVALID_PARAMETER, "INVOICE_SALT_INVALID: salt must be 96 hex chars (48 bytes)");
+  const auto raw = ParseHex(hex);
+  std::copy(raw.begin(), raw.end(), salt.begin());
+  if (!canonical_word(salt))
+    throw JSONRPCError(RPC_INVALID_PARAMETER, "INVOICE_SALT_INVALID: salt must be a canonical Word");
+  return salt;
+}
+
 std::optional<InvoiceOpening> parse_invoice_salt(const UniValue& p, const OwnerRoot& recipient, uint64_t amount) {
   if (p.isNull())
     return std::nullopt;
   if (!p.isStr())
     throw JSONRPCError(RPC_INVALID_PARAMETER, "INVOICE_SALT_INVALID: salt must be 96 hex chars");
-  const std::vector<unsigned char> raw = ParseHex(p.get_str());
   InvoiceOpening o{};
-  if (raw.size() != o.salt.size() || p.get_str().size() != 2 * o.salt.size())
-    throw JSONRPCError(RPC_INVALID_PARAMETER, "INVOICE_SALT_INVALID: salt must be 96 hex chars (48 bytes)");
-  std::copy(raw.begin(), raw.end(), o.salt.begin());
+  o.salt = decode_invoice_salt(p.get_str());
   if (specie_commit(amount, recipient.data(), o.salt.data(), o.commitment.data()) != SPECIE_SIG_VALID)
     throw JSONRPCError(
         RPC_INVALID_PARAMETER,
@@ -3628,8 +3636,10 @@ RPCMethod decodeinvoice() {
                          const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
                          if (k == "amount")
                            amount_str = v;
-                         else if (k == "salt")
+                         else if (k == "salt") {
+                           decode_invoice_salt(v);
                            salt_hex = v;
+                         }
                        }
                        if (amp == std::string::npos)
                          break;
