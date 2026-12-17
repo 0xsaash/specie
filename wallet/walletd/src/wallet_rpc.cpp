@@ -4279,7 +4279,7 @@ RPCMethod vaultstatus() {
                 {
                     {RPCResult::Type::NUM, "bindings", "one-time keys bound (frozen) in the live map"},
                     {RPCResult::Type::BOOL, "vault_key_ready", "the seed-derived vault key is available (unlocked)"},
-                    {RPCResult::Type::STR_HEX, "vault_key_fp", "first 4 bytes of the vault key (fingerprint)"},
+                    {RPCResult::Type::STR_HEX, "vault_key_fp", "first 4 bytes of the SHA-256 digest of the vault key"},
                 }},
       RPCExamples{HelpExampleCli("vaultstatus", "")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
@@ -4289,7 +4289,12 @@ RPCMethod vaultstatus() {
         UniValue r(UniValue::VOBJ);
         r.pushKV("bindings", int64_t(w.signer ? w.signer->size() : 0));
         r.pushKV("vault_key_ready", w.vault_key_ready);
-        r.pushKV("vault_key_fp", w.vault_key_ready ? hex(w.vault_key.data(), 4) : std::string());
+        std::string fingerprint;
+        if (w.vault_key_ready) {
+          const auto digest = sha256(w.vault_key.data(), w.vault_key.size());
+          fingerprint = hex(digest.data(), 4);
+        }
+        r.pushKV("vault_key_fp", fingerprint);
         r.pushKV("autosaved", !w.vault_path.empty());
         return r;
       }};

@@ -7,6 +7,8 @@
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/chain_client.h"
 #include "specie/wallet/coin_tracker.h"
+#include "specie/wallet/sha256.h"
+#include <crypto/hex_base.h>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <rpc/server.h>
@@ -127,6 +129,14 @@ int main() {
     }
   }
   Check(c.km != nullptr, "precondition: wallet created + unlocked");
+  if (c.vault_key_ready) {
+    const auto digest = specie::wallet::sha256(c.vault_key.data(), c.vault_key.size());
+    const UniValue status = rpc.call(c, "vaultstatus", e);
+    Check(e.empty() && status["vault_key_fp"].get_str() == HexStr(std::span(digest).first<4>()),
+          "vault status exposes the digest fingerprint");
+  } else {
+    Check(false, "created wallet has a vault key");
+  }
   const auto unlock = [&] {
     specie::walletd::wallet_lock(c);
     std::string ue;
