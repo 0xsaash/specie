@@ -332,11 +332,28 @@ int main() {
     VaultContent peerc;
     peerc.ranges = ctx.ranges;
     peerc.bindings[Path{0, 0, 40000}] = Binding{mkdig(0x7A), mkreplay(777)};
+    const auto height = int64_t(chain.count - 2);
+    peerc.writer = VaultWriter{"peer", 7, height, chain.get_block_hash(height)};
+    auto unavailable = peerc;
+    unavailable.writer->device_id = "unverified-peer";
+    unavailable.writer->scanned_hash[0] ^= 1;
+    const auto wrong_fork = specie::walletd::import_vault(ctx, Vault::seal(ctx.vault_key, unavailable));
+    Check(!wrong_fork.tier1_armed && wrong_fork.added == 1 && ctx.vault_sync_height == int64_t(h4),
+          "a different block hash allows a safety merge but leaves the clock unchanged");
+    unavailable.writer->sequence++;
+    unavailable.writer->scanned_hash = {};
+    unavailable.writer->scanned_height = int64_t(chain.count - 1 - W - 1);
+    Check(!specie::walletd::import_vault(ctx, Vault::seal(ctx.vault_key, unavailable)).tier1_armed,
+          "an unseen sequence outside the freshness window cannot authorize recovery");
+    unavailable.writer->sequence++;
+    unavailable.writer->scanned_height = int64_t(chain.count);
+    Check(!specie::walletd::import_vault(ctx, Vault::seal(ctx.vault_key, unavailable)).tier1_armed,
+          "a future scan height cannot authorize recovery");
+    peerc.bindings[Path{0, 0, 40001}] = Binding{mkdig(0x7B), mkreplay(778)};
     const auto peer_blob = Vault::seal(ctx.vault_key, peerc);
     const auto r2 = specie::walletd::import_vault(ctx, peer_blob);
     Check(r2.added == 1 && r2.conflicts.empty(), "a peer replica with a new binding is adopted");
-    Check(ctx.vault_sync_height == int64_t(chain.count - 1),
-          "... and advances the clock to the current tip (evidence of the peer's newer write)");
+    Check(ctx.vault_sync_height == height, "the peer advances the clock to its authenticated scan height");
   }
 
   std::printf(
@@ -408,11 +425,8 @@ int main() {
     std::vector<uint8_t> own;
     Check(specie::wallet::read_file(ctx.vault_path, own) && !own.empty(), "own replica present");
     (void)specie::walletd::import_vault(ctx, own);
-    std::vector<uint8_t> raw;
-    Check(specie::wallet::read_file((dir / "vault.synced").string(), raw) && !raw.empty(), "Tier-1 marker written");
-    const std::string body(raw.begin(), raw.end());
-    Check(body.find("-1") == std::string::npos,
-          "the marker does not carry \"-1\" (it would reload as unknown and re-arm the exemption)");
+    Check(ctx.vault_sync_height == -1 && !sfs::exists(dir / "vault.synced"),
+          "own snapshot leaves the unknown clock and absent Tier-1 marker intact");
   }
 
   std::printf("\n[3] a planted / foreign vault.fresh is ignored\n");

@@ -24,6 +24,8 @@ namespace specie::wallet {
 namespace {
 
 constexpr char PT_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'P', 'F'};
+constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '1'};
+constexpr char LOCAL_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'L', '1'};
 constexpr char BLOB_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
 constexpr uint32_t KB_P = 0x7f000001u;
 
@@ -38,8 +40,48 @@ uint32_t get_u32(const uint8_t* p) {
   return x;
 }
 
+void put_u64(std::vector<uint8_t>& out, uint64_t value) {
+  put_u32(out, uint32_t(value));
+  put_u32(out, uint32_t(value >> 32));
+}
+
+uint64_t get_u64(const uint8_t* p) {
+  return uint64_t(get_u32(p)) | (uint64_t(get_u32(p + 4)) << 32);
+}
+
+void put_sequence(std::vector<uint8_t>& out, const std::string& id, uint64_t sequence) {
+  if (id.empty() || id.size() > UINT32_MAX || sequence == 0)
+    throw std::invalid_argument("invalid vault writer or sequence");
+  put_u32(out, uint32_t(id.size()));
+  out.insert(out.end(), id.begin(), id.end());
+  put_u64(out, sequence);
+}
+
+bool read_sequence(const uint8_t*& p, const uint8_t* end, std::string& id, uint64_t& sequence) {
+  if (end - p < 12)
+    return false;
+  const auto size = get_u32(p);
+  if (!size || size > size_t(end - p - 12))
+    return false;
+  p += 4;
+  id.assign(reinterpret_cast<const char*>(p), size);
+  p += size;
+  sequence = get_u64(p);
+  p += 8;
+  return sequence != 0;
+}
+
 std::vector<uint8_t> serialize_content(const VaultContent& c) {
-  std::vector<uint8_t> v(PT_MAGIC, PT_MAGIC + 8);
+  const auto* magic = c.writer ? WRITER_MAGIC : PT_MAGIC;
+  std::vector<uint8_t> v(magic, magic + 8);
+  if (c.writer) {
+    const auto& w = *c.writer;
+    if (w.scanned_height < -1 || (w.scanned_height == -1 && w.scanned_hash != Hash{}))
+      throw std::invalid_argument("invalid vault scan checkpoint");
+    put_sequence(v, w.device_id, w.sequence);
+    put_u64(v, uint64_t(w.scanned_height));
+    v.insert(v.end(), w.scanned_hash.begin(), w.scanned_hash.end());
+  }
   put_u32(v, uint32_t(c.bindings.size()));
   for (const auto& [path, b] : c.bindings) {
     put_u32(v, path.change);
@@ -70,12 +112,28 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
 std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v) {
   if (v.size() < 8 + 4)
     return std::nullopt;
-  if (std::memcmp(v.data(), PT_MAGIC, 8) != 0)
+  const bool stamped = std::memcmp(v.data(), WRITER_MAGIC, 8) == 0;
+  if (!stamped && std::memcmp(v.data(), PT_MAGIC, 8) != 0)
     return std::nullopt;
   VaultContent c;
   const uint8_t* p = v.data() + 8;
   const uint8_t* end = v.data() + v.size();
-  auto need = [&](size_t n) { return p + n <= end; };
+  auto need = [&](size_t n) { return n <= size_t(end - p); };
+  if (stamped) {
+    VaultWriter w;
+    if (!read_sequence(p, end, w.device_id, w.sequence) || !need(8 + w.scanned_hash.size()))
+      return std::nullopt;
+    const auto height = get_u64(p);
+    if (height > INT64_MAX && height != UINT64_MAX)
+      return std::nullopt;
+    w.scanned_height = height == UINT64_MAX ? -1 : int64_t(height);
+    p += 8;
+    std::copy_n(p, w.scanned_hash.size(), w.scanned_hash.begin());
+    p += w.scanned_hash.size();
+    if (w.scanned_height == -1 && w.scanned_hash != Hash{})
+      return std::nullopt;
+    c.writer = std::move(w);
+  }
   auto read_path = [&](Path& path) -> bool {
     if (!need(12))
       return false;
@@ -178,16 +236,41 @@ std::array<uint8_t, 48> derive_vault_key(const std::array<uint8_t, 64>& bip39) {
   return out;
 }
 
-std::vector<uint8_t> Vault::encode_ranges(const std::vector<RangeRecord>& ranges) {
+std::vector<uint8_t> Vault::encode_ranges(const std::vector<RangeRecord>& ranges, const VaultSequences& sequences) {
   VaultContent content;
   content.ranges = ranges;
-  return serialize_content(content);
+  auto claims = serialize_content(content);
+  std::vector<uint8_t> out(LOCAL_MAGIC, LOCAL_MAGIC + 8);
+  put_u32(out, uint32_t(sequences.size()));
+  for (const auto& [id, seq] : sequences)
+    put_sequence(out, id, seq);
+  out.insert(out.end(), claims.begin(), claims.end());
+  return out;
 }
 
-std::optional<std::vector<RangeRecord>> Vault::decode_ranges(const std::vector<uint8_t>& bytes) {
-  auto content = parse_content(bytes);
-  if (!content || content->ranges.empty() || !content->bindings.empty() || !content->pending_allocs.empty())
+std::optional<std::vector<RangeRecord>> Vault::decode_ranges(const std::vector<uint8_t>& bytes,
+                                                             VaultSequences& sequences) {
+  if (bytes.size() < 12)
     return std::nullopt;
+  const uint8_t* p = bytes.data();
+  const uint8_t* end = p + bytes.size();
+  VaultSequences seen;
+  const bool stamped = std::memcmp(p, LOCAL_MAGIC, 8) == 0;
+  if (stamped) {
+    const auto count = get_u32(p + 8);
+    p += 12;
+    for (uint32_t i = 0; i < count; ++i) {
+      std::string id;
+      uint64_t seq;
+      if (!read_sequence(p, end, id, seq) || !seen.emplace(id, seq).second)
+        return std::nullopt;
+    }
+  }
+  auto content = parse_content(std::vector<uint8_t>(p, end));
+  if (!content || content->writer || (content->ranges.empty() && !stamped) || !content->bindings.empty() ||
+      !content->pending_allocs.empty())
+    return std::nullopt;
+  sequences = std::move(seen);
   return std::move(content->ranges);
 }
 

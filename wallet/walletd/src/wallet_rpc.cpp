@@ -872,13 +872,14 @@ static bool has_state_file(const std::string& path) {
 
 static void store_ranges(const WalletContext& w) {
   const auto path = range_store_path(w);
-  if (!path.empty() && !w.ranges.empty())
-    marker_frame_write(path, RNGE_MAGIC, Vault::encode_ranges(w.ranges), marker_seed_for(w));
+  if (!path.empty())
+    marker_frame_write(path, RNGE_MAGIC, Vault::encode_ranges(w.ranges, w.vault_sequences), marker_seed_for(w));
 }
 
 static void load_ranges(WalletContext& w) {
   const auto path = range_store_path(w);
   w.ranges.clear();
+  w.vault_sequences.clear();
   if (path.empty())
     return;
   std::vector<uint8_t> raw;
@@ -888,7 +889,7 @@ static void load_ranges(WalletContext& w) {
   if (status != ReadStatus::Ok)
     throw std::runtime_error("local signing-range record is unreadable");
   auto payload = marker_frame_read(std::move(raw), RNGE_MAGIC, marker_seed_for(w));
-  auto ranges = payload ? Vault::decode_ranges(*payload) : std::nullopt;
+  auto ranges = payload ? Vault::decode_ranges(*payload, w.vault_sequences) : std::nullopt;
   if (!ranges)
     throw std::runtime_error("local signing-range record is malformed or unauthenticated");
   w.ranges = std::move(*ranges);
@@ -945,14 +946,18 @@ void maybe_mark_recovery_pending(WalletContext& w) {
   if (!pending.empty() && !std::filesystem::exists(pending))
     specie::wallet::atomic_write(pending, {'1'});
 }
+static void store_vault_checkpoint(WalletContext& w, int64_t height) {
+  height = std::max(height, w.vault_sync_height);
+  if (!w.vault_synced_path.empty() && w.km) {
+    // The historical payload "1" means authorized with an unknown height.
+    const std::string h = height < 0 ? "1" : "h" + std::to_string(height);
+    marker_frame_write(w.vault_synced_path, VSYN_MAGIC, std::vector<uint8_t>(h.begin(), h.end()), marker_seed_for(w));
+  }
+  w.vault_sync_height = height;
+}
+
 void persist_vault_synced(WalletContext& w, bool advance_clock) {
-  if (w.vault_synced_path.empty() || !w.km)
-    return;
-  const int64_t t = current_tip(w);
-  if (advance_clock && t >= 0)
-    w.vault_sync_height = t;
-  const std::string h = w.vault_sync_height < 0 ? std::string("1") : std::to_string(w.vault_sync_height);
-  marker_frame_write(w.vault_synced_path, VSYN_MAGIC, std::vector<uint8_t>(h.begin(), h.end()), marker_seed_for(w));
+  store_vault_checkpoint(w, advance_clock ? current_tip(w) : w.vault_sync_height);
 }
 std::set<uint32_t> frozen_branches_of(const WalletContext& w) {
   std::set<uint32_t> out = w.signer ? w.signer->frozen_branches() : std::set<uint32_t>{};
@@ -1239,6 +1244,65 @@ void record_vault_conflicts(WalletContext& w,
   w.signer->freeze_conflicts(branches, owners);
 }
 
+uint64_t last_sequence(const WalletContext& w, const std::string& id) {
+  const auto it = w.vault_sequences.find(id);
+  return it == w.vault_sequences.end() ? 0 : it->second;
+}
+
+void remember_writer(WalletContext& w, const VaultContent& content) {
+  if (content.writer && content.writer->sequence > last_sequence(w, content.writer->device_id)) {
+    const auto path = range_store_path(w);
+    if (path.empty())
+      throw std::runtime_error("vault writer checkpoint has no durable path");
+    auto next = w.vault_sequences;
+    next[content.writer->device_id] = content.writer->sequence;
+    marker_frame_write(path, RNGE_MAGIC, Vault::encode_ranges(w.ranges, next), marker_seed_for(w));
+    w.vault_sequences = std::move(next);
+  }
+}
+
+std::string vault_checkpoint_issue(const WalletContext& w, const VaultContent& content) {
+  if (!content.writer)
+    return "Legacy vault has no writer checkpoint.";
+  const auto& writer = *content.writer;
+  if (writer.device_id == w.device_id)
+    return "This device wrote the vault.";
+  if (writer.sequence <= last_sequence(w, writer.device_id))
+    return "Vault writer sequence has already been seen or superseded.";
+  try {
+    if (!w.chain || !w.chain->node_network_synced())
+      return "Wallet has no synced chain for verifying the vault scan checkpoint.";
+    const uint64_t count = w.chain->get_block_count();
+    if (!count || writer.scanned_height < 0 || uint64_t(writer.scanned_height) >= count ||
+        (w.recovered_height >= 0 && uint64_t(w.recovered_height) >= count) ||
+        count - 1 - uint64_t(writer.scanned_height) > FRESHNESS_WINDOW_W)
+      return "Vault scan checkpoint is unavailable or outside the freshness window.";
+    if (w.chain->get_block_hash(writer.scanned_height) != writer.scanned_hash)
+      return "Vault scan checkpoint does not match the synced chain.";
+  } catch (const std::exception&) {
+    return "Wallet could not verify the vault scan checkpoint.";
+  }
+  return {};
+}
+
+std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& content) {
+  const auto last = last_sequence(w, w.device_id);
+  if (last == UINT64_MAX)
+    throw std::runtime_error("vault writer sequence exhausted");
+  VaultWriter writer{w.device_id, last + 1};
+  if (w.tracker && w.tracker->last_scanned() >= 0) {
+    const auto height = w.tracker->last_scanned();
+    if (auto hash = w.tracker->scanned_hash_at(height)) {
+      writer.scanned_height = height;
+      writer.scanned_hash = *hash;
+    }
+  }
+  content.writer = writer;
+  // Reserve the sequence durably before any bytes can leave this device.
+  remember_writer(w, content);
+  return Vault::seal(w.vault_key, content);
+}
+
 std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path, bool required = false) {
   VaultContent vc;
   vc.bindings = w.signer ? w.signer->bindings() : std::map<Path, Binding>{};
@@ -1252,10 +1316,13 @@ std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path
       std::vector<specie::wallet::RangeConflict> rconf;
       const auto conflicts = Vault::merge(vc, *disk, &rconf);
       record_vault_conflicts(w, conflicts, rconf);
+      if (w.signer && vc.bindings.size() > w.signer->size())
+        w.signer->adopt_bindings(vc.bindings);
       if (vc.ranges.size() != w.ranges.size()) {
         w.ranges = vc.ranges;
         store_ranges(w);
       }
+      remember_writer(w, *disk);
       if (!conflicts.empty() || !rconf.empty())
         wlog(LogLevel::Info,
              "vault",
@@ -1273,7 +1340,7 @@ std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path
                "(wrong seed or corrupt) — preserved to <path>.unreadable before writing our replica");
     }
   }
-  return Vault::seal(w.vault_key, vc);
+  return seal_writer_snapshot(w, vc);
 }
 
 void freeze_on_conflicts(WalletContext& w, const std::vector<specie::wallet::RangeConflict>& rconf, const char* where) {
@@ -1357,25 +1424,31 @@ std::vector<MergeConflict> autoload_vault(WalletContext& w) {
   auto incoming = status == ReadStatus::Ok ? Vault::open(w.vault_key, blob) : std::nullopt;
   if (!incoming)
     throw std::runtime_error("signing-range vault is unreadable or unauthenticated");
+  const auto issue = vault_checkpoint_issue(w, *incoming);
+  const auto prior_ranges = w.ranges.size();
   VaultContent local;
   local.bindings = w.signer->bindings();
   local.ranges = w.ranges;
   std::vector<specie::wallet::RangeConflict> rconf;
   conflicts = Vault::merge(local, *incoming, &rconf);
   record_vault_conflicts(w, conflicts, rconf);
-  w.signer->adopt_bindings(local.bindings);
+  const auto added = w.signer->adopt_bindings(local.bindings);
   if (w.ranges.size() != local.ranges.size()) {
     w.ranges = std::move(local.ranges);
     store_ranges(w);
   }
+  remember_writer(w, *incoming);
   if (w.ranges.size() > incoming->ranges.size())
     autosave_vault(w, false, true);
   if (!rconf.empty())
     freeze_on_conflicts(w, rconf, "autoload");
-  if (!w.vault_synced && !w.vault_synced_path.empty() && w.recovered_height < 0 && w.km &&
-      (restore_pending_path(w).empty() || !std::filesystem::exists(restore_pending_path(w)))) {
+  if (issue.empty() && incoming->writer->sequence == last_sequence(w, incoming->writer->device_id) &&
+      w.recovered_height < 0 && !has_state_file(w.recovered_path) && !has_state_file(restore_pending_path(w))) {
+    const bool evidence = added || w.ranges.size() > prior_ranges;
+    store_vault_checkpoint(w, evidence ? incoming->writer->scanned_height : -1);
     w.vault_synced = true;
-    persist_vault_synced(w, false);
+  } else if (incoming->writer && incoming->writer->sequence < last_sequence(w, incoming->writer->device_id)) {
+    wlog(LogLevel::Info, "vault", "Older writer sequence on disk. Records merged without authorizing recovery.");
   }
   return conflicts;
 }
@@ -4354,7 +4427,7 @@ RPCMethod vaultexport() {
         VaultContent vc;
         vc.bindings = w.signer->bindings();
         vc.ranges = w.ranges;
-        const std::vector<uint8_t> blob = Vault::seal(w.vault_key, vc);
+        const std::vector<uint8_t> blob = seal_writer_snapshot(w, vc);
         UniValue r(UniValue::VOBJ);
         r.pushKV("bindings", int64_t(vc.bindings.size()));
         r.pushKV("blob_bytes", int64_t(blob.size()));
@@ -4427,9 +4500,7 @@ RPCMethod vaultimport() {
         r.pushKV("restore_tier", int64_t(restore_tier(w)));
         r.pushKV("tier1_enabled", vr.tier1_armed);
         if (!vr.tier1_armed)
-          r.pushKV("note",
-                   "this vault is this wallet's own replica, not a pre-restore backup; bindings "
-                   "merged but Tier-1 was NOT enabled — import your pre-restore backup to enable it");
+          r.pushKV("note", vr.checkpoint_note + " Records merged without advancing recovery authority.");
         wlog(LogLevel::Info,
              "vault",
              "imported: +" + std::to_string(vr.added) + " binding(s), " + std::to_string(vr.conflicts.size()) +
@@ -4537,6 +4608,8 @@ std::string vault_self_id_path(const WalletContext& w) {
   return w.vault_path.empty() ? std::string{} : w.vault_path + ".self";
 }
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob) {
+  if (auto content = Vault::open(w.vault_key, blob); content && content->writer)
+    return content->writer->device_id == w.device_id;
   const std::string p = vault_self_id_path(w);
   std::vector<uint8_t> hist;
   if (p.empty() || !specie::wallet::read_file(p, hist) || hist.size() < 32)
@@ -4548,7 +4621,8 @@ bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& bl
   return false;
 }
 bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob) {
-  return !(restore_tier(w) == 2 && vault_is_own_replica(w, blob));
+  const auto content = Vault::open(w.vault_key, blob);
+  return content && vault_checkpoint_issue(w, *content).empty();
 }
 
 void autosave_vault(WalletContext& w, bool checkpoint, bool required) {
@@ -4560,24 +4634,11 @@ void autosave_vault(WalletContext& w, bool checkpoint, bool required) {
   try {
     const std::vector<uint8_t> blob = seal_vault_merged(w, w.vault_path, required);
     specie::wallet::atomic_write(w.vault_path, blob);
-    const auto id = specie::wallet::sha256(blob);
-    if (const std::string p = vault_self_id_path(w); !p.empty()) {
-      constexpr size_t kSelfHistory = 64;
-      std::vector<uint8_t> hist;
-      specie::wallet::read_file(p, hist);
-      if (hist.size() % 32 != 0)
-        hist.clear();
-      const bool dup = hist.size() >= 32 && std::equal(id.begin(), id.end(), hist.end() - 32);
-      if (!dup)
-        hist.insert(hist.end(), id.begin(), id.end());
-      if (hist.size() > kSelfHistory * 32)
-        hist.erase(hist.begin(), hist.end() - kSelfHistory * 32);
-      specie::wallet::atomic_write(p, hist);
-    }
     int64_t t = current_tip(w);
     if (checkpoint && t >= 0 && single_device_topology(w, uint64_t(t))) {
-      w.vault_sync_height = t;
-      persist_vault_fresh(w, uint64_t(t));
+      const auto height = std::max(t, w.vault_sync_height);
+      persist_vault_fresh(w, uint64_t(height));
+      w.vault_sync_height = height;
     }
   } catch (const std::exception& e) {
     if (required)
@@ -4643,6 +4704,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   local.ranges = w.ranges;
   std::vector<specie::wallet::RangeConflict> rconf;
   VaultImportResult res;
+  res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
   res.conflicts = Vault::merge(local, *incoming, &rconf);
   record_vault_conflicts(w, res.conflicts, rconf);
   res.added = w.signer->adopt_bindings(local.bindings);
@@ -4653,25 +4715,19 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   if (!rconf.empty())
     freeze_on_conflicts(w, rconf, "importvault");
   res.range_conflicts = rconf.size();
-  res.tier1_armed = vault_authorizes_tier1(w, blob);
-  const bool evidence = res.added > 0 || w.ranges.size() != ranges_before;
-  if (res.tier1_armed) {
-    w.vault_synced = true;
-    persist_vault_synced(w, evidence);
-  } else
-    wlog(LogLevel::Info,
-         "vault",
-         "importvault: the supplied vault is this wallet's OWN replica, not a "
-         "pre-restore backup — bindings merged, but Tier-1 NOT enabled (it cannot prove pre-restore coins "
-         "are unsigned; import your pre-restore backup to enable Tier-1)");
-  if (!evidence)
-    wlog(LogLevel::Info,
-         "vault",
-         "importvault: no new bindings or ranges in the supplied replica — merged, "
-         "but it is not evidence of a newer peer write, so the freshness clock stays at " +
-             std::to_string(w.vault_sync_height));
   if (!ranges_changed)
-    autosave_vault(w);
+    autosave_vault(w, false);
+  if (incoming->writer && incoming->writer->sequence < last_sequence(w, incoming->writer->device_id))
+    res.checkpoint_note = "Vault writer sequence has been superseded.";
+  remember_writer(w, *incoming);
+  res.tier1_armed = res.checkpoint_note.empty();
+  if (res.tier1_armed) {
+    const bool evidence = res.added || ranges_changed;
+    store_vault_checkpoint(w, evidence ? incoming->writer->scanned_height : -1);
+    w.vault_synced = true;
+  } else {
+    wlog(LogLevel::Info, "vault", res.checkpoint_note + " Records merged without advancing recovery authority.");
+  }
   if (!res.conflicts.empty() && w.tracker && w.km) {
     for (const auto& cm : conflicted_owner_coins(w.tracker->coins(), *w.km, res.conflicts))
       if (w.used_coins.insert(cm).second)
@@ -4947,7 +5003,7 @@ int64_t allocation_gap(const std::vector<Coin>& coins, const KeyManager& km, uin
 }
 
 bool vault_replica_fresh(int64_t vault_sync_height, uint64_t tip) {
-  return vault_sync_height >= 0 && int64_t(tip) <= vault_sync_height + int64_t(specie::wallet::FRESHNESS_WINDOW_W);
+  return vault_sync_height >= 0 && tip <= uint64_t(vault_sync_height) + specie::wallet::FRESHNESS_WINDOW_W;
 }
 
 std::vector<specie::wallet::Hash> conflicted_owner_coins(const std::vector<specie::wallet::Coin>& coins,
@@ -5181,7 +5237,7 @@ void load_vault_synced(WalletContext& w) {
     str = marker_cosmetic_payload(raw, VSYN_MAGIC);
   }
   w.vault_synced = true;
-  w.vault_sync_height = (str == "1") ? -1 : std::strtoll(str.c_str(), nullptr, 10);
+  w.vault_sync_height = (str == "1") ? -1 : std::strtoll(str.c_str() + (str.starts_with("h") ? 1 : 0), nullptr, 10);
 }
 
 void load_fence_applied(WalletContext& w) {
@@ -5248,6 +5304,8 @@ void build_bind_signer(WalletContext& w) {
   const bool previously_enrolled = has_state_file(idp) || w.signer->size() != 0 ||
                                    has_state_file(w.vault_synced_path) || has_state_file(w.vault_location_path) ||
                                    has_state_file(vault_self_id_path(w));
+  if (has_state_file(idp) && !has_state_file(range_store_path(w)))
+    throw std::runtime_error("local signing-range and vault writer record is missing");
   load_ranges(w);
   if (w.device_id.empty()) {
     std::vector<uint8_t> raw;
@@ -5257,10 +5315,15 @@ void build_bind_signer(WalletContext& w) {
       std::array<uint8_t, 16> rnd{};
       randombytes_buf(rnd.data(), rnd.size());
       w.device_id = hexa(rnd);
-      if (!idp.empty())
+      if (!idp.empty()) {
+        // A persisted identity must always have a local writer record, even if the first vault load fails.
+        store_ranges(w);
         specie::wallet::atomic_write(idp, std::vector<uint8_t>(w.device_id.begin(), w.device_id.end()));
+      }
     }
   }
+  load_vault_synced(w);
+  load_vault_fresh(w);
   const auto conflicts = autoload_vault(w);
   if (!conflicts.empty())
     wlog(LogLevel::Info, "vault", "*** DOUBLE-SIGN ALARM *** conflicting owners frozen during vault load");
@@ -5279,7 +5342,7 @@ void build_bind_signer(WalletContext& w) {
       return true;
     }
     if (single_device_topology(*wp, uint64_t(tip))) {
-      wp->vault_sync_height = tip;
+      wp->vault_sync_height = std::max(wp->vault_sync_height, tip);
       return true;
     }
     return vault_replica_fresh(wp->vault_sync_height, uint64_t(tip));
@@ -5361,8 +5424,6 @@ void load_durable_state(WalletContext& w) {
     if (specie_commit(e.amount, ob.data(), sb.data(), c.data()) == SPECIE_SIG_VALID)
       w.paid_invoices.insert(c);
   }
-  load_vault_synced(w);
-  load_vault_fresh(w);
   load_fence_applied(w);
   load_recovered(w);
   wlog(LogLevel::Info,

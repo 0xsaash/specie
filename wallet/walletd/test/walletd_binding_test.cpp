@@ -231,7 +231,7 @@ int main() {
     (void)specie::walletd::wallet_unlock(ctx2, PASS, err);
     Check(ctx2.signer && ctx2.signer->is_bound(Path{1, 99}).has_value(),
           "unlock AUTO-LOADS a placed vault.bin (restore drops it in -> bindings merge)");
-    Check(ctx2.vault_synced, "auto-loaded vault flips the wallet to Tier-1 (vault_synced)");
+    Check(!ctx2.vault_synced, "autoload merges an unstamped backup without granting Tier-1");
     specie::walletd::wallet_lock(ctx2);
 
     fs::remove((dir / "vault.synced").string());
@@ -305,7 +305,7 @@ int main() {
     const std::vector<uint8_t> newer = readfile(ctx.vault_path);
     Check(newer != own, "second autosave produced a distinct replica (fresh nonce)");
     Check(specie::walletd::vault_is_own_replica(ctx, own),
-          "an OLDER own replica is still recognized as self (.self is a ring, not just the latest)");
+          "an OLDER own replica is still recognized as self (the authenticated writer ID survives later writes)");
     Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
           "restored wallet does NOT arm Tier-1 from an OLDER own replica (was: stale self-replica bypass -> theft)");
     Check(specie::walletd::vault_is_own_replica(ctx, newer), "the newest own replica is recognized too");
@@ -320,11 +320,11 @@ int main() {
     evc.bindings[Path{0, 0, 2}] = eb;
     const std::vector<uint8_t> external = Vault::seal(ctx.vault_key, evc);
     Check(!specie::walletd::vault_is_own_replica(ctx, external), "an external backup is NOT our replica");
-    Check(specie::walletd::vault_authorizes_tier1(ctx, external),
-          "restored wallet ARMS Tier-1 from a vouched external backup");
+    Check(!specie::walletd::vault_authorizes_tier1(ctx, external),
+          "an external backup without a writer checkpoint cannot authorize Tier-1");
     ctx.recovered_height = -1;
-    Check(specie::walletd::vault_authorizes_tier1(ctx, own),
-          "never-restored wallet arms Tier-1 normally (no pre-restore coins)");
+    Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
+          "an own snapshot is recognized before any recovery marker exists");
     specie::walletd::wallet_lock(ctx);
     fs::remove(ctx.vault_path + ".self");
   }

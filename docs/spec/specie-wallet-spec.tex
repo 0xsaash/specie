@@ -541,11 +541,20 @@ W \ge \max(\text{mempool-expiry horizon},\ \text{practical reorg window})
 freshness gate so offline replay remains possible. When the gate fails, the signer MUST refuse new bindings
 (\texttt{StaleFreshness}), not merely warn.
 
+Each vault writer MUST authenticate its device identity, a strictly increasing sequence, and the height
+and hash of its last scanned block in each snapshot. It MUST reserve the sequence durably before export.
+A receiver MUST persist the greatest sequence it has observed per writer across restarts. To authorize
+Tier~1 recovery, a replica MUST come from another writer with a strictly newer sequence and a scan
+checkpoint matching the receiver's synchronized chain within $W$ blocks of its tip. Replicas with an
+unknown scan position or missing writer metadata, and previously observed or superseded sequences,
+remain eligible for union merge and conflict detection only. A receiver with no surviving history for a
+writer can check the chain position but cannot establish whether a later sequence exists.
+
 Successful-sync accounting depends on enrollment topology:
 \begin{itemize}[nosep,leftmargin=1.4em]
 \item \emph{Multi-device enrollment.} When another device is enrolled on any branch, only an imported
-  replica adopting at least one binding or range record not previously held locally advances the sync
-  checkpoint. Local writes and re-imports of identical bytes do not advance it (though they MAY be retained
+  replica that passes these writer and chain checks and supplies at least one binding or range record
+  previously absent locally advances the sync checkpoint to the writer's scanned height. Local writes and re-imports of identical bytes do not advance it (though they MAY be retained
   as backups).
 \item \emph{Sole-device tree.} When a device provably holds $[0, 2^{H})$ alone on every branch, its own
   durable replica write advances the sync checkpoint, and the gate MUST NOT refuse signing on staleness

@@ -10,7 +10,8 @@ current implementation, not a cross-wallet interchange format.
 | XMSS tree cursor | `SPCTREEF` | Seed fingerprint, AEAD-sealed tree state and seed-keyed MAC. The seal binds the address path as associated data. |
 | `keychain` | `SPCKEYCH` | Seed fingerprint, owner roots, active indices and seed-keyed MAC. |
 | `keys/highwater` | `SPCHWTR1` | Wallet birthday, last scanned height and hash, per-address leaf floors and seed-keyed MAC. |
-| Vault plaintext | `SPCVLTPF` | Bindings, pending allocations and leaf-range records. |
+| `keys/ranges.dat` | `SPCRNGE1` | Range claims and the highest sequence issued or observed for each vault writer, protected by a seed-keyed MAC. |
+| Vault plaintext | `SPCVLTW1` | Writer checkpoint followed by bindings, pending allocations and leaf-range records. |
 | Vault sealed container | `SPCVAULF` | XChaCha20-Poly1305 authenticated encryption of the plaintext. |
 
 The first three files carry a 32-byte seed fingerprint as well as a keyed
@@ -19,12 +20,22 @@ loaders reject a wrong magic, bad authentication or malformed records. A MAC
 cannot distinguish a current file from an older authentic copy; the wallet
 specification defines the signing and restore obligations across rollback.
 
-The vault plaintext has exactly one layout: bindings, pending allocations, then
-the leaf-range section as a count followed by records. The count is always
-written (zero when no device is enrolled) and the parser requires it: a
-plaintext that ends after the pending allocations is refused as malformed, as
-the wallet specification's distinct safety-critical section requires. "No ranges
-enrolled" therefore has a single encoding.
+The vault writer checkpoint contains a length-prefixed device ID, a nonzero
+64-bit sequence, a 64-bit last scanned height and its 48-byte block hash.
+Integers use little-endian encoding. An unknown scan position uses the maximum
+unsigned height and an all-zero hash. The writer reserves its sequence in
+`keys/ranges.dat` before publishing a snapshot, so gaps are valid. The records
+that follow always include the range count, even when it is zero.
 
-The files are unversioned. A different magic is refused rather than migrated,
-and there is no compatibility path within the current magic.
+The wallet also reads the earlier `SPCVLTPF` plaintext, which starts directly
+with the records. Import preserves its signing records and ranges. Recovery
+authorization requires a newer sequence from another writer and a verified
+scan checkpoint. Within the `SPCRNGE1` frame, the current payload starts with
+`SPCVLTL1`, a count of writer entries and their ID/sequence pairs, followed by
+the range claims in the earlier record layout. Earlier range-only payloads
+supply claims with no observed sequences.
+
+A receiver can recognize a superseded sequence after a restart if its local
+record survives. A new receiver has no history for its first observation of a
+writer. Rolling back all copies of the local record and vault together can
+likewise erase evidence that a newer snapshot existed.

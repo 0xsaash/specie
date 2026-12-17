@@ -11,6 +11,8 @@
 // A device whose replica carries overlapping leaf-range claims is frozen on those branches: after
 // lock/unlock and a cold start it pays nothing, claims nothing, and refuses on the range.
 #include "bbox_harness.hpp"
+#include <util/strencodings.h>
+#include "specie/wallet/atomic_file.h"
 static bool refused_fresh(const std::string& why) {
   return !why.empty() && why.find("fresh") != std::string::npos;
 }
@@ -137,10 +139,16 @@ int main() {
   }
   Check(!B.pay(why, B.clean_coin_id()) && refused_fresh(why), "B after re-importing its own replica: still refused");
 
+  auto current_export = [&](Device& d) {
+    std::string err;
+    (void)rpc.call(d.ctx, "getbalance", UniValue(UniValue::VARR), err);
+    const auto reply = rpc.call(d.ctx, "vaultexport", UniValue(UniValue::VARR), err);
+    return ParseHex(reply["blob_hex"].get_str());
+  };
   std::printf("\nEVIDENCE is the only key: a peer replica carrying a write we lacked reopens the window, once\n");
   {
     std::string e;
-    const int64_t added = A.import_blob(B.own_blob(), e);
+    const int64_t added = A.import_blob(current_export(B), e);
     Check(e.empty() && added >= 1,
           "A imports B's replica: B's binding adopted (added = " + std::to_string(added) + ")");
   }
@@ -151,7 +159,7 @@ int main() {
         "A past the window again, restarted: refused — evidence does not carry over");
   {
     std::string e;
-    const int64_t added = B.import_blob(A.own_blob(), e);
+    const int64_t added = B.import_blob(current_export(A), e);
     Check(e.empty() && added >= 1,
           "B imports A's replica: A's new bindings adopted (added = " + std::to_string(added) + ")");
   }
@@ -444,6 +452,63 @@ int main() {
   Check(
       max_leaf(I2) > before_boot && max_leaf(I2) >= 512,
       "I cold: signed ABOVE every leaf it signed before, in the higher grant (cursor persisted; the lower grant did not pull it back)");
+
+  // The receiving wallet sees a newer snapshot through a write-merge before an older
+  // backup arrives by autoload and explicit import. Both exports are at a recent height.
+  const auto older = current_export(D);
+  const auto newer = current_export(D);
+  const auto old_content = Vault::open(D.ctx.vault_key, older);
+  const auto new_content = Vault::open(D.ctx.vault_key, newer);
+  Check(old_content && new_content && old_content->writer && new_content->writer &&
+            old_content->writer->device_id == D.ctx.device_id &&
+            new_content->writer->sequence > old_content->writer->sequence &&
+            new_content->writer->scanned_height == int64_t(chain.count - 1) &&
+            new_content->writer->scanned_hash == chain.get_block_hash(chain.count - 1),
+        "successive exports authenticate the writer, increasing sequence and scanned block");
+  Device receiver;
+  const auto receiver_dir = base / "sequence-receiver";
+  receiver.setup("receiver", receiver_dir, seed, chain, rpc, "reader");
+  VaultContent legacy;
+  legacy.ranges = D.ctx.ranges;
+  atomic_write(receiver.ctx.vault_path, Vault::seal(D.ctx.vault_key, legacy));
+  Check(receiver.unlock() && !receiver.ctx.vault_synced, "an unstamped backup supplies ranges only");
+  atomic_write(receiver.ctx.vault_path, newer);
+  UniValue folder(UniValue::VARR);
+  folder.push_back(receiver_dir.string());
+  std::string err;
+  (void)rpc.call(receiver.ctx, "vaultsetlocation", std::move(folder), err);
+  Check(err.empty() && !receiver.ctx.vault_synced, "a write-merge records the peer sequence");
+  const auto clock_before = receiver.ctx.vault_sync_height;
+  receiver.lock();
+  atomic_write(receiver.ctx.vault_path, older);
+  Device cold;
+  cold.reopen("cold receiver", receiver_dir, chain, rpc, "reader");
+  Check(cold.unlock() && !cold.ctx.vault_synced && cold.ctx.vault_sync_height == clock_before,
+        "an older, still-recent backup cannot authorize recovery or advance freshness on cold start");
+  auto import = [&](const std::vector<uint8_t>& blob) {
+    UniValue p(UniValue::VARR);
+    p.push_back(hex(blob));
+    return rpc.call(cold.ctx, "vaultimport", std::move(p), err);
+  };
+  const auto replay = import(older);
+  Check(err.empty() && !replay["tier1_enabled"].get_bool() &&
+            replay["note"].get_str().find("sequence") != std::string::npos && !cold.ctx.vault_synced &&
+            cold.ctx.vault_sync_height == clock_before,
+        "explicit import reports a superseded sequence and preserves both authorization and freshness");
+  Check(!import(newer)["tier1_enabled"].get_bool(), "the already observed sequence cannot authorize a second time");
+  Check(import(current_export(D))["tier1_enabled"].get_bool() && cold.ctx.vault_synced,
+        "a subsequent verified export from the writer can authorize recovery");
+
+  const auto before_restart = Vault::open(cold.ctx.vault_key, current_export(cold));
+  cold.lock();
+  Device restarted;
+  restarted.reopen("restarted writer", receiver_dir, chain, rpc, "reader");
+  Check(restarted.unlock(), "writer reopens its data directory");
+  const auto after_restart = Vault::open(restarted.ctx.vault_key, current_export(restarted));
+  Check(before_restart && after_restart && before_restart->writer && after_restart->writer &&
+            before_restart->writer->device_id == after_restart->writer->device_id &&
+            before_restart->writer->sequence < after_restart->writer->sequence,
+        "an export after cold restart reserves a higher sequence for the same writer");
 
   sfs::remove_all(base);
   std::printf("\n%s: %d failure(s)\n", g_fail ? "FAILED" : "OK", g_fail);

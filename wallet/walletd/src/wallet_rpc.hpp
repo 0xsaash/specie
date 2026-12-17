@@ -73,6 +73,7 @@ struct WalletContext {
   std::string vault_path;
   std::string device_id;
   std::vector<specie::wallet::RangeRecord> ranges;
+  specie::wallet::VaultSequences vault_sequences;
   std::set<uint32_t> frozen_branches;
   std::string vault_location_path;
 
@@ -245,7 +246,7 @@ void build_bind_signer(WalletContext& w);
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
 void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);
 
-// True if blob is byte-identical to the replica this wallet last autosaved.
+// Identifies this writer by its sealed device ID or its saved digest for a legacy replica.
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob);
 bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob);
 
@@ -310,6 +311,7 @@ struct VaultImportResult {
   std::vector<specie::wallet::MergeConflict> conflicts;
   std::vector<specie::wallet::Hash> frozen_coins;
   bool tier1_armed = false;
+  std::string checkpoint_note;
   size_t range_conflicts = 0;
 };
 // Merges a vault blob into the wallet and reports additions, conflicts and frozen coins.
