@@ -115,6 +115,7 @@ if(BUILD_TESTING)
     endif()
   endforeach()
 
+  target_include_directories(consts_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../node")
   target_compile_definitions(
     consts_test
     PRIVATE

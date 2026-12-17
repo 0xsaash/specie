@@ -29,9 +29,9 @@ inline constexpr uint64_t FEE_INPUT_VBYTES = 7300;
 inline constexpr uint64_t FEE_OUTPUT_VBYTES = 104;
 inline constexpr uint64_t FEE_RATE_DEFAULT = 1;
 // Extra wire bytes of a version-2 (bridge lock) transaction.
-inline constexpr uint64_t FEE_V2_EXTRA_VBYTES = 104;
+inline constexpr uint64_t FEE_V2_EXTRA_VBYTES = 156;
 // Extra wire bytes of a version-3 (bridge register) transaction.
-inline constexpr uint64_t FEE_V3_EXTRA_VBYTES = 248;
+inline constexpr uint64_t FEE_V3_EXTRA_VBYTES = 200;
 
 // Security fee rate in basis points for halving epochs 0 to 10.
 inline constexpr uint64_t SEC_FEE_BPS_BY_EPOCH[] = {4, 4, 4, 4, 4, 4, 4, 12, 16, 18, 19};

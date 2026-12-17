@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include <consensus/ledger.hpp>
+
 #include "test_util.h"
 #include "specie/wallet/consts.h"
 #include "specie/wallet/fee_model.h"
@@ -139,13 +141,11 @@ int main() {
   CHECK_MSG(specie::wallet::sec_fee_bps(1000) == 20, "every epoch past 10 uses terminal");
   CHECK_MSG(specie::wallet::sec_fee_units(1'000'000, 11) == 2000, "sec_fee = floor(20bps * 1e6 / 1e4) = 2000");
 
-  int64_t vsize_ref = 0;
-  if (json_int(j, "vsize_ref", vsize_ref)) {
-    CHECK_MSG(int64_t(specie::wallet::vsize_for(1, 2)) == vsize_ref,
-              "vsize_for(1,2) == conformance vsize_ref (fee lockstep; base was 10, must be 11)");
-    CHECK_MSG(int64_t(specie::wallet::vsize_for(1, 2, 2)) == vsize_ref + 104,
-              "a v2 (BRIDGE_LOCK) tx adds the 104-vbyte lock blob");
-  }
+  expect("vsize_ref", int64_t(specie::wallet::VSIZE_REF));
+  for (uint8_t version : {1, 2, 3})
+    for (size_t inputs : {1, MAX_INPUTS})
+      for (size_t outputs : {1, MAX_OUTPUTS})
+        CHECK(specie::wallet::vsize_for(inputs, outputs, version) == specie_core::vsize(version, inputs, outputs));
 
 #ifdef FEE_MODEL_KATS
   {

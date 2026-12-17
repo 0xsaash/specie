@@ -8,6 +8,8 @@
 
 #include "node_tx.hpp"
 
+#include "specie/wallet/fee_model.h"
+#include <consensus/ledger.hpp>
 #include <tx/transaction.hpp>
 #include <consensus/signing_domain.hpp>
 
@@ -20,6 +22,13 @@
 namespace specie::walletd {
 
 namespace {
+
+static_assert(specie::wallet::FEE_BASE_VBYTES == specie_core::WIRE_FIXED);
+static_assert(specie::wallet::FEE_INPUT_VBYTES == specie_core::WIRE_PER_INPUT);
+static_assert(specie::wallet::FEE_OUTPUT_VBYTES == specie_core::WIRE_PER_OUTPUT);
+static_assert(specie::wallet::FEE_V2_EXTRA_VBYTES == specie_core::WIRE_V2_EXTRA);
+static_assert(specie::wallet::FEE_V3_EXTRA_VBYTES == specie_core::WIRE_V3_EXTRA);
+static_assert(specie::wallet::VSIZE_REF == specie_core::VSIZE_REF);
 
 static specie::tx::Word W48(const std::array<uint8_t, 48>& w) {
   specie::tx::Word out{};
