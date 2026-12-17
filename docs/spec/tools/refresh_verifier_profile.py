@@ -135,6 +135,12 @@ def main():
     report = json.loads((export / 'acceptance.json').read_text())
     if report.get('library_sha256') != sha256(library) or not report.get('passed'):
         raise SystemExit('acceptance.json does not report a passing run of this libspecie_fold.so')
+    # The published library must be built from the recorded directories (/build, /cargo):
+    # a home or temp path means a non-reproducible build and leaks the builder's layout.
+    leaked = sorted({m.decode() for m in re.findall(rb'/(?:root|home|Users|tmp)/[\x21-\x7e]{0,40}', library)})
+    if leaked:
+        raise SystemExit('libspecie_fold.so embeds build paths outside /build and /cargo; rebuild '
+                         'per docs/spec/verifier-profile/README.md. First: ' + ', '.join(leaked[:3]))
 
     # Snapshot files.
     if write_if_changed(SNAP / 'release-common.bin', (export / 'release-common.bin').read_bytes()):
