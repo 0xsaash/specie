@@ -36,24 +36,8 @@ fail=0
 LOGD="${PROBE_LOGDIR:-/tmp/specie_probe.$$}"
 mkdir -p "$LOGD"
 
-echo "==== rung 0: cheap guards and release-flow selftest ===="
-{
-  python3 -m unittest discover -s "$ROOT/ci/prover_checks" -p 'test_*.py' -v &&
-  python3 "$ROOT/ci/release_flow_selftest.py" -v
-} > "$LOGD/cheap_checks.log" 2>&1
-rc=$?
-if [ "$rc" -eq 0 ]; then
-  echo "  cheap checks: passed"
-else
-  echo "  FAILED cheap checks (exit $rc)"
-  sed -n '1,20p' "$LOGD/cheap_checks.log" | sed 's/^/           /'
-  fail=$((fail+1))
-fi
-if [ "$fail" -gt 0 ]; then
-  echo ""; echo "rung 0 RED ($fail gate(s)) — every rung above it would only re-find this more slowly."
-  echo "logs: $LOGD"
-  exit 1
-fi
+echo "==== rung 0: CI script syntax ===="
+bash "$ROOT/ci/check_gate_parses.sh" || exit 1
 if [ "$MAXRUNG" -lt 1 ]; then
   echo ""; echo "stopped at rung 0. rung 1 is \`cargo check\`, ~1 min."
   exit 0

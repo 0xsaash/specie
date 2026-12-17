@@ -18,6 +18,10 @@ formal audit.
 | Mutation | `bash ci/block_shape_mutation.sh [build-dir]` removes each block-composition rule in turn and requires `block_shape_matrix` to fail; it rebuilds the unit tests once per rule |
 | Wallet UI and Tauri | `npm ci`, `npm run test:unit`, `npm run build` in `wallet/ui`; `cargo test` in `wallet/ui/src-tauri` |
 | Formal proofs | `bash ci/formal_audit.sh` |
+| Release gate self-tests | `bash ci/gate_selftests.sh` (Linux build host), or `bash ci/gate_selftests.sh --python-only` for the portable checks |
+
+`ci/release.sh` runs the gate self-tests before starting the mutation matrices. During release,
+`ci/release_record.py` runs binding coverage once and records its verdict and log.
 
 To run the prover and node gates together:
 

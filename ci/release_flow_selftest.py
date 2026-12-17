@@ -27,6 +27,11 @@ def main():
         root = Path(tmp)
         (root / "ci").mkdir()
         (root / "ci" / "release.sh").write_bytes(SOURCE.read_bytes())
+        write(root / "ci" / "gate_selftests.sh", '''
+            [ "$1" = --before-record ] || exit 2
+            echo selftests >> calls
+            [ -z "${STUB_FAIL_SELFTESTS:-}" ]
+        ''')
         write(root / "ci" / "mutants_shards.sh", "echo matrices >> calls\n")
         write(root / "ci" / "release_record.py", '''
             import json, os, pathlib, sys
@@ -68,21 +73,22 @@ def main():
         a, b = root / "a", root / "b"
         a.mkdir(); b.mkdir()
         cases = [
-            ("auto", [], {}, ["matrices", "assemble", "node-evidence", "attach", "validate"], 0),
-            ("sharded", [], {"GATE_SHARD_BASE": "runner:/checkout"}, ["matrices", "assemble", "attach", "validate"], 0),
-            ("gate-failed", [], {"STUB_FAIL_GATE": "1"}, ["matrices", "assemble"], 1),
-            ("supplied", ["--node-evidence", "supplied.json"], {}, ["matrices", "assemble", "validate"], 0),
+            ("auto", [], {}, ["selftests", "matrices", "assemble", "node-evidence", "attach", "validate"], 0),
+            ("sharded", [], {"GATE_SHARD_BASE": "runner:/checkout"}, ["selftests", "matrices", "assemble", "attach", "validate"], 0),
+            ("gate-failed", [], {"STUB_FAIL_GATE": "1"}, ["selftests", "matrices", "assemble"], 1),
+            ("selftests-failed", [], {"STUB_FAIL_SELFTESTS": "1"}, ["selftests"], 1),
+            ("supplied", ["--node-evidence", "supplied.json"], {}, ["selftests", "matrices", "assemble", "validate"], 0),
         ]
         for tag, extra, extra_env, expected, expected_rc in cases:
             (root / "calls").unlink(missing_ok=True)
             run = subprocess.run(["bash", "ci/release.sh", tag, str(a), str(b), *extra], cwd=root,
-                                 env={**os.environ, **extra_env}, capture_output=True, text=True)
+                                 env={**os.environ, "GATE_SHARD_BASE": "", **extra_env}, capture_output=True, text=True)
             if run.returncode != expected_rc:
                 raise AssertionError((tag, run.stdout, run.stderr))
             actual = (root / "calls").read_text().splitlines()
             if actual != expected:
                 raise AssertionError((tag, actual, expected))
-            assert (root / "release-evidence" / tag / "RELEASE-RECORD.json").is_file()
+            assert (root / "release-evidence" / tag / "RELEASE-RECORD.json").is_file() == ("assemble" in expected)
         assert not (root / "releases").exists(), "release flow recreated the retired directory"
         record = root / "release-evidence" / "auto" / "RELEASE-RECORD.json"
         before = record.read_bytes()

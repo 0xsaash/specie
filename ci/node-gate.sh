@@ -145,9 +145,6 @@ diff -q node/src/consensus/fold/fold_vk.gen.h "$SCRATCH/fold_vk.gen.h" \
 echo "== vendored surface closure (the registry must account for every file on disk) =="
 bash ci/surface_closure.sh
 
-echo "== negative controls (every gate above must be provably able to FAIL) =="
-bash ci/negative_controls.sh
-
 echo "== configure (${BUILD_DIR}) =="
 cmake -S . -B "$BUILD_DIR" "${CMAKE_BUILD_ARGS[@]}"
 
