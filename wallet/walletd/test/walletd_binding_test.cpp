@@ -113,12 +113,12 @@ int main() {
     rb.fee_max = 1000;
     rb.inputs.push_back([] {
       Hash h{};
-      h.fill(0xa1);
+      h.fill(0x21);
       return h;
     }());
     TxOut o;
-    o.owner.fill(0xb1);
-    o.salt.fill(0xc1);
+    o.owner.fill(0x31);
+    o.salt.fill(0x41);
     rb.outputs.push_back(o);
     const std::vector<uint8_t> sig1 = ctx.signer->bind_and_sign(P, dig1, rb);
     Check(!sig1.empty() && ctx.signer->size() == 1, "bind_and_sign binds P and emits a sig");
@@ -142,7 +142,10 @@ int main() {
   {
     auto ctx = make_ctx(dir);
     std::string err;
-    Check(specie::walletd::wallet_unlock(ctx, PASS, err), "re-unlock succeeds");
+    if (!specie::walletd::wallet_unlock(ctx, PASS, err)) {
+      std::fprintf(stderr, "re-unlock failed: %s\n", err.c_str());
+      return 1;
+    }
     Check(ctx.signer->size() == 1 && ctx.signer->is_bound(P).has_value(),
           "binding reloaded from bindings.dat (freeze survives restart)");
     Check(*ctx.signer->is_bound(P) == dig1, "reloaded binding maps P -> dig1");
@@ -168,12 +171,12 @@ int main() {
     b.replay.fee_max = 1000;
     b.replay.inputs.push_back([] {
       Hash h{};
-      h.fill(0xa1);
+      h.fill(0x21);
       return h;
     }());
     TxOut o;
-    o.owner.fill(0xb1);
-    o.salt.fill(0xc1);
+    o.owner.fill(0x31);
+    o.salt.fill(0x41);
     b.replay.outputs.push_back(o);
     incoming.bindings[P] = b;
 

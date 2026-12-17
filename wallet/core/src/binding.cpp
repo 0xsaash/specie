@@ -341,6 +341,10 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
     throw StaleFreshness();
   if (replay.version != 1 && replay.version != 2)
     throw UnbindableVersion();
+  // The binding must still be readable after restart, before this leaf is consumed.
+  if (replay.inputs.size() > UINT8_MAX || replay.outputs.size() > UINT8_MAX ||
+      !ReplayBlob::deserialize(replay.serialize()))
+    throw std::invalid_argument("bind_and_sign: invalid replay record");
   if (!tree_for_) {
     map_[p] = Binding{dig, replay};
     try {

@@ -217,6 +217,16 @@ int main() {
     BindOnceSigner s(seed_for, store);
     CHECK(!s.is_bound(pA).has_value());
 
+    ReplayBlob malformed = rb;
+    malformed.outputs.front().salt.fill(0xff);
+    bool malformed_refused = false;
+    try {
+      s.bind_and_sign(pA, dig1, malformed);
+    } catch (const std::invalid_argument&) {
+      malformed_refused = true;
+    }
+    CHECK(malformed_refused && !s.is_bound(pA).has_value());
+
     sigA = s.bind_and_sign(pA, dig1, rb);
     CHECK(!sigA.empty());
     CHECK(s.is_bound(pA).has_value() && *s.is_bound(pA) == dig1);
