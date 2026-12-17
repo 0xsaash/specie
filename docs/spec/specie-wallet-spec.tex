@@ -737,26 +737,32 @@ including after a reorg, expiry, fee change or failure to broadcast. This prohib
 forks sharing the same owner: leaf allocation and binding-map identity MUST NOT be partitioned by signing
 domain, and a domain mismatch is contingent, never static.
 
-Whether the \emph{input coins} may be re-spent under a fresh leaf depends on whether the bound transaction
-can ever confirm:
+The following rules govern when the wallet may re-spend the \emph{input coins} under a fresh leaf.
 \begin{enumerate}[label=(\alph*),nosep,leftmargin=2.2em]
 \item \emph{Statically invalid (coins MAY move).} A transaction is statically invalid if and only if it
   violates a chain-independent rule from the closed list: $n_{\mathrm{in}}$ or $n_{\mathrm{out}}$ outside
   $[1, \valMAXINPUTS]$; an output amount $> A_{\max}$; $\sum a_{\mathrm{in}} > n_{\mathrm{out}}\cdot
   A_{\max} + \mathit{fee\_max}$; or malformed wire encoding (non-canonical limbs or invalid length). The
   leaf remains permanently spent, and the input coins MAY be re-spent under a fresh leaf.
-\item \emph{Contingently invalid (coins MUST freeze).} Every other failure---including orphaned inputs,
-  mempool expiry, fee-ceiling exceedance at current height or domain mismatch---is contingent. The wallet
-  MUST freeze the affected inputs and MUST NOT build a competing spend.
+\item \emph{Contingently invalid (coins MUST freeze).} Failures outside cases~(a) and~(c) are
+  contingent. These include orphaned inputs, mempool eviction, a fee above the ceiling at the
+  current height and domain mismatch. The wallet MUST freeze the affected inputs and MUST NOT
+  build a competing spend.
+  Eviction from a mempool does not establish consensus expiry.
+\item \emph{Consensus-expired (coins MAY move after the settle window).} No block above the signed
+  expiry height $e=\mathit{expiry\_height}$ can include the transaction. Once the synced active
+  tip reaches $e+128$, the wallet MAY re-spend its unspent inputs under a fresh leaf. If several
+  bindings cover an input, each must satisfy the expiry condition for release on this basis.
+  The original leaf remains permanently bound to its digest.
 \end{enumerate}
 
-For an orphaned transaction whose inputs remain unspent on the active branch and whose stored signing
-domain applies, the wallet MUST replay the identical signed transaction via \texttt{resign(path)} and
+For an unexpired orphaned transaction whose inputs remain unspent on the active branch and whose
+stored signing domain applies, the wallet MUST replay the identical signed transaction via \texttt{resign(path)} and
 \texttt{replay\_blob} reconstruction (\S\ref{sec:binding}). A frozen case-(b) transaction MAY be declared
 \emph{practically dead}, releasing its input coins for a new spend under a fresh leaf, only after a
 specific conflicting on-chain block (spending an input or orphaning its funding) is buried at least $D$
-blocks deep (Wallet Rule~\ref{wr:confirm}). Continued absence from the chain or mempools never releases a
-freeze.
+blocks deep (Wallet Rule~\ref{wr:confirm}). Except as provided in case~(c), continued absence from
+the chain or mempools never releases a freeze.
 \end{walletrule}
 
 \begin{walletrule}[Confirmation gate]\label{wr:confirm}
@@ -908,7 +914,7 @@ one per branch; wallets MUST still scan to the first untouched index if servers 
 \chapter{Behavioral conformance scenarios}\label{app:harness}
 
 Binding-map, vault, cursor and restore obligations are behavioral properties verified by scenario testing
-rather than static vectors. Every conforming wallet signer MUST pass all $14$ scenarios in
+rather than static vectors. Every conforming wallet signer MUST pass all $15$ scenarios in
 Table~\ref{tab:harness}.
 
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.34\textwidth} >{\raggedright\arraybackslash}p{0.53\textwidth}@{}}
@@ -932,9 +938,14 @@ No. & Condition & Required behavior (continued) \\
 9 & Merge a peer's bindings at higher leaves. & Next-leaf computation scans only bindings inside the local device's effective range and does not jump into the peer's range (\S\ref{sec:binding}). \\
 10 & \texttt{specie\_xmss\_skip\_to} called with target ahead, at/below cursor, and $\ge 2^{H}$. & Advances strictly for valid higher targets without signing; rejects all other targets without altering the cursor (\S\ref{sec:signer}). \\
 11 & New binding requested behind handle cursor; \texttt{resign} of an existing binding behind handle cursor. & New binding is refused; \texttt{resign} emits byte-identical $\sigma$ without moving the cursor (\S\ref{sec:binding}). \\
-12 & Statically invalid binding ($\sum a_{\mathrm{in}} > n_{\mathrm{out}} A_{\max} + \mathit{fee\_max}$) versus orphaned binding with removed input. & Static case allows re-spending inputs under a fresh leaf; fee-only overflow at current height remains contingent; orphan stays frozen until a conflicting block is buried $\ge D$ (Rule~\ref{wr:bind}). \\
+12 & Statically invalid binding ($\sum a_{\mathrm{in}} > n_{\mathrm{out}} A_{\max} + \mathit{fee\_max}$) versus an unexpired orphaned binding with removed input. & Static case allows re-spending inputs under a fresh leaf; fee-only overflow at current height remains contingent; orphan stays frozen until a conflicting block is buried $\ge D$ (Rule~\ref{wr:bind}). \\
 13 & Decode a \texttt{replay\_blob} with malformed length, trailing bytes, or $\mathit{fee\_max}$, $\mathit{expiry\_height}$, $a_{\mathrm{lock}}$ or fixed amount $> A_{\max}$. & Rejected at decode without reduction (Def.~\ref{def:replayblob}). \\
 14 & Restore across a network switch or fork activation. & Original digest and signature reconstruct from stored $(\mathit{network\_id}, \mathit{fork\_id})$; broadcast is refused where that domain does not apply; re-signing the same leaf under a new domain is refused; domain switches do not reset leaf cursors or bindings (Rule~\ref{wr:bind}). \\
+15 & A bound transaction expires at height $e$. Check the synced active tip at $e+127$ and $e+128$.
+  Repeat with a conflicting spend buried $D$ blocks deep before $e+128$.
+  & Without a conflict, the inputs stay frozen at $e+127$. At $e+128$ the unspent inputs are
+  released for a fresh leaf. In the conflict case, the remaining unspent inputs may be released
+  as soon as the conflict is $D$ deep. The old leaf stays bound in both cases (Rule~\ref{wr:bind}). \\
 \bottomrule
 \end{longtable}
 

@@ -166,10 +166,11 @@ commitments and matured insertions remain verifiable from height and output orde
 
 ## 7. Transactions: expiry, input cap, floating change, and bridge suffix order
 
-`expiry_height` (`def:txexpiry`) is a structural height cutoff outside the fee model. Because
-one-time signatures forbid replace-by-fee (`wr:rbf`), bounded expiry guarantees that an unconfirmed
-transaction becomes permanently unconfirmable once `tip ≥ expiry_height` (since any next block has
-height `h > expiry_height`), letting the wallet safely re-spend the coin with a fresh XMSS leaf.
+`expiry_height` (`def:txexpiry`) is the last block height that can include the signed transaction.
+While the active tip is at or above that height, the transaction cannot confirm in the next block.
+A reorg can lower the tip and make the transaction eligible again. The wallet therefore waits until
+its synced active tip reaches `expiry_height + 128` before releasing unspent inputs for a new
+transaction under a fresh XMSS leaf (`wr:bind`). The original leaf stays bound.
 
 Transactions carry at most `MAX_INPUTS = 32` inputs and `MAX_OUTPUTS = 32` outputs. Block proving
 cost scales with real signatures and real state segments rather than per-transaction caps

@@ -101,7 +101,7 @@ This document records the main trade-offs, why each was chosen, its residual bou
 
 - **Trade-off:** Unconfirmed transactions cannot be fee-bumped, and floating change outputs cannot be spent until confirmed. Under sustained base-fee spikes, a transaction waits within its signed `fee_max` or expires at `expiry_height`.
 - **Why:** Prohibiting RBF is a direct consequence of XMSS one-time leaf security: signing a second transaction with the same leaf to raise its fee compromises the key. Floating change lets the wallet cap fees cleanly via `fee_max` without re-signing.
-- **Residual boundary:** Wallets must size `fee_max` and `expiry_height` conservatively during congestion and wait for confirmation (or expiry) before reusing funds.
+- **Residual boundary:** Wallets must size `fee_max` and `expiry_height` conservatively during congestion. If the transaction expires unconfirmed, the wallet can re-spend its unspent inputs under a fresh leaf once its synced tip reaches `expiry_height + 128`.
 - **References:** [Wallet specification](spec/specie-wallet-spec.pdf), [Security of the reserve ledger](papers/specie-security.pdf).
 
 ---

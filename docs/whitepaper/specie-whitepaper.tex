@@ -521,9 +521,10 @@ Because XMSS one-time leaves cannot safely re-sign a transaction with a
 higher fee, Specie does not use replace-by-fee. Instead, wallets sign a
 maximum fee ceiling, an expiry height and a floating change output; the
 including block computes the exact realized fee and adjusts the change
-output deterministically. If congestion exceeds the ceiling, the
-transaction expires cleanly and the wallet signs a fresh attempt with
-the next unused leaf.
+output deterministically. If congestion keeps the transaction unconfirmed
+through its expiry height, the wallet waits until its synced tip is 128
+blocks past that height before re-spending unspent inputs with the next
+unused leaf.
 
 \subsection{Preventing Dust Accumulation}
 Unbounded UTXO growth is a permanent tax on every full node: tiny,
