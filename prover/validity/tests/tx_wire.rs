@@ -218,3 +218,60 @@ fn two_placements_share_dig_txid_and_effects() {
     assert_eq!(effects(&c, &a), effects(&c, &b), "the leaf effects exclude placement");
     assert_eq!(a.serialize().len(), b.serialize().len(), "placement bytes are fixed-size");
 }
+
+#[test]
+fn nonzero_fork_id_and_high_limb_cross_impl_digests() {
+    use specie_prover::signing_domain::{fork_id_at_in, TEST_SCHEDULE_WITH_ACTIVATION};
+    let c = Consts24::frozen();
+    let domain_for = |net: NET, fork_id: u32| -> [u32; 4] {
+        let n = net.network_id();
+        [n & 0xFFFF, n >> 16, fork_id & 0xFFFF, fork_id >> 16]
+    };
+    let f_pre = fork_id_at_in(TEST_SCHEDULE_WITH_ACTIVATION, 999);
+    let f_post = fork_id_at_in(TEST_SCHEDULE_WITH_ACTIVATION, 1000);
+    assert_eq!((f_pre, f_post), (0, 7));
+
+    let v1 = tx_wire::worked_example();
+    let v2 = tx_wire::worked_example_bridge_lock();
+    let v3 = tx_wire::worked_example_bridge_register();
+
+    let high_fork: u32 = 0x0003_BEEF;
+    let high_low_only: u32 = 0x0000_BEEF;
+    let pinned: &[(&str, &WireTx, &str, &str, &str)] = &[
+        (
+            "v1",
+            &v1,
+            "6abaa32b21254b0f2298f77a19125eca539b95b93ee79a8763225db1192ee6332a46e4907a267ff03078f27342005de5",
+            "0e9dc87b574281ac4eb76edf162a86f53ad6bb1b201a209d5e3651d654f53f664aea51c84b87fc5e2ca6320f308ea26c",
+            "6fb448e13a4095f16f27617d79879a2855960e8e0670fced13addbd757a33e2e424a551474ddd93f25859c0e3f174258",
+        ),
+        (
+            "v2",
+            &v2,
+            "240ea2f947e7dc513daa3721206cbd16195bc08469231695659fffb05527685b4ba857fc53b9482b22d10a42277543e5",
+            "303e3e502970fee6028a2d6a47475cec2e990cd6204b81fc510c896e077f9070385185bb141a89d3399a57b83d998bd3",
+            "7c7570273e7c1cce6b5dd05f15cbbfae31c980db27ad2598582bb32527716c772a4fd6cc5187dbe73cdfdee66dcd7d3d",
+        ),
+        (
+            "v3",
+            &v3,
+            "501b70d07ce59e8454bfa2a0088f1d5343b9b9bf68b13464377ce36d0cc1196d0b678ee819d60ac27a24c1e142a2b42c",
+            "48519a6c59d060874220e928671ded2e318aea214b13f66607f64f3827d702e361628e4062d766214e71ecde79e34882",
+            "3316aee148cc72676b41ef4f75c0a544713bad5b11fa50384a1ca66e68e4a0c13c92f9d814db7006523cc3a32fc2feb8",
+        ),
+    ];
+    for &(label, tx, want_f7, want_hi, want_hi_test) in pinned {
+        let d0 = dig(&c, tx, domain_for(NET::Mainnet, f_pre)).unwrap();
+        let d7 = dig(&c, tx, domain_for(NET::Mainnet, f_post)).unwrap();
+        let dhi = dig(&c, tx, domain_for(NET::Mainnet, high_fork)).unwrap();
+        let dlo = dig(&c, tx, domain_for(NET::Mainnet, high_low_only)).unwrap();
+        let dhi_test = dig(&c, tx, domain_for(NET::Testnet, high_fork)).unwrap();
+        assert_ne!(d0, d7, "{label}: fork 0 vs fork 7 must differ");
+        assert_ne!(d7, dhi, "{label}: fork 7 vs 0x0003_BEEF must differ");
+        assert_ne!(dhi, dlo, "{label}: high fork limb (D1) must bind into the digest");
+        assert_ne!(dhi, dhi_test, "{label}: network_id must still separate at non-zero fork_id");
+        assert_eq!(word_hex12(&d7), want_f7, "{label}: mainnet fork 7 cross-impl digest");
+        assert_eq!(word_hex12(&dhi), want_hi, "{label}: mainnet fork 0x0003BEEF cross-impl digest");
+        assert_eq!(word_hex12(&dhi_test), want_hi_test, "{label}: testnet fork 0x0003BEEF cross-impl digest");
+    }
+}

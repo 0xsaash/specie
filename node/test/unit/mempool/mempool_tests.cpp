@@ -15,6 +15,7 @@
 #include <chainstate/block_transition.hpp>
 #include <ledger/coin_state.hpp>
 #include <consensus/consensus_constants.h>
+#include <consensus/signing_domain.hpp>
 #include <ledger/ledger_abi.h>
 #include <sync.h>
 #include <kernel/cs_main.h>
@@ -1037,6 +1038,52 @@ BOOST_AUTO_TEST_CASE(equal_commitment_twins_admit_place_and_connect) {
   std::vector<uint64_t> left;
   BOOST_CHECK(!eng.LiveSlots(cin.data(), left));
   BOOST_CHECK_EQUAL(mp.EvictNonLive(), 1);
+}
+
+BOOST_AUTO_TEST_CASE(mempool_revalidates_and_filters_templates_across_fork_activation_and_reorg) {
+  CoinState eng;
+  LOCK(::cs_main);
+
+  Word owner{};
+  std::vector<std::vector<uint8_t>> sigs;
+  BOOST_REQUIRE_MESSAGE(LoadFixture("node/test/fixtures/mempool_keys.bin", owner, sigs),
+                        "load node/test/fixtures/mempool_keys.bin");
+  InsertOpening(eng, COIN1_AMOUNT, owner, Coin1Salt());
+  MechanicsTxs m = BuildMechanicsTxs(owner);
+  m.t1.inputs[0].sig = sigs[0];  // Signed under (NET_REGTEST, fork_id = 0).
+
+  // 1. Forward activation: 0 -> 7 at height 1000 (FORK_SCHEDULE_TEST_ACTIVATION).
+  int64_t tip = 998;  // next_h = 999 -> fork_id = 0
+  auto test_fork = [](uint64_t h) {
+    const size_t n = sizeof(specie_core::FORK_SCHEDULE_TEST_ACTIVATION) / sizeof(specie_core::ForkEntry);
+    return specie_core::fork_id_at_in(specie_core::FORK_SCHEDULE_TEST_ACTIVATION, n, h);
+  };
+  Mempool mp(1 << 20, Oracle(eng), Mempool::DEFAULT_EXPIRY, [&tip]() { return tip; }, nullptr, 3u, test_fork);
+
+  BOOST_REQUIRE(mp.Accept(m.t1) == AcceptResult::ACCEPTED);
+  BOOST_REQUIRE_EQUAL(mp.Size(), 1u);
+  BOOST_REQUIRE_EQUAL(mp.CollectForTemplate(SIZE_MAX).size(), 1u);
+
+  // Tip advances to 999 -> next block is height 1000 -> fork_id = 7.
+  tip = 999;
+  BOOST_CHECK_MESSAGE(mp.CollectForTemplate(SIZE_MAX).empty(),
+                      "CollectForTemplate must never offer a tx admitted under a superseded fork_id");
+  mp.RemoveForBlock({});
+  BOOST_CHECK_MESSAGE(mp.Size() == 0u, "RemoveForBlock must evict entries whose signatures fail under the new fork_id");
+
+  // 2. Reorg across activation: admit under fork_id = 0 at height 1000 (inverted test schedule),
+  // then reorg back to height 999 where fork_id = 7 applies.
+  int64_t tip2 = 999;  // next_h = 1000 -> fork_id = 0 under inverted schedule
+  auto inv_fork = [](uint64_t h) -> uint32_t { return h >= 1000 ? 0u : 7u; };
+  Mempool mp2(1 << 20, Oracle(eng), Mempool::DEFAULT_EXPIRY, [&tip2]() { return tip2; }, nullptr, 3u, inv_fork);
+  BOOST_REQUIRE(mp2.Accept(m.t1) == AcceptResult::ACCEPTED);
+  BOOST_REQUIRE_EQUAL(mp2.Size(), 1u);
+
+  tip2 = 998;  // next_h = 999 -> fork_id = 7
+  BOOST_CHECK_MESSAGE(mp2.CollectForTemplate(SIZE_MAX).empty(),
+                      "template must drop entries after a reorg crosses back to an earlier fork_id");
+  BOOST_CHECK_EQUAL(mp2.RevalidateForForkChange(), 1);
+  BOOST_CHECK_EQUAL(mp2.Size(), 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

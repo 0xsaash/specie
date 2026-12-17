@@ -151,6 +151,9 @@ const char* AcceptReason(specie::mempool::AcceptResult r) {
   return "rejected";
 }
 
+// True if forward chain progress cannot admit these bytes. A wallet that rebuilds MUST sign under
+// a fresh XMSS leaf (never re-sign the bound leaf), and after tx-expired MUST wait until
+// expiry_height + 128 before reusing the coin because a reorg can un-expire the transaction.
 bool AcceptRejectIsTerminal(specie::mempool::AcceptResult r) {
   using A = specie::mempool::AcceptResult;
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
@@ -548,8 +551,10 @@ RPCMethod sendrawtransaction() {
       "The same reject also carries a machine-readable error.data:\n"
       "  reject   the token above, so a caller never has to parse the human message\n"
       "  terminal true if NO forward chain progress can ever admit these bytes (structure, conservation,\n"
-      "           fee, floor, signature, expiry) -> abandon and rebuild. false if the verdict depends on\n"
-      "           state that can change (membership, conflict, duplicate, pool-full) -> keep and retry.\n",
+      "           fee, floor, signature, expiry) -> abandon and rebuild under a FRESH leaf (never re-sign\n"
+      "           the bound leaf); after tx-expired wait until expiry_height + 128 before reusing the coin\n"
+      "           (a reorg can un-expire it). false if the verdict depends on state that can change\n"
+      "           (membership, conflict, duplicate, pool-full) -> keep and retry.\n",
       {{"hexstring", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The hex-encoded transaction"},
        {"maxfeerate",
         RPCArg::Type::NUM,

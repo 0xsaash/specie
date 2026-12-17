@@ -95,6 +95,7 @@ struct MempoolEntry {
   size_t bytes{0};
   std::vector<tx::Word> input_commitments;
   std::chrono::seconds entry_time{0};
+  uint32_t admitted_fork_id{0};
 };
 // The txid, fee and size fields that getrawmempool verbose reports, without the full tx.
 struct MempoolMeta {
@@ -112,6 +113,8 @@ public:
   using HeightFn = std::function<int64_t()>;
   // Signature-verification oracle; null selects the real XMSS-root verifier.
   using VerifierFn = std::function<bool(const tx::SpecieTransaction&)>;
+  // Fork-id schedule lookup for a block height; null uses specie_core::fork_id_at(m_network_id, h).
+  using ForkIdFn = std::function<uint32_t(uint64_t height)>;
 
   // Default time-to-live of a pooled tx, in hours.
   static constexpr unsigned int DEFAULT_MEMPOOL_EXPIRY_HOURS{336};
@@ -130,9 +133,10 @@ public:
           std::chrono::seconds expiry = DEFAULT_EXPIRY,
           HeightFn tip_height = nullptr,
           VerifierFn verify = nullptr,
-          uint32_t network_id = 3u)
+          uint32_t network_id = 3u,
+          ForkIdFn fork_id_fn = nullptr)
       : m_max_bytes(max_bytes), m_is_live(std::move(is_live)), m_expiry(expiry), m_tip_height(std::move(tip_height)),
-        m_verify(std::move(verify)), m_network_id(network_id) {}
+        m_verify(std::move(verify)), m_network_id(network_id), m_fork_id_fn(std::move(fork_id_fn)) {}
 
   // The signing-domain network this pool verifies signatures under.
   uint32_t NetworkId() const { return m_network_id; }
@@ -183,6 +187,11 @@ public:
   // Drops pooled txs whose live instance count is below their input multiplicity; keeps them
   // on oracle error.
   int EvictNonLive() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  // Re-checks pooled entries when the next-block fork_id changes (activation or reorg across one):
+  // re-verifies signatures under the active domain, evicts wrong-domain entries, and re-keys any
+  // surviving entries under their new txid. Returns the number of evicted entries.
+  int RevalidateForForkChange() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   // The configured byte cap this pool enforces.
   size_t MaxBytes() const { return m_max_bytes; }
@@ -244,12 +253,15 @@ private:
   const HeightFn m_tip_height;
   const VerifierFn m_verify;
   const uint32_t m_network_id;
+  const ForkIdFn m_fork_id_fn;
   size_t m_bytes GUARDED_BY(::cs_main){0};
   uint64_t m_next_seq GUARDED_BY(::cs_main){0};
   std::map<tx::Word, MempoolEntry> m_entries GUARDED_BY(::cs_main);
   std::map<tx::Word, tx::Word> m_spends GUARDED_BY(::cs_main);
   std::map<std::array<uint8_t, 32>, tx::Word> m_by_prefix GUARDED_BY(::cs_main);
 
+  uint64_t NextBlockHeight() const { return static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0); }
+  uint32_t ForkIdAt(uint64_t height) const;
   void Insert(MempoolEntry&& e) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void Erase(tx::Word txid) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void EvictLowestFeeWhileOver() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);

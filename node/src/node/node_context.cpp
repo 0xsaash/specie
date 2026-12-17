@@ -4756,7 +4756,12 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
   bool disconnected_any = false;
   // REORG-EFFECT-CELL: reorg-failed-payloads
   m_reorg_failed_payloads.clear();
-  for (const ::CBlockIndex* p = old_tip; p && p != fork; p = p->pprev) {
+  std::vector<const ::CBlockIndex*> disconnected;
+  for (const ::CBlockIndex* p = old_tip; p && p != fork; p = p->pprev)
+    disconnected.push_back(p);
+  // Process disconnected blocks oldest-first so re-admission visits earlier transactions first.
+  std::reverse(disconnected.begin(), disconnected.end());
+  for (const ::CBlockIndex* p : disconnected) {
     disconnected_any = true;
     const std::string hh = p->GetBlockHash().ToString();
     specie::tx::BlockBody db;
@@ -4825,6 +4830,8 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
 
   if (m_mempool && disconnected_any)
     m_mempool->EvictNonLive();
+  if (m_mempool)
+    m_mempool->RevalidateForForkChange();
 
   // REORG-EFFECT-CELL: mempool
   if (m_mempool)

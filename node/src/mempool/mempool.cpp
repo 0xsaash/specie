@@ -13,6 +13,7 @@
 
 #include <consensus/consensus_constants.h>
 #include <consensus/bridge_register_gate.hpp>
+#include <consensus/signing_domain.hpp>
 #include <ledger/ledger_abi.h>
 
 #include <util/time.h>
@@ -159,8 +160,13 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   const std::chrono::seconds now_s = GetTime<std::chrono::seconds>();
   const std::chrono::seconds ttl_cutoff = now_s - m_expiry;
 
+  const uint64_t next_h = NextBlockHeight();
+  const uint32_t fork_id = ForkIdAt(next_h);
+  uint32_t domain[4];
+  specie_core::domain_limbs_for(m_network_id, fork_id, domain);
+
   Word txid{};
-  if (!tx::Txid(t, m_network_id, static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0), txid))
+  if (!tx::TxidWithDomain(t, domain, txid))
     return AcceptResult::REJECT_STRUCTURE;
   if (!test_only) {
     auto it = m_entries.find(txid);
@@ -208,9 +214,7 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
 
   const std::string vkey = VerifiedKey(txid, t);
   if (!m_verified.count(vkey)) {
-    if (!(m_verify
-              ? m_verify(t)
-              : tx::VerifyTxSignatures(t, m_network_id, static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0))))
+    if (!(m_verify ? m_verify(t) : tx::VerifyTxSignaturesWithDomain(t, domain)))
       return AcceptResult::REJECT_SIGNATURE;
     if (m_verified.insert(vkey).second) {
       m_verified_fifo.push_back(vkey);
@@ -234,6 +238,7 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   e.bytes = new_bytes;
   e.input_commitments = commits;
   e.entry_time = GetTime<std::chrono::seconds>();
+  e.admitted_fork_id = fork_id;
   Insert(std::move(e));
 
   EvictLowestFeeWhileOver();
@@ -398,13 +403,72 @@ std::vector<Word> Mempool::Txids() const {
   return ids;
 }
 
+uint32_t Mempool::ForkIdAt(uint64_t height) const {
+  return m_fork_id_fn ? m_fork_id_fn(height) : specie_core::fork_id_at(m_network_id, height);
+}
+
+int Mempool::RevalidateForForkChange() {
+  AssertLockHeld(::cs_main);
+  if (m_entries.empty())
+    return 0;
+  const uint32_t cur_fork = ForkIdAt(NextBlockHeight());
+  bool any_stale = false;
+  for (const auto& [_, e] : m_entries) {
+    if (e.admitted_fork_id != cur_fork) {
+      any_stale = true;
+      break;
+    }
+  }
+  if (!any_stale)
+    return 0;
+
+  uint32_t domain[4];
+  specie_core::domain_limbs_for(m_network_id, cur_fork, domain);
+
+  std::vector<MempoolEntry> existing;
+  existing.reserve(m_entries.size());
+  for (auto& [_, e] : m_entries)
+    existing.push_back(std::move(e));
+  std::sort(existing.begin(), existing.end(), [](const MempoolEntry& a, const MempoolEntry& b) {
+    return a.seq < b.seq;
+  });
+
+  m_entries.clear();
+  m_spends.clear();
+  m_by_prefix.clear();
+  m_verified.clear();
+  m_verified_fifo.clear();
+  m_bytes = 0;
+
+  int evicted = 0;
+  for (auto& e : existing) {
+    Word new_id{};
+    if (!tx::TxidWithDomain(e.tx, domain, new_id)) {
+      ++evicted;
+      continue;
+    }
+    const bool sig_ok = m_verify ? m_verify(e.tx) : tx::VerifyTxSignaturesWithDomain(e.tx, domain);
+    if (!sig_ok) {
+      ++evicted;
+      continue;
+    }
+    e.txid = new_id;
+    e.admitted_fork_id = cur_fork;
+    Insert(std::move(e));
+  }
+  return evicted;
+}
+
 void Mempool::RemoveForBlock(const std::vector<tx::SpecieTransaction>& block_txs) {
   AssertLockHeld(::cs_main);
   std::set<Word> spent;
   std::set<Word> block_txids;
+  const uint64_t next_h = NextBlockHeight();
+  uint32_t domain[4];
+  specie_core::domain_limbs_for(m_network_id, ForkIdAt(next_h), domain);
   for (const auto& bt : block_txs) {
     Word id{};
-    if (tx::Txid(bt, m_network_id, static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0), id))
+    if (tx::TxidWithDomain(bt, domain, id))
       block_txids.insert(id);
     for (const auto& in : bt.inputs) {
       Word c{};
@@ -427,14 +491,19 @@ void Mempool::RemoveForBlock(const std::vector<tx::SpecieTransaction>& block_txs
   for (const auto& id : to_remove)
     Erase(id);
   EvictExpired();
+  RevalidateForForkChange();
 }
 
 std::vector<const MempoolEntry*> Mempool::RankedSelection(size_t max_bytes) const {
   AssertLockHeld(::cs_main);
+  const uint32_t cur_fork = ForkIdAt(NextBlockHeight());
   std::vector<const MempoolEntry*> ranked;
   ranked.reserve(m_entries.size());
-  for (const auto& [id, e] : m_entries)
+  for (const auto& [id, e] : m_entries) {
+    if (e.admitted_fork_id != cur_fork)
+      continue;
     ranked.push_back(&e);
+  }
   std::sort(ranked.begin(), ranked.end(), [](const MempoolEntry* a, const MempoolEntry* b) {
     if (FeerateLess(a->sec_fee, a->tx_load, b->sec_fee, b->tx_load))
       return false;

@@ -356,15 +356,15 @@ bool Commitment(uint64_t amount, const Word& owner, const Word& salt, Word& out)
   return true;
 }
 
-// Computes the transaction digest (txid) bound to the network id and fork id at height.
-bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Word& out) {
+// Computes the transaction digest (txid) bound to explicit 16-bit domain limbs [N0, N1, D0, D1].
+bool TxidWithDomain(const SpecieTransaction& tx, const uint32_t domain[4], Word& out) {
+  if (!domain)
+    return false;
+  for (int i = 0; i < 4; ++i)
+    if (domain[i] > 0xFFFFu)
+      return false;
   if (tx.inputs.size() > MAX_INPUTS || tx.outputs.size() > MAX_OUTPUTS)
     return false;
-  if (network_id != specie_core::NET_MAINNET && network_id != specie_core::NET_TESTNET &&
-      network_id != specie_core::NET_REGTEST)
-    return false;
-  uint32_t domain[4];
-  specie_core::domain_limbs(network_id, height, domain);
   if (tx.fee_max > A_MAX)
     return false;
   if (tx.expiry_height > A_MAX)
@@ -436,6 +436,16 @@ bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Wor
   return true;
 }
 
+// Computes the transaction digest (txid) bound to the network id and fork id at height.
+bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Word& out) {
+  if (network_id != specie_core::NET_MAINNET && network_id != specie_core::NET_TESTNET &&
+      network_id != specie_core::NET_REGTEST)
+    return false;
+  uint32_t domain[4];
+  specie_core::domain_limbs(network_id, height, domain);
+  return TxidWithDomain(tx, domain, out);
+}
+
 bool DeriveEffects(const SpecieTransaction& tx, std::vector<uint8_t>& out) {
   const uint32_t op_count = static_cast<uint32_t>(tx.inputs.size() + tx.outputs.size());
   std::vector<uint8_t> b;
@@ -459,15 +469,24 @@ bool DeriveEffects(const SpecieTransaction& tx, std::vector<uint8_t>& out) {
   return true;
 }
 
-bool VerifyTxSignatures(const SpecieTransaction& tx, uint32_t network_id, uint64_t height) {
+bool VerifyTxSignaturesWithDomain(const SpecieTransaction& tx, const uint32_t domain[4]) {
   Word txid;
-  if (!Txid(tx, network_id, height, txid))
+  if (!TxidWithDomain(tx, domain, txid))
     return false;
   for (const auto& in : tx.inputs) {
     if (!specie::ledger::VerifyTxSig(in.owner.data(), txid.data(), in.sig.data(), in.sig.size()))
       return false;
   }
   return true;
+}
+
+bool VerifyTxSignatures(const SpecieTransaction& tx, uint32_t network_id, uint64_t height) {
+  if (network_id != specie_core::NET_MAINNET && network_id != specie_core::NET_TESTNET &&
+      network_id != specie_core::NET_REGTEST)
+    return false;
+  uint32_t domain[4];
+  specie_core::domain_limbs(network_id, height, domain);
+  return VerifyTxSignaturesWithDomain(tx, domain);
 }
 
 // Derives the deterministic coinbase output salt from block height and output index.

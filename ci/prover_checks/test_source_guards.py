@@ -236,6 +236,31 @@ class SourceGuards(unittest.TestCase):
                         hits.append(f"{path.relative_to(ROOT)}:{lineno}: {code.strip()}")
         self.assertEqual([], hits, "reserved bridge-lock Reject ordinals (19/21/22) must never be raised by node code")
 
+    def test_cpp_and_rust_fork_schedules_match_entry_by_entry(self):
+        rust = (ROOT / "prover/validity/src/signing_domain.rs").read_text()
+        cpp = (ROOT / "node/consensus/signing_domain.hpp").read_text()
+
+        def parse_rust_pairs(pattern):
+            m = re.search(pattern, rust)
+            self.assertIsNotNone(m, f"missing Rust schedule: {pattern}")
+            return [(int(h), int(f)) for h, f in re.findall(r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(1))]
+
+        def parse_cpp_pairs(name):
+            m = re.search(rf"FORK_SCHEDULE_{name}\[\]\s*=\s*\{{(.*?)\}};", cpp, re.S)
+            self.assertIsNotNone(m, f"missing C++ schedule: FORK_SCHEDULE_{name}")
+            return [(int(h), int(f)) for h, f in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", m.group(1))]
+
+        for cpp_name, rs_pat in [
+            ("MAINNET", r"Network::Mainnet\s*=>\s*&\[([^\]]+)\]"),
+            ("TESTNET", r"Network::Testnet\s*=>\s*&\[([^\]]+)\]"),
+            ("REGTEST", r"Network::Regtest\s*=>\s*&\[([^\]]+)\]"),
+            ("TEST_ACTIVATION", r"TEST_SCHEDULE_WITH_ACTIVATION[^=]+=\s*&\[([^\]]+)\]"),
+        ]:
+            rs_entries = parse_rust_pairs(rs_pat)
+            cpp_entries = parse_cpp_pairs(cpp_name)
+            self.assertTrue(rs_entries, cpp_name)
+            self.assertEqual(rs_entries, cpp_entries, f"fork schedule drift on {cpp_name}")
+
 
 if __name__ == "__main__":
     unittest.main()
