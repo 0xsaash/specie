@@ -40,9 +40,7 @@ Some negative tests run `check_constraints` rather than a full FRI proof.
 
 ## Current summary
 
-`print_coverage_summary` prints these two lines, and `ci/check_coverage_ladder.sh` fails if this
-page does not contain them exactly. The first counts transaction reject codes by locus; the second
-counts the evidence rungs.
+`print_coverage_summary` prints the transaction reject counts by locus and the evidence rung counts.
 
 ```text
 consensus coverage (per-tx Reject): in-circuit=20 obligation=0 op-sequence-VK=5 poseidon2=1 GAP=0

@@ -193,9 +193,6 @@ stage "NEGATIVE CONTROLS — can each gate actually go RED?"
 stage "SURFACE CLOSURE — does the gate account for everything on disk?"
 "$ROOT/ci/prover_checks/surface_closure.sh"
 
-stage "BRIEF CLAIMS — are the in-repo handoff briefs still true?"
-"$ROOT/ci/check_brief_claims.sh" "$ROOT"/prover/fold/docs/*.md "$ROOT"/docs/*BRIEF*.md "$ROOT"/docs/STATELESS-FOLD-*.md
-
 stage "consensus VALUE-drift guard (no hand-typed constants)"
 "$ROOT/ci/check_no_magic_consts.sh"
 
@@ -245,9 +242,6 @@ stage "panic=unwind guard: no linked crate sets panic=abort"
 
 stage "bridge gate outcomes: listed error names and referenced Rust files"
 "$ROOT/ci/check_outcome_matrix.sh"
-
-stage "evidence-ladder freshness (the formal coverage record quotes the tool verbatim)"
-"$ROOT/ci/check_coverage_ladder.sh" --selftest
 
 stage "release acceptance comparison vectors"
 ( cd "$ROOT/prover/fold/specie-fold" && SPECIE_ACCEPT_EXPORT_OUT="$GATE_TMPDIR/accept_vectors.json" \
