@@ -19,6 +19,7 @@
 #include "specie/wallet/at_rest.h"
 #include "specie/wallet/coin_tracker.h"
 #include "specie/wallet/consts.h"
+#include "specie/wallet/fee_model.h"
 #include "specie/wallet/leaf_cursor.h"
 #include "specie/wallet/salt_source.h"
 
@@ -233,6 +234,9 @@ int main(int argc, char** argv) {
               r["stranded_coins"].getInt<int64_t>() == 0,
           "both coins swept in ONE tx (swept_coins=2, swept_units=80M, stranded=0)");
     Check(chain.broadcasts == 1, "exactly one broadcast");
+    const auto bindings = ctx.signer->bindings();
+    Check(!bindings.empty() && bindings.begin()->second.replay.fee_max == fee_for(2, 1) + 32'000,
+          "the signed sweep ceiling includes the security fee on both inputs");
     Check(ctx.used_coins.size() == 2 && ctx.pending_spends.size() == 2,
           "both inputs FROZEN (used) and marked pending after the broadcast");
     Check(sfs::exists(dir / "used.dat") && sfs::exists(dir / "pending") && !sfs::is_empty(dir / "pending"),

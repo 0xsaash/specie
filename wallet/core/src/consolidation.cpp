@@ -73,7 +73,7 @@ ConsolidationPlan ConsolidationPlanner::plan(const std::vector<Coin>& spendable,
 
       // tx.fee is a signed ceiling: the node burns a size-scaled realized fee that must not exceed it.
       // A flat ceiling would be rejected for multi-input transactions.
-      uint64_t fee = fee_ceiling_for(uint64_t(batch), 1, budget.base_fee);
+      const uint64_t fee = fee_ceiling_for(batch, 1, budget.base_fee) + security_fee_ceiling(sum, budget.height);
       if (p.txs.size() + 1 > budget.max_txs || p.total_fee + fee > budget.max_total_fee) {
         p.budget_limited = true;
         stop = true;
@@ -82,10 +82,9 @@ ConsolidationPlan ConsolidationPlanner::plan(const std::vector<Coin>& spendable,
         break;
       }
 
-      const uint64_t sec = sec_fee_at_height(sum, budget.height);
       // The node floats the output to sum - realized fee - security fee; at the ceiling it must still
       // be at least FLOOR, or the signed inputs become unspendable.
-      if (sum < fee + uint64_t(FLOOR_UNITS) + sec) {
+      if (sum < fee + uint64_t(FLOOR_UNITS)) {
         for (size_t j = 0; j < batch; ++j)
           next.push_back(work[i + j]);
         i += batch;

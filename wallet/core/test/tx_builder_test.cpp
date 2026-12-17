@@ -263,7 +263,14 @@ int main() {
     rhi.base_fee = 20000;
     const uint64_t fee_hi = b.build_bridge_lock({mkcoin(2000000, 64)}, rhi).fee;
     const uint64_t sec = specie::wallet::sec_fee_at_height(2000000, 0);
-    CHECK_MSG(fee_lo == 7527 + sec && fee_hi == 20000 + sec && fee_hi > fee_lo,
+    rhi.height = 7 * HALVING_INTERVAL_BLOCKS - EXPIRY_DELTA_BLOCKS;
+    const auto at_epoch = b.build_bridge_lock({mkcoin(2000000, 64)}, rhi);
+    CHECK(at_epoch.fee == 22500 + 2400);
+    BuildRequest payment{R, 1'000'000, CHG, std::nullopt, 0};
+    payment.height = rhi.height;
+    const auto pay = b.build_autosized({mkcoin(2000000, 63)}, payment, 20000);
+    CHECK(pay.fee == 22500 + 2400);
+    CHECK_MSG(fee_lo == 7527 + sec && fee_hi == 22500 + sec && fee_hi > fee_lo,
               "high baseFee raises the bridge fee_max to the node's realized fee + sec (was: rate-1 floor -> frozen)");
   }
 

@@ -2956,7 +2956,7 @@ RPCMethod bridgelock() {
         for (auto first = spend.begin(); first != spend.end();) {
           if (!picked.empty()) {
             const uint64_t cur_fee = fee_ceiling_for(picked.size(), 1, br.base_fee, 2);
-            const uint64_t cur_sec = sec_fee_at_height(sum, tip);
+            const uint64_t cur_sec = security_fee_ceiling(sum, tip);
             // Cover more than a_lock plus fee: the lock's only output is floating change and must meet FLOOR.
             if (sum >= br.a_lock + cur_fee + cur_sec + uint64_t(FLOOR_UNITS))
               break;
@@ -3456,12 +3456,11 @@ UniValue sweep_selected(WalletContext& w,
   const uint32_t outputs = sweep_output_count(sum);
   if (outputs > MAX_OUTPUTS)
     throw JSONRPCError(RPC_WALLET_ERROR, "TWIN_OUTPUT_LIMIT: sweep exceeds the available output capacity");
-  tx.fee = fee_ceiling_for(sel.size(), outputs, base_fee);
+  tx.fee = fee_ceiling_for(sel.size(), outputs, base_fee) + security_fee_ceiling(sum, tip);
   tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
   specie::walletd::stamp_signing_domain(tx, w.net, tip);
-  const uint64_t sec = specie::wallet::sec_fee_at_height(sum, tip);
   const uint64_t fixed = sum / outputs;
-  if (tx.fee > uint64_t(A_MAX) || fixed < tx.fee + uint64_t(FLOOR_UNITS) + sec)
+  if (tx.fee > uint64_t(A_MAX) || fixed < tx.fee + uint64_t(FLOOR_UNITS))
     throw JSONRPCError(RPC_WALLET_ERROR, "NOTHING_TO_SWEEP: swept value does not clear fee + FLOOR + security fee");
   const auto owner = w.km->peek_change().owner;
   const auto path = w.km->locate_owner(sel.front().owner);

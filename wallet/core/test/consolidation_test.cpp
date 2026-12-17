@@ -75,7 +75,10 @@ int main() {
     CHECK(p.txs.size() == 4);
     CHECK(p.rounds == 2);
     CHECK(p.projected_coin_count == 1);
-    CHECK(p.total_fee == 2 * fee_for(MAX_INPUTS, 1) + fee_for(2, 1) + fee_for(3, 1));
+    uint64_t expected_fees = 0;
+    for (const auto& tx : p.txs)
+      expected_fees += fee_for(tx.input_commitments.size(), 1) + sec_fee_at_height(tx.output_amount + tx.fee, 0);
+    CHECK(p.total_fee == expected_fees);
     CHECK(!p.budget_limited);
     CHECK(conserves(start, p));
   }
@@ -88,8 +91,9 @@ int main() {
     ConsolidationBudget bh;
     bh.base_fee = 20000;
     auto ph = planner.plan(start, DEST, bh);
-    CHECK_MSG(p0.total_fee == fee_for(MAX_INPUTS, 1) && ph.total_fee == fee_ceiling_for(MAX_INPUTS, 1, 20000) &&
-                  ph.total_fee > p0.total_fee,
+    const uint64_t security = sec_fee_at_height(MAX_INPUTS * 10'000'000ull, 0);
+    CHECK_MSG(p0.total_fee == fee_for(MAX_INPUTS, 1) + security &&
+                  ph.total_fee == realized_fee_for(MAX_INPUTS, 1, 22500) + security && ph.total_fee > p0.total_fee,
               "high baseFee raises the consolidation fee_max ceiling (was: rate-1 -> frozen)");
   }
 

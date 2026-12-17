@@ -56,6 +56,11 @@ inline uint64_t sec_fee_at_height(uint64_t sum_in, uint64_t height) {
   return sec_fee_units(sum_in, epoch_for_height(height));
 }
 
+// The security rate never decreases over the current schedule. Include the last valid block.
+inline uint64_t security_fee_ceiling(uint64_t sum_in, uint64_t tip) {
+  return sec_fee_at_height(sum_in, std::min(tip, uint64_t(A_MAX)) + EXPIRY_DELTA_BLOCKS);
+}
+
 inline uint64_t version_extra_vbytes(uint32_t version) {
   return version == 2 ? FEE_V2_EXTRA_VBYTES : (version == 3 ? FEE_V3_EXTRA_VBYTES : 0);
 }
@@ -80,10 +85,14 @@ inline uint64_t realized_fee_for(uint64_t input_count, uint64_t output_count, ui
   return uint64_t((unsigned __int128)base_fee * vsize_for(input_count, output_count, version) / VSIZE_REF);
 }
 
-// Upper bound for fee_max: the larger of the wallet fee and the realized fee.
+// Reserve one full block of base-fee growth at twice the congestion target.
+inline constexpr uint64_t BASE_FEE_CHANGE_DENOM = 8;
 inline uint64_t fee_ceiling_for(uint64_t input_count, uint64_t output_count, uint64_t base_fee, uint32_t version = 1) {
+  base_fee = std::min(base_fee, uint64_t(A_MAX));
+  const uint64_t growth = std::max<uint64_t>(1, base_fee / BASE_FEE_CHANGE_DENOM);
+  const uint64_t next = std::min(base_fee + growth, uint64_t(A_MAX));
   return std::max(fee_for(input_count, output_count, FEE_RATE_DEFAULT, version),
-                  realized_fee_for(input_count, output_count, base_fee, version));
+                  realized_fee_for(input_count, output_count, next, version));
 }
 
 }
