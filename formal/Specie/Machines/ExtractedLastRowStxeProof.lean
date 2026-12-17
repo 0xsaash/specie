@@ -22,4 +22,17 @@ theorem extracted_a54_padding_stxe_zero (l n lp np pub_ : Row) (FIRST LAST TRANS
   simp only [ogc14, hlast, hnot] at h
   omega
 
+/-- The exact-fill backstop: on the last row the products STXEW * SLKTX and STXEW * SRGTX
+    vanish, so a lock or register transaction cannot end on the trace's final row
+    (`block_tx24.rs`, the two `when_last_row` product gates). Hypotheses are the gate
+    polynomials as `Sat` instantiates them at the last row; once the rebake re-extracts the
+    region, consumers obtain them from `Specie.Composition.lastRowStxeGates`. -/
+theorem extracted_last_row_lock_reg_end (l n lp np pub_ : Row) (FIRST LAST TRANS : Int)
+    (hlast : LAST = 1)
+    (hlk : (LAST * ((l c_STXEW) * (l c_SLKTX))) = 0)
+    (hrg : (LAST * ((l c_STXEW) * (l c_SRGTX))) = 0) :
+    (l c_STXEW) * (l c_SLKTX) = 0 ∧ (l c_STXEW) * (l c_SRGTX) = 0 := by
+  subst hlast
+  exact ⟨by omega, by omega⟩
+
 end Specie.Extracted.LastRowStxe
