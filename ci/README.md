@@ -46,6 +46,19 @@ In test builds, `SPECIE_FOLD_SAMPLE_CACHE=1` with `SPECIE_FOLD_CACHE_DIR` set re
 between runs. Each sample is keyed by a digest of the compiled source, dependencies, compiler and
 build settings, and is verified before use. Production builds do not include the sample cache.
 
+## Optional product checks
+
+Run `bash ci/formal_audit_per_kind.sh` after changing a reference-chain variant or its generator.
+It runs six fixture lanes covering register, lock, release, three-output spend, two coinbase outputs,
+and two matured coins. Each lane checks the fixture prefix and executes its Lean driver. The public
+generator check verifies the generated files on each change. Executing the fixture proofs requires
+the separate per-kind command and a built Lean checkout.
+
+To reproduce the op-stream corpus, set `OP_STREAM_FRESH=1` when running the prover gate.
+The wrap-verifier matrix has a different trigger. The prover gate checks its profile pin on each
+change. When the deployed profile changes, run `SPECIE_FOLD_PROD=1 python3 ci/mutants_fold_wrap.py`
+and refresh `ci/wrap_matrix_evidence.pin`.
+
 ## Tools
 
 | Checks | Need |
