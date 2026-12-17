@@ -226,8 +226,11 @@ void BlockDB::WriteTxLocations(const std::vector<std::array<uint8_t, 48>>& txids
     throw dbwrapper_error("BlockDB: injected tx-location write failure (test)");
   CDBBatch batch(m_impl->db);
   const Bytes bh(block_hash32.begin(), block_hash32.end());
-  for (const auto& id : txids)
-    batch.Write(TxLocKey(id), bh);
+  for (const auto& id : txids) {
+    const auto key = TxLocKey(id);
+    if (!m_impl->db.Exists(key))
+      batch.Write(key, bh);
+  }
   m_impl->db.WriteBatch(batch, false);
 }
 
@@ -239,14 +242,18 @@ bool BlockDB::ReadTxLocation(std::span<const uint8_t> txid48, std::array<uint8_t
   return true;
 }
 
-void BlockDB::EraseTxLocations(const std::vector<std::array<uint8_t, 48>>& txids) {
+void BlockDB::EraseTxLocations(const std::vector<std::array<uint8_t, 48>>& txids,
+                               std::span<const uint8_t> block_hash32) {
   if (txids.empty())
     return;
   if (m_test_fail_txloc)
     throw dbwrapper_error("BlockDB: injected tx-location erase failure (test)");
   CDBBatch batch(m_impl->db);
-  for (const auto& id : txids)
-    batch.Erase(TxLocKey(id));
+  for (const auto& id : txids) {
+    std::array<uint8_t, 32> indexed{};
+    if (ReadTxLocation(id, indexed) && std::ranges::equal(indexed, block_hash32))
+      batch.Erase(TxLocKey(id));
+  }
   m_impl->db.WriteBatch(batch, false);
 }
 

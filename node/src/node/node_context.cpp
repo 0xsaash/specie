@@ -2731,13 +2731,11 @@ void NodeContext::PersistTxLocations(const std::string& block_hash_hex,
     }
   }
   try {
-    if (erase) {
-      m_db->EraseTxLocations(ids);
-      return;
-    }
-    std::array<uint8_t, 32> bh{};
-    std::memcpy(bh.data(), parsed->begin(), 32);
-    m_db->WriteTxLocations(ids, std::span<const uint8_t>(bh.data(), 32));
+    const std::span<const uint8_t> block_hash(parsed->begin(), parsed->size());
+    if (erase)
+      m_db->EraseTxLocations(ids, block_hash);
+    else
+      m_db->WriteTxLocations(ids, block_hash);
   } catch (const std::exception& e) {
     LOG_WARN("tx-location index {} FAILED for block {} ({}) — auxiliary lookup index, continuing "
              "(GetConfirmedTx re-checks the active chain)",
@@ -2788,8 +2786,6 @@ void NodeContext::IndexConfirmedBlock(const std::string& block_hash_hex, int hei
 }
 
 void NodeContext::UnindexBlock(const std::string& block_hash_hex) {
-  if (auto it = m_blockindex.find(block_hash_hex); it != m_blockindex.end())
-    PersistTxLocations(block_hash_hex, it->second.second, static_cast<uint64_t>(it->second.first), true);
   EraseIndexed(block_hash_hex);
   for (auto it = m_index_order.begin(); it != m_index_order.end(); ++it) {
     if (*it == block_hash_hex) {
@@ -4738,6 +4734,7 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
     specie::tx::BlockBody db;
     int h{};
     if (GetBlockBody(hh, db, h)) {
+      PersistTxLocations(hh, db, static_cast<uint64_t>(h), true);
       if (p->nStatus & BLOCK_FAILED_VALID) {
         const auto pr = specie::ledger::ComputePayloadRoot(db);
         uint256 proot;
@@ -4777,7 +4774,12 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
     RefreshAggEpisode();
   }
 
-  for (const ::CBlockIndex* p = new_tip; p && p != fork; p = p->pprev) {
+  // Connect in height order so a repeated txid is indexed under its first block on this branch.
+  std::vector<const ::CBlockIndex*> connected;
+  for (const ::CBlockIndex* p = new_tip; p && p != fork; p = p->pprev)
+    connected.push_back(p);
+  for (auto it = connected.rbegin(); it != connected.rend(); ++it) {
+    const ::CBlockIndex* p = *it;
     const std::string hh = p->GetBlockHash().ToString();
     specie::tx::BlockBody cb;
     int h{};

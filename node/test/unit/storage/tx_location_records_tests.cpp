@@ -8,7 +8,7 @@
 // chain is an expected state. The reader's active-chain check is therefore load-bearing: it alone
 // prevents reporting a reorged-out transaction as confirmed. These tests pin the record layer's
 // half of that contract: round-trip, erase, erasing absent records, stale resolution, reopen,
-// rewrite under another block, empty lists, and wrong-size stored values.
+// multiple inclusions, empty lists, and wrong-size stored values.
 
 #include <storage/block_db.hpp>
 
@@ -92,7 +92,7 @@ BOOST_AUTO_TEST_CASE(erase_removes_only_the_named_records) {
   db.WriteTxLocations(a_ids, blk_a);
   db.WriteTxLocations(b_ids, blk_b);
 
-  db.EraseTxLocations(a_ids);
+  db.EraseTxLocations(a_ids, blk_a);
 
   std::array<uint8_t, 32> got{};
   for (const auto& id : a_ids)
@@ -108,7 +108,7 @@ BOOST_AUTO_TEST_CASE(erasing_absent_records_is_a_noop) {
   specie::storage::BlockDB db(dir, false, true);
 
   db.WriteTxLocations({Txid(0x10)}, Blk(0xB0));
-  db.EraseTxLocations({Txid(0x99), Txid(0xAA)});
+  db.EraseTxLocations({Txid(0x99), Txid(0xAA)}, Blk(0xB0));
 
   std::array<uint8_t, 32> got{};
   BOOST_CHECK_MESSAGE(db.ReadTxLocation(Txid(0x10), got), "the untouched record must survive");
@@ -137,7 +137,7 @@ BOOST_AUTO_TEST_CASE(records_survive_a_reopen) {
   {
     specie::storage::BlockDB db(dir, false, true);
     db.WriteTxLocations({id, erased}, blk);
-    db.EraseTxLocations({erased});
+    db.EraseTxLocations({erased}, blk);
   }
   {
     specie::storage::BlockDB db(dir, false, false);
@@ -149,20 +149,35 @@ BOOST_AUTO_TEST_CASE(records_survive_a_reopen) {
   }
 }
 
-BOOST_AUTO_TEST_CASE(a_rewrite_under_another_block_replaces_the_location) {
-  const sfs::path dir = Fresh("specie-txloc-rewrite");
+BOOST_AUTO_TEST_CASE(later_inclusion_and_its_disconnect_preserve_the_first_location) {
+  const sfs::path dir = Fresh("specie-txloc-first-inclusion");
   specie::storage::BlockDB db(dir, false, true);
-  const auto id = Txid(0x31);
-  db.WriteTxLocations({id}, Blk(0xA0));
-  db.WriteTxLocations({id}, Blk(0xB0));
-  std::array<uint8_t, 32> got{};
-  BOOST_REQUIRE(db.ReadTxLocation(id, got));
-  BOOST_CHECK_MESSAGE(got == Blk(0xB0), "the latest connect names the block");
+  const auto first = Blk(0xA0), later = Blk(0xB0);
+  const auto shared = Txid(0x31), later_only = Txid(0x51);
+  db.WriteTxLocations({shared}, first);
+  db.WriteTxLocations({shared, later_only}, later);
 
-  db.WriteTxLocations({}, Blk(0xC0));
-  db.EraseTxLocations({});
-  BOOST_REQUIRE(db.ReadTxLocation(id, got));
-  BOOST_CHECK_MESSAGE(got == Blk(0xB0), "empty write and erase lists change nothing");
+  std::array<uint8_t, 32> got{};
+  BOOST_REQUIRE(db.ReadTxLocation(shared, got));
+  BOOST_CHECK(got == first);
+  BOOST_REQUIRE(db.ReadTxLocation(later_only, got));
+  BOOST_CHECK(got == later);
+
+  db.EraseTxLocations({shared, later_only}, later);
+  BOOST_REQUIRE(db.ReadTxLocation(shared, got));
+  BOOST_CHECK(got == first);
+  BOOST_CHECK(!db.ReadTxLocation(later_only, got));
+
+  db.WriteTxLocations({}, later);
+  db.EraseTxLocations({}, first);
+  BOOST_REQUIRE(db.ReadTxLocation(shared, got));
+  BOOST_CHECK(got == first);
+
+  db.EraseTxLocations({shared}, first);
+  BOOST_CHECK(!db.ReadTxLocation(shared, got));
+  db.WriteTxLocations({shared}, later);
+  BOOST_REQUIRE(db.ReadTxLocation(shared, got));
+  BOOST_CHECK(got == later);
 }
 
 // A stored value that is not exactly 32 bytes is a miss and leaves the caller's buffer untouched.
