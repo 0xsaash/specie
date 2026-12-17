@@ -37,7 +37,16 @@ const _: () = assert!(
 
 const UNITS_PER_COIN: u64 = 1_000_000;
 
-const EXPORT_VERSION: u32 = 119;
+// EXPORT_VERSION 120 (circuit-rebake 2026-12-16):
+//   mainnet fold VK e1582045e24bfd72a414ce0948d380df28c267569a03d452fb0df5c2c771830f
+//     (supersedes 9582f9fbbe396463…)
+//   regtest fold VK 060db0266c21b2bc11541edb35824ac6e33112934b27bb5d7140ac9e4d7eb67e
+//   NODE IMPACT: C-ABI accept takes network_id; verifier snapshot rotated;
+//     consensus_constants.h unchanged.
+//   BLOCK AIR: block_tx24 fingerprint content=528c43630a51e1b4 unchanged vs parent.
+//   Bridge-block AIR and burn-attest fold circuit moved (A6 domain-bound burns;
+//     nonzero chain id).
+const EXPORT_VERSION: u32 = 120;
 // spec: def:nbits, def:releaseleaf
 const SPEC_VERSION: &str = "1.7";
 const RULES_VERSION: u32 = specie_prover::header::RULES_VERSION;
