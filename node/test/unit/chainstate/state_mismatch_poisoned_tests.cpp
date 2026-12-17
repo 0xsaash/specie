@@ -77,7 +77,7 @@ struct RevertFailState final : specie::ledger::ICoinState {
   Status Checkpoint() override { return Status::OK; }
   Word PersistedRoot() const override { return Word{}; }
   bool Contains(const uint8_t*) const override { return false; }
-  Word Root() const override { return Word{}; }
+  Word Root() const override { return specie::consensus::RGenesisStateRootBytes(); }
   bool Reopen() override {
     reopened = true;
     return true;
@@ -152,7 +152,7 @@ struct ValueGateState final : specie::ledger::ICoinState {
   Status Checkpoint() override { return Status::OK; }
   Word PersistedRoot() const override { return Word{}; }
   bool Contains(const uint8_t*) const override { return false; }
-  Word Root() const override { return Word{}; }
+  Word Root() const override { return specie::consensus::RGenesisStateRootBytes(); }
   bool Reopen() override {
     reopened = true;
     return true;
@@ -906,6 +906,49 @@ BOOST_AUTO_TEST_CASE(non_ok_consistency_check_does_not_latch_success_for_a_later
       "and the second halt came from actually RE-running the check (not a cached non-Ok) — expected 2 check "
       "calls, got "
           << o.checks);
+}
+
+BOOST_AUTO_TEST_CASE(on_connect_poisons_when_live_coin_state_diverges_from_parent_root) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-connect-parent-root-mismatch";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  ValueGateState eng;
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+
+  specie::ledger::Word wrong_parent{};
+  wrong_parent.fill(0x55);
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(wrong_parent);
+
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x10);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(wrong_parent);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(cbb);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+  sink.SetPendingPayload(key, body, std::vector<uint8_t>(4, 0x00));
+
+  const Result r = sink.OnConnect(blk1);
+  BOOST_CHECK_MESSAGE(
+      r == Result::ENGINE_POISONED,
+      "live coin-state root diverging from pprev->stateRoot must halt (ENGINE_POISONED), never connect or condemn");
+  BOOST_CHECK(!eng.checked);
+  sfs::remove_all(tmp);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

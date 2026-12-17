@@ -66,6 +66,8 @@ public:
   // Returns the registered release verifier commitment and burn contract, if recorded.
   [[nodiscard]] std::optional<RegWords> RegWordsFor(const Word& chain_id) const;
   [[nodiscard]] std::optional<Word> AnchorFor(const Word& chain_id) const;
+  // True iff every non-sentinel registered chain has its registration words recorded.
+  [[nodiscard]] bool HasCompleteRegWords() const;
 
   // Test only: sets registration words in memory; does not survive reopen.
   void SeedRegWordsForTest(const Word& chain_id, const Word& vk_commit, const Word& burn_contract) {

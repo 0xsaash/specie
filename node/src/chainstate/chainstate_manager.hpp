@@ -164,6 +164,8 @@ public:
 
   // True once a fatal chainstate or state-commit error has been latched.
   bool HadFatalError() const { return m_fatal_error.load(std::memory_order_acquire); }
+  // True once ActivateBestChain stopped because the network expiration height was reached.
+  bool NetworkExpired() const { return m_network_expired.load(std::memory_order_acquire); }
   // Latches the fatal-error state so further chain transitions are refused.
   void LatchFatalError() { m_fatal_error.store(true, std::memory_order_release); }
 
@@ -298,6 +300,7 @@ private:
   std::atomic<IChainSignalSink*> m_signal_sink{nullptr};
   kernel::Notifications* m_notifications{nullptr};
   std::atomic<bool> m_fatal_error{false};
+  std::atomic<bool> m_network_expired{false};
 
   void EmitFatalError(const std::string& debug_message, const std::string& user_action);
 

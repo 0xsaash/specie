@@ -771,6 +771,18 @@ bool NodeContext::Startup() {
                   "bridgeRoot no other node computes.");
         return false;
       }
+    } else if (!at_genesis && !m_bridge->HasCompleteRegWords()) {
+      const bool is_regtest = (m_params.GetChainType() == specie::chainstate::ChainType::REGTEST);
+      LOG_WARN("bridge: durable state is missing registration words for one or more chains — rebuilding from chain");
+      const std::vector<uint8_t> saved_blob = m_bridge->EncodeSnapshotBlob();
+      if (!RebuildBridgeFromChain()) {
+        if (!is_regtest) {
+          LOG_ERROR("FATAL: bridge state could not be rebuilt to restore missing registration words.");
+          return false;
+        }
+        LOG_WARN("bridge: regtest seeded bridge state has no on-chain registration txs; keeping root-matching state");
+        (void)m_bridge->LoadSnapshotBlob(saved_blob);
+      }
     }
   }
 
@@ -779,8 +791,14 @@ bool NodeContext::Startup() {
   if (recovered) {
     const ::CBlockIndex* pre_tip = m_chainstate->ActiveTip();
     if (!m_chainstate->ActivateBestChain(nullptr)) {
-      LOG_WARN("startup re-activation did not complete (system-error already fatal, or network expired) — "
-               "holding at the committed tip");
+      if (m_chainstate->HadFatalError() && !m_chainstate->NetworkExpired()) {
+        LOG_ERROR("FATAL: startup re-activation latched a fatal error — refusing to start node");
+        return false;
+      }
+      LOG_WARN("startup re-activation did not complete (network expired) — holding at the committed tip");
+    } else if (m_chainstate->HadFatalError()) {
+      LOG_ERROR("FATAL: startup re-activation latched a fatal error — refusing to start node");
+      return false;
     }
     const ::CBlockIndex* post_tip = m_chainstate->ActiveTip();
     if (post_tip && post_tip != pre_tip)

@@ -470,6 +470,20 @@ std::optional<BridgeState::RegWords> BridgeState::RegWordsFor(const Word& chain_
   return RegWords{it->second.release_vk_commit, it->second.burn_contract};
 }
 
+bool BridgeState::HasCompleteRegWords() const {
+  if (m_registry.leaves.size() < 1)
+    return false;
+  if (m_reg_words.size() + 1 != m_registry.leaves.size())
+    return false;
+  for (const auto& [idx, entry] : m_registry.leaves) {
+    if (idx == 0)
+      continue;
+    if (m_reg_words.find(ToWord(entry.chain_id)) == m_reg_words.end())
+      return false;
+  }
+  return true;
+}
+
 std::optional<BridgeState::Word> BridgeState::AnchorFor(const Word& chain_id) const {
   const uint64_t i = m_registry.index_of(ToLimbs(chain_id));
   if (i == UINT64_MAX)

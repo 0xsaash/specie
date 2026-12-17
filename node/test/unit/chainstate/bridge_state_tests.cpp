@@ -1541,4 +1541,23 @@ BOOST_AUTO_TEST_CASE(decode_rejects_corrupt_append_counters_and_slot_gaps) {
   sfs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(has_complete_reg_words_detects_missing_registration_params) {
+  BridgeState bs;
+  BOOST_CHECK_MESSAGE(bs.HasCompleteRegWords(), "genesis sentinel-only registry has complete reg_words");
+
+  BridgeState::RegParams p{};
+  p.burn_contract = W(0x21);
+  p.anchor_genesis = W(0x22);
+  p.recovery_rule = W(0x23);
+  p.release_vk_commit = W(0x24);
+  p.envelope_version = 1;
+  p.staleness_window = 100;
+  (void)bs.SeedRegParamsForTest(p);
+  BOOST_CHECK_MESSAGE(bs.HasCompleteRegWords(), "registered chain with reg_words is complete");
+
+  BOOST_REQUIRE(bs.RegisterChain(W(0x99), W(0x11)));
+  BOOST_CHECK_MESSAGE(!bs.HasCompleteRegWords(),
+                      "registered chain lacking reg_words must fail completeness so startup rebuilds");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

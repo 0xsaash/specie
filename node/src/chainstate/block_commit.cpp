@@ -150,15 +150,29 @@ CommitResult BlockCommit::Connect(uint64_t height,
       const auto bridge_err =
           m_bridge->ApplyBlock(bb, fee_burned, height, m_release_verifier, m_require_release_verify);
       if (bridge_err != BridgeState::ApplyError::Ok) {
-        if (bridge_err == BridgeState::ApplyError::VerifierUnavailable ||
-            bridge_err == BridgeState::ApplyError::LocalStateMissing) {
+        switch (bridge_err) {
+        case BridgeState::ApplyError::Ok:
+          break;
+        case BridgeState::ApplyError::VerifierUnavailable:
+        case BridgeState::ApplyError::LocalStateMissing:
+        case BridgeState::ApplyError::Internal:
           return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
-        }
-        if (bridge_err == BridgeState::ApplyError::BadReleaseProof ||
-            (bridge_err == BridgeState::ApplyError::NotRegistered && !bb.releases.empty())) {
+        case BridgeState::ApplyError::BadReleaseProof:
           return CommitResult::VALUE_FAIL;
+        case BridgeState::ApplyError::NotRegistered:
+          return !bb.releases.empty() ? CommitResult::VALUE_FAIL : CommitResult::BRIDGE_MISMATCH;
+        case BridgeState::ApplyError::EnvelopeViolation:
+        case BridgeState::ApplyError::Duplicate:
+        case BridgeState::ApplyError::FeeInsufficient:
+        case BridgeState::ApplyError::BelowFee:
+        case BridgeState::ApplyError::InactivePool:
+        case BridgeState::ApplyError::ReserveUnderflow:
+        case BridgeState::ApplyError::ReplayedNullifier:
+        case BridgeState::ApplyError::AmountRange:
+        case BridgeState::ApplyError::AmountLimitExceeded:
+          return CommitResult::BRIDGE_MISMATCH;
         }
-        return CommitResult::BRIDGE_MISMATCH;
+        return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
       }
       if (!expected_bridge_root48.empty()) {
         Word bd{};

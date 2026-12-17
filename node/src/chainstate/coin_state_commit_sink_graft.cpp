@@ -220,6 +220,31 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
     break;
   }
 
+  if (index.pprev) {
+    try {
+      const specie::ledger::Word live_root = m_state.Root();
+      if (std::memcmp(live_root.data(), index.pprev->stateRoot.data(), live_root.size()) != 0) {
+        std::fprintf(stderr,
+                     "FATAL: connect at height %d — live coin-state root does not match parent stateRoot. "
+                     "Treating as OUR corruption; refusing to connect or condemn; halting. Rebuild: delete "
+                     "the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                     index.nHeight);
+        return Result::ENGINE_POISONED;
+      }
+    } catch (const std::exception& e) {
+      std::fprintf(stderr,
+                   "FATAL: connect at height %d — live coin-state Root() FAULTED (%s). Halting.\n",
+                   index.nHeight,
+                   e.what());
+      return Result::ENGINE_POISONED;
+    } catch (...) {
+      std::fprintf(stderr,
+                   "FATAL: connect at height %d — live coin-state Root() FAULTED (unknown error). Halting.\n",
+                   index.nHeight);
+      return Result::ENGINE_POISONED;
+    }
+  }
+
   const uint64_t height = static_cast<uint64_t>(index.nHeight);
   const uint256 bh = index.GetBlockHash();
   const uint384 expected_root = index.stateRoot;

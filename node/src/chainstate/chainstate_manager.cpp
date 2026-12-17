@@ -205,6 +205,7 @@ bool ChainstateManager::IsNetworkExpired() {
 
   if (height >= static_cast<int>(expiration)) {
     LOG_CHAIN_ERROR("Network expiration block {} reached. Please update to the latest version.", expiration);
+    m_network_expired.store(true, std::memory_order_release);
     EmitFatalError(fmt::format("Network expiration block {} reached", expiration),
                                               "Please update to the latest version.");
     return true;
@@ -761,22 +762,29 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
       return ConnectStatus::INVALID;
     }
     const auto cr = m_commit_sink->OnConnect(*pindexNew);
-    if (cr == IStateCommitSink::Result::REJECT_INVALID) {
+    // EXHAUSTIVE: no default case, so -Wswitch flags any new IStateCommitSink::Result value.
+    switch (cr) {
+    case IStateCommitSink::Result::COMMITTED:
+      break;
+    case IStateCommitSink::Result::REJECT_INVALID:
       LOG_CHAIN_ERROR("ConnectTip: block invalid (state-root/signature) at height {} hash {}",
                       pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
       return ConnectStatus::INVALID;
-    }
-    if (cr == IStateCommitSink::Result::ENGINE_POISONED) {
+    case IStateCommitSink::Result::ENGINE_POISONED:
       LOG_CHAIN_ERROR("ConnectTip: coin state poisoned at height {} hash {}",
                       pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
       return ConnectStatus::FATAL;
-    }
-    if (cr == IStateCommitSink::Result::BODY_MISMATCH) {
+    case IStateCommitSink::Result::BODY_MISMATCH:
       LOG_CHAIN_ERROR("ConnectTip: stored body does not reproduce header at height {} hash {} — PARKING "
                       "(not condemning: the body may be tampered/wrong; the header is PoW-valid). CS-H2.",
                       pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
       m_reconstruct_failed.insert(pindexNew);
       return ConnectStatus::ABORT_BODY_MISMATCH;
+    }
+    if (cr != IStateCommitSink::Result::COMMITTED) {
+      LOG_CHAIN_ERROR("ConnectTip: unexpected commit sink result ({}) at height {} hash {} — HALTING",
+                      static_cast<int>(cr), pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
+      return ConnectStatus::FATAL;
     }
     IdxRaiseFullyValid(pindexNew);
     m_coverage_latched.insert(pindexNew);
