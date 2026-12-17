@@ -26,8 +26,10 @@ GATE_TIER=fast bash ci/gate.sh
 bash ci/gate.sh --plan        # print the component commands without running them
 ```
 
-`bash ci/formal_audit.sh` has no workflow and is run by hand. It runs every Lean lane and takes about
-three hours on a 40-core machine.
+`bash ci/formal_audit.sh` has no workflow and is run by hand. Run it once before launch on the
+committed candidate. Every audit lane runs from source. Set `FORMAL_AUDIT_OUT_DIR` to retain
+`formal-audit-evidence.json` and its log archive together. Exit 0 means GREEN, 3 means
+CONDITIONAL (declared obligations), 1 means FAILED, and 2 means the audit could not run.
 
 `GATE_TIER=full GATE_HEAVY=1 bash ci/gate.sh` adds the heavy proof tests and production-key checks.
 It needs a large machine and several hours. Setting the `GATE_SHARD_*` variables splits it across

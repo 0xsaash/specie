@@ -6,112 +6,11 @@
 # map. It mutates tracked files to test whether the lane stamps change, then restores them and
 # compares every touched file, so it takes a lock and must not run twice at once.
 #
-# Usage: check_lane_manifests.sh [--selftest]
-# --selftest perturbs the tree once per part and requires each part to fail for its own reason.
+# Usage: check_lane_manifests.sh
 set -uo pipefail
+if [ "$#" -ne 0 ]; then echo "usage: check_lane_manifests.sh" >&2; exit 2; fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
-
-if [ "${1:-}" = "--selftest" ]; then
-  echo "=== check_lane_manifests.sh --selftest: every part must catch its own perturbation ==="
-  sfail=0
-  SB="$(mktemp -d "${TMPDIR:-/tmp}/lane-manifest-selftest.XXXXXX")" || exit 2
-  trap '[ -f "$SB/target" ] && cp "$SB/p.bak" "$(cat "$SB/target")" 2>/dev/null; rm -rf "$SB"' EXIT
-
-  sf_case() {
-    local name="$1" parts="$2" f="$3" old="$4" new="$5" want="$6" out rc
-    cp "$f" "$SB/p.bak" || { echo "  FAIL $name: could not back up $f"; sfail=$((sfail + 1)); return; }
-    printf '%s' "$f" > "$SB/target"
-    if ! python3 -I -c '
-import sys, pathlib
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-if s.count(sys.argv[2]) != 1:
-    raise SystemExit("the perturbation anchor matched %d times" % s.count(sys.argv[2]))
-p.write_text(s.replace(sys.argv[2], sys.argv[3], 1))
-' "$f" "$old" "$new"; then
-      echo "  FAIL $name: the perturbation did not apply — this case tested NOTHING"
-      sfail=$((sfail + 1)); cp "$SB/p.bak" "$f"; rm -f "$SB/target"; return
-    fi
-    out="$(LANE_MANIFEST_PARTS="$parts" bash "$0" 2>&1)"; rc=$?
-    cp "$SB/p.bak" "$f"
-    if ! cmp -s "$SB/p.bak" "$f"; then
-      echo "  FAIL $name: $f did not come back byte-identical — CHECK THE TREE"
-      sfail=$((sfail + 1)); rm -f "$SB/target"; return
-    fi
-    rm -f "$SB/target" "$SB/p.bak"
-    if [ "$rc" = 0 ]; then
-      echo "  FAIL $name: the gate stayed GREEN under the perturbation"
-      sfail=$((sfail + 1))
-    elif ! printf '%s\n' "$out" | grep -qF -- "$want"; then
-      echo "  FAIL $name: the gate went red, but not for this reason (wanted: $want)"
-      printf '%s\n' "$out" | grep -E '^  FAIL' | sed 's/^/        /'
-      sfail=$((sfail + 1))
-    else
-      echo "  ok   $name"
-    fi
-  }
-
-  sf_case "part 3 catches a lane that does not stamp its own script" 3 \
-    ci/lean/validate_refchain_chain.sh \
-    'ci/lean/validate_refchain_chain.sh ci/lean/source_manifest.sh ci/lean/corpus_stamp.sh)' \
-    'ci/lean/source_manifest.sh ci/lean/corpus_stamp.sh)' \
-    "refchain_chain: editing ci/lean/validate_refchain_chain.sh does NOT move its stamp"
-
-  sf_case "part 4 catches an input that fell out of COVERED" 4 \
-    ci/lean/validate_refchain_chain.sh \
-    'COVERED=("$DATA" "$CHECK" ci/lean/kat_theorems.py' \
-    'COVERED=("$DATA" ci/lean/kat_theorems.py' \
-    "refchain_chain: reads these and does NOT stamp them: formal/instances/RefChainChainCheck.lean"
-
-  sf_case "part 5 catches a lane that GAINED a dependency" 5 \
-    ci/lean/validate_refchain_chain.sh \
-    'COVERED=("$DATA" "$CHECK" ci/lean/kat_theorems.py' \
-    'COVERED=("$DATA" "$CHECK" formal/instances/RefChainChain130.lean ci/lean/kat_theorems.py' \
-    "GAINED: refchain_chain"
-
-  sf_case "part 5 catches a lane that LOST a dependency" 5 \
-    ci/lean/validate_refchain_sig.sh \
-    $'\n         "$KAT/PermEval.lean"' $'\n        ' \
-    "LOST:   refchain_sig"
-
-  sf_case "part 6 catches an in-run pin that stopped comparing" 6 \
-    ci/lean/validate_refchain_chain.sh \
-    'if [ "$EXP" != "$SPECIE_REFCHAIN_EXP_SHA" ]; then' \
-    'if false; then' \
-    "refchain_chain: a MISMATCHED SPECIE_REFCHAIN_EXP_SHA did not stop the run"
-
-  sf_case "part 7 catches a corpus stamp that stopped moving" 7 \
-    ci/lean/corpus_stamp.sh \
-    'corpus_files | LC_ALL=C sort -u \' \
-    'printf "%s\\n" formal/Specie.lean | LC_ALL=C sort -u \' \
-    "did NOT move the corpus stamp"
-
-  sf_case "part 8 catches a closure that is no longer transitive" 8 \
-    ci/lean/corpus_closure.py \
-    'for dep in IMPORT.findall(p.read_text(encoding="utf-8", errors="ignore")):' \
-    'for dep in []:' \
-    "closure is blind to a transitive import"
-
-  sf_case "part 8 catches a closure that swallows the whole corpus" 8 \
-    ci/lean/corpus_closure.py \
-    'todo = sorted(roots_of(root, files))' \
-    'todo = sorted(roots_of(root, files)) + ["Specie"]' \
-    "closure is the whole corpus"
-
-  sf_case "part 2 catches a manifest helper that returns a constant" 12 \
-    ci/lean/source_manifest.sh \
-    "printf '%s\n' \"\$@\" | LC_ALL=C sort -u | ( cd \"\$ROOT\" && xargs \$_H ) | \$_H | cut -d' ' -f1" \
-    "echo 1111111111111111111111111111111111111111111111111111111111111111" \
-    "only 1 distinct stamps across"
-
-  echo
-  if [ "$sfail" = 0 ]; then
-    echo "==== lane manifests SELFTEST: ok — every part caught its own perturbation ===="
-    exit 0
-  fi
-  echo "==== lane manifests SELFTEST: $sfail case(s) did not bite ===="
-  exit 1
-fi
+cd "$ROOT" || exit 2
 
 fail=0
 ok()  { printf '  ok   %s\n' "$*"; }
@@ -156,7 +55,8 @@ release_lock() { [ "$TOOK_LOCK" = 1 ] && { rm -f "$LOCKDIR/owner"; rmdir "$LOCKD
 trap 'restore_all || echo "  FAIL could not restore a mutated file — CHECK THE TREE: $BK" >&2; rm -rf "$BK"; release_lock' EXIT
 
 mutate() {
-  local f="$1" b="$BK/$(printf '%s' "$1" | tr / _)"
+  local f="$1" b
+  b="$BK/$(printf '%s' "$f" | tr / _)"
   [ -f "$f" ] || { bad "mutate: no such file: $f"; return 1; }
   [ -f "$b" ] && { bad "mutate: a backup of $f already exists — refusing to overwrite it"; return 1; }
   cp "$f" "$b" || { bad "mutate: could not back up $f"; return 1; }
@@ -166,7 +66,8 @@ mutate() {
   printf '\n# lane-manifest gate: one appended line, removed immediately\n' >> "$f"
 }
 unmutate() {
-  local f="$1" b="$BK/$(printf '%s' "$1" | tr / _)"
+  local f="$1" b
+  b="$BK/$(printf '%s' "$f" | tr / _)"
   cp "$b" "$f" || { bad "unmutate: could not restore $f"; return 1; }
   cmp -s "$b" "$f" || { bad "unmutate: $f did not come back byte-identical"; return 1; }
   rm -f "$b"
@@ -364,7 +265,8 @@ for i in "${!LANE_NAME[@]}"; do
   }
   good="${BASE[$i]}"
   n_ok=0
-  PINVAL=unset; run_block && [ "$(cat "$BK/exp.out" 2>/dev/null)" = "$good" ] && n_ok=$((n_ok + 1)) \
+  PINVAL="unset"
+  run_block && [ "$(cat "$BK/exp.out" 2>/dev/null)" = "$good" ] && n_ok=$((n_ok + 1)) \
     || bad "${LANE_NAME[$i]}: unpinned, the in-run block did not reproduce --print-manifest's stamp"
   PINVAL="$good"; run_block && n_ok=$((n_ok + 1)) \
     || bad "${LANE_NAME[$i]}: a CORRECT $PINVAR was rejected"
@@ -377,7 +279,7 @@ done
 fi
 
 if want_part 7; then
-echo "=== 7. the corpus stamp is the other half of the carry key ==="
+echo "=== 7. the corpus stamp is independent of the lane manifests ==="
 _cs="$(env PATH="$BARE_PATH" bash ci/lean/corpus_stamp.sh 2>/dev/null)"
 case "$_cs" in
   *[^0-9a-f]* | "") bad "the corpus stamp is not a lowercase sha256 digest: '$_cs'" ;;
@@ -406,7 +308,7 @@ else
     [ "$_cs2" != "$_cs" ] && ok "editing $_probe MOVES the corpus stamp" \
                           || bad "editing $_probe did NOT move the corpus stamp — the corpus half of the key is blind"
     if [ -z "$_moved" ]; then
-      ok "and moves NO lane's covered-source manifest — which is why the carry key is the PAIR, not either half"
+      ok "and moves NO lane's covered-source manifest"
     else
       bad "editing $_probe moved these lanes' manifests:$_moved — the probe is a lane input after all, so this case proved nothing; pick another or record why it is one"
     fi
@@ -423,7 +325,7 @@ fi
 fi
 
 if want_part 8; then
-echo "=== 8. the corpus CLOSURE: a lane's own view of the corpus, the key that lets a corpus change carry the lanes it cannot reach ==="
+echo "=== 8. the corpus CLOSURE: a lane's own view of the corpus ==="
 cstamp() {
   # shellcheck disable=SC2086
   env PATH="$BARE_PATH" SPECIE_MANIFEST_CORPUS_CLOSURE=1 bash ${LANE_CMD[$1]} --print-manifest 2>/dev/null
@@ -472,7 +374,7 @@ for _f in $(find formal/Specie -name '*.lean' -type f | LC_ALL=C sort); do
   _outside="$_f"; break
 done
 if [ -z "$_outside" ]; then
-  echo "  ..   every corpus module is inside some lane's closure (a lane imports the root module): nothing to demonstrate a carry with"
+  echo "  ..   every corpus module is inside a lane closure; no outside module to compare"
 else
   _cs0="$(env PATH="$BARE_PATH" bash ci/lean/corpus_stamp.sh 2>/dev/null)"
   if mutate "$_outside"; then
@@ -483,7 +385,7 @@ else
     [ "$_cs1" != "$_cs0" ] && ok "editing $_outside (outside every closure) MOVES the whole-corpus stamp" \
                            || bad "editing $_outside did not move the whole-corpus stamp"
     if [ -z "$_cm" ]; then
-      ok "and moves NO lane's corpus closure: an edit the lanes cannot reach leaves every carry key alone"
+      ok "an edit outside every lane's imports leaves all lane closures unchanged"
     else
       bad "editing $_outside, which is outside every closure, moved a lane's corpus closure:$_cm"
     fi

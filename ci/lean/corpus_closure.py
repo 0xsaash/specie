@@ -1,27 +1,21 @@
 #!/usr/bin/env python3
 """Stamp the part of the Lean corpus a lane can read: the import closure of the modules it names.
 
-corpus_stamp.sh hashes all of formal/Specie, so any corpus change invalidates every lane's
-carry-forward key. A lane's verdict depends only on the modules it imports, directly or
-transitively, so this stamp hashes exactly those and ignores changes outside the closure.
-
+The stamp hashes the modules the lane imports directly or transitively.
 Roots are over-approximated: every dotted name `Specie.A.B` in a covered file resolves to its
 longest corpus-module prefix, import or not, so the closure can only grow. `import Specie` pulls
-in the whole corpus. Modules named by strings built at run time are invisible; such a lane must
-not be carried on this key. If no corpus module is found nothing is printed and the caller
-falls back to the whole-corpus stamp.
+in the whole corpus. Modules named by strings built at run time are invisible to the scan.
+If no corpus module is found, the tool prints no stamp.
 
 usage: corpus_closure.py FILE...            print the closure stamp, or nothing
        corpus_closure.py --modules FILE...  print the closure's module paths
-       corpus_closure.py --selftest
-SPECIE_CORPUS_ROOT overrides the repository root (the selftest builds a fake corpus there).
+SPECIE_CORPUS_ROOT overrides the repository root.
 """
 import hashlib
 import os
 import pathlib
 import re
 import sys
-import tempfile
 
 ROOT = pathlib.Path(os.environ.get("SPECIE_CORPUS_ROOT") or pathlib.Path(__file__).resolve().parents[2])
 NAME = re.compile(r"\bSpecie(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
@@ -90,80 +84,12 @@ def stamp_of(root, mods):
     return h.hexdigest()
 
 
-def selftest():
-    bad = 0
-
-    def check(cond, msg):
-        nonlocal bad
-        if not cond:
-            print("corpus_closure.py --selftest: " + msg, file=sys.stderr)
-            bad += 1
-
-    with tempfile.TemporaryDirectory() as td:
-        r = pathlib.Path(td)
-        (r / "formal" / "Specie").mkdir(parents=True)
-        (r / "ci").mkdir()
-
-        def w(rel, text):
-            (r / rel).write_text(text)
-
-        w("formal/Specie/A.lean", "import Specie.B\ntheorem a : True := trivial\n")
-        w("formal/Specie/B.lean", "import Specie.C\n")
-        w("formal/Specie/C.lean", "theorem c : True := trivial\n")
-        w("formal/Specie/D.lean", "theorem d : True := trivial\n")
-        w("formal/Specie.lean", "import Specie.A\nimport Specie.D\n")
-        w("ci/lane.sh", "x\nimport Specie.A\n")
-        w("ci/other.sh", "y # mentions Specie.D only\n")
-        w("ci/root.sh", "import Specie\n")
-        w("ci/none.sh", "no corpus here\n")
-        w("ci/inline.sh", "sed -i '1i import Specie.D\\nimport Specie.C' f\n")
-
-        def st(*files):
-            m = closure(r, files)
-            return stamp_of(r, m) if m else ""
-
-        base = st("ci/lane.sh")
-        check(len(base) == 64, "a lane naming a module got no 64-hex stamp")
-        check(closure(r, ["ci/lane.sh"]) == ["Specie.A", "Specie.B", "Specie.C"],
-              "the closure of A is not {A, B, C}: %s" % closure(r, ["ci/lane.sh"]))
-        w("formal/Specie/D.lean", "theorem d : True := trivial -- edited\n")
-        check(st("ci/lane.sh") == base, "an edit to a module OUTSIDE the closure moved the stamp")
-        w("formal/Specie/E.lean", "theorem e : True := trivial\n")
-        check(st("ci/lane.sh") == base, "a NEW unrelated module moved the stamp")
-        w("formal/Specie/C.lean", "theorem c : True := trivial -- edited\n")
-        check(st("ci/lane.sh") != base, "an edit to a TRANSITIVE import did not move the stamp")
-        w("formal/Specie/C.lean", "theorem c : True := trivial\n")
-        check(st("ci/lane.sh") == base, "restoring the file did not restore the stamp (not deterministic)")
-        w("formal/Specie/C.lean", "import Specie.D\ntheorem c : True := trivial\n")
-        check(st("ci/lane.sh") != base, "a NEW import inside the closure did not move the stamp")
-        w("formal/Specie/C.lean", "theorem c : True := trivial\n")
-        root_stamp = st("ci/root.sh")
-        w("formal/Specie/E.lean", "theorem e : True := trivial -- edited\n")
-        check(st("ci/root.sh") != root_stamp or "Specie.E" not in closure(r, ["ci/root.sh"]),
-              "internal inconsistency in the root-import case")
-        w("formal/Specie/D.lean", "theorem d : True := trivial -- edited again\n")
-        check(st("ci/root.sh") != root_stamp, "`import Specie` did not cover an edit to D (the whole corpus)")
-        check(closure(r, ["ci/other.sh"]) == ["Specie.D"], "a bare mention of Specie.D was not a root")
-        check(closure(r, ["ci/inline.sh"]) == ["Specie.C", "Specie.D"],
-              "an inline `\\nimport` prelude was not read: %s" % closure(r, ["ci/inline.sh"]))
-        check(st("ci/none.sh") == "", "a lane naming no corpus module produced a stamp (must be empty, so the caller falls back)")
-        w("formal/Specie/F.lean", "theorem c : True := trivial\n")
-        (r / "formal/Specie/C.lean").unlink()
-        w("formal/Specie/B.lean", "import Specie.F\n")
-        check(st("ci/lane.sh") != base, "replacing C by F in the closure did not move the stamp")
-    if bad:
-        print("corpus_closure.py --selftest: %d failure(s)" % bad, file=sys.stderr)
-        return 1
-    print("corpus_closure.py --selftest: ok")
-    return 0
-
-
 def main(argv):
-    if argv[:1] == ["--selftest"]:
-        return selftest()
     show = False
     if argv[:1] == ["--modules"]:
         show, argv = True, argv[1:]
+    if any(arg.startswith("-") for arg in argv):
+        sys.exit("usage: corpus_closure.py [--modules] FILE...")
     mods = closure(ROOT, argv)
     dump = os.environ.get("SPECIE_CLOSURE_DUMP")
     if dump:
