@@ -8,6 +8,7 @@
 // keyed MAC. Also checks that signing is refused while the wallet scan lags the node tip.
 // Key generation makes this test slow.
 
+#include "specie/wallet/wallet_mac.h"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
 #include "node_tx.hpp"
@@ -289,6 +290,16 @@ int main() {
 
   specie::walletd::StopWalletRpcServer();
 
+  const auto seed_fn = [&](const Path& p) { return ctx.km->derive_path_seed(p.change, p.index); };
+  auto used_body = Slurp(dir / "used.dat");
+  Check(wallet_mac_verify_strip(used_body, seed_fn), "used set MAC verifies");
+  auto extra = used_body;
+  extra.push_back(0);
+  wallet_mac_append(extra, seed_fn);
+  auto duplicate = used_body;
+  duplicate[8]++;
+  duplicate.insert(duplicate.end(), used_body.begin() + 12, used_body.begin() + 12 + Hash{}.size());
+  wallet_mac_append(duplicate, seed_fn);
   specie::walletd::wallet_lock(ctx);
   Check(ctx.km == nullptr, "wallet_lock cleared km");
   const std::vector<uint8_t> used_good = Slurp(dir / "used.dat");
@@ -307,6 +318,12 @@ int main() {
           "a RETRY is still refused (not treated as already-unlocked)");
   }
 
+  for (const auto& malformed : {extra, duplicate}) {
+    Spew(dir / "used.dat", malformed);
+    std::string err;
+    Check(!specie::walletd::wallet_unlock(ctx, PASS, err) && !ctx.km,
+          "unlock requires an exact record count and unique used coins");
+  }
   Spew(dir / "used.dat", used_good);
   std::string e4;
   Check(specie::walletd::wallet_unlock(ctx, PASS, e4) && ctx.km,

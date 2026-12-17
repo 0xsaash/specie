@@ -613,14 +613,17 @@ void load_used(WalletContext& w) {
   for (int i = 0; i < 4; i++)
     n |= uint32_t(p[i]) << (8 * i);
   p += 4;
+  if (uint64_t(end - p) != uint64_t(n) * Hash{}.size())
+    throw std::runtime_error("used.dat: incorrect record count or trailing bytes");
+  std::set<Hash> used;
   for (uint32_t i = 0; i < n; i++) {
-    if (size_t(end - p) < 48)
-      throw std::runtime_error("used.dat: truncated record");
     Hash h{};
     std::memcpy(h.data(), p, 48);
     p += 48;
-    w.used_coins.insert(h);
+    if (!used.insert(h).second)
+      throw std::runtime_error("used.dat: duplicate used coin");
   }
+  w.used_coins.swap(used);
 }
 
 void guard_complete_inputs(const WalletContext& w, const Tx& tx) {

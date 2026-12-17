@@ -473,7 +473,7 @@ void BindOnceSigner::load() {
   uint32_t n = get_u32(p);
   p += 4;
   for (uint32_t i = 0; i < n; i++) {
-    if (p + 12 + 48 + 4 > end)
+    if (size_t(end - p) < 12 + 48 + 4)
       throw std::runtime_error("BindOnceSigner: truncated binding store");
     Path path;
     path.change = get_u32(p);
@@ -487,14 +487,15 @@ void BindOnceSigner::load() {
     p += 48;
     uint32_t rblen = get_u32(p);
     p += 4;
-    if (p + rblen > end)
+    if (size_t(end - p) < rblen)
       throw std::runtime_error("BindOnceSigner: truncated replay blob");
     auto rb = ReplayBlob::deserialize(std::vector<uint8_t>(p, p + rblen));
     if (!rb)
       throw std::runtime_error("BindOnceSigner: malformed replay blob");
     b.replay = *rb;
     p += rblen;
-    map_[path] = std::move(b);
+    if (!map_.emplace(path, std::move(b)).second)
+      throw std::runtime_error("BindOnceSigner: duplicate signing path");
   }
   auto read_word = [&]() {
     if (end - p < 4)

@@ -29,6 +29,7 @@
 #include "specie/wallet/binding.h"
 #include "specie/wallet/sha256.h"
 #include "specie/wallet/xmss_tree.h"
+#include "specie/wallet/wallet_mac.h"
 
 namespace fs = std::filesystem;
 using namespace specie::wallet;
@@ -421,6 +422,25 @@ int main() {
       auto v = good;
       v.pop_back();
       rejects(v, "truncated store is REJECTED");
+    }
+    {
+      auto body = good;
+      CHECK(wallet_mac_verify_strip(body, seed_for));
+      auto trailing = body;
+      trailing.push_back(1);
+      wallet_mac_append(trailing, seed_for);
+      rejects(trailing, "an authenticated store must end after its records");
+
+      const size_t count_offset = 8 + 32;
+      const size_t record_offset = count_offset + 4;
+      auto duplicate = body;
+      duplicate[count_offset] = 2;
+      const size_t record_length = 12 + 48 + 4 + rb.serialize().size();
+      duplicate.insert(duplicate.begin() + record_offset,
+                       body.begin() + record_offset,
+                       body.begin() + record_offset + record_length);
+      wallet_mac_append(duplicate, seed_for);
+      rejects(duplicate, "an authenticated store contains each signing path only once");
     }
     spew(good);
   }
