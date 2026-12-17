@@ -16,6 +16,7 @@
 # A circuit update needs only the default run, normally through ci/circuit.sh. --full, the Lean
 # lane and the rest of ci/prelaunch.sh run once before a release, not on every circuit change.
 set -euo pipefail
+unset SPECIE_FOLD_SAMPLE_CACHE
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 FOLD="prover/fold/specie-fold/Cargo.toml"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -81,23 +82,23 @@ fi
 PROD_TRIPLE=$(sed -nE 's/^pub const PROD_LOG_BLOWUP: usize = ([0-9]+).*/rate \1/p;s/^pub const PROD_NUM_QUERIES: usize = ([0-9]+).*/\1q/p;s/^pub const PROD_POW_BITS: usize = ([0-9]+).*/pow \1/p' prover/fold/specie-fold/src/config.rs | paste -sd/ -)
 [ -n "$PROD_TRIPLE" ] || { echo "cannot read the production FRI triple from config.rs"; exit 2; }
 echo "==== [1+2] fold VKs, BOTH networks in parallel (mainnet RING_DEPTH=7 · regtest RING_DEPTH=3; PROD FRI $PROD_TRIPLE; ~1 h each, sequential) ===="
-par2 "gen_fold_vk" /tmp/rebake_vk_mainnet.log env SPECIE_FOLD_PROD=1 "$BIN/gen_fold_vk" --full \
-  -- /tmp/rebake_vk_regtest.log env SPECIE_FOLD_PROD=1 RING_DEPTH=3 "$BIN/gen_fold_vk" --full
+par2 "gen_fold_vk" /tmp/rebake_vk_mainnet.log env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 "$BIN/gen_fold_vk" --full \
+  -- /tmp/rebake_vk_regtest.log env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 RING_DEPTH=3 "$BIN/gen_fold_vk" --full
 since
 
 echo "==== [3+4] aggregate KATs + LIVE-genesis fixtures, BOTH networks in parallel (each self-checks VK MATCH against the pin just written; ~2 h) ===="
-par2 "gen_aggregate_kats" /tmp/rebake_kats_mainnet.log env SPECIE_FOLD_PROD=1 "$BIN/gen_aggregate_kats" \
-  -- /tmp/rebake_kats_regtest.log env SPECIE_FOLD_PROD=1 RING_DEPTH=3 "$BIN/gen_aggregate_kats"
+par2 "gen_aggregate_kats" /tmp/rebake_kats_mainnet.log env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 "$BIN/gen_aggregate_kats" \
+  -- /tmp/rebake_kats_regtest.log env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 RING_DEPTH=3 "$BIN/gen_aggregate_kats"
 python3 ci/check_genesis_network_pins.py
 since
 
 echo "==== [4b] release-ACCEPT KATs (ALWAYS run; prod FRI; the node gate for specie_accept_batch_release_stateless) ===="
-env SPECIE_FOLD_PROD=1 "$BIN/gen_release_accept_kats" > /tmp/rebake_release_kats.log 2>&1 \
+env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 "$BIN/gen_release_accept_kats" > /tmp/rebake_release_kats.log 2>&1 \
   || { echo "  !! gen_release_accept_kats FAILED (log: /tmp/rebake_release_kats.log)"; tail -20 /tmp/rebake_release_kats.log; exit 1; }
 tail -1 /tmp/rebake_release_kats.log
 
 echo "==== [4c] native aggregate/history fixture pins (both networks) ===="
-cargo test --release --manifest-path "$FOLD" --test aggregate_fixture_pins \
+env -u SPECIE_FOLD_SAMPLE_CACHE cargo test --release --manifest-path "$FOLD" --test aggregate_fixture_pins \
   || { echo "  !! native aggregate/history fixture pins RED"; exit 1; }
 
 echo "==== [5] re-extract the fingerprint + Lean model + census goldens (EXTRACT_WRITE=1) ===="

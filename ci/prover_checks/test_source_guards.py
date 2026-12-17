@@ -312,6 +312,35 @@ class SourceGuards(unittest.TestCase):
         self.assertIn(f"MAX_LEN=$(({expected_wire_cap} + 1))", fuzz_sh,
                       "ci/release_batch_fuzz.sh MAX_LEN must track MAX_RELEASE_BATCH_WIRE_BYTES")
 
+    def test_rebake_unsets_sample_cache(self):
+        rebake = (ROOT / "ci/rebake.sh").read_text()
+        self.assertIn("unset SPECIE_FOLD_SAMPLE_CACHE", rebake)
+        self.assertIn("env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 \"$BIN/gen_fold_vk\"", rebake)
+        self.assertIn("env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 \"$BIN/gen_aggregate_kats\"", rebake)
+        self.assertIn("env -u SPECIE_FOLD_SAMPLE_CACHE SPECIE_FOLD_PROD=1 \"$BIN/gen_release_accept_kats\"", rebake)
+
+    def test_conformance_generators_use_batch_release_envelope(self):
+        gc = (ROOT / "prover/validity/src/bin/gen_conformance.rs").read_text()
+        br = (ROOT / "prover/validity/src/bridge_register.rs").read_text()
+        self.assertIn("bridge_verify::BATCH_WIDTH", gc)
+        self.assertIn("bridge_verify::BATCH_WRAP_NUM_PIS", gc)
+        self.assertNotIn("bridge_verify::WIDTH", gc)
+        self.assertNotIn("bridge_verify::NUM_PIS", gc)
+        self.assertIn("bridge_verify::BATCH_WIDTH", br)
+        self.assertIn("bridge_verify::BATCH_WRAP_NUM_PIS", br)
+        self.assertNotIn("bridge_verify::WIDTH", br)
+        self.assertNotIn("bridge_verify::NUM_PIS", br)
+
+    def test_rebake_stamp_excludes_outputs_and_checks_reachability(self):
+        stamp = (ROOT / "ci/rebake_stamp.sh").read_text()
+        self.assertIn("BAKE_OUTPUT_EXCLUDES", stamp)
+        self.assertIn("':!conformance/'", stamp)
+        self.assertIn("git merge-base --is-ancestor", stamp)
+        self.assertIn('DIRTY_JSON=\'"unknown"\'', stamp)
+        land = (ROOT / "ci/rebake_land.sh").read_text()
+        self.assertIn("git merge-base --is-ancestor \"$STAMP_COMMIT\" HEAD", land)
+        self.assertNotIn("bash ci/rebake_stamp.sh", land)
+
 
 if __name__ == "__main__":
     unittest.main()

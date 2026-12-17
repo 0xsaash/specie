@@ -247,6 +247,24 @@ int RunFixture(const char* pfx,
   }
 
   {
+    auto a = agg;
+    a.push_back(0);
+    Check("padded_agg", Verify(vk, hdr, height, cw, groot, gid, a), 3);
+  }
+
+  {
+    auto a = agg;
+    const uint32_t limb = static_cast<uint32_t>(a[5]) | (static_cast<uint32_t>(a[6]) << 8) |
+                          (static_cast<uint32_t>(a[7]) << 16) | (static_cast<uint32_t>(a[8]) << 24);
+    const uint32_t vp = limb + 0x7F000001u;
+    a[5] = static_cast<uint8_t>(vp & 0xFFu);
+    a[6] = static_cast<uint8_t>((vp >> 8) & 0xFFu);
+    a[7] = static_cast<uint8_t>((vp >> 16) & 0xFFu);
+    a[8] = static_cast<uint8_t>((vp >> 24) & 0xFFu);
+    Check("non_canonical_agg_field", Verify(vk, hdr, height, cw, groot, gid, a), 3);
+  }
+
+  {
     auto v = specie::consensus::fold::MakeFoldVerifier(ring_depth);
     std::span<const uint8_t> H(hdr), CW(cw), GR(groot), GID(gid), A(agg);
     Check("foldverifier_valid", v->Verify(1, H, height, CW, GR, GID, A), rc_valid);

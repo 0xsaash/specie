@@ -154,11 +154,26 @@ fn main() {
         wt.proof_bytes.truncate(wt.proof_bytes.len() / 2);
         wt
     };
+    let padded_proof = {
+        let mut wt = honest.wire_w.clone();
+        wt.proof_bytes.push(0);
+        wt
+    };
+    let non_canon_proof = {
+        let mut wt = honest.wire_w.clone();
+        let p = specie_prover::tx_wire::P;
+        let v = u32::from_le_bytes(wt.proof_bytes[0..4].try_into().unwrap());
+        assert!(v < p, "release proof first cap limb must be canonical");
+        wt.proof_bytes[0..4].copy_from_slice(&(v + p).to_le_bytes());
+        wt
+    };
 
     let rows: Vec<(&str, u64, &[WireReleaseGross], &WireBatchWitness, &Fixture, u8)> = vec![
         ("foldable", honest.height, &honest.rels, &honest.wire_w, &honest, 0),
         ("foldable_multi_b3", multi_b3.height, &multi_b3.rels, &multi_b3.wire_w, &multi_b3, 0),
         ("malformed", honest.height, &honest.rels, &malformed, &honest, 1),
+        ("padded_proof", honest.height, &honest.rels, &padded_proof, &honest, 1),
+        ("non_canonical_proof_field", honest.height, &honest.rels, &non_canon_proof, &honest, 1),
         ("param_mismatch", honest.height, &honest.rels, &bad_pw, &honest, 3),
         ("proof_or_vk_rejected", honest.height, &honest.rels, &bad_vk, &honest, 4),
         ("pi_unbound", honest.height, &redirect, &honest.wire_w, &honest, 5),

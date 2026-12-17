@@ -74,6 +74,14 @@ if [ "$CHECK" = 0 ]; then
     docs/spec/verifier-profile/release-common.bin node/src/consensus/fold/release_profile_pin.gen.h \
     >/dev/null
   note "node's embedded release_profile_pin.gen.h regenerated from verifier-profile.json"
+  if [ -f conformance/rebake_provenance.json ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    STAMP_COMMIT=$(sed -n 's/.*"snapshot_commit": *"\([^"]*\)".*/\1/p' conformance/rebake_provenance.json)
+    if [ -z "$STAMP_COMMIT" ] || ! git merge-base --is-ancestor "$STAMP_COMMIT" HEAD 2>/dev/null; then
+      echo "  !! conformance/rebake_provenance.json records snapshot_commit '${STAMP_COMMIT:-<missing>}'," >&2
+      echo "     which is not reachable from HEAD; re-bake or re-stamp by hand with ci/rebake_stamp.sh" >&2
+      exit 1
+    fi
+  fi
   bash ci/vendor_integrity.sh --regen >/dev/null
   note "ci/vendor_pin.manifest regenerated from the current artifacts"
 else

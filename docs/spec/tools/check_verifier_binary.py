@@ -12,6 +12,7 @@ import argparse
 import ctypes as ct
 import hashlib
 import json
+import struct
 from pathlib import Path
 
 from gen_spec_artifacts import check_release_fri
@@ -71,6 +72,11 @@ def main():
             elif name == 'wrong_height': height += 1
             elif name == 'truncated_vk': vk = vk[:len(vk)//2]
             elif name == 'bad_magic': proof[0] ^= 1
+            elif name == 'padded_agg': proof.append(0)
+            elif name == 'non_canonical_agg_field':
+                limb = struct.unpack_from('<I', proof, 5)[0]
+                assert limb < 0x7F000001
+                struct.pack_into('<I', proof, 5, limb + 0x7F000001)
             elif name != 'valid': raise ValueError(f'unhandled case: {name}')
             rc = agg(buf(vk), len(vk), buf(header, 292), height, buf(data['cum_work_be_hex'], 32),
                      buf(data['genesis_root_hex'], 48), buf(data['genesis_id_hex'], 32), buf(proof), len(proof))

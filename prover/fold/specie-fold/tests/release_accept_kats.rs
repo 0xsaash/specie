@@ -27,7 +27,11 @@ fn kat() -> Value {
 fn release_accept_kats_wellformed() {
     let js = kat();
     let vecs = js["vectors"].as_array().expect("vectors");
-    assert_eq!(vecs.len(), 9, "expect foldable + foldable_multi_b3 + 7 reject rows");
+    assert!(
+        vecs.len() == 9 || vecs.len() == 11,
+        "expect 9 base rows or 11 rows (with padded_proof + non_canonical_proof_field), got {}",
+        vecs.len()
+    );
     let floor = js["floor"].as_u64().expect("floor");
     let by = |n: &str| vecs.iter().find(|v| v["name"] == n).unwrap_or_else(|| panic!("missing row {n}"));
 
@@ -59,7 +63,19 @@ fn release_accept_kats_wellformed() {
 
     let mut codes: Vec<u64> = vecs.iter().map(|v| v["expected_code"].as_u64().unwrap()).collect();
     codes.sort_unstable();
-    assert_eq!(codes, vec![0, 0, 1, 3, 4, 5, 6, 7, 9]);
+    let expected_codes = if vecs.len() == 11 {
+        vec![0, 0, 1, 1, 1, 3, 4, 5, 6, 7, 9]
+    } else {
+        vec![0, 0, 1, 3, 4, 5, 6, 7, 9]
+    };
+    assert_eq!(codes, expected_codes);
+    if vecs.len() == 11 {
+        let fold_len = unhex(by("foldable")["proof_bytes"].as_str().unwrap()).len();
+        assert_eq!(unhex(by("padded_proof")["proof_bytes"].as_str().unwrap()).len(), fold_len + 1);
+        let nc = unhex(by("non_canonical_proof_field")["proof_bytes"].as_str().unwrap());
+        let limb = u32::from_le_bytes(nc[0..4].try_into().unwrap());
+        assert!(limb >= specie_prover::tx_wire::P, "non_canonical_proof_field limb must be >= P");
+    }
 
     assert_eq!(by("foldable_multi_b3")["b_cnt"].as_u64().unwrap(), 3);
     let low_h = by("below_floor")["height"].as_u64().unwrap();

@@ -273,8 +273,8 @@ fn main() {
         regfee = specie_prover::bridge_register::REGISTRATION_FEE,
         esev = specie_prover::bridge_register::SUPPORTED_ENVELOPE_VERSIONS
             .iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
-        erw = specie_prover::bridge_verify::WIDTH as u32,
-        ern = specie_prover::bridge_verify::NUM_PIS as u32,
+        erw = specie_prover::bridge_verify::BATCH_WIDTH as u32,
+        ern = specie_prover::bridge_verify::BATCH_WRAP_NUM_PIS as u32,
         emlb = specie_prover::config::PROD_LOG_BLOWUP as u32,
         emnq = specie_prover::config::PROD_NUM_QUERIES as u32,
         empb = specie_prover::config::PROD_POW_BITS as u32,

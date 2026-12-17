@@ -116,12 +116,15 @@ int main() {
   const std::map<std::string, int> pinned = {{"foldable", kFoldable},
                                              {"foldable_multi_b3", kFoldable},
                                              {"malformed", kMalformed},
+                                             {"padded_proof", kMalformed},
+                                             {"non_canonical_proof_field", kMalformed},
                                              {"param_mismatch", kParamMismatch},
                                              {"proof_or_vk_rejected", kProofOrVkRejected},
                                              {"pi_unbound", kPiUnbound},
                                              {"amount_range", kAmountRange},
                                              {"below_floor", kBelowFloor},
                                              {"amount_limit_exceeded", kAmountLimitExceeded}};
+  const size_t kBasePinnedCount = 9;
   size_t seen = 0;
   bool checked_tampers = false;
   bool checked_relbatch_roundtrip = false;
@@ -195,6 +198,24 @@ int main() {
         Expect("foldable: proof byte flipped",
                call(releases_bytes, pr, params, reg_vk, reg_burn, reg_anch),
                kProofOrVkRejected);
+      }
+      {
+        auto pr = proof;
+        pr.push_back(0);
+        Expect("foldable: padded proof byte", call(releases_bytes, pr, params, reg_vk, reg_burn, reg_anch), kMalformed);
+      }
+      {
+        auto pr = proof;
+        const uint32_t limb = static_cast<uint32_t>(pr[0]) | (static_cast<uint32_t>(pr[1]) << 8) |
+                              (static_cast<uint32_t>(pr[2]) << 16) | (static_cast<uint32_t>(pr[3]) << 24);
+        const uint32_t vp = limb + 0x7F000001u;
+        pr[0] = static_cast<uint8_t>(vp & 0xFFu);
+        pr[1] = static_cast<uint8_t>((vp >> 8) & 0xFFu);
+        pr[2] = static_cast<uint8_t>((vp >> 16) & 0xFFu);
+        pr[3] = static_cast<uint8_t>((vp >> 24) & 0xFFu);
+        Expect("foldable: non-canonical v+p proof limb",
+               call(releases_bytes, pr, params, reg_vk, reg_burn, reg_anch),
+               kMalformed);
       }
       {
         auto rel = releases_bytes;
@@ -378,8 +399,12 @@ int main() {
       }
     }
   }
-  if (seen != pinned.size()) {
-    std::fprintf(stderr, "FAIL: %zu of %zu pinned vectors present in the fixture\n", seen, pinned.size());
+  if (seen != kBasePinnedCount && seen != pinned.size()) {
+    std::fprintf(stderr,
+                 "FAIL: %zu pinned vectors present (expected %zu or %zu)\n",
+                 seen,
+                 kBasePinnedCount,
+                 pinned.size());
     ++g_fail;
   }
   if (!checked_tampers) {
