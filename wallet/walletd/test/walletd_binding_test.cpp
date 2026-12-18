@@ -860,8 +860,8 @@ int main() {
     chain.mem.clear();
     Check(!guard_throws(mktx(cC, 500)), "recovered coin, mempool clean -> allowed (no visible spend)");
     chain.throw_mem = true;
-    Check(!guard_throws(mktx(cC, 500)),
-          "mempool UNQUERYABLE (the 99% case) -> allowed, NOT fail-closed (cool-down is the backstop)");
+    Check(guard_throws(mktx(cC, 500)), "an unreadable mempool refuses a pre-restore coin");
+    Check(!guard_throws(mktx(cC, 1500)), "a post-restore coin does not depend on mempool availability");
     chain.throw_mem = false;
     ctx.recovered_height = -1;
     put_mempool_spend(cC);

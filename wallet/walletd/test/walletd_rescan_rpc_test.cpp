@@ -50,6 +50,7 @@ static void Check(bool c, const char* w) {
 struct ScriptedChain : public ChainClient {
   std::vector<WBlock> blocks;
   bool synced = true;
+  bool mempool_available = true;
   bool replace_tip_after_discovery = false;
   bool mismatched_parent = false;
   uint64_t get_base_fee() override { return 0; }
@@ -70,6 +71,8 @@ struct ScriptedChain : public ChainClient {
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
   std::vector<WTx> get_mempool() override {
+    if (!mempool_available)
+      throw std::runtime_error("node cannot return a listed transaction");
     if (replace_tip_after_discovery) {
       blocks.back().hash[0] ^= 1;
       replace_tip_after_discovery = false;
@@ -269,6 +272,13 @@ int main() {
           "a routine scan can rediscover wallet coins");
     Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
           "a routine scan cannot certify a pending recovery");
+    chain.mempool_available = false;
+    const auto previous_checkpoint = ctx.highwater.last_scanned_hash;
+    Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("MEMPOOL_UNAVAILABLE") != std::string::npos &&
+              !ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path) &&
+              ctx.highwater.last_scanned_hash == previous_checkpoint,
+          "an incomplete recovery scan preserves the checkpoint and leaves signing pending");
+    chain.mempool_available = true;
     chain.replace_tip_after_discovery = true;
     Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("RESTORE_TIP_CHANGED") != std::string::npos,
           "a replacement block at the same height requires a fresh recovery scan");

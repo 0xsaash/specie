@@ -341,11 +341,13 @@ int main() {
     b.txs = {pay({{5'000'000, G, sA}})};
     c6.add_block(b);
     c6.add_empty_blocks(200);
-    ScanRecoveryView v(c6);
-    CHECK_MSG(!v.has_pending_spend(G), "a throwing get_mempool() is swallowed (best-effort): no owner marked pending");
-    const RecoveryResult rr = recover(SEED, {0}, v, 128, 1);
-    CHECK_MSG(rr.spendable.size() == 1 && rr.quarantined.empty(),
-              "the scan completes despite an unavailable mempool (blanket cool-down is the backstop, no quarantine)");
+    bool refused = false;
+    try {
+      ScanRecoveryView view(c6);
+    } catch (const std::runtime_error&) {
+      refused = true;
+    }
+    CHECK_MSG(refused, "an unreadable mempool cannot produce a completed recovery scan");
   }
 
   {

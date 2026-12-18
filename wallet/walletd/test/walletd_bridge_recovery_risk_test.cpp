@@ -64,7 +64,12 @@ struct FakeChain : public ChainClient {
     h[0] = uint8_t(++broadcasts);
     return h;
   }
-  std::vector<WTx> get_mempool() override { return {}; }
+  bool mempool_available = true;
+  std::vector<WTx> get_mempool() override {
+    if (!mempool_available)
+      throw std::runtime_error("incomplete mempool");
+    return {};
+  }
 };
 struct Rpc {
   CRPCTable table;
@@ -200,6 +205,14 @@ int main() {
     p.push_back(UniValue());
     p.push_back(UniValue());
     p.push_back(true);
+    chain.mempool_available = false;
+    const auto cursor = ctx.km->tree_for(0, 0).cursor();
+    const auto bindings = ctx.signer->size();
+    const auto refused = rpc.call(ctx, "send", p, e);
+    Check(refused.isNull() && e.find("MEMPOOL_UNAVAILABLE") != std::string::npos && chain.broadcasts == 0 &&
+              ctx.used_coins.empty() && ctx.signer->size() == bindings && ctx.km->tree_for(0, 0).cursor() == cursor,
+          "an armed recovered send needs a complete mempool before freezing inputs or consuming a leaf");
+    chain.mempool_available = true;
     const UniValue r = rpc.call(ctx, "send", std::move(p), e);
     if (!e.empty())
       std::printf("    send error: %s\n", e.substr(0, 200).c_str());

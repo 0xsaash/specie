@@ -23,6 +23,19 @@
 
 namespace specie::wallet {
 
+// A partial mempool cannot clear a recovered coin for signing.
+inline std::set<Hash> pending_spend_commitments(ChainClient& chain) {
+  std::set<Hash> spent;
+  try {
+    for (const auto& tx : chain.get_mempool())
+      for (const auto& input : tx.inputs)
+        spent.insert(input.commitment);
+  } catch (const std::exception& e) {
+    throw std::runtime_error(std::string("MEMPOOL_UNAVAILABLE: retry after a complete mempool read: ") + e.what());
+  }
+  return spent;
+}
+
 // Recovery chain view built from a full block scan and the mempool of one ChainClient.
 class ScanRecoveryView : public RecoveryChainView {
 public:
@@ -86,17 +99,10 @@ public:
     for (const auto& r : recs)
       by_owner_[r.owner].push_back(r.out);
 
-    try {
-      std::set<Hash> mempool_spent;
-      for (const auto& mtx : chain.get_mempool())
-        for (const auto& in : mtx.inputs)
-          mempool_spent.insert(in.commitment);
-      for (const auto& r : recs)
-        if (!r.out.spent && mempool_spent.count(r.commitment))
-          pending_owners_.insert(r.owner);
-      // An unavailable mempool is tolerated; the caller's cool-down is then the only quarantine.
-    } catch (...) {
-    }
+    const auto mempool_spent = pending_spend_commitments(chain);
+    for (const auto& r : recs)
+      if (!r.out.spent && mempool_spent.count(r.commitment))
+        pending_owners_.insert(r.owner);
   }
 
   std::vector<Out> received_by(const OwnerRoot& owner) const override {

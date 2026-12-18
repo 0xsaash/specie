@@ -5264,21 +5264,12 @@ void guard_inputs_no_pending_spend(WalletContext& w, const Tx& tx) {
   if (!any_recovered)
     return;
   std::set<Hash> spent;
-  bool mempool_available = false;
+  if (!w.chain)
+    throw JSONRPCError(RPC_WALLET_ERROR, "MEMPOOL_UNAVAILABLE: connect to the node before spending a recovered coin.");
   try {
-    for (const auto& mtx : w.chain->get_mempool())
-      for (const auto& min : mtx.inputs)
-        spent.insert(min.commitment);
-    mempool_available = true;
-  } catch (...) {
-    mempool_available = false;
-  }
-  if (!mempool_available) {
-    wlog(LogLevel::Info,
-         "recovery",
-         "wr:restore mempool quarantine: node mempool is not queryable — the "
-         "targeted pending-spend detector did NOT run; relying on the cool-down + explicit arming");
-    return;
+    spent = pending_spend_commitments(*w.chain);
+  } catch (const std::exception& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
   }
   for (const auto& in : tx.inputs)
     if (coin_pre_recovery(w, in.coin.height) && spent.count(in.coin.commitment))
