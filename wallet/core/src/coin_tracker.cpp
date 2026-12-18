@@ -82,6 +82,41 @@ void CoinTracker::process_block(const WBlock& b) {
       }
     }
   }
+  auto record_output = [&](const WOutput& o, const Hash& txid, uint32_t pos, uint32_t vout, bool coinbase) {
+    auto cc = try_commit_of(o.amount, o.owner, o.salt);
+    // Foreign outputs must skip, not throw: one bad output in a hostile block would wedge sync.
+    if (!cc)
+      return;
+    const Hash c = *cc;
+    if (owners_.count(o.owner)) {
+      Coin coin;
+      coin.commitment = c;
+      coin.amount = o.amount;
+      coin.owner = o.owner;
+      coin.salt = o.salt;
+      coin.txid = txid;
+      coin.vout = vout;
+      coin.height = b.height;
+      coin.block_hash = b.hash;
+      coin.coinbase = coinbase;
+      coin.slot = o.slot;
+      coin.tx_position = pos;
+      const auto [first, end] = coins_.equal_range(c);
+      if (std::none_of(first, end, [&](const auto& entry) {
+            const auto& prior = entry.second;
+            return prior.height == b.height && prior.tx_position == pos && prior.txid == txid && prior.vout == vout;
+          }))
+        coins_.emplace(c, coin);
+      if (coinbase)
+        coinbase_at_[b.height].insert(c);
+    }
+    auto inv = invoices_.find(c);
+    if (inv != invoices_.end() && !inv->second.paid) {
+      inv->second.paid = true;
+      inv->second.paid_height = b.height;
+    }
+  };
+  uint32_t coinbase_outputs = 0;
   unindexed_spends_.erase(b.height);
   for (uint32_t pos = 0; pos < b.txs.size(); ++pos) {
     const auto& tx = b.txs[pos];
@@ -118,43 +153,14 @@ void CoinTracker::process_block(const WBlock& b) {
         coin.spent_input = vin;
       }
     }
-    for (uint32_t vout = 0; vout < tx.outputs.size(); ++vout) {
-      const WOutput& o = tx.outputs[vout];
-      auto cc = try_commit_of(o.amount, o.owner, o.salt);
-      // Foreign outputs must skip, not throw: one bad output in a hostile block would wedge sync.
-      if (!cc)
-        continue;
-      const Hash c = *cc;
-      if (owners_.count(o.owner)) {
-        Coin coin;
-        coin.commitment = c;
-        coin.amount = o.amount;
-        coin.owner = o.owner;
-        coin.salt = o.salt;
-        coin.txid = tx.txid;
-        coin.vout = vout;
-        coin.height = b.height;
-        coin.block_hash = b.hash;
-        coin.coinbase = tx.coinbase;
-        coin.slot = o.slot;
-        coin.tx_position = pos;
-        const auto [first, end] = coins_.equal_range(c);
-        if (std::none_of(first, end, [&](const auto& entry) {
-              const auto& prior = entry.second;
-              return prior.height == b.height && prior.tx_position == pos && prior.txid == tx.txid &&
-                     prior.vout == vout;
-            }))
-          coins_.emplace(c, coin);
-        if (tx.coinbase)
-          coinbase_at_[b.height].insert(c);
-      }
-      auto inv = invoices_.find(c);
-      if (inv != invoices_.end() && !inv->second.paid) {
-        inv->second.paid = true;
-        inv->second.paid_height = b.height;
-      }
-    }
+    for (uint32_t vout = 0; vout < tx.outputs.size(); ++vout)
+      record_output(tx.outputs[vout], tx.txid, pos, vout, tx.coinbase);
+    if (tx.coinbase)
+      coinbase_outputs += tx.outputs.size();
   }
+  // Release outputs follow the coinbase outputs under the block hash in the wallet index.
+  for (uint32_t i = 0; i < b.releases.size(); ++i)
+    record_output(b.releases[i].output(), b.hash, b.txs.size(), coinbase_outputs + i, false);
   block_hashes_[b.height] = b.hash;
   if (int64_t(b.height) > last_scanned_)
     last_scanned_ = int64_t(b.height);

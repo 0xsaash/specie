@@ -4,10 +4,16 @@
 #include "bbox_harness.hpp"
 #include "specie/wallet/bip39.h"
 #include <crypto/hex_base.h>
+#include <tx/transaction.hpp>
 
 struct ReceiptChain : FakeChain {
   std::vector<WBlock> blocks;
   std::vector<WTx> mempool;
+  std::vector<uint8_t> last_wire;
+  Hash broadcast(const std::vector<uint8_t>& wire) override {
+    last_wire = wire;
+    return FakeChain::broadcast(wire);
+  }
   void append(std::vector<WTx> txs) {
     WBlock block;
     block.height = blocks.size();
@@ -146,6 +152,23 @@ int main() {
   second_payment.txid = mksalt(12);
   second_payment.outputs = {{75000, second, mksalt(6)}};
   chain.append({second_payment});
+  while (chain.blocks.size() < 12)
+    chain.append({});
+  const auto fork_height = chain.blocks.size() - 1;
+  chain.append({});
+  WRelease release;
+  release.amount = 4000000;
+  release.owner = second;
+  release.salt = mksalt(17);
+  release.slot = 57;
+  chain.blocks.back().releases = {release};
+  Hash released{};
+  Check(specie_commit(release.amount, second.data(), release.salt.data(), released.data()) == SPECIE_SIG_VALID,
+        "valid release opening");
+  wallet.tracker.sync(chain);
+  Check(wallet.tracker.balance(fork_height + 1).confirmed == 75000 + release.amount &&
+            wallet.tracker.balance(fork_height + 1).immature == 0,
+        "release is credited immediately without coinbase maturity");
   wallet.lock();
 
   Device restored;
@@ -161,12 +184,40 @@ int main() {
   UniValue scan(UniValue::VARR);
   scan.push_back(true);
   result = rpc.call(restored.ctx, "rescan", std::move(scan), error);
-  Check(result.isObject() && result["highest_receive_index"].getInt<int>() == 1 &&
-            result["balance_units"].getInt<int>() == 75000 && restored.ctx.km->active_root() == second,
-        "phrase-only discovery crosses spent index zero and recovers the payment at index one: " + error);
+  Check(
+      result.isObject() && result["highest_receive_index"].getInt<int>() == 1 &&
+          result["balance_units"].getInt<int64_t>() == 75000 + release.amount &&
+          restored.ctx.km->active_root() == second,
+      "phrase-only discovery crosses spent index zero and recovers the ordinary payment and bridge release at index one: " +
+          error);
   Check(restored.ctx.km && restored.ctx.km->tree_for(0, 1).cursor() == TIER2_RESTORE_LEAF_STRIDE,
         "recovery fences the successor");
   restored.lock();
+  for (uint64_t i = 0; i < CONFIRM_DEPTH_D; ++i)
+    chain.append({});
+  if (!wallet.unlock())
+    return 1;
+  wallet.tracker.sync(chain);
+  const bool sent = wallet.pay(error, HexStr(released));
+  Check(sent, "send spends the bridge release by commitment: " + error);
+  specie::tx::SpecieTransaction wire;
+  Check(specie::tx::Deserialize(chain.last_wire, wire) && wire.inputs.size() == 1 &&
+            wire.inputs[0].index == release.slot && wire.inputs[0].amount == release.amount &&
+            wire.inputs[0].owner == second && wire.inputs[0].salt == release.salt,
+        "signed wire carries the release's opening and placement slot");
+  WTx confirmed;
+  confirmed.txid = mksalt(18);
+  confirmed.inputs = {{released, second, 0, release.slot}};
+  chain.append({confirmed});
+  wallet.tracker.sync(chain);
+  Check(wallet.tracker.live_count(released) == 0, "confirmed input consumes the release");
+  chain.blocks.resize(fork_height + 1);
+  wallet.tracker.sync(chain);
+  const auto coins = wallet.tracker.coins();
+  Check(std::none_of(coins.begin(), coins.end(), [&](const Coin& c) { return c.commitment == released; }) &&
+            wallet.tracker.balance(fork_height).confirmed == 75000,
+        "disconnecting the release and its spend removes only the release balance");
+  wallet.lock();
   sfs::remove_all(base);
   return g_fail ? 1 : 0;
 }

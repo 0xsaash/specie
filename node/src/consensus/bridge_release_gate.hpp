@@ -38,6 +38,16 @@ struct ReleaseEffect {
   specie::tx::Word coin{};
 };
 
+// Derives the salt for the public opening of a released coin.
+inline specie::tx::Word ReleaseSalt(const specie::tx::Word& nf) {
+  uint32_t n[12], salt[12];
+  specie::ledger::WordFromBytes(nf.data(), n);
+  specie_core::bridge_derived_salt_12(n, salt);
+  specie::tx::Word out{};
+  specie::ledger::WordToBytes(salt, out.data());
+  return out;
+}
+
 // Derives the released coin commitment from net, destination and nullifier, with no policy checks.
 inline specie::tx::Word DeriveReleasedCoin(uint64_t net, const specie::tx::Word& dest, const specie::tx::Word& nf) {
   uint32_t d[12], n[12], c[12];

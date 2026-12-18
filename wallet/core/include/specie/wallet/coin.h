@@ -57,6 +57,9 @@ struct WRelease {
   Hash chain_id{};
   uint64_t gross = 0;
   uint64_t fee = 0;
+  uint32_t slot = 0;
+
+  WOutput output() const { return {amount, owner, salt, slot}; }
 };
 
 struct WBlock {
