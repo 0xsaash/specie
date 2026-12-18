@@ -22,9 +22,13 @@ formal audit.
 | Wallet UI and Tauri | `npm ci`, `npm run test:unit`, `npm run build` in `wallet/ui`; `cargo test` in `wallet/ui/src-tauri` |
 | Formal proofs | `bash ci/formal_audit.sh` |
 | Release gate self-tests | `bash ci/gate_selftests.sh` (Linux build host), or `bash ci/gate_selftests.sh --python-only` for the portable checks |
+| Verus suites | `VERUS=/path/to/verus bash formal/verus/verify_all.sh --with-diff-tests` |
 
 `ci/release.sh` runs the gate self-tests before starting the mutation matrices. During release,
 `ci/release_record.py` runs binding coverage once and records its verdict and log.
+
+For the full release procedure, release records, and verification steps, see
+[RELEASING.md](../RELEASING.md).
 
 To run the prover and node gates together:
 

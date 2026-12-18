@@ -63,6 +63,9 @@ VERUS=/path/to/verus bash formal/verus/verify_all.sh
 ```
 
 Pass `--with-diff-tests` to run `formal/verus/diff_tests/` immediately after the 13 Verus suites.
+Pass `--evidence-dir <dir>` on a clean git checkout to also write `verus.log` and
+`verus-evidence.json` bound to `HEAD` for attachment to a release record with
+`python3 ci/release_record.py attach-verus` (see [RELEASING.md](../../RELEASING.md)).
 
 ## Environment, Policy, and CI Status
 
