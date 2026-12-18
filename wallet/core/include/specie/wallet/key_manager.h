@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -151,6 +152,7 @@ private:
   std::map<uint32_t, OwnerRoot> roots_;
   std::map<uint32_t, OwnerRoot> change_roots_;
   std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees_;
+  std::set<std::pair<uint32_t, uint32_t>> unpersisted_fences_;
   std::map<uint32_t, OwnerRoot> change_root_memo_;
   size_t folds_ = 0;
   bool mlocked_ = false;

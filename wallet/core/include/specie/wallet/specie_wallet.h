@@ -54,6 +54,8 @@ int32_t specie_xmss_sign(void* handle, const uint8_t msg[48], uint8_t* out_sig, 
 int64_t specie_xmss_cursor(const void* handle);
 // Advances the cursor forward only, never backward.
 int32_t specie_xmss_skip_to(void* handle, uint64_t leaf);
+// Marks every leaf consumed without signing. Repeating exhaustion is safe.
+int32_t specie_xmss_exhaust(void* handle);
 // Serializes the handle state, including the cursor, for durable storage.
 int32_t specie_xmss_state_save(const void* handle, uint8_t* out, size_t* out_len);
 // Restores a handle from saved state.

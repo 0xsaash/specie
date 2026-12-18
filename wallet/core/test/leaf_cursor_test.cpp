@@ -13,6 +13,12 @@
 #include "specie/wallet/abi.h"
 #include "specie/wallet/specie_wallet.h"
 
+#include <filesystem>
+#include <unistd.h>
+
+#include "mock_abi.h"
+#include "specie/wallet/atomic_file.h"
+#include "specie/wallet/key_manager.h"
 #include "test_util.h"
 
 using namespace specie::wallet;
@@ -68,6 +74,50 @@ int main() {
     CHECK_MSG(specie_xmss_sign(h, seed, one, &sgot) == SPECIE_SIG_EINVAL && sgot == SPECIE_SIG_BYTES,
               "sign into a short buffer -> EINVAL (-1), *len = 7192");
     specie_xmss_free(h);
+  }
+
+  {
+    const auto dir = std::filesystem::temp_directory_path() / ("specie-exhaustion-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const Bip39Seed seed{};
+    OwnerRoot owner{};
+    {
+      auto km = KeyManager::open(dir.string(), seed, 0);
+      XmssTree original(km.derive_path_seed(0, 0));
+      owner = original.root();
+      const uint64_t before = mock::xmss_sign_calls();
+      Msg payment{};
+      payment[0] = 1;
+      original.sign_at(LEAF_CAPACITY - 1, payment, [](const auto&) {});
+      CHECK(mock::xmss_sign_calls() == before + 1);
+
+      RecoveryResult recovery;
+      recovery.leaf_fence[{0, 0, 0}] = LEAF_CAPACITY;
+      (void)km.tree_for(0, 0);
+      set_crash_hook([](const char* point) {
+        if (std::string(point) == "pre_rename")
+          throw std::runtime_error("injected tree checkpoint failure");
+      });
+      bool write_failed = false;
+      try {
+        km.adopt_recovered(recovery);
+      } catch (const std::runtime_error&) {
+        write_failed = true;
+      }
+      clear_crash_hook();
+      CHECK(write_failed && km.leaves_remaining_at(0, 0) == 0);
+      km.adopt_recovered(recovery);
+      CHECK_MSG(mock::xmss_sign_calls() == before + 1, "recovering the final leaf must make zero signing calls");
+      CHECK(km.leaves_remaining_at(0, 0) == 0);
+    }
+    {
+      auto reopened = KeyManager::open(dir.string(), seed, 0);
+      CHECK(reopened.tree_for(0, 0).root() == owner);
+      CHECK(reopened.tree_for(0, 0).cursor() == LEAF_CAPACITY);
+      CHECK(!reopened.apply_leaf_fence(0, 0, LEAF_CAPACITY - 1));
+      CHECK(reopened.leaves_remaining_at(0, 0) == 0);
+    }
+    std::filesystem::remove_all(dir);
   }
 
   CHECK_MSG(throws_no_range(LeafRange{0, 0}, std::nullopt, std::nullopt),

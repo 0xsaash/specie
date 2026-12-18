@@ -61,6 +61,9 @@ public:
   // Burns leaves up to the target unsigned; throws on a backward target or beyond capacity.
   void skip_to(uint64_t leaf);
 
+  // Advances directly to the terminal cursor without producing a signature.
+  void exhaust();
+
   // Signs msg at leaf, persisting the post-sign state first; throws if the leaf is consumed.
   std::vector<uint8_t> sign_at(uint64_t leaf,
                                const Msg& msg,

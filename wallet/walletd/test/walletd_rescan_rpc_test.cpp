@@ -502,6 +502,34 @@ int main() {
           "rescan drops an orphaned coin and clears its registered invoice at the replacement tip");
     Check(floor >= 2001 && ctx.highwater.high_water_for(0, 0) >= floor,
           "rebuilding the active chain keeps the durable signing floor");
+
+    paid.height = chain.blocks.size();
+    paid.hash = fill(0xB6);
+    chain.blocks.push_back(paid);
+    WBlock last;
+    last.height = chain.blocks.size();
+    last.hash = fill(0xB7);
+    WTx spend;
+    spend.txid = fill(0xD6);
+    spend.inputs = {{commitment, R, LEAF_CAPACITY - 1}};
+    last.txs = {spend};
+    chain.blocks.push_back(last);
+    Check(rpc.call(ctx, "rescan", params(true), e).isObject() && ctx.km && ctx.km->leaves_remaining_at(0, 0) == 0 &&
+              ctx.highwater.high_water_for(0, 0) == LEAF_CAPACITY,
+          "restore checkpoints an observed final leaf as an exhausted address");
+    specie::walletd::wallet_lock(ctx);
+    const bool reopened = specie::walletd::wallet_unlock(ctx, PASS, e);
+    Check(reopened && ctx.km && ctx.km->tree_for(0, 0).root() == R && ctx.km->leaves_remaining_at(0, 0) == 0,
+          "the persisted native tree retains its owner and terminal cursor after reopen");
+    bool exhausted = false;
+    if (reopened && ctx.signer) {
+      try {
+        (void)ctx.signer->next_leaf_for(0, 0);
+      } catch (const LeafRangeExhausted&) {
+        exhausted = true;
+      }
+    }
+    Check(exhausted, "the reopened signer refuses a new spend from the exhausted address");
   }
 
   specie::walletd::wallet_lock(ctx);

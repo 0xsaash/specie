@@ -164,6 +164,13 @@ void XmssTree::skip_to(uint64_t leaf) {
     throw TreeExhausted();
 }
 
+void XmssTree::exhaust() {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_live();
+  if (specie_xmss_exhaust(h_->p) != SPECIE_SIG_VALID)
+    throw std::runtime_error("XmssTree: cannot mark tree exhausted");
+}
+
 std::vector<uint8_t> XmssTree::sign_at(uint64_t leaf,
                                        const Msg& msg,
                                        const std::function<void(const std::vector<uint8_t>&)>& persist,
