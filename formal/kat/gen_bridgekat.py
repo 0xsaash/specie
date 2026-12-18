@@ -337,7 +337,8 @@ def mixedBatchCheck : List Int := Id.run do
       if forward then ⟨keyA,0,ZERO⟩ else ⟨ZERO,1,keyA⟩⟩
   let records := [a.atHeight Qk H height,b.atHeight Qk H height]
   let statement : BatchBurn.Statement :=
-    ⟨cid,p0.anchorGenesis,p0.burnContract,BatchBurn.digest H (records.map BatchBridge.item),2,fun _ => 0⟩
+    ⟨cid,p0.anchorGenesis,p0.burnContract,BatchBurn.digest H (records.map BatchBridge.item)
+      (lo16 Qk.netId) (hi16 Qk.netId) (lo16 (Qk.forkIdAt height)) (hi16 (Qk.forkIdAt height)),2,fun _ => 0⟩
   let wire : Specie.CV2.WireWitness := ⟨[27],[13],p0⟩
   let verifier (s : BatchBurn.Statement) : BatchBridge.Verify := fun vk proof =>
     if vk == wire.vkBytes && proof == wire.proofBytes then some (p0.releaseVkCommit,s) else none
