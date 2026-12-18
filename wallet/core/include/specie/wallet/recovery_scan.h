@@ -33,14 +33,33 @@ public:
       OwnerRoot owner;
       Out out;
       Hash commitment;
+      std::optional<uint32_t> slot;
     };
     std::vector<Rec> recs;
-    std::set<Hash> spent;
+    std::multimap<Hash, size_t> live;
+    std::map<uint64_t, std::vector<size_t>> immature;
     for (uint64_t h = 0; count && h <= tip_; h++) {
       WBlock b = chain.get_block(h);
+      tip_hash_ = b.hash;
+      if (h >= g_coinbase_maturity) {
+        auto mature = immature.find(h - g_coinbase_maturity);
+        if (mature != immature.end()) {
+          if (!b.matured_slots.empty())
+            for (size_t i = 0; i < mature->second.size(); ++i)
+              recs[mature->second[i]].slot = b.matured_slots.at(i);
+          immature.erase(mature);
+        }
+      }
       for (const auto& tx : b.txs) {
         for (const auto& in : tx.inputs) {
-          spent.insert(in.commitment);
+          const auto [first, end] = live.equal_range(in.commitment);
+          auto used = first;
+          if (in.slot)
+            used = std::find_if(first, end, [&](const auto& entry) { return recs[entry.second].slot == in.slot; });
+          if (used != end) {
+            recs[used->second].out.spent = true;
+            live.erase(used);
+          }
           if (in.leaf_index) {
             auto& hi = highest_leaf_[in.owner];
             if (!hi || *in.leaf_index > *hi)
@@ -52,14 +71,15 @@ public:
         for (const auto& o : tx.outputs) {
           Hash c{};
           specie_commit(o.amount, o.owner.data(), o.salt.data(), c.data());
-          recs.push_back({o.owner, Out{o.amount, b.height, tx.coinbase, false}, c});
+          if (tx.coinbase)
+            immature[h].push_back(recs.size());
+          live.emplace(c, recs.size());
+          recs.push_back({o.owner, Out{o.amount, b.height, tx.coinbase, false}, c, o.slot});
         }
       }
     }
-    for (auto& r : recs) {
-      r.out.spent = spent.count(r.commitment) != 0;
+    for (const auto& r : recs)
       by_owner_[r.owner].push_back(r.out);
-    }
 
     try {
       std::set<Hash> mempool_spent;
@@ -79,6 +99,7 @@ public:
     return it == by_owner_.end() ? std::vector<Out>{} : it->second;
   }
   bool ever_signed(const OwnerRoot&) const override { return false; }
+  const Hash& tip_hash() const { return tip_hash_; }
   uint64_t tip_height() const override { return tip_; }
   bool has_pending_spend(const OwnerRoot& owner) const override { return pending_owners_.count(owner) != 0; }
   bool spent_without_leaf_index(const OwnerRoot& owner) const override { return spent_without_leaf_.count(owner) != 0; }
@@ -93,6 +114,7 @@ private:
   std::set<OwnerRoot> pending_owners_;
   std::set<OwnerRoot> spent_without_leaf_;
   uint64_t tip_ = 0;
+  Hash tip_hash_{};
 };
 
 }

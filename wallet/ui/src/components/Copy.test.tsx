@@ -21,6 +21,24 @@ describe("Copy — secret clipboard auto-clear (#3)", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(""), { timeout: 500 });
   });
 
+  it("clears a copied phrase when the view closes", async () => {
+    const view = render(<Copy text="example phrase" secret />);
+    fireEvent.click(screen.getByRole("button"));
+    await screen.findByText("Copied — auto-clears");
+    view.unmount();
+    expect(writeText).toHaveBeenLastCalledWith("");
+  });
+
+  it("clears a secret when its pending write completes after navigation", async () => {
+    let finish!: () => void;
+    writeText.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const view = render(<Copy text="example phrase" secret />);
+    fireEvent.click(screen.getByRole("button"));
+    view.unmount();
+    finish();
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(""));
+  });
+
   it("a NON-secret copy writes the text and NEVER wipes the clipboard", async () => {
     render(<Copy text="rspc1qaddress" clearAfterMs={30} />);
     fireEvent.click(screen.getByRole("button"));

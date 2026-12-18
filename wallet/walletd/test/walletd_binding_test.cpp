@@ -113,12 +113,12 @@ int main() {
     rb.fee_max = 1000;
     rb.inputs.push_back([] {
       Hash h{};
-      h.fill(0xa1);
+      h.fill(0x21);
       return h;
     }());
     TxOut o;
-    o.owner.fill(0xb1);
-    o.salt.fill(0xc1);
+    o.owner.fill(0x31);
+    o.salt.fill(0x41);
     rb.outputs.push_back(o);
     const std::vector<uint8_t> sig1 = ctx.signer->bind_and_sign(P, dig1, rb);
     Check(!sig1.empty() && ctx.signer->size() == 1, "bind_and_sign binds P and emits a sig");
@@ -142,7 +142,10 @@ int main() {
   {
     auto ctx = make_ctx(dir);
     std::string err;
-    Check(specie::walletd::wallet_unlock(ctx, PASS, err), "re-unlock succeeds");
+    if (!specie::walletd::wallet_unlock(ctx, PASS, err)) {
+      std::fprintf(stderr, "re-unlock failed: %s\n", err.c_str());
+      return 1;
+    }
     Check(ctx.signer->size() == 1 && ctx.signer->is_bound(P).has_value(),
           "binding reloaded from bindings.dat (freeze survives restart)");
     Check(*ctx.signer->is_bound(P) == dig1, "reloaded binding maps P -> dig1");
@@ -168,12 +171,12 @@ int main() {
     b.replay.fee_max = 1000;
     b.replay.inputs.push_back([] {
       Hash h{};
-      h.fill(0xa1);
+      h.fill(0x21);
       return h;
     }());
     TxOut o;
-    o.owner.fill(0xb1);
-    o.salt.fill(0xc1);
+    o.owner.fill(0x31);
+    o.salt.fill(0x41);
     b.replay.outputs.push_back(o);
     incoming.bindings[P] = b;
 
@@ -429,6 +432,19 @@ int main() {
     specie::walletd::load_vault_location(ctx);
     Check(ctx.vault_path == (dir / "cloud" / "vault.bin").string(),
           "location marker retargets vault_path (cloud folder) across restart");
+    fs::remove(dir / "cloud");
+    auto offline = make_ctx(dir);
+    specie::walletd::load_vault_location(offline);
+    Check(offline.vault_path == ctx.vault_path, "an offline vault location never falls back to the default replica");
+    std::string err;
+    Check(!specie::walletd::wallet_unlock(offline, PASS, err) && !offline.signer &&
+              err.find(ctx.vault_path) != std::string::npos,
+          "an enrolled wallet stays locked when its configured directory is offline");
+    fs::create_directories(dir / "cloud");
+    fs::copy_file(def, offline.vault_path);
+    Check(specie::walletd::wallet_unlock(offline, PASS, err) && offline.signer,
+          "restoring an authentic vault at the reported location permits unlock");
+    specie::walletd::wallet_lock(offline);
   }
 
   fs::remove_all(dir);
@@ -919,9 +935,106 @@ int main() {
       refused = true;
     }
     Check(refused, "enroll REFUSES a grant dipping below the RETIRED index's cursor (was: index-0-only allowed it)");
+    std::vector<uint8_t> before_grant;
+    Check(read_file(w.vault_path, before_grant), "save the original single-device replica");
     const auto grants = specie::walletd::enroll_device(w, "device-B", 1000);
     Check(grants.size() == 2 && grants[0].grantee.range.lo > 5000,
           "enroll: a safe grant carves both branches, slice ABOVE the retired cursor");
+    std::vector<uint8_t> after_grant;
+    Check(read_file(w.vault_path, after_grant), "successful grant reached the replica");
+    const fs::path peer = de / "B";
+    fs::create_directories(peer / "keys");
+    fs::copy_file(de / "seed.enc", peer / "seed.enc");
+    auto open_peer = [&] {
+      auto b = make_ctx(peer);
+      b.device_id = "device-B";
+      return b;
+    };
+    auto b = open_peer();
+    atomic_write(b.vault_path, after_grant);
+    Check(specie::walletd::wallet_unlock(b, PASS, err), "open device B with its assigned ranges");
+    if (!b.signer)
+      return 1;
+    for (const auto& g : grants)
+      Check(b.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
+            "B starts at the lower end of its grant");
+    specie::walletd::wallet_lock(b);
+    fs::remove(b.vault_path);
+    auto missing = open_peer();
+    Check(!specie::walletd::wallet_unlock(missing, PASS, err) && !missing.signer,
+          "an enrolled wallet stays locked with its replica missing");
+    Check(!specie::walletd::restore_from_mnemonic(missing, mnem, PASS, err) && !missing.signer &&
+              err.find(missing.vault_path) != std::string::npos,
+          "same-seed import in the enrolled data directory still requires the configured vault");
+    atomic_write(b.vault_path, {1, 2, 3});
+    auto corrupt = open_peer();
+    Check(!specie::walletd::wallet_unlock(corrupt, PASS, err) && !corrupt.signer,
+          "an unauthenticated replica cannot authorize self-enrolment");
+    atomic_write(b.vault_path, before_grant);
+    auto stale = open_peer();
+    Check(specie::walletd::wallet_unlock(stale, PASS, err), "merge an older authentic replica with local grants");
+    if (!stale.signer)
+      return 1;
+    for (const auto& g : grants)
+      Check(stale.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
+            "the stale replica cannot widen or erase B's assignment");
+    const LeafRange slice{LEAF_CAPACITY - 50, LEAF_CAPACITY};
+    VaultContent concurrent;
+    concurrent.ranges = stale.ranges;
+    concurrent.ranges.push_back({"device-C", 0, slice});
+    atomic_write(stale.vault_path, Vault::seal(stale.vault_key, concurrent));
+    std::string grant_error;
+    try {
+      specie::walletd::enroll_device(stale, "device-D", 50);
+    } catch (const UniValue& e) {
+      grant_error = e["message"].get_str();
+    }
+    Check(grant_error.find("recorded locally and in the vault") != std::string::npos &&
+              grant_error.find("FROZEN") != std::string::npos,
+          "a conflict discovered while saving enrolment reports that the claims were recorded and signing froze");
+    auto recorded = [&](const std::vector<RangeRecord>& ranges) {
+      std::set<uint32_t> branches;
+      for (const auto& r : ranges)
+        if (r.device_id == "device-D" && r.range.lo == slice.lo && r.range.hi == slice.hi)
+          branches.insert(r.change);
+      return branches == std::set<uint32_t>{0, 1};
+    };
+    std::vector<uint8_t> saved;
+    Check(read_file(stale.vault_path, saved), "read the vault after the enrolment error");
+    const auto replica = Vault::open(stale.vault_key, saved);
+    Check(replica && recorded(replica->ranges), "the vault contains both grants after the enrolment error");
+    specie::walletd::wallet_lock(stale);
+    atomic_write(stale.vault_path, after_grant);
+    auto reopened = open_peer();
+    Check(specie::walletd::wallet_unlock(reopened, PASS, err) && reopened.signer,
+          "reopen device B with a vault backup from before the enrolment conflict");
+    if (!reopened.signer)
+      return 1;
+    Check(recorded(reopened.ranges) && specie::walletd::frozen_branches_of(reopened) == std::set<uint32_t>{0},
+          "both grants survive restart and only the branch with the competing claim is frozen");
+    bool signing_frozen = false;
+    try {
+      reopened.signer->next_leaf_for(0, 0);
+    } catch (const std::runtime_error&) {
+      signing_frozen = true;
+    }
+    Check(signing_frozen, "the reopened signer refuses a leaf on the frozen branch");
+    Check(reopened.signer->next_leaf_for(1, 0) == grants[1].grantee.range.lo,
+          "the reopened signer can still use its range on the unaffected branch");
+    specie::walletd::wallet_lock(reopened);
+    atomic_write((peer / "keys" / "ranges.dat").string(), {0});
+    auto bad_local = open_peer();
+    Check(!specie::walletd::wallet_unlock(bad_local, PASS, err) && !bad_local.signer,
+          "a malformed local range record refuses signing even with a valid replica");
+    fs::remove(w.vault_path);
+    fs::create_directory(w.vault_path);
+    bool write_refused = false;
+    try {
+      (void)specie::walletd::enroll_device(w, "device-D", 100);
+    } catch (const std::exception&) {
+      write_refused = true;
+    }
+    Check(write_refused && !w.signer, "failed grant replication returns no grant and locks the signer");
     specie::walletd::wallet_lock(w);
     fs::remove_all(de);
   }
@@ -942,10 +1055,11 @@ int main() {
     std::string err;
     auto w = make_ctx(dv);
     w.device_id = "device-A";
-    Check(specie::walletd::wallet_unlock(w, PASS, err), "vimport: unlock");
-    w.ranges.clear();
-    w.ranges.push_back(RangeRecord{"device-A", 0, LeafRange{0, 30000}});
-    w.ranges.push_back(RangeRecord{"device-A", 1, LeafRange{0, 30000}});
+    VaultContent initial;
+    initial.ranges.push_back(RangeRecord{"device-A", 0, LeafRange{0, 30000}});
+    initial.ranges.push_back(RangeRecord{"device-A", 1, LeafRange{0, 30000}});
+    atomic_write(w.vault_path, Vault::seal(derive_vault_key(bip39_to_seed(mnem)), initial));
+    Check(specie::walletd::wallet_unlock(w, PASS, err), "vimport: unlock with the assigned ranges");
     VaultContent disj;
     disj.ranges.push_back(RangeRecord{"device-B", 0, LeafRange{30000, LEAF_CAPACITY}});
     const auto vr1 = specie::walletd::import_vault(w, specie::wallet::Vault::seal(w.vault_key, disj));
@@ -991,6 +1105,65 @@ int main() {
     }
     specie::walletd::wallet_lock(w);
     fs::remove_all(dv);
+  }
+
+  {
+    const fs::path alarm_dir = dir / "save-conflict";
+    fs::create_directories(alarm_dir / "keys");
+    seal_seed((alarm_dir / "seed.enc").string(), PASS, seed);
+    auto w = make_ctx(alarm_dir);
+    w.device_id = "device-A";
+    std::string err;
+    Check(specie::walletd::wallet_unlock(w, PASS, err), "open wallet for write-merge");
+    const Path bound{1, 0, 0};
+    Binding local;
+    local.dig = dig1;
+    w.signer->adopt_bindings({{bound, local}});
+    VaultContent peer;
+    peer.ranges.push_back({"device-B", 0, {0, LEAF_CAPACITY}});
+    peer.bindings[bound] = local;
+    peer.bindings[bound].dig = dig2;
+    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, peer));
+    specie::walletd::autosave_vault(w);
+    auto check_freezes = [&](auto& wallet) {
+      Check(wallet.signer->frozen_branches() == std::set<uint32_t>{0}, "overlapping range freezes branch zero");
+      Check(wallet.signer->owner_conflicted(1, 0), "different binding freezes the affected address tree");
+      for (Path path : {Path{0, 2, 1}, Path{1, 0, 1}}) {
+        bool refused = false;
+        try {
+          wallet.signer->next_leaf_for(path.change, path.index);
+        } catch (const std::runtime_error&) {
+          refused = true;
+        }
+        Check(refused, "no leaf can be selected on an alarmed tree");
+        refused = false;
+        try {
+          wallet.signer->bind_and_sign(path, dig1, local.replay, true);
+        } catch (const std::runtime_error&) {
+          refused = true;
+        }
+        Check(refused && !wallet.signer->replay_of(path), "direct signing also refuses a new binding");
+      }
+      bool replay_refused = false;
+      try {
+        wallet.signer->resign(bound);
+      } catch (const std::runtime_error&) {
+        replay_refused = true;
+      }
+      Check(replay_refused, "an alarmed address cannot regenerate a signature");
+      Check(wallet.signer->next_leaf_for(1, 1) == 0, "another address on the unaffected branch remains usable");
+    };
+    check_freezes(w);
+    VaultContent old_replica;
+    old_replica.ranges = w.ranges;
+    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, old_replica));
+    specie::walletd::wallet_lock(w);
+    auto reopened = make_ctx(alarm_dir);
+    reopened.device_id = w.device_id;
+    Check(specie::walletd::wallet_unlock(reopened, PASS, err), "cold start with an older vault replica");
+    check_freezes(reopened);
+    specie::walletd::wallet_lock(reopened);
+    fs::remove_all(alarm_dir);
   }
 
   std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);

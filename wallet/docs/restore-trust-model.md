@@ -3,7 +3,29 @@
 The wallet talks to one node and does not validate blocks itself. This page explains what that
 means after a restore from the recovery phrase, and when receiving payments.
 
+## When an enrolled wallet's vault is missing
+
+If unlock reports that the configured signing-range vault is missing, keep the wallet data
+directory intact. Re-importing the same recovery phrase in that directory preserves the device's
+signing records and retries the same unlock. It still needs the vault.
+
+1. If the vault is on an external drive or in a synced folder, reconnect it at its original
+   location and wait for `vault.bin` to become available locally.
+2. If the file was lost, restore the latest available `vault.bin` backup for this wallet to the
+   path shown in the unlock error. By default this is the wallet data directory. If you selected
+   a backup folder, its path is recorded in `vault.location` in the data directory.
+3. Retry unlock. The wallet authenticates the vault with a key derived from the seed and merges
+   its signing records with the local records. Overlapping claims keep the affected branches frozen.
+
+If every copy of the vault is permanently lost, recovery of this enrolled wallet is unresolved.
+The phrase alone cannot reconstruct the ranges assigned to other devices. Keep the data directory
+and signing records intact.
+
 ## Spending after a restore
+
+Restore from a recovery phrase through `specie-wallet-cli importmnemonic` (the CLI prompts for the
+phrase and the new passphrase; it never takes those values as arguments) or through the same
+`importmnemonic` JSON-RPC on `specie-walletd`.
 
 A wallet restored from its recovery phrase alone, without its binding vault, has lost its local
 record of which one-time keys it has used (`used.dat`, the bindings and `keys/highwater`). It

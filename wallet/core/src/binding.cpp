@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/secure_wipe.h"
 #include "specie/wallet/sha256.h"
@@ -114,6 +115,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
   if (!need(1 + 4 + 4 + 8 + 8 + 1))
     return std::nullopt;
   r.version = b[p];
+  if (r.version != 1 && r.version != TX_VERSION_V2)
+    return std::nullopt;
   p += 1;
   r.network_id = get_u32(&b[p]);
   p += 4;
@@ -142,6 +145,9 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
     p += 48;
     std::memcpy(r.nonce.data(), &b[p], 48);
     p += 48;
+    if (r.mint_selector >= WORD_FIELD_PRIME || !canonical_word(r.chain_id) || !canonical_word(r.dest) ||
+        !canonical_word(r.nonce))
+      return std::nullopt;
   }
   if (!need(1))
     return std::nullopt;
@@ -153,6 +159,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
     Hash c{};
     std::memcpy(c.data(), &b[p], 48);
     p += 48;
+    if (!canonical_word(c))
+      return std::nullopt;
     r.inputs.push_back(c);
   }
   if (!need(1))
@@ -167,6 +175,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
     p += 48;
     std::memcpy(o.salt.data(), &b[p], 48);
     p += 48;
+    if (!canonical_word(o.owner) || !canonical_word(o.salt))
+      return std::nullopt;
     if (j + 1 != n_out) {
       if (!need(8))
         return std::nullopt;
@@ -240,9 +250,36 @@ void BindOnceSigner::set_device(std::string device_id, std::function<std::vector
   ranges_for_ = std::move(ranges_for);
 }
 
+void BindOnceSigner::freeze_conflicts(const std::set<uint32_t>& branches,
+                                      const std::set<std::pair<uint32_t, uint32_t>>& owners) {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  frozen_branches_.insert(branches.begin(), branches.end());
+  frozen_owners_.insert(owners.begin(), owners.end());
+  // Keep the live freeze on I/O failure. A retry must persist it before publishing the merge.
+  persist();
+}
+
+std::set<uint32_t> BindOnceSigner::frozen_branches() const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  return frozen_branches_;
+}
+
+bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  return frozen_owners_.count({change, index}) != 0;
+}
+
+void BindOnceSigner::require_unfrozen(uint32_t change, uint32_t index) const {
+  if (frozen_branches_.count(change))
+    throw NoLeafRange();
+  if (frozen_owners_.count({change, index}))
+    throw std::runtime_error("VAULT_BINDING_CONFLICT: signing is frozen for this address");
+}
+
 // Returns the next unused leaf for an address within this device's enrolled range.
 uint64_t BindOnceSigner::next_leaf_for(uint32_t change, uint32_t index) const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(change, index);
   if (!tree_for_)
     throw CursorUnavailable();
 
@@ -292,6 +329,7 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
                                                    const ReplayBlob& replay,
                                                    bool freshness_prechecked) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(p.change, p.index);
   auto it = map_.find(p);
   if (it != map_.end()) {
     // Signing a second digest under a one-time key would disclose it, so there is no override.
@@ -303,6 +341,10 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
     throw StaleFreshness();
   if (replay.version != 1 && replay.version != 2)
     throw UnbindableVersion();
+  // The binding must still be readable after restart, before this leaf is consumed.
+  if (replay.inputs.size() > UINT8_MAX || replay.outputs.size() > UINT8_MAX ||
+      !ReplayBlob::deserialize(replay.serialize()))
+    throw std::invalid_argument("bind_and_sign: invalid replay record");
   if (!tree_for_) {
     map_[p] = Binding{dig, replay};
     try {
@@ -355,6 +397,7 @@ std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) 
 // Reproduces the byte-identical signature for an already-bound path.
 std::vector<uint8_t> BindOnceSigner::resign(const Path& p) const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(p.change, p.index);
   auto it = map_.find(p);
   if (it == map_.end())
     throw Unbound();
@@ -389,6 +432,15 @@ void BindOnceSigner::persist() const {
     put_u32(v, uint32_t(rb.size()));
     v.insert(v.end(), rb.begin(), rb.end());
   }
+  // Vault conflict freezes (normally empty): frozen branches, then frozen (branch, index) owners.
+  put_u32(v, uint32_t(frozen_branches_.size()));
+  for (uint32_t branch : frozen_branches_)
+    put_u32(v, branch);
+  put_u32(v, uint32_t(frozen_owners_.size()));
+  for (const auto& [branch, index] : frozen_owners_) {
+    put_u32(v, branch);
+    put_u32(v, index);
+  }
   wallet_mac_append(v, seed_for_);
   atomic_write(store_path_, v);
 }
@@ -421,7 +473,7 @@ void BindOnceSigner::load() {
   uint32_t n = get_u32(p);
   p += 4;
   for (uint32_t i = 0; i < n; i++) {
-    if (p + 12 + 48 + 4 > end)
+    if (size_t(end - p) < 12 + 48 + 4)
       throw std::runtime_error("BindOnceSigner: truncated binding store");
     Path path;
     path.change = get_u32(p);
@@ -435,15 +487,31 @@ void BindOnceSigner::load() {
     p += 48;
     uint32_t rblen = get_u32(p);
     p += 4;
-    if (p + rblen > end)
+    if (size_t(end - p) < rblen)
       throw std::runtime_error("BindOnceSigner: truncated replay blob");
     auto rb = ReplayBlob::deserialize(std::vector<uint8_t>(p, p + rblen));
     if (!rb)
       throw std::runtime_error("BindOnceSigner: malformed replay blob");
     b.replay = *rb;
     p += rblen;
-    map_[path] = std::move(b);
+    if (!map_.emplace(path, std::move(b)).second)
+      throw std::runtime_error("BindOnceSigner: duplicate signing path");
   }
+  auto read_word = [&]() {
+    if (end - p < 4)
+      throw std::runtime_error("BindOnceSigner: truncated vault conflict record");
+    const auto word = get_u32(p);
+    p += 4;
+    return word;
+  };
+  for (uint32_t nbranch = read_word(); nbranch; --nbranch)
+    frozen_branches_.insert(read_word());
+  for (uint32_t nowner = read_word(); nowner; --nowner) {
+    const auto branch = read_word();
+    frozen_owners_.emplace(branch, read_word());
+  }
+  if (p != end)
+    throw std::runtime_error("BindOnceSigner: unexpected data in binding store");
 }
 
 }

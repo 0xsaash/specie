@@ -27,7 +27,8 @@ export function Settings() {
     setScanBusy(true);
     setScanErr(undefined);
     try {
-      setScan(await wallet.rescan());
+      setScan(await wallet.rescan(d?.recovery_scan_pending));
+      info.reload();
     } catch (e) {
       setScanErr((e as Error).message);
     } finally {
@@ -116,10 +117,10 @@ export function Settings() {
     try {
       const r = await wallet.exportmnemonic(revealPw);
       setPhrase(r.mnemonic);
-      setRevealPw("");
     } catch (e) {
       setRevealErr((e as Error).message);
     } finally {
+      setRevealPw("");
       setRevealBusy(false);
     }
   };
@@ -153,7 +154,7 @@ export function Settings() {
           after restoring from a recovery phrase, or if a balance looks wrong. Safe to run any time.
         </p>
         <div className="row" style={{ gap: 10, alignItems: "center" }}>
-          <button className="btn primary" onClick={rescan} disabled={scanBusy}>
+          <button className="btn primary" onClick={rescan} disabled={scanBusy || !d}>
             {scanBusy ? <><Spinner /> Scanning…</> : "Rescan wallet"}
           </button>
           {scan && !scanBusy && (

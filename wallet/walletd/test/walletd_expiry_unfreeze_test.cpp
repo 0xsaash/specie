@@ -196,7 +196,7 @@ int main() {
     (void)rpc.call(ctx, "getbalance", UniValue(UniValue::VARR), e);
     return e;
   };
-  auto send_coin_control = [&](std::string& e) {
+  auto send_coin_control = [&](std::string& e, bool duplicate = false, const char* method = "send") {
     UniValue p(UniValue::VARR);
     p.push_back(to);
     p.push_back(int64_t(1'000'000));
@@ -208,9 +208,26 @@ int main() {
       hx += d[b & 15];
     }
     arr.push_back(hx);
+    if (duplicate)
+      arr.push_back(hx);
     p.push_back(arr);
-    return rpc.call(ctx, "send", std::move(p), e);
+    return rpc.call(ctx, method, std::move(p), e);
   };
+
+  {
+    const uint64_t original_count = chain.count;
+    chain.count = b5.height + CONFIRM_DEPTH_D;
+    std::string e;
+    send_coin_control(e);
+    Check(e.find("COIN_NOT_SPENDABLE") != std::string::npos, "explicit selection observes the confirmation depth");
+    ++chain.count;
+    const auto at_depth = send_coin_control(e, false, "buildtx");
+    Check(e.empty() && at_depth.isObject(), "a selected coin becomes available at the confirmation boundary");
+    send_coin_control(e, true);
+    Check(e.find("DUPLICATE_COIN") != std::string::npos, "the same coin cannot be selected twice");
+    Check(chain.broadcasts == 0 && ctx.signer->bindings().empty(), "rejected selections leave the wallet unbound");
+    chain.count = original_count;
+  }
 
   std::printf("\n[1] a send freezes its input\n");
   const uint64_t tip0 = chain.count - 1;

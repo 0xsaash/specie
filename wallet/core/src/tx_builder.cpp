@@ -42,17 +42,25 @@ Tx TxBuilder::build(const std::vector<Coin>& spendable, const BuildRequest& req)
   const uint64_t need = target + uint64_t(FLOOR_UNITS);
 
   std::vector<Coin> coins = spendable;
-  std::sort(coins.begin(), coins.end(), [](const Coin& a, const Coin& b) { return a.amount > b.amount; });
+  std::stable_sort(coins.begin(), coins.end(), [](const Coin& a, const Coin& b) {
+    if (a.amount != b.amount)
+      return a.amount > b.amount;
+    return a.commitment < b.commitment;
+  });
 
   std::vector<TxIn> selected;
   uint64_t sum = 0;
-  for (const auto& c : coins) {
-    if (sum >= need + sec_fee_at_height(sum, req.height))
+  for (auto first = coins.begin(); first != coins.end() && sum < need + security_fee_ceiling(sum, req.height);) {
+    auto end = std::find_if(first, coins.end(), [&](const Coin& c) { return c.commitment != first->commitment; });
+    if (selected.size() + size_t(end - first) > size_t(MAX_INPUTS)) {
+      if (end - first > 1)
+        throw BuildError("TWIN_INPUT_LIMIT: equal-commitment coins must fit together within MAX_INPUTS");
       break;
-    if (selected.size() == size_t(MAX_INPUTS))
-      break;
-    selected.push_back(TxIn{c});
-    sum += c.amount;
+    }
+    for (; first != end; ++first) {
+      selected.push_back(TxIn{*first});
+      sum += first->amount;
+    }
   }
   if (sum < target) {
     uint64_t total = 0;
@@ -63,7 +71,7 @@ Tx TxBuilder::build(const std::vector<Coin>& spendable, const BuildRequest& req)
     throw BuildError("funds need more than MAX_INPUTS inputs; consolidate first");
   }
 
-  const uint64_t sec = sec_fee_at_height(sum, req.height);
+  const uint64_t sec = security_fee_ceiling(sum, req.height);
   const uint64_t fee_max = fee + sec;
   const uint64_t change_pre = sum - target;
   if (change_pre < uint64_t(FLOOR_UNITS) + sec)
@@ -124,7 +132,7 @@ Tx TxBuilder::build_from(const std::vector<Coin>& selected, const BuildRequest& 
   if (sum < target)
     throw BuildError("selected coins do not cover amount + fee");
 
-  const uint64_t sec = sec_fee_at_height(sum, req.height);
+  const uint64_t sec = security_fee_ceiling(sum, req.height);
   const uint64_t fee_max = fee + sec;
   const uint64_t change_pre = sum - target;
   if (change_pre < uint64_t(FLOOR_UNITS) + sec)
@@ -150,8 +158,8 @@ Tx TxBuilder::build_bridge_lock(const std::vector<Coin>& selected, const BridgeL
   uint64_t fee = req.fee == 0 ? fee_ceiling_for(selected.size(), 1, req.base_fee, 2) : req.fee;
   if (fee < uint64_t(F_FEE_UNITS))
     throw BuildError("fee below F_FEE floor");
-  if (req.a_lock < uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS))
-    throw BuildError("lock amount below the lock-amount equality minimum (F_FEE + FLOOR)");
+  if (req.a_lock < uint64_t(MIN_LOCK_AMOUNT_UNITS))
+    throw BuildError("lock amount below MIN_LOCK_AMOUNT_UNITS");
   if (selected.empty())
     throw BuildError("no coins selected");
   if (selected.size() > size_t(MAX_INPUTS))
@@ -173,13 +181,13 @@ Tx TxBuilder::build_bridge_lock(const std::vector<Coin>& selected, const BridgeL
     throw BuildError("selected coins do not cover lock amount + fee");
   const uint64_t change = sum - target;
   // spec: rule:validtx
-  const uint64_t sec = sec_fee_at_height(sum, req.height);
+  const uint64_t sec = security_fee_ceiling(sum, req.height);
   // The lock's only output is floating change and must be at least FLOOR after the security fee.
   if (change < uint64_t(FLOOR_UNITS) + sec)
     throw BuildError("bridge-lock leaves sub-FLOOR floating change after the security fee "
                      "(every output must be >= FLOOR); add inputs or lower a_lock so "
                      "change - sec >= FLOOR");
-  if (fee > uint64_t(A_MAX))
+  if (fee > uint64_t(A_MAX) - sec)
     throw BuildError("fee_max exceeds A_max");
   if (req.a_lock > uint64_t(A_MAX))
     throw BuildError("lock amount exceeds A_max");

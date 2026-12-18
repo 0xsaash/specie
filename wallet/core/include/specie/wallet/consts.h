@@ -17,6 +17,7 @@ inline constexpr int64_t UNITS_PER_COIN = 1000000;
 inline constexpr int64_t A_MAX = (int64_t(1) << 32) - 1;
 inline constexpr int64_t F_FEE_UNITS = 2;
 inline constexpr int64_t FLOOR_UNITS = 21000;
+inline constexpr int64_t MIN_LOCK_AMOUNT_UNITS = 21084;
 inline constexpr int MAX_INPUTS = 32;
 inline constexpr int MAX_OUTPUTS = 32;
 inline constexpr uint64_t COINBASE_MATURITY_BLOCKS = 128;

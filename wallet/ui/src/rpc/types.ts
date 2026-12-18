@@ -189,6 +189,7 @@ export interface WalletInfo {
   needs_setup?: boolean;
   backup_pending?: boolean;
   restore_tier?: number;
+  recovery_scan_pending?: boolean;
   vault_synced?: boolean;
   vault_sync_height?: number;
   scanned_height?: number;

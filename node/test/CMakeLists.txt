@@ -578,6 +578,7 @@ add_executable(
   ${PROJECT_SOURCE_DIR}/wallet/core/src/xmss_tree.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/sha256.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/atomic_file.cpp
+  ${PROJECT_SOURCE_DIR}/wallet/core/src/address.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/binding.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/signer.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/leaf_cursor.cpp

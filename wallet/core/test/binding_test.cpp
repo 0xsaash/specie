@@ -29,6 +29,7 @@
 #include "specie/wallet/binding.h"
 #include "specie/wallet/sha256.h"
 #include "specie/wallet/xmss_tree.h"
+#include "specie/wallet/wallet_mac.h"
 
 namespace fs = std::filesystem;
 using namespace specie::wallet;
@@ -124,6 +125,26 @@ int main() {
     CHECK_MSG(back_pair_roundtrip(r), "the stored (network_id, fork_id) pair round-trips and participates in ==");
     auto back = ReplayBlob::deserialize(b);
     CHECK(back.has_value() && *back == r);
+    ReplayBlob invalid = r;
+    invalid.version = 3;
+    CHECK(!ReplayBlob::deserialize(invalid.serialize()));
+    invalid.version = TX_VERSION_V2;
+    invalid.mint_selector = 0x7f000001;
+    CHECK(!ReplayBlob::deserialize(invalid.serialize()));
+    --invalid.mint_selector;
+    CHECK(ReplayBlob::deserialize(invalid.serialize()));
+    for (Hash* word : {&invalid.chain_id,
+                       &invalid.dest,
+                       &invalid.nonce,
+                       &invalid.inputs.front(),
+                       &invalid.outputs.front().owner,
+                       &invalid.outputs.back().salt}) {
+      const auto original = *word;
+      word->back() = 0xff;
+      CHECK(!ReplayBlob::deserialize(invalid.serialize()));
+      *word = original;
+    }
+
     auto b2 = b;
     b2.push_back(0);
     CHECK(!ReplayBlob::deserialize(b2).has_value());
@@ -196,6 +217,16 @@ int main() {
   {
     BindOnceSigner s(seed_for, store);
     CHECK(!s.is_bound(pA).has_value());
+
+    ReplayBlob malformed = rb;
+    malformed.outputs.front().salt.fill(0xff);
+    bool malformed_refused = false;
+    try {
+      s.bind_and_sign(pA, dig1, malformed);
+    } catch (const std::invalid_argument&) {
+      malformed_refused = true;
+    }
+    CHECK(malformed_refused && !s.is_bound(pA).has_value());
 
     sigA = s.bind_and_sign(pA, dig1, rb);
     CHECK(!sigA.empty());
@@ -391,6 +422,25 @@ int main() {
       auto v = good;
       v.pop_back();
       rejects(v, "truncated store is REJECTED");
+    }
+    {
+      auto body = good;
+      CHECK(wallet_mac_verify_strip(body, seed_for));
+      auto trailing = body;
+      trailing.push_back(1);
+      wallet_mac_append(trailing, seed_for);
+      rejects(trailing, "an authenticated store must end after its records");
+
+      const size_t count_offset = 8 + 32;
+      const size_t record_offset = count_offset + 4;
+      auto duplicate = body;
+      duplicate[count_offset] = 2;
+      const size_t record_length = 12 + 48 + 4 + rb.serialize().size();
+      duplicate.insert(duplicate.begin() + record_offset,
+                       body.begin() + record_offset,
+                       body.begin() + record_offset + record_length);
+      wallet_mac_append(duplicate, seed_for);
+      rejects(duplicate, "an authenticated store contains each signing path only once");
     }
     spew(good);
   }

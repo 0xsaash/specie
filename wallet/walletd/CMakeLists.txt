@@ -26,6 +26,11 @@ target_link_libraries(specie-walletd PRIVATE specie_walletd)
 target_compile_options(specie-walletd PRIVATE -Wall -Wextra
                                               -Wno-unused-parameter -UNDEBUG)
 
+add_executable(specie-wallet-cli src/wallet_cli.cpp)
+target_link_libraries(specie-wallet-cli PRIVATE specie_walletd)
+target_compile_options(specie-wallet-cli PRIVATE -Wall -Wextra
+                                                 -Wno-unused-parameter -UNDEBUG)
+
 if(BUILD_TESTING)
   add_executable(real_chain_client_test test/real_chain_client_test.cpp)
   target_link_libraries(real_chain_client_test PRIVATE specie_walletd)
@@ -212,6 +217,21 @@ if(BUILD_TESTING)
   add_test(NAME walletd_mnemonic_test COMMAND walletd_mnemonic_test)
   set_tests_properties(walletd_mnemonic_test PROPERTIES LABELS "slow")
 
+  add_executable(wallet_cli_convert_test test/wallet_cli_convert_test.cpp)
+  target_link_libraries(wallet_cli_convert_test PRIVATE specie_walletd)
+  target_compile_options(wallet_cli_convert_test PRIVATE -w -UNDEBUG)
+  add_test(NAME wallet_cli_convert_test COMMAND wallet_cli_convert_test)
+
+  add_executable(wallet_cli_rpc_test test/wallet_cli_rpc_test.cpp)
+  target_link_libraries(wallet_cli_rpc_test PRIVATE specie_walletd)
+  target_compile_options(wallet_cli_rpc_test PRIVATE -w -UNDEBUG)
+  target_compile_definitions(
+    wallet_cli_rpc_test
+    PRIVATE SPECIE_WALLET_CLI_BIN="$<TARGET_FILE:specie-wallet-cli>")
+  add_dependencies(wallet_cli_rpc_test specie-wallet-cli)
+  add_test(NAME wallet_cli_rpc_test COMMAND wallet_cli_rpc_test)
+  set_tests_properties(wallet_cli_rpc_test PROPERTIES LABELS "slow")
+
   add_executable(walletd_rebroadcast_test test/walletd_rebroadcast_test.cpp)
   target_link_libraries(walletd_rebroadcast_test PRIVATE specie_walletd)
   target_compile_options(walletd_rebroadcast_test PRIVATE -w -UNDEBUG)
@@ -336,7 +356,8 @@ if(BUILD_TESTING)
         walletd_sync_tick_test walletd_seed_boot_test real_chain_client_test walletd_sign_gate_test
         walletd_two_spend_test walletd_lifecycle_test walletd_mining_gate_test walletd_rebroadcast_test
         walletd_anti_rollback_test walletd_change_tracking_test walletd_owner_expansion_test
-        walletd_rpc_serialization_test walletd_restore_fence_e2e_test real_e2e_test real_e2e_keygen_test)
+        walletd_rpc_serialization_test walletd_restore_fence_e2e_test real_e2e_test real_e2e_keygen_test
+        wallet_cli_rpc_test)
     foreach(_t IN LISTS _walletd_live_daemon_tests)
       if(TARGET ${_t})
         set_tests_properties(${_t} PROPERTIES RESOURCE_LOCK live_daemon)

@@ -83,10 +83,10 @@ int main() {
   b.dig = mk48(0x5a);
   b.replay.version = 1;
   b.replay.fee_max = 100;
-  b.replay.inputs.push_back(mk48(0xaa));
+  b.replay.inputs.push_back(mk48(0x2a));
   TxOut o;
-  o.owner = mk48(0xbb);
-  o.salt = mk48(0xcc);
+  o.owner = mk48(0x3b);
+  o.salt = mk48(0x4c);
   b.replay.outputs.push_back(o);
   vc.bindings[Path{0, 3}] = b;
 

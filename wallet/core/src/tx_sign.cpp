@@ -8,6 +8,7 @@
 #include <map>
 #include <utility>
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/tx_sign.h"
 
 #include <stdexcept>
@@ -15,6 +16,9 @@
 namespace specie::wallet {
 
 SignedTx sign_tx(const Tx& tx, KeyManager& km, const TxDigester& digest, BindOnceSigner* signer, bool allow_reserve) {
+  for (const auto& out : tx.outputs)
+    if (!canonical_word(out.owner) || !canonical_word(out.salt))
+      throw std::invalid_argument("sign_tx: noncanonical output owner or salt");
   Msg dig = digest(tx);
 
   SignedTx st;

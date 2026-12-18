@@ -17,6 +17,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -147,6 +148,11 @@ public:
   // Merges vault bindings by set union, keeping existing paths; returns the number added.
   size_t adopt_bindings(const std::map<Path, Binding>& incoming);
 
+  // Latch vault alarms before a write-merge can replace the conflicting replica.
+  void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);
+  std::set<uint32_t> frozen_branches() const;
+  bool owner_conflicted(uint32_t change, uint32_t index) const;
+
   // Returns a snapshot copy of the binding map, taken under the lock.
   std::map<Path, Binding> bindings() const;
   size_t size() const {
@@ -159,6 +165,9 @@ private:
   void persist() const;
   void load();
 
+  void require_unfrozen(uint32_t change, uint32_t index) const;
+  std::set<uint32_t> frozen_branches_;
+  std::set<std::pair<uint32_t, uint32_t>> frozen_owners_;
   std::function<Seed(const Path&)> seed_for_;
   std::function<uint64_t(uint32_t, uint32_t, bool)> floor_for_;
   std::string device_id_;

@@ -74,14 +74,14 @@ describe("Restore-from-lock flow", () => {
     expect(imp).toHaveBeenCalledTimes(2);
   });
 
-  it("a mid-restore rescan failure still lands 'Wallet restored' (usable; rescan lives in Settings)", async () => {
+  it("shows that recovery is pending when the scan fails", async () => {
     vi.spyOn(wallet, "importmnemonic").mockResolvedValueOnce({ restored: true, address: "sp1x" } as never);
     vi.spyOn(wallet, "rescan").mockRejectedValueOnce(new Error("node still syncing"));
     render(<Restore onDone={() => {}} onCancel={() => {}} />);
     fill();
     fireEvent.click(screen.getByRole("button", { name: /Restore wallet/ }));
 
-    expect(await screen.findByText(/Wallet restored/)).toBeTruthy();
+    expect(await screen.findByText(/Recovery scan pending/)).toBeTruthy();
     expect(screen.getByText(/node still syncing/)).toBeTruthy();
   });
 });

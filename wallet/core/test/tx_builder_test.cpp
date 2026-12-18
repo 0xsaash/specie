@@ -156,16 +156,11 @@ int main() {
     b.build_bridge_lock({mkcoin(5000000, 47)}, r);
   }));
 
-  CHECK_MSG(throws([&] { b.build_bridge_lock({mkcoin(5000000, 48)}, mkbl(uint64_t(FLOOR_UNITS))); }),
-            "a_lock == FLOOR (21000) is below the lock-amount equality minimum -> BuildError");
-  CHECK_MSG(throws([&] {
-              b.build_bridge_lock({mkcoin(5000000, 49)}, mkbl(uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS) - 1));
-            }),
-            "a_lock == FLOOR + F_FEE - 1 (21001) is below the lock-amount equality minimum -> BuildError");
+  CHECK(throws([&] { b.build_bridge_lock({mkcoin(5000000, 49)}, mkbl(MIN_LOCK_AMOUNT_UNITS - 1)); }));
   {
-    Tx tx = b.build_bridge_lock({mkcoin(5000000, 50)}, mkbl(uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS)));
+    Tx tx = b.build_bridge_lock({mkcoin(5000000, 50)}, mkbl(MIN_LOCK_AMOUNT_UNITS));
     CHECK(tx.version == TX_VERSION_V2);
-    CHECK(tx.a_lock == uint64_t(FLOOR_UNITS) + uint64_t(F_FEE_UNITS));
+    CHECK(tx.a_lock == uint64_t(MIN_LOCK_AMOUNT_UNITS));
   }
 
   {
@@ -268,7 +263,14 @@ int main() {
     rhi.base_fee = 20000;
     const uint64_t fee_hi = b.build_bridge_lock({mkcoin(2000000, 64)}, rhi).fee;
     const uint64_t sec = specie::wallet::sec_fee_at_height(2000000, 0);
-    CHECK_MSG(fee_lo == 7527 + sec && fee_hi == 20000 + sec && fee_hi > fee_lo,
+    rhi.height = 7 * HALVING_INTERVAL_BLOCKS - EXPIRY_DELTA_BLOCKS;
+    const auto at_epoch = b.build_bridge_lock({mkcoin(2000000, 64)}, rhi);
+    CHECK(at_epoch.fee == fee_ceiling_for(1, 1, 20000, 2) + 2400);
+    BuildRequest payment{R, 1'000'000, CHG, std::nullopt, 0};
+    payment.height = rhi.height;
+    const auto pay = b.build_autosized({mkcoin(2000000, 63)}, payment, 20000);
+    CHECK(pay.fee == 22500 + 2400);
+    CHECK_MSG(fee_lo == fee_for(1, 1, 1, 2) + sec && fee_hi == fee_ceiling_for(1, 1, 20000, 2) + sec && fee_hi > fee_lo,
               "high baseFee raises the bridge fee_max to the node's realized fee + sec (was: rate-1 floor -> frozen)");
   }
 
@@ -293,6 +295,25 @@ int main() {
     Tx fixed = b.build_autosized(pool, ar, 0);
     CHECK_MSG(fixed.inputs.size() >= 3 && fixed.outputs[1].amount >= uint64_t(FLOOR_UNITS),
               "build_autosized grows the fee with the input count -> selects enough for change >= FLOOR");
+  }
+
+  {
+    Coin first = mkcoin(5000000, 1), second = first;
+    first.slot = 3;
+    second.slot = 5;
+    const BuildRequest req{R, 1000000, CHG, std::nullopt, 0};
+    const auto tx = b.build({first, second}, req);
+    CHECK(tx.inputs.size() == 2 && tx.inputs[0].coin.slot != tx.inputs[1].coin.slot);
+    CHECK(tx.conserves());
+    try {
+      std::vector<Coin> many(MAX_INPUTS + 1, first);
+      for (uint32_t slot = 0; slot < many.size(); ++slot)
+        many[slot].slot = slot;
+      b.build(many, req);
+      CHECK(false);
+    } catch (const BuildError& e) {
+      CHECK(std::string(e.what()).find("TWIN_INPUT_LIMIT") != std::string::npos);
+    }
   }
 
   TU_DONE();

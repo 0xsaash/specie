@@ -439,5 +439,34 @@ int main() {
               "... made ONE hash fetch and ZERO body fetches (the reorg check compares a hash)");
   }
 
+  {
+    CoinTracker twins;
+    twins.watch_owner(A);
+    const auto salt = mksalt(17);
+    const auto commitment = commitC(1000000, A, salt);
+    WTx receipt;
+    receipt.outputs = {{1000000, A, salt, 11}, {1000000, A, salt, 27}};
+    WBlock credit;
+    credit.height = 1;
+    credit.txs = {receipt};
+    twins.process_block(credit);
+    twins.process_block(credit);
+    CHECK(twins.live_count(commitment) == 2);
+    CHECK(twins.balance(1).confirmed == 2000000);
+    WTx spend;
+    spend.inputs = {{commitment, A, 0, 27}};
+    WBlock debit;
+    debit.height = 2;
+    debit.txs = {spend};
+    twins.process_block(debit);
+    twins.process_block(debit);
+    CHECK(twins.live_count(commitment) == 1);
+    for (const auto& coin : twins.coins())
+      CHECK(coin.spent == (coin.slot == 27));
+    twins.disconnect_block(2);
+    CHECK(twins.live_count(commitment) == 2);
+    CHECK(twins.balance(2).confirmed == 2000000);
+  }
+
   TU_DONE();
 }

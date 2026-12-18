@@ -232,6 +232,12 @@ int main() {
     for (int i = 0; i < 12; ++i)
       bad += "2e2ac0ea";
     const size_t bound_before = ctx.signer->bindings().size();
+    const std::string small_lock = call("bridgelock",
+                                        "[" + std::to_string(specie::wallet::MIN_LOCK_AMOUNT_UNITS - 1) + R"(,")" +
+                                            chain_id + R"(",1,")" + dest + R"(",null,null])")
+                                       .body;
+    Check(Has(small_lock, "a_lock must be at least") && !Has(small_lock, "\"txid\""),
+          "a lock below the consensus minimum is refused before signing");
     const std::string pv =
         call("bridgelock", R"([1000000,")" + chain_id + R"(",1,")" + bad + R"(",null,null,null,true])").body;
     Check(Has(pv, "canonical") && Has(pv, "dest") && !Has(pv, "mint_commitment"),

@@ -150,8 +150,8 @@ void require_sign_freshness(WalletContext& w, uint64_t tip);
 // True only if a readable, correctly authenticated anti-rollback floor file exists.
 bool trusted_highwater_present(const WalletContext& w);
 
-// Arms the Tier-2 cool-down when state loss is evident; runs before the highwater is rewritten.
-void maybe_arm_lost_freeze(WalletContext& w, uint64_t tip);
+// Records that verified recovery is required before sync rewrites a missing high-water file.
+void maybe_mark_recovery_pending(WalletContext& w);
 
 bool should_arm_lost_freeze(int64_t recovered_height,
                             bool vault_synced,
@@ -243,7 +243,7 @@ void load_vault_location(WalletContext& w);
 void build_bind_signer(WalletContext& w);
 
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
-void autosave_vault(WalletContext& w, bool checkpoint = true);
+void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);
 
 // True if blob is byte-identical to the replica this wallet last autosaved.
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob);

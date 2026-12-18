@@ -108,6 +108,8 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
 }
 
 struct RecordingChain : public ChainClient {
+  std::string chain_name = "regtest";
+  NodeStatus node_status() override { return {true, false, 19, 19, 1, chain_name}; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }
@@ -238,24 +240,34 @@ int main() {
   chain.last.clear();
 
   ctx.net = Network::Testnet;
-  const std::string rb = call("rebroadcast", "[]").body;
+  Check(Has(call("rebroadcast", "[]").body, "NODE_CHAIN_MISMATCH") && chain.last.empty(),
+        "a node on another chain cannot receive a replay");
+  chain.chain_name = "test";
+  Check(Has(call("rebroadcast", "[]").body, "domain-not-applicable") && chain.last.empty(),
+        "the stored binding remains available across a change of signing domain");
   ctx.net = Network::Regtest;
-  Check(Has(rb, "\"status\""), "rebroadcast ran");
-  const std::vector<uint8_t> reemitted = chain.last;
-  Check(!reemitted.empty(),
-        "re-emission under a CHANGED current network still reproduces the wire (stored pair, not the current one)");
-  Check(!reemitted.empty(), "rebroadcast reconstructed + broadcast a wire (no .wire existed)");
-
+  chain.chain_name = "regtest";
+  call("rebroadcast", "[]");
+  const auto reemitted = chain.last;
   Check(reemitted == original, "re-emitted wire == original wire (byte-identical: dig matches, σ verifies)");
 
   {
     Hash funding{};
     specie_commit(50'000'000, R.data(), mksalt(0x01).data(), funding.data());
     WBlock sb;
-    sb.height = 10;
+    sb.height = 18;
     WTx st;
+    st.txid = ctx.signer->bindings().begin()->second.dig;
     st.inputs.push_back(WInput{funding});
     sb.txs = {st};
+    tracker.process_block(sb);
+    chain.last.clear();
+    Check(Has(call("rebroadcast", "[]").body, "\"status\":\"confirming\"") && chain.last.empty(),
+          "a shallow inclusion already suppresses replay");
+    tracker.disconnect_block(sb.height);
+    call("rebroadcast", "[]");
+    Check(chain.last == original, "disconnecting the inclusion makes replay available again");
+    sb.height = 10;
     tracker.process_block(sb);
     chain.last.clear();
     const std::string rb2 = call("rebroadcast", "[]").body;
@@ -312,6 +324,9 @@ int main() {
     Check(rem2 == 1, "dropped the v2 .wire (only the v2 binding remains; v1 already settled)");
     chain.last.clear();
 
+    const auto statuses = specie::walletd::outbound_payment_statuses(ctx, chain.get_block_count() - 1, std::nullopt);
+    const auto row = statuses.find(field(lr, "txid"));
+    Check(row != statuses.end() && row->second.resendable, "a v2 lock can be resent from its binding alone");
     call("rebroadcast", "[]");
     const std::vector<uint8_t> v2_reemitted = chain.last;
     Check(!v2_reemitted.empty(), "rebroadcast reconstructed the v2 lock wire (no .wire existed)");

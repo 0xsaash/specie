@@ -9,6 +9,10 @@
 
 #include <algorithm>
 #include <set>
+#include <map>
+#include <tuple>
+
+#include "specie/wallet/tx_builder.h"
 
 #include "specie/wallet/consts.h"
 #include "specie/wallet/fee_model.h"
@@ -22,32 +26,38 @@ std::vector<Coin> select_sweep(std::vector<Coin> at_owner, uint64_t tip, int n_o
   if (n_out > MAX_OUTPUTS)
     n_out = MAX_OUTPUTS;
 
-  std::vector<Coin> ok;
-  std::set<Hash> seen;
-  for (const auto& c : at_owner)
-    if (c.confirmed(tip, CONFIRM_DEPTH_D) && seen.insert(c.commitment).second)
-      ok.push_back(c);
-
-  std::sort(ok.begin(), ok.end(), [](const Coin& a, const Coin& b) { return a.amount > b.amount; });
-
+  std::map<Hash, std::vector<Coin>> groups;
+  std::set<std::tuple<Hash, uint64_t, Hash, uint32_t, uint32_t, std::optional<uint32_t>>> seen;
+  for (const auto& c : at_owner) {
+    if (!c.spent && seen.emplace(c.commitment, c.height, c.txid, c.tx_position, c.vout, c.slot).second)
+      groups[c.commitment].push_back(c);
+  }
+  std::vector<const std::vector<Coin>*> order;
+  for (const auto& [commitment, group] : groups)
+    order.push_back(&group);
+  std::stable_sort(order.begin(), order.end(), [](const auto* a, const auto* b) {
+    if ((a->size() > 1) != (b->size() > 1))
+      return a->size() > 1;
+    return a->front().amount > b->front().amount;
+  });
   const uint64_t cap = uint64_t(n_out) * uint64_t(A_MAX);
   std::vector<Coin> sel;
   uint64_t sum = 0;
-  for (const auto& c : ok) {
-    if (sel.size() >= size_t(MAX_INPUTS))
-      break;
-    const uint64_t fee_with = fee_ceiling_for(sel.size() + 1, uint64_t(n_out), base_fee);
+  for (const auto* group : order) {
+    if (std::any_of(group->begin(), group->end(), [&](const Coin& c) { return !c.confirmed(tip, CONFIRM_DEPTH_D); }))
+      continue;
+    if (group->size() > size_t(MAX_INPUTS))
+      throw BuildError("TWIN_INPUT_LIMIT: equal-commitment coins exceed MAX_INPUTS");
+    if (sel.size() + group->size() > size_t(MAX_INPUTS))
+      continue;
+    const uint64_t value = group->front().amount * group->size();
+    const uint64_t fee_with = fee_ceiling_for(sel.size() + group->size(), uint64_t(n_out), base_fee);
     const uint64_t fee_without = sel.empty() ? 0 : fee_ceiling_for(sel.size(), uint64_t(n_out), base_fee);
-    const uint64_t marginal = fee_with - fee_without;
-    if (c.amount <= marginal)
+    const uint64_t candidate = sum + value;
+    if (value <= fee_with - fee_without || candidate > cap + sec_fee_at_height(candidate, tip))
       continue;
-    const uint64_t candidate = sum + c.amount;
-    // Capacity is checked against the minimum fee (realized fee taken as 0), not the ceiling:
-    // the single output is largest then, and overflowing the maximum amount would freeze the inputs.
-    if (candidate > cap + sec_fee_at_height(candidate, tip))
-      continue;
-    sel.push_back(c);
-    sum += c.amount;
+    sel.insert(sel.end(), group->begin(), group->end());
+    sum = candidate;
   }
   return sel;
 }

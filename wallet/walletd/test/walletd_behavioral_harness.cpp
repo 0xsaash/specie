@@ -592,21 +592,15 @@ int main() {
           "rm recovered.marker -> provenance UNKNOWN (not 'never restored')");
     Check(has(gate_msg(c), "RESTORE_PROVENANCE_UNKNOWN"),
           "signing is REFUSED while provenance is unknown (fail closed)");
-    specie::walletd::maybe_arm_lost_freeze(c, 500);
-    Check(c.recovered_height == 500 && !c.provenance_unknown,
-          "the next sync RE-ARMS the recovery cool-down at the tip (500)");
-    Check(fs::exists(c.recovered_path), "the re-arm persisted a fresh recovered.marker");
-    Check(has(gate_msg(c), "RESTORE_FENCE_PENDING"),
-          "the fence gate is BACK — signing waits for a recovery scan (was: silently allowed)");
-
-    fs::remove(c.recovered_path);
-    fs::remove(c.origin_fresh_path);
-    specie::walletd::load_recovered(c);
-    Check(c.provenance_unknown, "rm both markers -> provenance UNKNOWN");
-    specie::walletd::maybe_arm_lost_freeze(c, 600);
-    Check(c.recovered_height == 600 && !c.provenance_unknown, "... and re-armed again (600)");
-
-    fs::remove(c.recovered_path);
+    specie::walletd::maybe_mark_recovery_pending(c);
+    Check(c.recovered_height == -1 && c.provenance_unknown && !fs::exists(c.recovered_path),
+          "background sync leaves recovery pending without assigning a height");
+    Check(fs::exists(specie::walletd::restore_pending_path(c)), "pending recovery is durable");
+    specie::walletd::wallet_lock(c);
+    Check(specie::walletd::wallet_unlock(c, PASS, e), "restart after a partial scan");
+    Check(c.recovered_height == -1 && has(gate_msg(c), "RESTORE_PROVENANCE_UNKNOWN"),
+          "signing remains blocked after restarting with a pending scan");
+    fs::remove(specie::walletd::restore_pending_path(c));
     {
       std::ofstream(c.origin_fresh_path, std::ios::binary | std::ios::trunc) << "1";
     }

@@ -284,9 +284,27 @@ int main() {
     const Run r = spawn({"--chain=main", "--seed-hex=" + demo_hex});
     CHECK(r.exited && r.code == 1,
           "--seed-hex=<demo bytes> --chain=main EXITS 1 (the legacy path refuses the public seed)");
-    CHECK(r.log.find("refusing to build") != std::string::npos,
-          "the legacy-path refusal is logged (names --seed-hex + the hazard)");
+    CHECK(r.log.find("restricted to regtest") != std::string::npos, "the secret flag restriction is logged");
     CHECK(r.log.find("listening on port") == std::string::npos, "the RPC server is NOT started for a pasted demo seed");
+  }
+  {
+    const std::string marker = "fixture-secret-value";
+    const Run r = spawn({"--passphrase=" + marker, "--chain=test"});
+    CHECK(r.exited && r.code == 1 && r.log.find("restricted to regtest") != std::string::npos &&
+              r.log.find(marker) == std::string::npos,
+          "testnet refuses a command-line passphrase regardless of option order");
+    const Run typo = spawn({"-passphrase=" + marker});
+    CHECK(typo.exited && typo.code == 1 && typo.log.find("unknown option") != std::string::npos &&
+              typo.log.find(marker) == std::string::npos,
+          "unknown options do not disclose the supplied value");
+    const auto pwfile = fs::path(dd) / "password";
+    const Run insecure = spawn({"--passphrase-file=" + pwfile.string()}, [&] {
+      fs::create_directories(dd);
+      std::ofstream(pwfile) << marker;
+      fs::permissions(pwfile, fs::perms::owner_read | fs::perms::group_read);
+    });
+    CHECK(insecure.exited && insecure.code == 1 && insecure.log.find("owned and readable only") != std::string::npos,
+          "group-readable passphrase files are refused");
   }
   {
     const Run r = spawn({"--chain=regtest", "--passphrase=pw"}, [&] {

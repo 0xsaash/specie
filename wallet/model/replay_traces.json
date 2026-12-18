@@ -2672,7 +2672,7 @@
 "rewrite",
 "C"
 ],
-"outcome": "NO_RECORD",
+"outcome": "NOTHING",
 "real_leaves": null,
 "leaf": null,
 "iv": null
@@ -2684,8 +2684,8 @@
 "B",
 3
 ],
-"outcome": "OK",
-"real_leaves": 65472,
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 192,
 "leaf": null,
 "iv": null
 },
@@ -2707,8 +2707,8 @@
 "A",
 2
 ],
-"outcome": "REFUSED_WHOLE",
-"real_leaves": 64,
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 128,
 "leaf": null,
 "iv": null
 }
@@ -3030,8 +3030,8 @@
 "B",
 1
 ],
-"outcome": "OK",
-"real_leaves": 65344,
+"outcome": "REFUSED_FROZEN",
+"real_leaves": 64,
 "leaf": null,
 "iv": null
 },

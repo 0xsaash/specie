@@ -120,5 +120,14 @@ int main() {
     CHECK(huge.size() == 3);
   }
 
+  {
+    Coin a = mkcoin(1000000, DEEP, 5), b = a;
+    a.slot = 0;
+    b.slot = 8;
+    const auto swept = select_sweep({a, b}, TIP, 1);
+    CHECK(swept.size() == 2 && total(swept) == 2000000);
+    b.height = SHALLOW;
+    CHECK(select_sweep({a, b}, TIP, 1).empty());
+  }
   TU_DONE();
 }

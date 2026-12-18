@@ -63,6 +63,10 @@ struct MergeConflict {
 
 class Vault {
 public:
+  // Encodes only the range claims for the wallet's independently authenticated local record.
+  static std::vector<uint8_t> encode_ranges(const std::vector<RangeRecord>& ranges);
+  static std::optional<std::vector<RangeRecord>> decode_ranges(const std::vector<uint8_t>& bytes);
+
   // Serializes and AEAD-seals content under vault_key into a vault blob.
   static std::vector<uint8_t> seal(const std::array<uint8_t, 48>& vault_key, const VaultContent& content);
 

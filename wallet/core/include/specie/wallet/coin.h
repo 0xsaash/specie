@@ -27,6 +27,7 @@ struct WOutput {
   uint64_t amount = 0;
   OwnerRoot owner{};
   Salt salt{};
+  std::optional<uint32_t> slot;
 };
 
 // A tx input, referencing the coin it spends by commitment, with the spent coin's owner.
@@ -34,6 +35,7 @@ struct WInput {
   Hash commitment{};
   OwnerRoot owner{};
   std::optional<uint32_t> leaf_index;
+  std::optional<uint32_t> slot;
 };
 
 struct WTx {
@@ -49,6 +51,7 @@ struct WBlock {
   int64_t time = 0;
   int64_t mediantime = 0;
   std::vector<WTx> txs;
+  std::vector<uint32_t> matured_slots;
 };
 
 // A coin owned by this wallet, discovered by scanning block bodies.
@@ -64,6 +67,10 @@ struct Coin {
   bool spent = false;
   uint64_t spent_height = 0;
   Hash spent_txid{};
+  std::optional<uint32_t> slot;
+  uint32_t tx_position = 0;
+  uint32_t spent_tx_position = 0;
+  uint32_t spent_input = 0;
 
   // True when the coin is not a coinbase, or the coinbase has reached maturity depth.
   bool mature(uint64_t tip) const {

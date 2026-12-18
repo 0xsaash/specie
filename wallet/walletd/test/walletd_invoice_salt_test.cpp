@@ -12,6 +12,7 @@
 #include "specie/wallet/coin_tracker.h"
 #include "specie/wallet/salt_source.h"
 #include <rpc/protocol.h>
+#include <tx/transaction.hpp>
 #include <rpc/request.h>
 #include <rpc/server.h>
 #include <univalue.h>
@@ -61,8 +62,11 @@ static std::string hx(const std::array<uint8_t, 48>& a) {
 
 struct FakeChain : public ChainClient {
   uint64_t count = 200;
+  std::optional<Hash> live_invoice;
   int broadcasts = 0;
+  std::vector<uint8_t> last_wire;
   bool fail_next_broadcast = false;
+  NodeStatus node_status() override { return {true, false, int64_t(count - 1), int64_t(count - 1), 1, "regtest"}; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return count; }
@@ -76,8 +80,9 @@ struct FakeChain : public ChainClient {
     b.height = h;
     return b;
   }
-  CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
-  Hash broadcast(const std::vector<uint8_t>&) override {
+  CoinStatus get_coin(const Hash& c) override { return {live_invoice == c, 0}; }
+  Hash broadcast(const std::vector<uint8_t>& wire) override {
+    last_wire = wire;
     if (fail_next_broadcast) {
       fail_next_broadcast = false;
       throw std::runtime_error("node: connection reset");
@@ -239,6 +244,16 @@ int main() {
     p.push_back(with_salt ? UniValue(salt) : UniValue());
     return rpc.call(ctx, method, std::move(p), e);
   };
+  {
+    const std::string noncanonical = "0100007f" + std::string(88, '0');
+    UniValue p(UniValue::VARR);
+    p.push_back("specie:" + addr + "?amount=1&salt=" + noncanonical);
+    rpc.call(ctx, "decodeinvoice", std::move(p), e);
+    Check(e.find("INVOICE_SALT_INVALID") != std::string::npos, "invoice decoding requires a canonical salt");
+    build_with(ctx, cB, noncanonical, "send", true);
+    Check(e.find("INVOICE_SALT_INVALID") != std::string::npos && ctx.signer->bindings().empty(),
+          "a noncanonical invoice salt is refused before binding");
+  }
   const UniValue pv = build("buildtx", true);
   Check(e.empty() && pv["invoice_commitment"].isStr() && pv["invoice_commitment"].get_str() == commitment,
         "buildtx with the invoice salt reports invoice_commitment == the invoice's precomputed commitment");
@@ -266,15 +281,41 @@ int main() {
   Check(try_salt("abcd").find("INVOICE_SALT_INVALID") != std::string::npos, "a short salt -> INVOICE_SALT_INVALID");
   Check(try_salt(std::string(96, 'z')).find("INVOICE_SALT_INVALID") != std::string::npos,
         "non-hex -> INVOICE_SALT_INVALID");
-  Check(try_salt(std::string(96, 'f')).empty(),
-        "any well-formed 48-byte salt is accepted — the daemon cannot detect a salt minted for another invoice");
+  Check(try_salt(std::string(96, 'f')).find("INVOICE_SALT_INVALID") != std::string::npos, "noncanonical salt refused");
+  Check(try_salt(std::string(96, '3')).empty(),
+        "any canonical 48-byte salt is accepted — the daemon cannot detect a salt minted for another invoice");
 
   std::printf(
       "\nthe pin refuses a send that dropped the salt; the salted send is accepted and its output opens the invoice\n");
   const UniValue bad = build("send", false, pin_salted);
   Check(!e.empty() && e.find("TX_PREVIEW_MISMATCH") != std::string::npos && chain.broadcasts == 0,
         "send WITHOUT the salt against the salted preview's pin is REFUSED (TX_PREVIEW_MISMATCH), nothing broadcast");
+  Hash external{};
+  const auto opening = ParseHexStr(commitment);
+  std::copy(opening.begin(), opening.end(), external.begin());
+  chain.live_invoice = external;
+  (void)build("send", true, pin_salted);
+  Check(e.find("INVOICE_ALREADY_PAID") != std::string::npos && chain.broadcasts == 0 && ctx.paid_invoices.empty(),
+        "a live invoice paid by another wallet is refused before signing or recording payment");
+  chain.live_invoice.reset();
+  {
+    Salt fixed{};
+    const auto bytes = ParseHexStr(salt);
+    std::copy(bytes.begin(), bytes.end(), fixed.begin());
+    WBlock owned;
+    owned.height = 6;
+    WTx credit;
+    credit.outputs = {{uint64_t(AMT), R0, fixed, 18}};
+    owned.txs = {credit};
+    tracker.process_block(owned);
+    (void)build("send", true, pin_salted);
+    Check(e.find("INVOICE_ALREADY_PAID") != std::string::npos && chain.broadcasts == 0 && ctx.paid_invoices.empty(),
+          "a built output colliding with an owned live slot is refused before signing");
+    tracker.disconnect_block(6);
+  }
   const UniValue ok = build("send", true, pin_salted);
+  if (!e.empty())
+    std::printf("send: %s\n", e.c_str());
   Check(e.empty() && ok["txid"].isStr() && chain.broadcasts == 1,
         "send WITH the salt against the same pin is accepted and broadcast");
   Check(e.empty() && ok["invoice_commitment"].isStr() && ok["invoice_commitment"].get_str() == commitment,
@@ -358,7 +399,7 @@ int main() {
   Check(specie::walletd::wallet_unlock(ctx, PASS, err), "re-unlock");
 
   std::printf(
-      "\n[] receiver policy: a second on-chain payment to a paid commitment is DETECTED and REPORTED, never credited\n");
+      "\n[] receiver policy: a second on-chain payment to a paid commitment is credited by instance and reported\n");
   {
     const std::vector<unsigned char> sb = ParseHexStr(salt);
     Salt s1{};
@@ -379,8 +420,7 @@ int main() {
       const std::vector<unsigned char> cb = ParseHexStr(commitment);
       std::copy(cb.begin(), cb.end(), ic.begin());
     }
-    Check(tracker.coins().size() == before + 1,
-          "two payments to one commitment -> ONE coin (the first sighting); the second is invisible");
+    Check(tracker.coins().size() == before + 2, "two payments to one commitment create two tracked coins");
     Check(tracker.duplicate_sightings(ic) == 1, "... and it is DETECTED (one extra txid recorded for the commitment)");
     tracker.process_block(b);
     Check(tracker.duplicate_sightings(ic) == 1, "re-processing the block (rescan) does not double count");
@@ -520,6 +560,50 @@ int main() {
     Check(
         t5.duplicate_sightings(ic) == 0 && t5.duplicate_commitments() == 0,
         "the pre-window duplicate is GONE after the full rescan (fork 1 never carried it) — the fallback clears sightings it could not disconnect");
+  }
+
+  {
+    WTx funding;
+    const auto opening = mksalt(44);
+    funding.outputs = {{5000000, R1, opening, 3}, {5000000, R1, opening, 7}};
+    WBlock b;
+    b.height = 10;
+    b.txs = {funding};
+    tracker.process_block(b);
+    Hash twin{};
+    specie_commit(5000000, R1.data(), opening.data(), twin.data());
+    int before = chain.broadcasts;
+    (void)build_with(ctx, twin, "", "send", false);
+    if (!e.empty())
+      std::printf("twin send: %s\n", e.c_str());
+    Check(e.empty() && chain.broadcasts == before + 1 && ctx.last_built_tx && ctx.last_built_tx->inputs.size() == 2 &&
+              ctx.last_built_tx->inputs[0].coin.slot != ctx.last_built_tx->inputs[1].coin.slot,
+          "selecting one commitment spends both distinct slots in one signed transaction");
+  }
+
+  {
+    WTx funding;
+    const auto opening = mksalt(46);
+    const uint64_t value = uint64_t(A_MAX) - 1;
+    funding.outputs = {{value, R1, opening, 11}, {value, R1, opening, 17}};
+    WBlock b;
+    b.height = 11;
+    b.txs = {funding};
+    tracker.process_block(b);
+    Hash twin{};
+    specie_commit(value, R1.data(), opening.data(), twin.data());
+    const auto before = chain.broadcasts;
+    Check(specie::walletd::wallet_sync_tick(ctx, 0) && chain.broadcasts == before + 1 && ctx.used_coins.count(twin) &&
+              ctx.pending_spends.count(twin),
+          "background sync sweeps the confirmed twin group into a fresh wallet output");
+    specie::tx::SpecieTransaction sweep;
+    Check(specie::tx::Deserialize(chain.last_wire, sweep) && sweep.inputs.size() == 2 &&
+              sweep.inputs[0].index != sweep.inputs[1].index && sweep.outputs.size() == 2 &&
+              sweep.outputs[0].salt != sweep.outputs[1].salt && sweep.outputs[0].amount <= uint64_t(A_MAX) &&
+              sweep.outputs[1].amount <= uint64_t(A_MAX),
+          "the wire names both live slots and gives the two bounded self outputs distinct openings");
+    Check(specie::walletd::wallet_sync_tick(ctx, 0) && chain.broadcasts == before + 1,
+          "another sync leaves the in-flight sweep alone");
   }
 
   std::printf(

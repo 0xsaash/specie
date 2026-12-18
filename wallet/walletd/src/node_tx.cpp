@@ -8,6 +8,8 @@
 
 #include "node_tx.hpp"
 
+#include "specie/wallet/fee_model.h"
+#include <consensus/ledger.hpp>
 #include <tx/transaction.hpp>
 #include <consensus/signing_domain.hpp>
 
@@ -20,6 +22,13 @@
 namespace specie::walletd {
 
 namespace {
+
+static_assert(specie::wallet::FEE_BASE_VBYTES == specie_core::WIRE_FIXED);
+static_assert(specie::wallet::FEE_INPUT_VBYTES == specie_core::WIRE_PER_INPUT);
+static_assert(specie::wallet::FEE_OUTPUT_VBYTES == specie_core::WIRE_PER_OUTPUT);
+static_assert(specie::wallet::FEE_V2_EXTRA_VBYTES == specie_core::WIRE_V2_EXTRA);
+static_assert(specie::wallet::FEE_V3_EXTRA_VBYTES == specie_core::WIRE_V3_EXTRA);
+static_assert(specie::wallet::VSIZE_REF == specie_core::VSIZE_REF);
 
 static specie::tx::Word W48(const std::array<uint8_t, 48>& w) {
   specie::tx::Word out{};
@@ -48,6 +57,7 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   for (size_t i = 0; i < tx.inputs.size(); ++i) {
     specie::tx::TxInput in;
     in.amount = tx.inputs[i].coin.amount;
+    in.index = tx.inputs[i].coin.slot.value_or(0);
     in.owner = W48(tx.inputs[i].coin.owner);
     in.salt = W48(tx.inputs[i].coin.salt);
     if (sigs && i < sigs->size())
@@ -139,6 +149,16 @@ specie::wallet::Hash node_digest(const specie::wallet::Tx& tx) {
   specie::wallet::Hash h48{};
   std::copy(d.begin(), d.end(), h48.begin());
   return h48;
+}
+
+std::optional<specie::wallet::Hash> wire_txid(const std::vector<uint8_t>& wire,
+                                              specie::wallet::Network net,
+                                              uint64_t inclusion_height) {
+  specie::tx::SpecieTransaction tx;
+  specie::tx::Word id{};
+  if (!specie::tx::Deserialize(wire, tx) || !specie::tx::Txid(tx, signing_network_id(net), inclusion_height, id))
+    return std::nullopt;
+  return id;
 }
 
 // Serializes a signed transaction to the node wire format.

@@ -556,6 +556,8 @@ int main() {
     for (int hh = 2; hh <= 1 + REGTEST_MATURITY; ++hh)
       Check(node->ConnectCoinbaseBlock({{AMT, owner}}) && node->Height() == hh,
             "mine coinbase to mature the height-1 coinbase");
+    const auto mature = cli.get_block(1 + REGTEST_MATURITY);
+    Check(mature.matured_slots.size() == 1, "raw block scan returns the slot assigned to the matured coinbase");
     Check(cli.get_coin(ch).live, "get_coin sees the matured coin live (over HTTP)");
     specie::wallet::WBlock blk = cli.get_block(1);
     Check(blk.height == 1, "get_block(1) body-scan returns the block (height 1)");

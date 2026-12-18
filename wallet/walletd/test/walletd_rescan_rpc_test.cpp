@@ -5,8 +5,8 @@
 //   1. A restore (restore=true) is refused (RESTORE_UNFENCED) if the node reports a spend of an
 //      owned address without a leaf_index, since adopting would re-sign consumed leaves.
 //   2. A routine rescan (restore omitted) is not gated and keeps the durable forward-only cursor.
-//   3. The fence marker is written only when nothing was left unfenceable.
-//   4. The recovery marker takes the earliest arming; a later rescan never moves it forward.
+//   3. Only a complete recovery scan through a synced tip can authorize signing.
+//   4. The initial verified recovery covers the scanned tip. Repeated scans preserve that height.
 //   5. If adopting throws mid-restore, the handler relocks so a half-fenced key manager cannot
 //      sign, and reports the error.
 // A non-owned address spent without leaf_index must not block a restore. A scripted ChainClient
@@ -49,7 +49,9 @@ static void Check(bool c, const char* w) {
 
 struct ScriptedChain : public ChainClient {
   std::vector<WBlock> blocks;
-  bool node_network_synced() override { return true; }
+  bool synced = true;
+  bool replace_tip_after_discovery = false;
+  bool node_network_synced() override { return synced; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return blocks.size(); }
   Hash get_best_block_hash() override { return blocks.empty() ? Hash{} : blocks.back().hash; }
@@ -60,7 +62,13 @@ struct ScriptedChain : public ChainClient {
   }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
-  std::vector<WTx> get_mempool() override { return {}; }
+  std::vector<WTx> get_mempool() override {
+    if (replace_tip_after_discovery) {
+      blocks.back().hash[0] ^= 1;
+      replace_tip_after_discovery = false;
+    }
+    return {};
+  }
 };
 
 static Hash fill(uint8_t b) {
@@ -210,6 +218,39 @@ int main() {
       chain.blocks.push_back(b2);
     }
     std::string e;
+    ctx.recovered_height = 0;
+    specie::walletd::persist_recovered(ctx);
+    chain.synced = false;
+    Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("NODE_NOT_SYNCED") != std::string::npos,
+          "an unsynced node cannot complete recovery");
+    Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path) && ctx.recovered_height == 0,
+          "unsynced recovery leaves the pending state intact");
+
+    // A background scan sees a prior spend before it reaches the chain tip.
+    sfs::remove(ctx.recovered_path);
+    sfs::remove(ctx.highwater_path);
+    ctx.recovered_height = -1;
+    ctx.provenance_unknown = false;
+    ctx.vault_synced = false;
+    tracker.scan_range(chain, 0, 1);
+    specie::walletd::maybe_mark_recovery_pending(ctx);
+    Check(ctx.provenance_unknown && ctx.recovered_height == -1 &&
+              sfs::exists(specie::walletd::restore_pending_path(ctx)),
+          "partial scan records state loss without starting the cooldown");
+    specie::walletd::wallet_lock(ctx);
+    Check(specie::walletd::wallet_unlock(ctx, PASS, err) && ctx.provenance_unknown && ctx.recovered_height == -1,
+          "pending recovery survives a restart before the tip is reached");
+
+    chain.synced = true;
+    Check(!rpc.call(ctx, "rescan", params(std::nullopt), e).isNull() && e.empty(),
+          "a routine scan can rediscover wallet coins");
+    Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
+          "a routine scan cannot certify a pending recovery");
+    chain.replace_tip_after_discovery = true;
+    Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("RESTORE_TIP_CHANGED") != std::string::npos,
+          "a replacement block at the same height requires a fresh recovery scan");
+    Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path), "a changed tip leaves signing pending");
+
     const UniValue r = rpc.call(ctx, "rescan", params(true), e);
     Check(
         !r.isNull() && e.empty(),
@@ -224,7 +265,7 @@ int main() {
           "the result reports recovered_marker == tip == 2");
   }
 
-  std::printf("\n[4] earliest-arming rule and idempotence of the Tier-2 stride\n");
+  std::printf("\n[4] recovery height and idempotence of the Tier-2 stride\n");
   {
     WBlock b3;
     b3.height = 3;
@@ -236,10 +277,6 @@ int main() {
           "a restore-rescan at tip 3 keeps the marker at 2 (never un-protects coins minted since)");
     Check(ctx.km && ctx.km->tree_for(0, 0).cursor() == 1 + specie::wallet::TIER2_RESTORE_LEAF_STRIDE,
           "repeating restore=true is idempotent (does not burn another 1024 leaves)");
-    ctx.recovered_height = 5;
-    specie::walletd::persist_recovered(ctx);
-    (void)rpc.call(ctx, "rescan", params(true), e);
-    Check(e.empty() && ctx.recovered_height == 3, "a marker armed LATER than this tip is lowered to the tip (3)");
   }
 
   std::printf("\n[5] adopt_recovered throws mid-restore (tree persist fails): the handler must relock\n");

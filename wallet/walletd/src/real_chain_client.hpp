@@ -4,7 +4,7 @@
 //
 // Reads the node's datadir cookie, authenticates with HTTP Basic and posts JSON-RPC via libevent.
 // Covers block count and hash, coin lookup, waiting for new blocks, block-body scanning (getblock
-// verbosity 2 including coinbase outputs), broadcast, and regtest mining to an owner.
+// raw placement and verbosity 1 metadata), broadcast, and regtest mining to an owner.
 // get_block_count returns the block count (height + 1), per the ChainClient contract.
 // Also declares the pure parse-and-decide helpers so adversarial node responses can be tested
 // without a live node.

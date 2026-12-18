@@ -34,6 +34,7 @@ std::optional<OwnerRoot> decode_address(Network net, const std::string& addr);
 // before a one-time leaf is bound.
 // True iff every little-endian u32 limb of the 48-byte Word is below p (0x7F000001).
 bool canonical_word(const OwnerRoot& w);
+inline constexpr uint32_t WORD_FIELD_PRIME = 0x7F00'0001;
 
 }
 

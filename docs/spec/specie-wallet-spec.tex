@@ -685,7 +685,7 @@ constructs version-2 bridge locks MUST enforce all of the following before signi
   $(\mathit{address\_seed}, \ell)$ at output index $0$.
 \item \emph{Shape and fee sizing.} A version-2 lock MUST have $1 \le n_{\mathrm{in}} \le \texttt{MAX\_INPUTS}$
   and $n_{\mathrm{out}} = 1$ (one floating change output). When sizing $\mathit{fee\_max}$, the wallet MUST
-  include the $104$-byte version-2 wire overhead in $\mathrm{vsize}$ and enforce
+  include the $156$-byte version-2 wire overhead in $\mathrm{vsize}$ and enforce
   $\mathit{realized\_fee} + \mathit{sec\_fee} \le \mathit{fee\_max} \le A_{\max}$.
 \item \emph{Lock amount, floor and capacity bounds.} The wallet MUST enforce
   \[

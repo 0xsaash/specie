@@ -100,14 +100,15 @@ int main() {
     (void)rpc.call(B.ctx, "getbalance", UniValue(UniValue::VARR), e);
     Check(e.empty(), "B: first sync (getbalance)");
   }
-  Check(B.ctx.recovered_height >= 0,
-        "B is fail-closed into the recovery cool-down (replica present, no restore record => unknown provenance)");
+  Check(B.ctx.provenance_unknown && B.ctx.recovered_height < 0,
+        "B requires a verified recovery scan before starting the cooldown");
   {
     UniValue p(UniValue::VARR);
     p.push_back(true);
     std::string e;
     (void)rpc.call(B.ctx, "rescan", std::move(p), e);
-    Check(e.empty(), "B: recovery scan (restore=true)" + (e.empty() ? "" : " — " + e.substr(0, 120)));
+    Check(e.empty() && B.ctx.recovered_height == int64_t(chain.count - 1) && !B.ctx.provenance_unknown,
+          "B: verified recovery anchors the cooldown at the synced tip" + (e.empty() ? "" : " — " + e.substr(0, 120)));
   }
   {
     WBlock nb;

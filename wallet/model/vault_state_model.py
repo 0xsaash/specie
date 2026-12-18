@@ -53,6 +53,9 @@ class Folder:
     synced_marker: Optional[str] = None
     fresh_marker: Optional[int] = None
     bindings_dat: FrozenSet[Binding] = frozenset()
+    frozen_branches: FrozenSet[int] = frozenset()
+    frozen_owners: FrozenSet[int] = frozenset()
+    local_ranges: FrozenSet[Claim] = frozenset()
     recovered: bool = False
     own_ids: FrozenSet[Tuple[FrozenSet[Claim], FrozenSet[Binding]]] = frozenset()
     exists: bool = False
@@ -63,6 +66,7 @@ class Mem:
     unlocked: bool = False
     claims: FrozenSet[Claim] = frozenset()
     frozen_sticky: FrozenSet[int] = frozenset()
+    frozen_owners: FrozenSet[int] = frozenset()  # one address per branch in this model
     bindings: FrozenSet[Binding] = frozenset()
     cursor: Tuple[int, int] = (0, 0)
     vault_synced: bool = False
@@ -133,13 +137,13 @@ def merge_claims(into: FrozenSet[Claim], incoming: FrozenSet[Claim], knobs=None)
         out.add(c)
     return frozenset(out), rconf
 
-def merge_bindings(into: FrozenSet[Binding], incoming: FrozenSet[Binding]) -> Tuple[FrozenSet[Binding], int, bool]:
+def merge_bindings(into: FrozenSet[Binding], incoming: FrozenSet[Binding]) -> Tuple[FrozenSet[Binding], int, Set[int]]:
     paths = {(b[0], b[1]): b for b in into}
-    added = 0; conflict = False
+    added = 0; conflict = set()
     for b in incoming:
         p = (b[0], b[1])
         if p not in paths: paths[p] = b; added += 1
-        elif paths[p][2] != b[2]: conflict = True
+        elif paths[p][2] != b[2]: conflict.add(b[0])
     return frozenset(paths.values()), added, conflict
 
 def frozen_branches_of(m: Mem, knobs: Knobs) -> Set[int]:
@@ -179,23 +183,33 @@ def freeze_on_conflicts(m: Mem, rconf: Set[int], knobs: Knobs) -> Mem:
         return replace(m, claims=frozenset(c for c in m.claims if c[1] not in rconf))
     return replace(m, frozen_sticky=m.frozen_sticky | frozenset(rconf))
 
-def seal_merged(folder: Folder, claims: FrozenSet[Claim], bindings: FrozenSet[Binding], knobs=None) -> Folder:
-    c2, b2 = claims, bindings
-    if folder.replica is not None:
-        c2, _ = merge_claims(c2, folder.replica[0], knobs)
-        b2, _, _ = merge_bindings(b2, folder.replica[1])
-    blob = (c2, b2)
-    return replace(folder, replica=blob, own_ids=folder.own_ids | {blob})
-
 class Model:
     def __init__(self, K=K_DEFAULT, W=W_DEFAULT, knobs: Knobs = Knobs()):
         self.K, self.W, self.knobs = K, W, knobs
         self.violations: List[Tuple[str, str]] = []
 
+    def record_conflicts(self, w: World, d: str, branches: Set[int], owners: Set[int]) -> World:
+        m = freeze_on_conflicts(w.mem(d), branches, self.knobs)
+        m = replace(m, frozen_owners=m.frozen_owners | owners)
+        f = replace(w.folder(d), frozen_branches=m.frozen_sticky, frozen_owners=m.frozen_owners)
+        return w.with_mem(d, m).with_folder(d, f)
+
+    def save_replica(self, w: World, d: str, target: str) -> World:
+        m = w.mem(d); f = w.folder(target)
+        claims, bindings = m.claims, m.bindings
+        if f.replica is not None:
+            claims, ranges = merge_claims(claims, f.replica[0], self.knobs)
+            bindings, _, owners = merge_bindings(bindings, f.replica[1])
+            w = self.record_conflicts(w, d, ranges, owners)
+        blob = (claims, bindings)
+        w = w.with_folder(target, replace(w.folder(target), replica=blob, own_ids=f.own_ids | {blob}))
+        w = w.with_folder(d, replace(w.folder(d), local_ranges=claims))
+        return w.with_mem(d, replace(w.mem(d), claims=claims))
+
     def autosave(self, w: World, d: str, checkpoint: bool = True) -> World:
         m = w.mem(d); target = m.vault_folder or d
-        f = seal_merged(w.folder(target), m.claims, m.bindings, self.knobs)
-        w = w.with_folder(target, f)
+        w = self.save_replica(w, d, target)
+        m = w.mem(d)
         if checkpoint and alone(m, d, self.K):
             m = replace(m, height=w.tip, evidence_height=w.tip)
             w = w.with_folder(d, replace(w.folder(d), fresh_marker=w.tip))
@@ -218,6 +232,9 @@ class Model:
         m = replace(m, claims=frozenset((d, br, 0, self.K) for br in BRANCHES)); trace_note.append("SELF-ENROL whole tree")
         w = w.with_mem(d, m)
         if not self.knobs.selfclaim_not_persisted: w = self.autosave(w, d, checkpoint=False)   # spec: a self-assigned range is durably recorded at once
+        replica = w.folder(m.vault_folder or d).replica
+        if replica is None or not m.claims <= replica[0] or not m.claims <= w.folder(d).local_ranges:
+            self.violations.append(("I_SELFCLAIM_DURABLE", f"{d} enrolled without persisting its claims"))
         return w
 
     def autoload(self, w: World, d: str, trace_note: List[str]) -> World:
@@ -227,11 +244,14 @@ class Model:
         bindings, _, bconf = merge_bindings(m.bindings, f.replica[1])
         if bconf: trace_note.append("DOUBLE-SIGN ALARM on autoload")
         m = replace(m, claims=claims, bindings=bindings)
-        m = freeze_on_conflicts(m, rconf, self.knobs)
+        w = self.record_conflicts(w.with_mem(d, m), d, rconf, bconf)
+        m = w.mem(d)
         if rconf: trace_note.append("LEAF-RANGE CONFLICT (autoload)")
         w = w.with_mem(d, m)
         own = w.folder(d)
-        w = w.with_folder(d, replace(own, bindings_dat=bindings))
+        w = w.with_folder(d, replace(own, bindings_dat=bindings, local_ranges=m.claims))
+        if m.claims - f.replica[0]:
+            w = self.autosave(w, d, checkpoint=False)
         if not m.vault_synced and not m.recovered:
             w = w.with_mem(d, replace(w.mem(d), vault_synced=True))
             if self.knobs.autoload_stamps_tip: w = self.persist_synced(w, d, advance=True)
@@ -248,8 +268,11 @@ class Model:
         return w.with_mem(d, m)
 
     def unlock(self, w: World, d: str, trace_note: List[str]) -> World:
-        m = w.mem(d); f = w.folder(d); prev_claims = m.claims
-        m = replace(m, unlocked=True, bindings=f.bindings_dat | m.bindings)
+        m = w.mem(d); f = w.folder(d)
+        if w.folder(m.vault_folder or d).replica is None and (f.local_ranges or m.vault_folder):
+            return w.with_mem(d, replace(m, unlocked=False, claims=frozenset()))
+        m = replace(m, unlocked=True, claims=f.local_ranges, bindings=f.bindings_dat | m.bindings,
+                    frozen_sticky=m.frozen_sticky | f.frozen_branches, frozen_owners=f.frozen_owners)
         w = w.with_mem(d, m)
         rep_before = (w.folder(m.vault_folder or d).replica or (frozenset(), frozenset()))[0]
         if self.knobs.enrol_before_autoload:
@@ -286,7 +309,7 @@ class Model:
         m = w.mem(d)
         if not m.unlocked: return w, "LOCKED"
         peer_visible = not alone(m, d, self.K)
-        if 0 in frozen_branches_of(m, self.knobs):
+        if 0 in frozen_branches_of(m, self.knobs) or 0 in m.frozen_owners:
             return w, "REFUSED_FROZEN"
         if m.height < 0:
             if peer_visible and m.grace_used:
@@ -339,7 +362,8 @@ class Model:
         bindings, added, bconf = merge_bindings(m.bindings, f.replica[1])
         grew = len(claims) != len(m.claims)
         m = replace(m, claims=claims, bindings=bindings)
-        m = freeze_on_conflicts(m, rconf, self.knobs)
+        w = self.record_conflicts(w.with_mem(d, m), d, rconf, bconf)
+        m = w.mem(d)
         w = w.with_mem(d, m)
         w = w.with_folder(d, replace(w.folder(d), bindings_dat=bindings))
         tier2 = m.recovered and not m.vault_synced
@@ -357,7 +381,7 @@ class Model:
     def enrol(self, w: World, d: str, peer: str, leaves: int, trace_note: List[str]) -> Tuple[World, str]:
         m = w.mem(d)
         if not m.unlocked: return w, "LOCKED"
-        if frozen_branches_of(m, self.knobs): return w, "REFUSED_FROZEN"
+        if frozen_branches_of(m, self.knobs) or m.frozen_owners: return w, "REFUSED_FROZEN"
         usable = usable_claims(m, self.knobs)
         grants = []
         for br in BRANCHES:
@@ -382,13 +406,13 @@ class Model:
             claims.add((peer, br, split, hi))
         w = w.with_mem(d, replace(m, claims=frozenset(claims)))
         w = self.autosave(w, d)
-        return w, "OK"
+        return w, "REFUSED_FROZEN" if frozen_branches_of(w.mem(d), self.knobs) else "OK"
 
     def set_location(self, w: World, d: str, target: str) -> Tuple[World, str]:
         m = w.mem(d)
         if not m.unlocked: return w, "LOCKED"
-        f = seal_merged(w.folder(target), m.claims, m.bindings, self.knobs)
-        w = w.with_folder(target, f)
+        w = self.save_replica(w, d, target)
+        m = w.mem(d)
         w = w.with_mem(d, replace(m, vault_folder=target))
         return w, "OK"
 
@@ -425,8 +449,9 @@ class Model:
         incoming = frozenset((d, c[1], 0, self.K) for c in mine if (c[2], c[3]) != (0, self.K))
         if not incoming: return w, "NO_RECORD"
         claims, rconf = merge_claims(m.claims, incoming, self.knobs)
-        m = freeze_on_conflicts(replace(m, claims=claims), rconf, self.knobs)
-        w = w.with_mem(d, m)
+        if not incoming <= claims:
+            self.violations.append(("I_CLAIMS_RETAINED", f"{d} lost a conflicting claim during the merge"))
+        w = self.record_conflicts(w.with_mem(d, replace(m, claims=claims)), d, rconf, set())
         w = replace(w, forbidden_installs=w.forbidden_installs + 1)
         w = self.autosave(w, d)
         return w, ("CONFLICT" if rconf else "NOTHING")
@@ -466,8 +491,9 @@ class Model:
         if kind == "install": w, out = self.fresh_install(w, a[1], note)
         elif kind == "copy": w, out = self.bringup_copy(w, a[1], a[2], note)
         elif kind == "pay": w, out = self.pay(w, a[1], note)
-        elif kind == "relock": w = self.relock_unlock(w, a[1], note); out = "OK"
-        elif kind == "boot": w = self.boot(w, a[1], note); out = "OK"
+        elif kind in ("relock", "boot"):
+            w = self.relock_unlock(w, a[1], note) if kind == "relock" else self.boot(w, a[1], note)
+            out = "OK" if w.mem(a[1]).unlocked else "REFUSED_VAULT"
         elif kind == "import": w, out = self.import_blob(w, a[1], a[2], note)
         elif kind == "rewrite": w, out = self.import_rewrite(w, a[1], note)
         elif kind == "setloc": w, out = self.set_location(w, a[1], a[2])
@@ -588,8 +614,8 @@ def main():
     if args.selftest:
         expect = {"narrow_on_freeze": "I_FROZEN_NO_SELF_ENROL", "autoload_stamps_tip": "I_WINDOW",
                   "grace_not_persisted": "I_WINDOW", "fresh_not_loaded": "I_WINDOW", "enrol_before_autoload": "I_COPY_BRINGUP",
-                  "mutable_granter_record": "I_NO_SPURIOUS_FREEZE", "drop_rewrite_record": "I_FREEZE_DURABLE",
-                  "lowest_record_selection": "I_LIVENESS", "selfclaim_not_persisted": "I_FREEZE_DURABLE",
+                  "mutable_granter_record": "I_NO_SPURIOUS_FREEZE", "drop_rewrite_record": "I_CLAIMS_RETAINED",
+                  "lowest_record_selection": "I_LIVENESS", "selfclaim_not_persisted": "I_SELFCLAIM_DURABLE",
                   "cursor_not_persisted": "I_CURSOR_MONOTONIC"}
         DIRECTED = {
             "lowest_record_selection": (8, [("install", "A"), ("enrol", "A", "B", 4), ("copy", "B", "A"), ("enrol", "B", "C", 2),
