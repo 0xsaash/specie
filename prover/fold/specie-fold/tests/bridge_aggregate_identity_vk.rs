@@ -26,7 +26,7 @@ struct Samples {
     burn_commit: Word12,
 }
 fn samples() -> &'static Samples {
-    specie_fold::set_fri_mode(1);
+    specie_fold::set_fri_mode(1).expect("bridge_aggregate_identity_vk requires dev FRI mode");
     static SAMPLES: OnceLock<Samples> = OnceLock::new();
     SAMPLES.get_or_init(|| {
         let c = Consts24::frozen();

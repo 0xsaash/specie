@@ -1053,6 +1053,27 @@ pub fn dummy_bridge_block_uniform_proof() -> &'static plonky2::plonk::proof::Pro
     })
 }
 
+/// Builds the canonical batch-burn wrapper CommonCircuitData directly from the verifier circuit
+/// without proving a dummy wrap proof.
+pub fn build_canonical_batch_burn_common() -> plonky2::plonk::circuit_data::CommonCircuitData<KoalaBear, D, NHO> {
+    use specie_prover::bridge_verify::BatchBurnWitness;
+    use specie_prover::poseidon2_w24::ZERO12;
+    let mut cid = ZERO12;
+    cid[0] = KoalaBear::one();
+    let burn = BatchBurnWitness {
+        gross_amount: specie_prover::state_machine::MIN_LOCK_AMOUNT,
+        dest_owner: cid,
+        burn_id: cid,
+    };
+    let (bundle, _) = make_batch_burn_bundle(cid, cid, cid, &[burn]);
+    let (lqd, cs) = real_batch_burn_ai(&bundle);
+    let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_batch_burn, constraints: &cs };
+    let mut bb = CircuitBuilder::<KoalaBear, D, NHO>::new(CircuitConfig::standard_recursion_config_kb());
+    let mut bpw = PartialWitness::<KoalaBear>::new();
+    let _ = verify_membership_block_proof_with_pi(&mut bb, &mut bpw, &bundle, &bundle.pis, false, false, false, false, false, false, &ai);
+    bb.build_verifier::<C>().common
+}
+
 pub fn canonical_batch_burn_common() -> plonky2::plonk::circuit_data::CommonCircuitData<KoalaBear, D, NHO> {
     dummy_batch_burn_wrap().0.common.clone()
 }

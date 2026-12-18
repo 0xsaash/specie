@@ -422,6 +422,13 @@ bool AppInitMain(NodeInitState& state, const ArgsManager& args, const fs::path& 
         if (!specie::consensus::fold::SelectAndAssertReleaseFriMode(prove_fri, fri_err))
             return InitError(strprintf("fold FRI mode: %s. Refusing to start.", fri_err));
         LogInfo("fold FRI: mode %u selected + asserted via the fold ABI (deterministic, not env)", prove_fri);
+        if ((want_verify || prove) && prove_fri == 0) {
+            std::string pin_err;
+            if (!specie::consensus::fold::CheckReleaseProfilePin(pin_err))
+                return InitError(strprintf("release verifier profile pin FAILED: %s. Refusing to start.", pin_err));
+            LogInfo("release verifier profile pin: common-data sha256 (%s) and D_release verified",
+                    std::string(specie::consensus::fold::RELEASE_COMMON_SHA256).substr(0, 16));
+        }
     }
     if ((want_verify || prove) && !specie::consensus::fold::CheckFoldVkDigest())
         return InitError("fold VK self-check FAILED: an embedded verification key does not match its pinned "

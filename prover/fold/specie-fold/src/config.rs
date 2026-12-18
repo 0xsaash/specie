@@ -172,12 +172,25 @@ pub const PROD_POW_BITS: usize = 16;
 
 static FOLD_FRI_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Selects the FRI mode explicitly (0 = production, 1 = dev), overriding the environment.
-pub fn set_fri_mode(fri_mode: u32) {
-    FOLD_FRI_OVERRIDE.store(if fri_mode == 0 { 2 } else { 1 }, std::sync::atomic::Ordering::SeqCst);
+/// Selects the FRI mode once per process (0 = production, 1 = dev), overriding the environment.
+/// Returns `Ok(())` on first selection or an idempotent repeat, and `Err(existing_mode)` if a
+/// conflicting mode was already frozen so callers cannot silently diverge from cached common data.
+#[must_use = "handle a conflicting FRI mode error instead of ignoring it"]
+pub fn set_fri_mode(fri_mode: u32) -> Result<(), u32> {
+    let want: u8 = if fri_mode == 0 { 2 } else { 1 };
+    match FOLD_FRI_OVERRIDE.compare_exchange(
+        0,
+        want,
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+    ) {
+        Ok(_) => Ok(()),
+        Err(cur) if cur == want => Ok(()),
+        Err(cur) => Err(if cur == 2 { 0 } else { 1 }),
+    }
 }
 
-/// Returns the FRI mode in effect now: 0 = production, 1 = dev; read fresh on every call.
+/// Returns the FRI mode in effect now: 0 = production, 1 = dev.
 pub fn active_fri_mode() -> u32 {
     match FOLD_FRI_OVERRIDE.load(std::sync::atomic::Ordering::SeqCst) {
         2 => 0,
@@ -194,9 +207,20 @@ pub fn active_fri_mode() -> u32 {
 
 // Consumers must read the blowup from here, not LOG_BLOWUP, or a production proof
 // gets a dev-shaped in-circuit verifier.
-/// Returns (log_blowup, num_queries, pow_bits) for the active FRI mode.
+/// Returns (log_blowup, num_queries, pow_bits) for the active FRI mode, freezing the mode on
+/// first use so later `set_fri_mode` calls cannot diverge from cached OnceLock derivations.
 pub fn fri_params() -> (usize, usize, usize) {
-    if active_fri_mode() == 0 {
+    let cur = FOLD_FRI_OVERRIDE.load(std::sync::atomic::Ordering::SeqCst);
+    let mode = if cur == 2 {
+        0
+    } else if cur == 1 {
+        1
+    } else {
+        let env_mode = if std::env::var("SPECIE_FOLD_PROD").as_deref() == Ok("1") { 0 } else { 1 };
+        let _ = set_fri_mode(env_mode);
+        active_fri_mode()
+    };
+    if mode == 0 {
         (PROD_LOG_BLOWUP, PROD_NUM_QUERIES, PROD_POW_BITS)
     } else {
         (LOG_BLOWUP, NUM_QUERIES, POW_BITS)

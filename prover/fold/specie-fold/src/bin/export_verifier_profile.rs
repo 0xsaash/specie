@@ -18,7 +18,7 @@ fn main() {
     let out = PathBuf::from(args.next().expect("output directory"));
     assert!(args.next().is_none(), "usage: export_verifier_profile ROOT OUTPUT");
     std::fs::create_dir_all(&out).unwrap();
-    specie_fold::config::set_fri_mode(0);
+    specie_fold::config::set_fri_mode(0).expect("export_verifier_profile must select production FRI mode");
     assert_eq!(specie_fold::config::active_fri_mode(), 0);
     let triple = specie_fold::config::fri_params();
     assert_eq!(

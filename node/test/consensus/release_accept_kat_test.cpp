@@ -72,17 +72,33 @@ std::string Slurp(const char* path) {
 }
 
 int main() {
-  specie_fold_set_fri_mode(1);
-  if (specie_fold_active_fri_mode() != 1) {
-    std::fprintf(stderr, "FAIL: set_fri_mode(1) not reflected by active_fri_mode()\n");
+  std::string fri_err;
+  if (!specie::consensus::fold::SelectAndAssertReleaseFriMode(0, fri_err)) {
+    std::fprintf(stderr, "FAIL: SelectAndAssertReleaseFriMode(0): %s\n", fri_err.c_str());
     return 2;
   }
-  specie_fold_set_fri_mode(0);
+  if (specie_fold_set_fri_mode(0) != 0) {
+    std::fprintf(stderr, "FAIL: idempotent specie_fold_set_fri_mode(0) returned non-zero\n");
+    return 2;
+  }
+  if (specie_fold_set_fri_mode(1) == 0) {
+    std::fprintf(stderr, "FAIL: conflicting specie_fold_set_fri_mode(1) returned 0 after prod mode was frozen\n");
+    return 2;
+  }
   if (specie_fold_active_fri_mode() != 0) {
-    std::fprintf(stderr, "FAIL: set_fri_mode(0) not reflected by active_fri_mode()\n");
+    std::fprintf(stderr, "FAIL: set_fri_mode(1) overwrote an already-selected prod mode\n");
     return 2;
   }
-  std::printf("== fri-mode ABI round-trip: set/active agree (dev then prod) ==\n");
+  if (specie::consensus::fold::SelectAndAssertReleaseFriMode(1, fri_err)) {
+    std::fprintf(stderr, "FAIL: SelectAndAssertReleaseFriMode(1) succeeded after mode was frozen to 0\n");
+    return 2;
+  }
+  std::string pin_err;
+  if (!specie::consensus::fold::CheckReleaseProfilePin(pin_err)) {
+    std::fprintf(stderr, "FAIL: CheckReleaseProfilePin: %s\n", pin_err.c_str());
+    return 2;
+  }
+  std::printf("== fri-mode write-once & release profile pin verified ==\n");
 
   UniValue j;
   if (!j.read(Slurp("node/test/fixtures/release_accept.json"))) {

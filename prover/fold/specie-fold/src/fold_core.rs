@@ -226,7 +226,11 @@ pub fn set_work_witness(
 impl FoldCore {
     /// Bakes the core and returns it with the genesis-rooted identity bridge aggregate.
     pub fn new(fri_mode: u32, ring_depth: usize) -> (Self, ProofWithPublicInputs<KoalaBear, C, D, NHO>) {
-        set_fri_mode(fri_mode);
+        if let Err(existing) = set_fri_mode(fri_mode) {
+            panic!(
+                "FoldCore::new requested fri_mode={fri_mode}, but FRI mode is already frozen to {existing}"
+            );
+        }
 
         let _bake_dom = crate::TraceDomainGuard::set(specie_prover::signing_domain::Network::Mainnet, 1);
 

@@ -8,6 +8,7 @@
 // FoldVkFor selects the pinned key for the active ruleset and no key for an unknown one.
 
 #include <consensus/fold/fold_vk.hpp>
+#include <consensus/fold/release_verifier.hpp>
 #include <consensus/consensus_constants.h>
 
 #include <univalue.h>
@@ -88,6 +89,36 @@ BOOST_AUTO_TEST_CASE(unknown_ruleset_selects_no_key) {
                       "an unknown rulesVersion selects NO VK (fails closed)");
   BOOST_CHECK_MESSAGE(FoldVkFor(0, specie::consensus::fold::RING_DEPTH_MAINNET).empty(),
                       "rulesVersion 0 selects NO VK (fails closed)");
+}
+
+BOOST_AUTO_TEST_CASE(release_profile_pin_matches_json_and_rejects_mismatch) {
+  const auto profile = ReadJson(std::ifstream("docs/spec/verifier-profile.json"), "verifier profile");
+  const auto& rel = profile["release"];
+  const std::string want_sha = rel["common_data"]["sha256"].get_str();
+  BOOST_CHECK_EQUAL(std::string(specie::consensus::fold::RELEASE_COMMON_SHA256), want_sha);
+
+  const auto& want_d = rel["d_release"];
+  BOOST_REQUIRE_EQUAL(want_d.size(), 8u);
+  for (size_t i = 0; i < 8; ++i) {
+    BOOST_CHECK_EQUAL(specie::consensus::fold::RELEASE_D_RELEASE[i],
+                      static_cast<uint32_t>(want_d[i].getInt<int64_t>()));
+  }
+
+  std::string err;
+  auto sha = specie::consensus::fold::RELEASE_COMMON_SHA256_BYTES;
+  auto d = specie::consensus::fold::RELEASE_D_RELEASE;
+  BOOST_CHECK_MESSAGE(specie::consensus::fold::CheckReleaseProfilePinValues(sha, d, err), err);
+
+  sha[0] ^= 0x01;
+  err.clear();
+  BOOST_CHECK(!specie::consensus::fold::CheckReleaseProfilePinValues(sha, d, err));
+  BOOST_CHECK(err.find("release-common.bin") != std::string::npos);
+
+  sha = specie::consensus::fold::RELEASE_COMMON_SHA256_BYTES;
+  d[7] ^= 0x01;
+  err.clear();
+  BOOST_CHECK(!specie::consensus::fold::CheckReleaseProfilePinValues(sha, d, err));
+  BOOST_CHECK(err.find("D_release[7]") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

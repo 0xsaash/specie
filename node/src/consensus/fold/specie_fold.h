@@ -70,12 +70,16 @@ void specie_fold_prover_free(void* prover);
 // Takes the aggregate held after a prove returned 6; 0 written, 1 none held, 2 null, 6 too small.
 int32_t specie_fold_take_last_aggregate(void* prover, uint8_t* out, size_t* out_len);
 
-// Sets the FRI mode of the stateless accept screen (0 production, 1 dev), overriding the env.
-void specie_fold_set_fri_mode(uint32_t fri_mode);
+// Sets the FRI mode of the stateless accept screen once (0 production, 1 dev), overriding the env.
+// Returns 0 on success (newly set or already equal), or 1 if a conflicting mode was already frozen.
+int32_t specie_fold_set_fri_mode(uint32_t fri_mode);
 // A value-bearing node should assert this equals its pinned mode before serving: a
 // production node on the dev common rejects every valid production release.
-// Returns the FRI mode the accept screen will use: override, else env, else dev.
+// Returns the FRI mode the accept screen uses: override, else env, else dev.
 uint32_t specie_fold_active_fri_mode(void);
+// Computes the active release verifier profile pin (32-byte SHA-256 of canonical batch-burn
+// common data and 8 canonical u32 elements of D_release). Returns 0 ok, 1 null, 2 error.
+int32_t specie_fold_release_profile_pin(uint8_t* out_common_sha256, uint32_t* out_d_release_u32);
 
 // Proves one fold step; `prev_len == 0` is the base step producing agg(1).
 int32_t specie_fold_prove(void* prover,
