@@ -92,7 +92,7 @@ enum class SeedStoreMatch {
   Absent,
   Unreadable,
 };
-// Non-throwing check of a binding store's seed fingerprint against the seed seed_for derives.
+// Match requires a valid seed-keyed MAC and the expected fingerprint.
 SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::function<Seed(const Path&)>& seed_for);
 
 // Signer that binds each path to one digest durably before emitting its signature.

@@ -270,6 +270,7 @@ std::optional<specie::wallet::Bip39Seed> seed_from_blob(const std::vector<uint8_
   }
   if (!b.empty() && b[0] == 'M') {
     std::string mn(b.begin() + 1, b.end());
+    ScopeWipe wipe_mnemonic(mn);
     if (bip39_validate(mn)) {
       seed = bip39_to_seed(mn);
       if (out_mnemonic)
@@ -4903,6 +4904,72 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
 
 static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, DeviceRegistration mode);
 
+struct LocalRestoreState {
+  bool verified = false;
+  bool failed = false;
+  std::string read_error;
+};
+
+// A valid MAC identifies records to preserve. Unlock still validates each record's
+// format, network and contents before using it. A portable vault belongs to the
+// enrolment path and cannot identify the wallet already installed here.
+static LocalRestoreState local_restore_state(const WalletContext& w, const Bip39Seed& master) {
+  const MarkerSeedFor seed_for = [&](const Path& p) {
+    Seed seed{};
+    if (specie_derive_seed(master.data(), w.account, p.change, p.index, seed.data()) != 1)
+      throw std::runtime_error("cannot derive restore record key");
+    return seed;
+  };
+  LocalRestoreState state;
+  const auto bindings = binding_store_seed_matches(w.binding_path, seed_for);
+  state.verified = bindings == SeedStoreMatch::Match;
+  state.failed = bindings == SeedStoreMatch::Foreign || bindings == SeedStoreMatch::Unreadable;
+  if (bindings == SeedStoreMatch::Unreadable)
+    state.read_error = "BINDINGS_UNREADABLE: cannot verify bindings.dat; restore the file before importing";
+
+  auto check_record = [&](const sfs::path& path) {
+    if (path.empty())
+      return;
+    std::error_code ec;
+    const auto type = sfs::symlink_status(path, ec).type();
+    if (type == sfs::file_type::not_found)
+      return;
+    std::vector<uint8_t> record;
+    if (ec || type != sfs::file_type::regular || !read_file(path.string(), record)) {
+      state.failed = true;
+      if (state.read_error.empty())
+        state.read_error = "RESTORE_STATE_UNREADABLE: cannot read " + path.string();
+    } else if (wallet_mac_verify_strip(record, seed_for)) {
+      state.verified = true;
+    } else {
+      state.failed = true;
+    }
+  };
+  for (const auto& path : {range_store_path(w),
+                           w.highwater_path,
+                           w.used_path,
+                           w.invoices_path,
+                           w.origin_fresh_path,
+                           w.recovered_path,
+                           w.fence_applied_path,
+                           w.vault_synced_path,
+                           w.vault_fresh_path,
+                           w.backup_pending_path,
+                           created_pending_path(w),
+                           w.history_path}) {
+    check_record(path);
+  }
+  if (!w.keys_dir.empty() && sfs::exists(w.keys_dir)) {
+    check_record(sfs::path(w.keys_dir) / "keychain");
+    for (const auto& entry : sfs::directory_iterator(w.keys_dir)) {
+      const auto name = entry.path().filename().string();
+      if (name.starts_with("tree") && name.size() > 4 && name.find_first_not_of("0123456789_", 4) == std::string::npos)
+        check_record(entry.path());
+    }
+  }
+  return state;
+}
+
 bool restore_from_mnemonic(WalletContext& w,
                            std::string mnemonic,
                            const std::string& passphrase,
@@ -4921,63 +4988,54 @@ bool restore_from_mnemonic(WalletContext& w,
   ScopeWipe wipe_payload(payload);
   specie::wallet::Bip39Seed master = specie::wallet::bip39_to_seed(mnemonic);
   specie::wallet::ScopeWipe wipe_master(master);
-  bool same_seed = seed_fp_matches(w, master);
-  if (!same_seed && (!w.binding_path.empty() || has_state_file(range_store_path(w)))) {
-    const uint32_t acct = w.account;
-    auto seed_for = [&master, acct](const specie::wallet::Path& p) -> specie::wallet::Seed {
-      specie::wallet::Seed s{};
-      specie_derive_seed(master.data(), acct, p.change, p.index, s.data());
-      return s;
-    };
-    std::vector<uint8_t> range_record;
-    const auto range_path = range_store_path(w);
-    if (!range_path.empty()) {
-      const auto status = read_file_status(range_path, range_record);
-      if (status == ReadStatus::Unreadable)
-        throw JSONRPCError(RPC_MISC_ERROR, "local signing-range record is unreadable");
-      if (status == ReadStatus::Ok && (marker_frame_read(range_record, RNGE_MAGIC, seed_for) ||
-                                       marker_frame_read(range_record, RANGE_LOCATION_MAGIC, seed_for)))
-        same_seed = true;
-    }
-    switch (specie::wallet::binding_store_seed_matches(w.binding_path, seed_for)) {
-    case specie::wallet::SeedStoreMatch::Match:
-      same_seed = true;
-      wlog(LogLevel::Info,
-           "importmnemonic",
-           "seed.fp absent/mismatched but bindings.dat matches the imported seed — adopting, NOT wiping");
-      break;
-    case specie::wallet::SeedStoreMatch::Unreadable:
-      throw JSONRPCError(RPC_MISC_ERROR,
-                         "BINDINGS_UNREADABLE: bindings.dat is present but could not be read; refusing a "
-                         "destructive import that could wipe the one-time-key freeze — investigate the file first");
-    case specie::wallet::SeedStoreMatch::Absent:
-    case specie::wallet::SeedStoreMatch::Foreign:
-      break;
+  const auto state = local_restore_state(w, master);
+  const bool sealed_wallet = has_state_file(w.seed_path);
+  const bool prior_wallet_exists = sealed_wallet || state.verified || state.failed || datadir_has_history(w);
+  std::optional<bool> sealed_match;
+  if (sealed_wallet) {
+    if (auto blob = at_rest_read(w.seed_path, passphrase)) {
+      ScopeWipe wipe_blob(*blob);
+      if (auto installed = seed_from_blob(*blob, nullptr)) {
+        ScopeWipe wipe_installed(*installed);
+        sealed_match = *installed == master;
+      }
     }
   }
-  const bool sealed_wallet = has_state_file(w.seed_path);
-  const bool prior_wallet_exists = sealed_wallet || datadir_has_history(w);
+  if ((state.verified && sealed_match == false) || (state.failed && (state.verified || sealed_match == true))) {
+    err = "RESTORE_STATE_CONFLICT: wallet records disagree or could not all be verified with this phrase; "
+          "preserve this directory and restore from a consistent backup";
+    return false;
+  }
+  if (!state.read_error.empty())
+    throw JSONRPCError(RPC_MISC_ERROR, state.read_error);
   bool enrol_from_vault = false;
   // A copied vault is independent of any wallet already sealed in this directory.
   // Enrolment preserves local state and can resume after an interrupted import.
-  const bool pending_import =
-      has_state_file(restore_pending_path(w)) && has_state_file((sfs::path(w.keys_dir) / "device.ticket").string());
-  if (!same_seed && !sole_device && !sealed_wallet && (!prior_wallet_exists || pending_import) && !w.keys_dir.empty() &&
-      !w.signing_installation().empty()) {
+  const auto keys = sfs::path(w.keys_dir);
+  const bool ticket = !keys.empty() && has_state_file((keys / "device.ticket").string());
+  const bool pending_import = !sealed_wallet && ticket && has_state_file(restore_pending_path(w));
+  // Preserving a cursor does not grant the whole signing tree to a new device.
+  const bool installed_device =
+      ticket || has_state_file(range_store_path(w)) || (!keys.empty() && has_state_file((keys / "device_id").string()));
+  const bool resume_device = state.verified && installed_device && !pending_import;
+  if (!resume_device && !sole_device && !sealed_wallet && (!prior_wallet_exists || state.verified || pending_import) &&
+      !keys.empty() && !w.signing_installation().empty()) {
     const auto path = sfs::path(w.keys_dir).parent_path() / "vault.bin";
     auto key = derive_vault_key(master);
     ScopeWipe wipe_key(key);
     enrol_from_vault = read_vault_file(path, key, true).has_value();
   }
-  const bool replace_local_state = !same_seed && !enrol_from_vault;
-  const bool need_overwrite = replace_local_state && prior_wallet_exists && !overwrite;
-  const bool need_sole = replace_local_state && !sole_device;
+  // A fingerprint alone can protect files from deletion, but grants no signing authority.
+  const bool unmatched = !state.verified && sealed_match != true && !enrol_from_vault;
+  const bool replace_local_state = unmatched && (sealed_match == false || !seed_fp_matches(w, master));
+  const bool need_overwrite = unmatched && prior_wallet_exists && !overwrite;
+  const bool need_sole = !resume_device && !enrol_from_vault && !sole_device;
   if (need_overwrite || need_sole) {
     sodium_memzero(payload.data(), payload.size());
     sodium_memzero(mnemonic.data(), mnemonic.size());
     err.clear();
     if (need_overwrite)
-      err += "IMPORT_OVERWRITE_NOT_ARMED: a DIFFERENT wallet already exists in this datadir. Restoring this "
+      err += "IMPORT_OVERWRITE_NOT_ARMED: existing wallet state could not be matched to this phrase. Restoring this "
              "phrase will PERMANENTLY overwrite it — any funds in it that you have not backed up become "
              "unrecoverable. A single mistyped word can pass the checksum yet decode to a different wallet, "
              "so double-check the phrase. Back up the existing wallet first (exportmnemonic), then pass "
@@ -4993,7 +5051,7 @@ bool restore_from_mnemonic(WalletContext& w,
   }
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
-      reserve_wallet_network(dir, master, w.net, same_seed ? w.keys_dir : "");
+      reserve_wallet_network(dir, master, w.net, replace_local_state ? "" : w.keys_dir);
   } catch (const std::exception& e) {
     err = e.what();
     sodium_memzero(payload.data(), payload.size());
@@ -5001,7 +5059,7 @@ bool restore_from_mnemonic(WalletContext& w,
     return false;
   }
   std::error_code ec;
-  if (replace_local_state && !w.recovered_path.empty()) {
+  if (!resume_device && !enrol_from_vault && !w.recovered_path.empty()) {
     try {
       specie::wallet::atomic_write(restore_pending_path(w), std::vector<uint8_t>{'1'});
     } catch (const std::exception& e) {
@@ -5091,7 +5149,7 @@ bool restore_from_mnemonic(WalletContext& w,
     if (!w.fence_applied_path.empty())
       std::filesystem::remove(w.fence_applied_path, ec);
     w.restore_fence_applied = false;
-  } else if (same_seed) {
+  } else if (resume_device) {
     wlog(LogLevel::Info,
          "importmnemonic",
          "same-seed re-import — preserving used-key freeze, bindings, cursors, and vault (no wipe)");
@@ -5132,7 +5190,7 @@ bool restore_from_mnemonic(WalletContext& w,
     err = e.what();
     return false;
   }
-  if (!reclaim && !same_seed) {
+  if (!reclaim && !resume_device) {
     const int64_t tip = current_tip(w);
     if (tip >= 0) {
       w.recovered_height = tip;
@@ -5147,8 +5205,8 @@ bool restore_from_mnemonic(WalletContext& w,
   }
   wlog(LogLevel::Info,
        "importmnemonic",
-       same_seed ? "wallet re-imported (same seed; safety state preserved) + unlocked"
-                 : "wallet restored from recovery phrase + unlocked");
+       resume_device ? "wallet re-imported (same seed; safety state preserved) + unlocked"
+                     : "wallet restored from recovery phrase + unlocked");
   return true;
 }
 

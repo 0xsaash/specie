@@ -109,6 +109,82 @@ static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc&
   replacement.lock();
 }
 
+static void check_partial_restore(const sfs::path& dir, const std::string& phrase, Rpc& rpc) {
+  FakeChain chain;
+  Device wallet;
+  const auto seed = bip39_to_seed(phrase);
+  wallet.setup("partial wallet", dir, seed, chain, rpc, "");
+  wallet.ctx.installation_dir = dir.parent_path() / "partial-installation";
+  sfs::remove(specie::walletd::created_pending_path(wallet.ctx));
+  const auto seed_for = [&](const Path& p) {
+    Seed path_seed{};
+    specie_derive_seed(seed.data(), 0, p.change, p.index, path_seed.data());
+    return path_seed;
+  };
+  HighWater floor;
+  floor.raise(0, 0, 321);
+  const auto record = highwater_serialize(floor, seed_for);
+  atomic_write(wallet.ctx.highwater_path, record);
+  std::string error;
+  auto restore = [&](const std::string& words, bool overwrite, bool sole) {
+    UniValue params(UniValue::VARR);
+    params.push_back(words);
+    params.push_back(PASS);
+    params.push_back(overwrite);
+    params.push_back(sole);
+    return rpc.call(wallet.ctx, "importmnemonic", std::move(params), error).isObject();
+  };
+  // Only the high-water file ties these signing records to the phrase.
+  std::vector<uint8_t> after;
+  Check(!restore(bip39_generate(128), false, true) && error.starts_with("IMPORT_OVERWRITE_NOT_ARMED") &&
+            read_file(wallet.ctx.highwater_path, after) && after == record,
+        "a foreign phrase still needs overwrite consent and leaves the floor intact");
+  const auto sealed = wallet.ctx.seed_path;
+  const auto saved = dir / "saved-seed";
+  sfs::rename(sealed, saved);
+  Check(!restore(phrase, false, false) && error.starts_with("SECOND_DEVICE_UNCONFIRMED") &&
+            read_file(wallet.ctx.highwater_path, after) && after == record,
+        "an orphaned authenticated floor needs sole-device consent without requesting a wipe");
+  const auto foreign = bip39_generate(128);
+  // The floor verifies first. The backup marker is genuine but belongs to another wallet.
+  std::vector<uint8_t> marker;
+  Check(specie::walletd::declare_backup_pending(wallet.ctx, bip39_to_seed(foreign), error) &&
+            read_file(wallet.ctx.backup_pending_path, marker) && !restore(phrase, true, true) &&
+            error.starts_with("RESTORE_STATE_CONFLICT") && !sfs::exists(sealed) &&
+            read_file(wallet.ctx.highwater_path, after) && after == record &&
+            read_file(wallet.ctx.backup_pending_path, after) && after == marker,
+        "mixed local records block import even without a sealed seed and with overwrite consent");
+  sfs::remove(wallet.ctx.backup_pending_path);
+  std::vector<uint8_t> other{'M'};
+  other.insert(other.end(), foreign.begin(), foreign.end());
+  at_rest_write(sealed, PASS, other);
+  std::vector<uint8_t> before;
+  Check(read_file(sealed, before) && !restore(phrase, true, true) && error.starts_with("RESTORE_STATE_CONFLICT") &&
+            read_file(sealed, after) && before == after && read_file(wallet.ctx.highwater_path, after) &&
+            after == record,
+        "overwrite consent cannot discard mixed authenticated state");
+  sfs::rename(saved, sealed);
+  auto damaged_floor = record;
+  damaged_floor.back() ^= 1;
+  atomic_write(wallet.ctx.highwater_path, damaged_floor);
+  Check(read_file(sealed, before) && !restore(phrase, true, true) && error.starts_with("RESTORE_STATE_CONFLICT") &&
+            read_file(sealed, after) && after == before && read_file(wallet.ctx.highwater_path, after) &&
+            after == damaged_floor && !sfs::exists(specie::walletd::restore_pending_path(wallet.ctx)),
+        "a matching sealed seed and a damaged floor block import before recovery starts");
+  atomic_write(wallet.ctx.highwater_path, record);
+  Check(!restore(phrase, false, false) && error.starts_with("SECOND_DEVICE_UNCONFIRMED"),
+        "a matching sealed seed and a floor cannot bootstrap a new signer without consent");
+  const bool restored = restore(phrase, false, true);
+  Check(restored && wallet.ctx.highwater.high_water_for(0, 0) >= 321,
+        "same-seed import retains the authenticated floor with no fingerprint or bindings: " + error);
+  if (restored) {
+    wallet.restart();
+    Check(wallet.ctx.signer && wallet.ctx.highwater.high_water_for(0, 0) >= 321,
+          "the recovered signing floor survives a cold unlock");
+    wallet.lock();
+  }
+}
+
 static void check_phrase_enrolment(const sfs::path& base, const std::string& phrase, Rpc& rpc) {
   FakeChain chain;
   Device first, peer;
@@ -208,6 +284,7 @@ int main() {
   const auto seed = bip39_to_seed(phrase);
   FakeChain chain;
   Rpc rpc;
+  check_partial_restore(base / "partial", phrase, rpc);
   check_phrase_enrolment(base / "phrase-enrolment", phrase, rpc);
   check_reclaim(base / "reclaim", phrase, rpc, false);
   check_reclaim(base / "shared-reclaim", phrase, rpc, true);
@@ -222,10 +299,9 @@ int main() {
         "the original keeps its grants on restart");
 
   Device second;
-  second.setup("second network", base / "other", seed, chain, rpc, "");
+  second.setup("second network", base / "other", seed, chain, rpc, "", 7);
   second.ctx.installation_dir = installation;
   second.ctx.net = Network::Testnet;
-  second.ctx.account = 7;
   std::string error;
   Check(!specie::walletd::wallet_unlock(second.ctx, PASS, error) && !second.ctx.signer &&
             error.find("SEED_NETWORK_MISMATCH") != std::string::npos && !sfs::exists(second.dir / "keys" / "keychain"),
