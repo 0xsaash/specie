@@ -40,8 +40,8 @@ KeyManager::KeyManager(std::string dir, Bip39Seed seed, uint32_t account)
 KeyManager::KeyManager(KeyManager&& o) noexcept
     : dir_(std::move(o.dir_)), seed_(o.seed_), account_(o.account_), active_(o.active_),
       change_active_(o.change_active_), roots_(std::move(o.roots_)), change_roots_(std::move(o.change_roots_)),
-      trees_(std::move(o.trees_)), change_root_memo_(std::move(o.change_root_memo_)), folds_(o.folds_),
-      mlocked_(o.mlocked_) {
+      trees_(std::move(o.trees_)), unpersisted_fences_(std::move(o.unpersisted_fences_)),
+      change_root_memo_(std::move(o.change_root_memo_)), folds_(o.folds_), mlocked_(o.mlocked_) {
   if (mlocked_)
     sodium_mlock(seed_.data(), seed_.size());
 }
@@ -178,18 +178,22 @@ void KeyManager::persist_tree_state(uint32_t change, uint32_t index, const std::
 // Advances an address's cursor to fence, never backward; returns whether it moved.
 bool KeyManager::apply_leaf_fence(uint32_t change, uint32_t index, uint64_t fence) {
   XmssTree& t = tree_for(change, index);
-  if (fence <= t.cursor())
+  fence = std::min<uint64_t>(fence, LEAF_CAPACITY);
+  const bool advance = fence > t.cursor();
+  const auto address = std::make_pair(change, index);
+  if (!advance && !unpersisted_fences_.count(address))
     return false;
-  if (fence >= LEAF_CAPACITY) {
-    if (t.cursor() < LEAF_CAPACITY - 1)
-      t.skip_to(LEAF_CAPACITY - 1);
-    Msg burn{};
-    (void)t.sign_at(LEAF_CAPACITY - 1, burn, [](const std::vector<uint8_t>&) {});
-  } else {
-    t.skip_to(fence);
+  if (advance) {
+    // A retry must save the advanced cursor even if the previous write failed after the move.
+    unpersisted_fences_.insert(address);
+    if (fence == LEAF_CAPACITY)
+      t.exhaust();
+    else
+      t.skip_to(fence);
   }
   persist_tree_state(change, index, t.save());
-  return true;
+  unpersisted_fences_.erase(address);
+  return advance;
 }
 
 OwnerRoot KeyManager::branch_address(uint32_t change) {

@@ -9,6 +9,7 @@
 #include "specie/wallet/abi.h"
 
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <set>
 #include <vector>
@@ -20,6 +21,8 @@
 using specie::wallet::sha256;
 
 namespace {
+
+std::atomic<uint64_t> sign_calls{0};
 
 using Sha = std::array<uint8_t, 32>;
 using Word = std::array<uint8_t, 48>;
@@ -84,6 +87,9 @@ Word amount_word_bytes(uint64_t amount) {
 }
 
 namespace specie::wallet::mock {
+uint64_t xmss_sign_calls() {
+  return sign_calls.load(std::memory_order_relaxed);
+}
 void engine_insert(const uint8_t commitment[48]) {
   Word k{};
   std::memcpy(k.data(), commitment, 48);
@@ -228,6 +234,7 @@ int32_t specie_xmss_keygen(const uint8_t seed[48], uint8_t out_owner[48], void**
 }
 
 int32_t specie_xmss_sign(void* handle, const uint8_t msg[48], uint8_t* out_sig, size_t* out_sig_len) {
+  sign_calls.fetch_add(1, std::memory_order_relaxed);
   if (!msg || !out_sig_len)
     return SPECIE_SIG_EINVAL;
   if (out_sig == nullptr) {
@@ -263,6 +270,14 @@ int32_t specie_xmss_skip_to(void* handle, uint64_t leaf) {
   if (leaf <= t->leaf || leaf >= MockTree::CAP)
     return SPECIE_SIG_INVALID;
   t->leaf = leaf;
+  return SPECIE_SIG_VALID;
+}
+
+int32_t specie_xmss_exhaust(void* handle) {
+  auto* t = static_cast<MockTree*>(handle);
+  if (!t)
+    return SPECIE_SIG_EINVAL;
+  t->leaf = MockTree::CAP;
   return SPECIE_SIG_VALID;
 }
 

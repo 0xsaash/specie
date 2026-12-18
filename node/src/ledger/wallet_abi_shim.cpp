@@ -267,6 +267,15 @@ int32_t specie_xmss_skip_to(void* handle, uint64_t leaf) {
   return RC_OK;
 }
 
+// A terminal cursor has no next authentication path to compute.
+int32_t specie_xmss_exhaust(void* handle) {
+  if (!handle)
+    return RC_ERR;
+  auto* bds = static_cast<specie_xmss::Bds*>(handle);
+  bds->leaf_idx = uint64_t{1} << specie_xmss::H;
+  return RC_OK;
+}
+
 // Serializes the signer state; out NULL queries the required size.
 int32_t specie_xmss_state_save(const void* handle, uint8_t* out, size_t* out_len) {
   if (!handle || !out_len)
