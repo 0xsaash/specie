@@ -7,15 +7,27 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use specie_prover::poseidon2_w24::Word12;
 
-use crate::wire::{hex_to_word, word_to_hex};
+use crate::wire::{batch_id_to_hex, compute_batch_id, hex_to_word, word_to_hex};
 
 /// Maximum nullifiers accepted in one getbridgeeligibility RPC call.
 pub const MAX_ELIGIBILITY_CHUNK: usize = 256;
+
+/// Maximum total HTTP response header bytes read from a node RPC endpoint.
+pub const MAX_RPC_HEADER_BYTES: usize = 64 * 1024;
+
+/// Maximum HTTP response header lines read from a node RPC endpoint.
+pub const MAX_RPC_HEADER_LINES: usize = 128;
+
+/// Maximum HTTP response body bytes accepted from a node RPC endpoint (matches node http_client.h).
+pub const MAX_RPC_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum length of a single chunk-size or trailer line in chunked transfer encoding.
+const MAX_CHUNK_LINE_BYTES: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct BridgeEligibility {
@@ -201,54 +213,94 @@ impl HttpNodeRpc {
             .and_then(|_| stream.flush())
             .map_err(|e| RpcError::Transport(format!("write {}: {e}", ep.host_port)))?;
 
-        let mut reader = BufReader::new(stream);
-        let mut status_line = String::new();
-        reader
-            .read_line(&mut status_line)
-            .map_err(|e| RpcError::Transport(format!("read status {}: {e}", ep.host_port)))?;
+        let deadline = Instant::now() + self.timeout;
+        let mut reader = BufReader::new(DeadlineReader { inner: stream, deadline });
+        let status_line = read_bounded_line(&mut reader, 4096, deadline, "read status", &ep.host_port)?;
         if status_line.is_empty() {
             return Err(RpcError::Transport(format!("empty HTTP response from {}", ep.host_port)));
         }
+        let status_code = parse_http_status_code(&status_line).ok_or_else(|| {
+            RpcError::Transport(format!(
+                "malformed HTTP status line from {}: {:?}",
+                ep.host_port,
+                status_line.trim()
+            ))
+        })?;
 
         let mut content_length: Option<usize> = None;
         let mut chunked = false;
+        let mut header_bytes: usize = status_line.len();
+        let mut header_lines: usize = 0;
         loop {
-            let mut line = String::new();
-            let n = reader
-                .read_line(&mut line)
-                .map_err(|e| RpcError::Transport(format!("read header {}: {e}", ep.host_port)))?;
-            if n == 0 || line == "\r\n" || line == "\n" {
+            let line = read_bounded_line(&mut reader, 8192, deadline, "read header", &ep.host_port)?;
+            if line.is_empty() || line == "\r\n" || line == "\n" {
                 break;
+            }
+            header_lines += 1;
+            header_bytes = header_bytes.saturating_add(line.len());
+            if header_lines > MAX_RPC_HEADER_LINES || header_bytes > MAX_RPC_HEADER_BYTES {
+                return Err(RpcError::Transport(format!(
+                    "HTTP response headers from {} exceed cap",
+                    ep.host_port
+                )));
             }
             if let Some((k, v)) = line.split_once(':') {
                 let kl = k.trim().to_ascii_lowercase();
                 let vl = v.trim();
                 if kl == "content-length" {
-                    content_length = vl.parse::<usize>().ok();
+                    if content_length.is_some() {
+                        return Err(RpcError::Transport(format!(
+                            "duplicate Content-Length header from {}",
+                            ep.host_port
+                        )));
+                    }
+                    let parsed = vl.parse::<usize>().map_err(|_| {
+                        RpcError::Transport(format!(
+                            "invalid Content-Length '{}' from {}",
+                            vl, ep.host_port
+                        ))
+                    })?;
+                    if parsed > MAX_RPC_BODY_BYTES {
+                        return Err(RpcError::Transport(format!(
+                            "Content-Length {} from {} exceeds cap {}",
+                            parsed, ep.host_port, MAX_RPC_BODY_BYTES
+                        )));
+                    }
+                    content_length = Some(parsed);
                 } else if kl == "transfer-encoding" && vl.to_ascii_lowercase().contains("chunked") {
                     chunked = true;
                 }
             }
         }
+        if chunked && content_length.is_some() {
+            return Err(RpcError::Transport(format!(
+                "ambiguous chunked + Content-Length response from {}",
+                ep.host_port
+            )));
+        }
 
         let resp_bytes = if chunked {
-            read_chunked_body(&mut reader)?
+            read_chunked_body(&mut reader, MAX_RPC_BODY_BYTES, deadline, &ep.host_port)?
         } else if let Some(len) = content_length {
-            let mut buf = vec![0u8; len];
-            reader
-                .read_exact(&mut buf)
-                .map_err(|e| RpcError::Transport(format!("read body {}: {e}", ep.host_port)))?;
-            buf
+            read_exact_bounded(&mut reader, len, deadline, &ep.host_port)?
         } else {
-            let mut buf = Vec::new();
-            reader
-                .read_to_end(&mut buf)
-                .map_err(|e| RpcError::Transport(format!("read eof {}: {e}", ep.host_port)))?;
-            buf
+            read_to_eof_bounded(&mut reader, MAX_RPC_BODY_BYTES, deadline, &ep.host_port)?
         };
 
-        let val: Value = serde_json::from_slice(&resp_bytes)
-            .map_err(|e| RpcError::Protocol(format!("invalid JSON response ({status_line:?}): {e}")))?;
+        let val: Value = match serde_json::from_slice(&resp_bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                if !(200..=299).contains(&status_code) {
+                    return Err(RpcError::Transport(format!(
+                        "HTTP {} from {} with non-JSON body: {e}",
+                        status_code, ep.host_port
+                    )));
+                }
+                return Err(RpcError::Protocol(format!(
+                    "invalid JSON response ({status_line:?}): {e}"
+                )));
+            }
+        };
 
         if let Some(err) = val.get("error").filter(|e| !e.is_null()) {
             let code = err.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
@@ -259,6 +311,13 @@ impl HttpNodeRpc {
                 .to_string();
             let data = err.get("data").cloned();
             return Err(RpcError::RpcFault { code, message, data });
+        }
+
+        if !(200..=299).contains(&status_code) {
+            return Err(RpcError::Transport(format!(
+                "HTTP {} from {} without RPC error object",
+                status_code, ep.host_port
+            )));
         }
 
         val.get("result")
@@ -368,16 +427,25 @@ impl NodeRpc for HttpNodeRpc {
         let tip_hash = v
             .get("tip_hash")
             .and_then(|x| x.as_str())
-            .unwrap_or("")
+            .ok_or_else(|| RpcError::Protocol("getreleasemempool: missing string 'tip_hash'".to_string()))?
             .to_string();
-        let size = v.get("size").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
-        let mut batch_ids = HashSet::new();
-        if let Some(arr) = v.get("batches").and_then(|x| x.as_array()) {
-            for row in arr {
-                if let Some(bid) = row.get("batch_id").and_then(|x| x.as_str()) {
-                    batch_ids.insert(bid.to_string());
-                }
-            }
+        let size_u64 = v
+            .get("size")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| RpcError::Protocol("getreleasemempool: missing u64 'size'".to_string()))?;
+        let size = usize::try_from(size_u64)
+            .map_err(|_| RpcError::Protocol("getreleasemempool: 'size' overflows usize".to_string()))?;
+        let arr = v
+            .get("batches")
+            .and_then(|x| x.as_array())
+            .ok_or_else(|| RpcError::Protocol("getreleasemempool: missing array 'batches'".to_string()))?;
+        let mut batch_ids = HashSet::with_capacity(arr.len());
+        for row in arr {
+            let bid = row
+                .get("batch_id")
+                .and_then(|x| x.as_str())
+                .ok_or_else(|| RpcError::Protocol("getreleasemempool: batch entry missing string 'batch_id'".to_string()))?;
+            batch_ids.insert(bid.to_string());
         }
         Ok(ReleaseMempoolInfo {
             tip_hash,
@@ -388,19 +456,42 @@ impl NodeRpc for HttpNodeRpc {
 
     fn send_release_batch(&self, raw_bytes: &[u8]) -> Result<SendReleaseBatchResponse, RpcError> {
         let v = self.call("sendreleasebatch", json!([hex::encode(raw_bytes)]))?;
+        let batch_id = v
+            .get("batch_id")
+            .and_then(|x| x.as_str())
+            .ok_or_else(|| RpcError::Protocol("sendreleasebatch: missing string 'batch_id'".to_string()))?
+            .to_string();
+        let expected_batch_id = batch_id_to_hex(&compute_batch_id(raw_bytes));
+        if !batch_id.eq_ignore_ascii_case(&expected_batch_id) {
+            return Err(RpcError::Protocol(format!(
+                "sendreleasebatch: returned batch_id '{}' != expected '{}'",
+                batch_id, expected_batch_id
+            )));
+        }
+        let b_cnt_u64 = v
+            .get("b_cnt")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| RpcError::Protocol("sendreleasebatch: missing u64 'b_cnt'".to_string()))?;
+        let b_cnt = u32::try_from(b_cnt_u64)
+            .map_err(|_| RpcError::Protocol("sendreleasebatch: 'b_cnt' overflows u32".to_string()))?;
+        let total_gross = v
+            .get("total_gross")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| RpcError::Protocol("sendreleasebatch: missing u64 'total_gross'".to_string()))?;
+        let total_fee = v
+            .get("total_fee")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| RpcError::Protocol("sendreleasebatch: missing u64 'total_fee'".to_string()))?;
+        let already_in_pool = v
+            .get("already_in_pool")
+            .and_then(|x| x.as_bool())
+            .ok_or_else(|| RpcError::Protocol("sendreleasebatch: missing bool 'already_in_pool'".to_string()))?;
         Ok(SendReleaseBatchResponse {
-            batch_id: v
-                .get("batch_id")
-                .and_then(|x| x.as_str())
-                .ok_or_else(|| RpcError::Protocol("sendreleasebatch: missing batch_id".to_string()))?
-                .to_string(),
-            b_cnt: v.get("b_cnt").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-            total_gross: v.get("total_gross").and_then(|x| x.as_u64()).unwrap_or(0),
-            total_fee: v.get("total_fee").and_then(|x| x.as_u64()).unwrap_or(0),
-            already_in_pool: v
-                .get("already_in_pool")
-                .and_then(|x| x.as_bool())
-                .unwrap_or(false),
+            batch_id,
+            b_cnt,
+            total_gross,
+            total_fee,
+            already_in_pool,
         })
     }
 
@@ -409,26 +500,199 @@ impl NodeRpc for HttpNodeRpc {
     }
 }
 
-fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, RpcError> {
-    let mut out = Vec::new();
+fn parse_http_status_code(status_line: &str) -> Option<u16> {
+    let mut parts = status_line.split_whitespace();
+    let proto = parts.next()?;
+    if !proto.starts_with("HTTP/") {
+        return None;
+    }
+    let code_str = parts.next()?;
+    if code_str.len() != 3 || !code_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    code_str.parse::<u16>().ok()
+}
+
+struct DeadlineReader {
+    inner: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let now = Instant::now();
+        if now >= self.deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "total HTTP response deadline exceeded",
+            ));
+        }
+        let rem = self.deadline.saturating_duration_since(now);
+        let _ = self.inner.set_read_timeout(Some(rem.max(Duration::from_millis(1))));
+        self.inner.read(buf)
+    }
+}
+
+fn check_deadline(deadline: Instant, host_port: &str) -> Result<(), RpcError> {
+    if Instant::now() >= deadline {
+        return Err(RpcError::Transport(format!(
+            "total HTTP response deadline exceeded from {host_port}"
+        )));
+    }
+    Ok(())
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+    deadline: Instant,
+    stage: &str,
+    host_port: &str,
+) -> Result<String, RpcError> {
+    let mut raw = Vec::new();
     loop {
-        let mut size_line = String::new();
-        reader
-            .read_line(&mut size_line)
-            .map_err(|e| RpcError::Transport(format!("read chunk size: {e}")))?;
-        let trimmed = size_line.trim().split(';').next().unwrap_or("");
-        let size = usize::from_str_radix(trimmed, 16)
-            .map_err(|e| RpcError::Protocol(format!("invalid chunk size '{trimmed}': {e}")))?;
-        if size == 0 {
+        check_deadline(deadline, host_port)?;
+        let avail = reader
+            .fill_buf()
+            .map_err(|e| RpcError::Transport(format!("{stage} {host_port}: {e}")))?;
+        if avail.is_empty() {
             break;
         }
-        let mut chunk = vec![0u8; size];
-        reader
-            .read_exact(&mut chunk)
-            .map_err(|e| RpcError::Transport(format!("read chunk bytes: {e}")))?;
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if raw.len().saturating_add(take) > max_bytes {
+                return Err(RpcError::Transport(format!(
+                    "{stage} from {host_port} exceeds line cap {max_bytes}"
+                )));
+            }
+            raw.extend_from_slice(&avail[..take]);
+            reader.consume(take);
+            break;
+        }
+        let take = avail.len();
+        if raw.len().saturating_add(take) > max_bytes {
+            return Err(RpcError::Transport(format!(
+                "{stage} from {host_port} exceeds line cap {max_bytes}"
+            )));
+        }
+        raw.extend_from_slice(avail);
+        reader.consume(take);
+    }
+    String::from_utf8(raw).map_err(|e| {
+        RpcError::Transport(format!("{stage} from {host_port} invalid UTF-8: {e}"))
+    })
+}
+
+fn read_exact_bounded<R: Read>(
+    reader: &mut R,
+    len: usize,
+    deadline: Instant,
+    host_port: &str,
+) -> Result<Vec<u8>, RpcError> {
+    let mut out = Vec::with_capacity(len.min(64 * 1024));
+    let mut scratch = [0u8; 8192];
+    let mut remaining = len;
+    while remaining > 0 {
+        check_deadline(deadline, host_port)?;
+        let want = remaining.min(scratch.len());
+        let n = reader
+            .read(&mut scratch[..want])
+            .map_err(|e| RpcError::Transport(format!("read body {host_port}: {e}")))?;
+        if n == 0 {
+            return Err(RpcError::Transport(format!(
+                "truncated HTTP body from {host_port}: got {} of {} bytes",
+                out.len(),
+                len
+            )));
+        }
+        out.extend_from_slice(&scratch[..n]);
+        remaining -= n;
+    }
+    Ok(out)
+}
+
+fn read_to_eof_bounded<R: Read>(
+    reader: &mut R,
+    max_bytes: usize,
+    deadline: Instant,
+    host_port: &str,
+) -> Result<Vec<u8>, RpcError> {
+    let mut out = Vec::new();
+    let mut scratch = [0u8; 8192];
+    loop {
+        check_deadline(deadline, host_port)?;
+        let n = reader
+            .read(&mut scratch)
+            .map_err(|e| RpcError::Transport(format!("read eof {host_port}: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if out.len().saturating_add(n) > max_bytes {
+            return Err(RpcError::Transport(format!(
+                "EOF HTTP body from {host_port} exceeds cap {max_bytes}"
+            )));
+        }
+        out.extend_from_slice(&scratch[..n]);
+    }
+    Ok(out)
+}
+
+fn read_chunked_body<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+    deadline: Instant,
+    host_port: &str,
+) -> Result<Vec<u8>, RpcError> {
+    let mut out = Vec::new();
+    loop {
+        let size_line =
+            read_bounded_line(reader, MAX_CHUNK_LINE_BYTES, deadline, "read chunk size", host_port)?;
+        if size_line.is_empty() {
+            return Err(RpcError::Transport(format!(
+                "truncated chunked body from {host_port}"
+            )));
+        }
+        let trimmed = size_line.trim().split(';').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            return Err(RpcError::Transport(format!(
+                "empty chunk size line from {host_port}"
+            )));
+        }
+        let size = usize::from_str_radix(trimmed, 16).map_err(|e| {
+            RpcError::Transport(format!("invalid chunk size '{trimmed}' from {host_port}: {e}"))
+        })?;
+        if size == 0 {
+            // Drain bounded trailing headers until empty line.
+            for _ in 0..=MAX_RPC_HEADER_LINES {
+                let trailer = read_bounded_line(
+                    reader,
+                    MAX_CHUNK_LINE_BYTES,
+                    deadline,
+                    "read chunk trailer",
+                    host_port,
+                )?;
+                if trailer.is_empty() || trailer == "\r\n" || trailer == "\n" {
+                    break;
+                }
+            }
+            break;
+        }
+        if size > max_bytes || out.len().checked_add(size).map_or(true, |tot| tot > max_bytes) {
+            return Err(RpcError::Transport(format!(
+                "chunked HTTP body from {host_port} exceeds cap {max_bytes}"
+            )));
+        }
+        let chunk = read_exact_bounded(reader, size, deadline, host_port)?;
         out.extend_from_slice(&chunk);
         let mut crlf = [0u8; 2];
-        let _ = reader.read_exact(&mut crlf);
+        reader
+            .read_exact(&mut crlf)
+            .map_err(|e| RpcError::Transport(format!("read chunk CRLF {host_port}: {e}")))?;
+        if crlf != *b"\r\n" {
+            return Err(RpcError::Transport(format!(
+                "missing CRLF after chunk from {host_port}"
+            )));
+        }
     }
     Ok(out)
 }
@@ -455,4 +719,191 @@ fn base64_encode(input: &[u8]) -> String {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn serve_once(raw_response: Vec<u8>) -> RpcEndpoint {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local_addr");
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 4096];
+                let _ = stream.read(&mut req_buf);
+                let _ = stream.write_all(&raw_response);
+                let _ = stream.flush();
+            }
+        });
+        RpcEndpoint::from_url(&format!("http://{addr}/"), None, None).expect("endpoint")
+    }
+
+    fn ok_json_response(result: Value) -> Vec<u8> {
+        let body = serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": 1, "result": result}))
+            .expect("json");
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes()
+        .into_iter()
+        .chain(body)
+        .collect()
+    }
+
+    #[test]
+    fn huge_content_length_fails_over_instead_of_aborting() {
+        let bad = serve_once(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1099511627776\r\n\r\n".to_vec(),
+        );
+        let good = serve_once(ok_json_response(json!({"ok": true})));
+        let rpc = HttpNodeRpc::new(vec![bad, good], Duration::from_secs(5)).expect("rpc");
+        let v = rpc.call("ping", json!([])).expect("should fail over to good endpoint");
+        assert_eq!(v["ok"], json!(true));
+    }
+
+    #[test]
+    fn u64_max_content_length_returns_transport_error() {
+        let bad = serve_once(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\n".to_vec(),
+        );
+        let rpc = HttpNodeRpc::new(vec![bad], Duration::from_secs(5)).expect("rpc");
+        match rpc.call("ping", json!([])) {
+            Err(RpcError::Transport(msg)) => assert!(msg.contains("Content-Length"), "{msg}"),
+            other => panic!("expected Transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn duplicate_content_length_rejected_as_transport() {
+        let bad = serve_once(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}".to_vec(),
+        );
+        let rpc = HttpNodeRpc::new(vec![bad], Duration::from_secs(5)).expect("rpc");
+        match rpc.call("ping", json!([])) {
+            Err(RpcError::Transport(msg)) => assert!(msg.contains("duplicate"), "{msg}"),
+            other => panic!("expected Transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn huge_chunk_size_fails_over_without_allocating() {
+        let bad = serve_once(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n".to_vec(),
+        );
+        let good = serve_once(ok_json_response(json!(42)));
+        let rpc = HttpNodeRpc::new(vec![bad, good], Duration::from_secs(5)).expect("rpc");
+        let v = rpc.call("ping", json!([])).expect("should fail over to good endpoint");
+        assert_eq!(v, json!(42));
+    }
+
+    #[test]
+    fn chunked_over_body_cap_rejected() {
+        let over = format!("{:x}", MAX_RPC_BODY_BYTES + 1);
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{over}\r\n"
+        );
+        let bad = serve_once(raw.into_bytes());
+        let rpc = HttpNodeRpc::new(vec![bad], Duration::from_secs(5)).expect("rpc");
+        match rpc.call("ping", json!([])) {
+            Err(RpcError::Transport(msg)) => assert!(msg.contains("exceeds cap"), "{msg}"),
+            other => panic!("expected Transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_to_eof_bounded_rejects_oversized_body() {
+        let data = vec![b'a'; 128];
+        let mut slice = data.as_slice();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        match read_to_eof_bounded(&mut slice, 64, deadline, "test") {
+            Err(RpcError::Transport(msg)) => assert!(msg.contains("exceeds cap"), "{msg}"),
+            other => panic!("expected Transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn oversized_header_line_rejected() {
+        let mut raw = b"HTTP/1.1 200 OK\r\nX-Pad: ".to_vec();
+        raw.extend(std::iter::repeat(b'A').take(10_000));
+        raw.extend_from_slice(b"\r\n\r\n{}");
+        let bad = serve_once(raw);
+        let rpc = HttpNodeRpc::new(vec![bad], Duration::from_secs(5)).expect("rpc");
+        match rpc.call("ping", json!([])) {
+            Err(RpcError::Transport(msg)) => assert!(msg.contains("line cap"), "{msg}"),
+            other => panic!("expected Transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn send_release_batch_checks_batch_id_and_required_fields() {
+        let raw = b"synthetic-batch-bytes";
+        let expected_id = batch_id_to_hex(&compute_batch_id(raw));
+
+        // Mismatched batch_id rejected.
+        let wrong_id = serve_once(ok_json_response(json!({
+            "batch_id": "00".repeat(32),
+            "b_cnt": 1,
+            "total_gross": 100,
+            "total_fee": 2,
+            "already_in_pool": false
+        })));
+        let rpc_wrong = HttpNodeRpc::new(vec![wrong_id], Duration::from_secs(5)).expect("rpc");
+        match rpc_wrong.send_release_batch(raw) {
+            Err(RpcError::Protocol(msg)) => assert!(msg.contains("returned batch_id"), "{msg}"),
+            other => panic!("expected Protocol error for mismatched batch_id, got {other:?}"),
+        }
+
+        // Missing required field rejected (no silent default).
+        let missing = serve_once(ok_json_response(json!({
+            "batch_id": expected_id,
+            "b_cnt": 1,
+            "total_fee": 2,
+            "already_in_pool": false
+        })));
+        let rpc_missing = HttpNodeRpc::new(vec![missing], Duration::from_secs(5)).expect("rpc");
+        match rpc_missing.send_release_batch(raw) {
+            Err(RpcError::Protocol(msg)) => assert!(msg.contains("total_gross"), "{msg}"),
+            other => panic!("expected Protocol error for missing total_gross, got {other:?}"),
+        }
+
+        // Valid chunked reply with matching batch_id succeeds.
+        let body = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "batch_id": expected_id,
+                "b_cnt": 2,
+                "total_gross": 50000,
+                "total_fee": 40,
+                "already_in_pool": false
+            }
+        }))
+        .expect("json");
+        let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        chunked.extend_from_slice(format!("{:x}\r\n", body.len()).as_bytes());
+        chunked.extend_from_slice(&body);
+        chunked.extend_from_slice(b"\r\n0\r\n\r\n");
+        let good = serve_once(chunked);
+        let rpc_good = HttpNodeRpc::new(vec![good], Duration::from_secs(5)).expect("rpc");
+        let resp = rpc_good.send_release_batch(raw).expect("valid chunked reply");
+        assert_eq!(resp.batch_id, expected_id);
+        assert_eq!(resp.b_cnt, 2);
+        assert_eq!(resp.total_gross, 50000);
+        assert_eq!(resp.total_fee, 40);
+        assert!(!resp.already_in_pool);
+    }
+
+    #[test]
+    fn get_release_mempool_requires_fields() {
+        let missing = serve_once(ok_json_response(json!({"size": 0})));
+        let rpc = HttpNodeRpc::new(vec![missing], Duration::from_secs(5)).expect("rpc");
+        match rpc.get_release_mempool() {
+            Err(RpcError::Protocol(msg)) => assert!(msg.contains("tip_hash"), "{msg}"),
+            other => panic!("expected Protocol error for missing tip_hash, got {other:?}"),
+        }
+    }
 }
