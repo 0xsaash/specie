@@ -14,7 +14,7 @@ fold(VK; prev_agg, block_wire, witness_bundle) -> agg(H) or a failure reason
 
 - `VK`: the baked fold circuit and its constants. It does not depend on the chain and is the only
   state the prover keeps (§7).
-- `prev_agg`: the aggregate at height H−1, at most `MAX_AGG_SIZE` (256 KiB). It is the same object
+- `prev_agg`: the aggregate at height H−1, at most `MAX_AGG_SIZE` (512 KiB). It is the same object
   nodes relay and store. It is absent for the first block.
 - `block_wire`: the block, header and body.
 - `witness_bundle`: authentication paths and preimages for the state the block touches (§5).

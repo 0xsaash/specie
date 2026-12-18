@@ -261,6 +261,37 @@ class SourceGuards(unittest.TestCase):
             self.assertTrue(rs_entries, cpp_name)
             self.assertEqual(rs_entries, cpp_entries, f"fork schedule drift on {cpp_name}")
 
+    def test_agg_size_cap_agrees_across_p2p_cpp_rust_and_docs(self):
+        cpp = (ROOT / "node/src/consensus/consensus_constants.h").read_text()
+        rs = (ROOT / "prover/fold/specie-fold/src/encoding.rs").read_text()
+        p2p = (ROOT / "node/src/p2p/net_processing.cpp").read_text()
+        proof_spec = (ROOT / "node/specs/PROOF-HANDLING-SPEC.md").read_text()
+        fold_doc = (ROOT / "prover/fold/docs/fold-prover-interface.md").read_text()
+
+        m_cpp = re.search(r"MAX_AGG_SIZE\s*=\s*(\d+)", cpp)
+        m_rs = re.search(r"pub\s+const\s+MAX_AGG_SIZE\s*:\s*usize\s*=\s*([0-9_]+)\s*;", rs)
+        m_p2p = re.search(
+            r"MAX_AGGPROOF_BYTES\s*=\s*static_cast<size_t>\(specie::consensus::MAX_AGG_SIZE\)\s*;",
+            p2p,
+        )
+        m_spec = re.search(
+            r"\|\s*aggregate size\s*\|[^|\n]*?(\d+)\s*KiB[^|\n]*?([0-9,]+)\s*B",
+            proof_spec,
+        )
+        m_fold = re.search(r"`MAX_AGG_SIZE`\s*\((\d+)\s*KiB\)", fold_doc)
+
+        self.assertIsNotNone(m_cpp, "MAX_AGG_SIZE missing in consensus_constants.h")
+        self.assertIsNotNone(m_rs, "MAX_AGG_SIZE missing in encoding.rs")
+        self.assertIsNotNone(m_p2p, "MAX_AGGPROOF_BYTES in net_processing.cpp must alias MAX_AGG_SIZE")
+        self.assertIsNotNone(m_spec, "aggregate size row missing KiB/B value in PROOF-HANDLING-SPEC.md")
+        self.assertIsNotNone(m_fold, "MAX_AGG_SIZE (N KiB) missing in fold-prover-interface.md")
+
+        cap = int(m_cpp.group(1))
+        self.assertEqual(cap, int(m_rs.group(1).replace("_", "")))
+        self.assertEqual(cap, int(m_spec.group(1)) * 1024)
+        self.assertEqual(cap, int(m_spec.group(2).replace(",", "")))
+        self.assertEqual(cap, int(m_fold.group(1)) * 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

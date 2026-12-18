@@ -100,7 +100,7 @@ using namespace util::hex_literals;
 TRACEPOINT_SEMAPHORE(net, inbound_message);
 TRACEPOINT_SEMAPHORE(net, misbehaving_connection);
 
-static constexpr size_t MAX_AGGPROOF_BYTES = 2 * 1024 * 1024;
+static constexpr size_t MAX_AGGPROOF_BYTES = static_cast<size_t>(specie::consensus::MAX_AGG_SIZE);
 
 static constexpr int MAX_UNSOLICITED_AGGPROOF = 8;
 static constexpr int MAX_USELESS_AGGPROOF = 8;

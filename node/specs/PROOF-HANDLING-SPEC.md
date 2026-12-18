@@ -300,7 +300,7 @@ stops being the leader). Never per announcement, never per new header.
 | pull request timeout | 60 s | mandatory; without it a silent peer holds the only slot |
 | pull sweep | 15 s | while the trigger holds |
 | backoff | 15 s → 5 min | reset on new peer / qualifying announcement |
-| aggregate size | ≤ 2 MiB accepted for verify | the aggregate is ~447 KB (§11); the cap allows a larger ring depth or capacity class while keeping a peer from forcing a verify of the 32 MiB transport maximum. Bounds verify work, not allocation (the transport caps that). Oversize is discarded, never penalised |
+| aggregate size | ≤ 512 KiB (`MAX_AGG_SIZE` = 524,288 B) accepted for verify | the aggregate is ~447 KB (§11); matches consensus `MAX_AGG_SIZE` while keeping a peer from forcing a verify of the 32 MiB transport maximum. Bounds verify work, not allocation (the transport caps that). Oversize is discarded, never penalised |
 | unsolicited-push window | 10 min | strikes are counted per window and cleared by a solicited reply, so a slow peer losing the timeout race cannot accumulate a ban |
 | serve rate | 8 proofs / min / peer | ~3.6 MB/min/peer against ~12,000× amplification. Counts every response carrying an aggregate. Enforced per node identity (in practice per IP), not per connection, so a second connection does not double the budget |
 | acquisition retarget | sweep boundaries only (15 s) | §4.6 stickiness; never per announcement or header |
