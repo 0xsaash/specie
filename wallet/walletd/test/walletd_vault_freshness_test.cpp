@@ -80,6 +80,7 @@ static ReplayBlob mkreplay(uint64_t fee) {
 struct FakeChain : public ChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return count; }

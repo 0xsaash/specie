@@ -97,7 +97,7 @@ inline constexpr uint8_t WALLET_TX_VERSION_BRIDGE_LOCK = 2;
 // True only for a v2 BRIDGE_LOCK, whose lock amount makes the fee-rate check misfire.
 bool broadcast_disables_fee_check(const std::vector<uint8_t>& raw_tx);
 
-// Base fee from a tip header; 0 if the header or field is missing, non-numeric or negative.
+// Returns the tip header's base fee or throws for a missing or invalid field.
 uint64_t base_fee_from_header(const UniValue& hdr);
 
 // Throws unless the served block has exactly the requested hash and height.

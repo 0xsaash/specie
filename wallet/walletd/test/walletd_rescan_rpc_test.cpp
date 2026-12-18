@@ -52,6 +52,7 @@ struct ScriptedChain : public ChainClient {
   bool synced = true;
   bool replace_tip_after_discovery = false;
   bool mismatched_parent = false;
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return synced; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return blocks.size(); }

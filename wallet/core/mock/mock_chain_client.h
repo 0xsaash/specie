@@ -28,6 +28,7 @@ public:
   // Drops all blocks above the height and rebuilds the derived coin state.
   void reorg_to(uint64_t height);
 
+  uint64_t get_base_fee() override { return 0; }
   uint64_t get_block_count() override;
   Hash get_best_block_hash() override;
   WBlock get_block(uint64_t height) override;

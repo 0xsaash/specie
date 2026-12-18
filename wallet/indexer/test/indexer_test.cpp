@@ -345,6 +345,7 @@ int main() {
       mock::MockChainClient& cur() { return switched ? *b : *a; }
       uint64_t get_block_count() override { return cur().get_block_count(); }
       Hash get_best_block_hash() override { return cur().get_best_block_hash(); }
+      uint64_t get_base_fee() override { return 0; }
       bool node_network_synced() override { return true; }
       uint64_t node_prune_height() override { return 0; }
       Hash get_block_hash(uint64_t h) override {
