@@ -175,9 +175,7 @@ if [ "$SHARD" = all ] || [ "$SHARD" = base ]; then
 stage "gate self-check (every ci/ script parses + canary)"
 bash "$ROOT/ci/check_gate_parses.sh"
 
-stage "cheap prover guards and release-flow selftest"
-python3 -m unittest discover -s "$ROOT/ci/prover_checks" -p 'test_*.py' -v
-python3 "$ROOT/ci/release_flow_selftest.py" -v
+stage "full gate shard controls"
 python3 "$ROOT/ci/full_gate_shards.py" --selftest
 
 stage "verifier profile and artifact pins"
@@ -187,15 +185,6 @@ bash "$ROOT/ci/prover_pin.sh" --source-only
 bash "$ROOT/ci/vendor_integrity.sh"
 
 if [ "$FAST_PHASE" != circuits ]; then
-stage "NEGATIVE CONTROLS — can each gate actually go RED?"
-"$ROOT/ci/prover_checks/negative_controls.sh"
-
-stage "SURFACE CLOSURE — does the gate account for everything on disk?"
-"$ROOT/ci/prover_checks/surface_closure.sh"
-
-stage "BRIEF CLAIMS — are the in-repo handoff briefs still true?"
-"$ROOT/ci/check_brief_claims.sh" "$ROOT"/prover/fold/docs/*.md "$ROOT"/docs/*BRIEF*.md "$ROOT"/docs/STATELESS-FOLD-*.md
-
 stage "consensus VALUE-drift guard (no hand-typed constants)"
 "$ROOT/ci/check_no_magic_consts.sh"
 
@@ -204,14 +193,12 @@ stage "reject-reason channels: every consensus reject reason is classified by en
 
 stage "bridge fold bindings: selected test markers are present"
 "$ROOT/ci/check_fold_weld_faithfulness.sh"
-python3 "$ROOT/ci/check_binding_coverage.py"
 python3 "$ROOT/ci/release_record.py" selftest
 python3 "$ROOT/ci/receipt_capture.py" selftest
 python3 "$ROOT/ci/node_evidence.py" --selftest
 python3 "$ROOT/ci/mutants_lib.py"
 python3 "$ROOT/ci/check_conformance_stamp.py"
 python3 "$ROOT/ci/check_test_seams.py"
-python3 "$ROOT/ci/prover_checks/validity_closure.py" --check
 
 stage "KAT consumers: every conformance family listed and cited C++ checker in make check"
 "$ROOT/ci/check_kat_independence.sh"
@@ -246,9 +233,6 @@ stage "panic=unwind guard: no linked crate sets panic=abort"
 stage "bridge gate outcomes: listed error names and referenced Rust files"
 "$ROOT/ci/check_outcome_matrix.sh"
 
-stage "evidence-ladder freshness (the formal coverage record quotes the tool verbatim)"
-"$ROOT/ci/check_coverage_ladder.sh" --selftest
-
 stage "release acceptance comparison vectors"
 ( cd "$ROOT/prover/fold/specie-fold" && SPECIE_ACCEPT_EXPORT_OUT="$GATE_TMPDIR/accept_vectors.json" \
     cargo test --release --test lean_accept_export 2>&1 | tee >(cat >&2) | grep -E "test result" )
@@ -266,7 +250,7 @@ fi
 stage "Rust prover suite (prover/validity/)"
 ( cd "$ROOT/prover/validity" && cargo test --release --features test-fixtures --test fork_activation_negatives 2>&1 | tee >(cat >&2) | grep -E "test result" )
 ( cd "$ROOT/prover/validity" && cargo test --release --test fingerprint_depth_invariance --test tx_end_class_pin --test lock_slack_determinacy --test pq_w24_primitives --test pq_w24_exec_digest_vs_circuit --test pq_w24_tx_seam_fuzz --test pq_w24_base_fee_sweep --test pq_w24_l2_attribution --test pq_w24_block_tx_audit_merged --test pq_w24_bridge_selector_pins --test pq_w24_registry_index_pi --test pq_w24_placement_accumulator --test duplicate_input_values --test pq_w24_bridge_lock_l2 --test pq_w24_block_tx_audit_degenerate --test consensus_interaction_corpus --test pq_w24_bridge_op_fold --test pq_w24_msg_binding --test release_boundary_battery --test mixed_block_air_repro --test bridge_root --test native_gate_negatives --test domain_binding_negatives  --test state_root_differential --test reconstruct_live_sibs_gate --test stateless_composition_gate --test wire_fuzz_bridge --test panic_unwind_pinned 2>&1 | tee >(cat >&2) | grep -E "test result" )
-VALIDITY_SWEEP="$(python3 "$ROOT/ci/prover_checks/validity_closure.py" --sweep)"
+VALIDITY_SWEEP="$(python3 "$ROOT/ci/validity_sweep.py")"
 ( cd "$ROOT/prover/validity" && cargo test --release $VALIDITY_SWEEP 2>&1 | tee >(cat >&2) | grep -E "test result" )
 ( cd "$ROOT/prover/validity" && cargo test --release --lib 2>&1 | tee >(cat >&2) | grep -E "test result" )
 

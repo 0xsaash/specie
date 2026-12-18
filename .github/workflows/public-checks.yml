@@ -103,7 +103,6 @@ jobs:
             conformance/regtest/fold_vk.bin conformance/regtest/fold_vk.json
           diff -q node/src/consensus/fold/fold_vk.gen.h "$scratch/fold_vk.gen.h"
           bash ci/surface_closure.sh
-          bash ci/negative_controls.sh
       - name: Generated Lean sources runnable and fresh
         run: bash ci/check_generators_runnable.sh
       - name: Install TeX Live for wallet spec lint

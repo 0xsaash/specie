@@ -1,4 +1,4 @@
-# Ignored Rust tests in fold and prover, checked by ci/prover_checks/surface_closure.sh.
+# Ignored Rust tests in fold and prover, checked at release by ci/prover_checks/surface_closure.sh.
 # lane:fast / lane:full: run by the named gate tier with --ignored.
 # release: run by ci/release_acceptance.sh.
 # exempt: intentionally unscheduled; the reason must explain why.

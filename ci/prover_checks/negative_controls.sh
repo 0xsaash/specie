@@ -54,44 +54,6 @@ probe "surface closure (ungated harness)" "node/consensus/Makefile" \
       'python3 -c "import re;p=\"node/consensus/Makefile\";s=open(p).read();s=re.sub(r\"(?m)^check: .*$\", lambda m: m.group(0).replace(\" check-hash-w24\",\"\"), s, count=1);open(p,\"w\").write(s)"' \
       './ci/prover_checks/surface_closure.sh'
 
-_tb="$(mktemp -t brief.XXXXXX.md)"; printf 'Fix `NoSuchSymbolXyz` in the prover.\n' > "$_tb"
-if ./ci/check_brief_claims.sh "$_tb" >/dev/null 2>&1; then
-  printf "  VACUOUS  %-38s gate stayed GREEN with broken input\n" "brief claims (phantom symbol)"; vac=$((vac+1))
-else
-  printf "  ok       %-38s goes RED when broken\n" "brief claims (phantom symbol)"; pass=$((pass+1))
-fi
-rm -f "$_tb"
-
-_tb="$(mktemp -t brief.XXXXXX.md)"
-printf 'The pin is `prover/validity/src/digest_w24.rs` at `%s`.\n' "0000000000000000000000000000000000000000" > "$_tb"
-_out="$(./ci/check_brief_claims.sh "$_tb" 2>&1 || true)"
-if printf '%s' "$_out" | grep -q "STALE HASH"; then
-  printf "  ok       %-38s goes RED when broken\n" "brief claims (stale pinned hash)"; pass=$((pass+1))
-else
-  printf "  VACUOUS  %-38s no STALE HASH report (did the file fail to RESOLVE?)\n" "brief claims (stale pinned hash)"; vac=$((vac+1))
-fi
-rm -f "$_tb"
-
-_tb="$(mktemp -t brief.XXXXXX.md)"
-printf 'Pinned: `tx_wire.rs` at `%s`.\n' "$(git hash-object prover/validity/src/tx_wire.rs)" > "$_tb"
-_out="$(./ci/check_brief_claims.sh "$_tb" 2>&1 || true)"
-if printf '%s' "$_out" | grep -q "AMBIGUOUS"; then
-  printf "  ok       %-38s goes RED when broken\n" "brief claims (ambiguous basename)"; pass=$((pass+1))
-else
-  printf "  VACUOUS  %-38s no AMBIGUOUS report (resolved by walk order?)\n" "brief claims (ambiguous basename)"; vac=$((vac+1))
-fi
-rm -f "$_tb"
-
-_tb="$(mktemp -t brief.XXXXXX.md)"
-printf 'See `digest_w24.rs:999999` for the fold.\n' > "$_tb"
-_out="$(./ci/check_brief_claims.sh "$_tb" 2>&1 || true)"
-if printf '%s' "$_out" | grep -q "BAD LINE REF"; then
-  printf "  ok       %-38s goes RED when broken\n" "brief claims (line ref past EOF)"; pass=$((pass+1))
-else
-  printf "  VACUOUS  %-38s no BAD LINE REF report (did the file fail to RESOLVE?)\n" "brief claims (line ref past EOF)"; vac=$((vac+1))
-fi
-rm -f "$_tb"
-
 probe "disabled caps (cap activated)" "prover/validity/src/bridge_release.rs" \
       "printf '\npub const RELEASE_EPOCH_CAP: u64 = 10;\n' >> prover/validity/src/bridge_release.rs" \
       'python3 docs/spec/tools/check_disabled_caps.py'

@@ -55,6 +55,7 @@ sys.path.insert(0, os.path.join(ROOT, "ci"))
 from mutants_lib import expected_verdict, evidence_hash  # noqa: E402
 STEPS = {
     "surface_closure":   (["bash", "ci/surface_closure.sh"], ROOT, True),
+    # release.sh defers this gate self-test to the record so its own log binds the verdict.
     "binding_coverage":  (["python3", "ci/check_binding_coverage.py"], ROOT, True),
     "gate_full":         (["bash", "ci/gate.sh"], ROOT, True),
     "prover_suite":      (["cargo", "test", "--release"], os.path.join(ROOT, "prover", "validity"), True),

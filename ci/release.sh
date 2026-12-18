@@ -23,6 +23,7 @@ esac; done
 OUT_DIR="$ROOT/release-evidence/$TAG"
 [ ! -e "$OUT_DIR" ] || { echo "release record already exists at $OUT_DIR — use a new tag" >&2; exit 1; }
 RC=$(git rev-parse HEAD); T0=$(date +%s)
+bash ci/gate_selftests.sh --before-record
 echo "==== RELEASE $TAG @ ${RC:0:10} — [1/3] mutation matrices over ${#CHECKOUTS[@]} checkouts $(date) ===="
 bash ci/mutants_shards.sh "$RC" "${CHECKOUTS[@]}"
 echo "==== [2/3] release record assemble $(date) ($(( ($(date +%s) - T0) / 60 )) min so far) ===="

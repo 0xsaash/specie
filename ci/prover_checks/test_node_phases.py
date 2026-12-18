@@ -56,7 +56,7 @@ esac
         self.install_gate()
         for name in ("word_width_tripwire", "thread_safety_live", "switch_tripwire",
                      "durable_write_ordering", "crash_seam_lint", "reorg_effect_matrix",
-                     "surface_closure", "negative_controls", "assert_policy",
+                     "surface_closure", "assert_policy",
                      "namespace_collision", "vendor_integrity"):
             self.write(f"ci/{name}.sh", f'echo {name} >> "$TRACE"\n')
         for name in ("mine_verify", "recover_verify"):

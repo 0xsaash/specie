@@ -13,7 +13,9 @@ Scope note
                                                  takeTx_rejects_version_four
 
   The full Lean formal audit (ci/formal_audit.sh) and distributed release gates
-  (ci/release.sh) are run separately on the release candidate.
+  (ci/release.sh) are run separately on the release candidate. Run the audit
+  once before launch against that commit. Its evidence JSON records the source
+  revision, release trees, verdict and digest of the archived lane logs.
 
 Premise obligations
 

@@ -4,8 +4,6 @@
 # Usage: source_manifest.sh [--stamp-only] <repo-relative source>...   |   --selftest
 # Line 1 is the hash over the sorted paths and file hashes; line 2 lists sources that differ from
 # HEAD (untracked ones marked). --stamp-only prints just the stamp. A missing source exits 2.
-# With SPECIE_MANIFEST_CORPUS_CLOSURE=1 and --stamp-only, the stamp covers the corpus modules the
-# sources can import instead of the sources themselves.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
@@ -72,11 +70,6 @@ if [ "${1:-}" = "--stamp-only" ]; then STAMP_ONLY=1; shift; fi
 for f in "$@"; do
   [ -f "$ROOT/$f" ] || { echo "source_manifest.sh: no such source: $f" >&2; exit 2; }
 done
-
-if [ "${SPECIE_MANIFEST_CORPUS_CLOSURE:-0}" = 1 ]; then
-  [ "$STAMP_ONLY" = 1 ] || { echo "source_manifest.sh: SPECIE_MANIFEST_CORPUS_CLOSURE answers --stamp-only only" >&2; exit 2; }
-  exec python3 -I "$ROOT/ci/lean/corpus_closure.py" "$@"
-fi
 
 printf '%s\n' "$@" | LC_ALL=C sort -u | ( cd "$ROOT" && xargs $_H ) | $_H | cut -d' ' -f1
 
