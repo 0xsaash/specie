@@ -1739,4 +1739,27 @@ BOOST_AUTO_TEST_CASE(salted_nullifier_key_index_tracks_spent_and_reverts_cleanly
     BOOST_CHECK(!b.IsNullifierSpent(cid, r.nf));
 }
 
+BOOST_AUTO_TEST_CASE(decode_rejects_corrupt_sentinel_fields) {
+  BridgeState b;
+  const std::vector<uint8_t> valid = b.EncodeSnapshotBlob();
+  // Header (magic 4, version 4, H 8, n 8) + entry 0 (idx 8, chain_id 48, anchor_state 48, mono 4, balance 8).
+  constexpr size_t kSentinelAnchor = 24 + 8 + 48;
+  constexpr size_t kSentinelMono = kSentinelAnchor + 48;
+  constexpr size_t kSentinelBalance = kSentinelMono + 4;
+  BOOST_REQUIRE(valid.size() > kSentinelBalance + 8);
+
+  {
+    BridgeState ok;
+    BOOST_CHECK(ok.LoadSnapshotBlob(valid));
+  }
+  for (const auto& [name, off] : std::vector<std::pair<const char*, size_t>>{{"anchor_state", kSentinelAnchor},
+                                                                             {"mono", kSentinelMono},
+                                                                             {"balance", kSentinelBalance}}) {
+    std::vector<uint8_t> corrupt = valid;
+    corrupt[off] = 1;
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(corrupt), std::string("corrupt sentinel ") + name + " must fail Decode");
+  }
+}
+
 BOOST_AUTO_TEST_SUITE_END()
