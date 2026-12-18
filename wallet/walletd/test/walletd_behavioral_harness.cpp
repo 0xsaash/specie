@@ -80,6 +80,20 @@ void seal_seed(const std::string& path, const std::string& pass, const std::arra
   payload.insert(payload.end(), seed.begin(), seed.end());
   at_rest_write(path, pass, payload);
 }
+struct OnlineChain : public ChainClient {
+  bool node_network_synced() override { return true; }
+  uint64_t node_prune_height() override { return 0; }
+  uint64_t get_block_count() override { return 2000; }
+  Hash get_best_block_hash() override { return Hash{}; }
+  WBlock get_block(uint64_t h) override {
+    WBlock b;
+    b.height = h;
+    return b;
+  }
+  CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
+};
+OnlineChain g_online_chain;
+
 WalletContext make_ctx(const fs::path& dir) {
   WalletContext ctx;
   ctx.net = Network::Regtest;
@@ -90,6 +104,7 @@ WalletContext make_ctx(const fs::path& dir) {
   ctx.vault_location_path = (dir / "vault.location").string();
   ctx.vault_synced_path = (dir / "vault.synced").string();
   ctx.account = 0;
+  ctx.chain = &g_online_chain;
   return ctx;
 }
 }
@@ -324,6 +339,7 @@ int main() {
     fs::create_directories(d / "keys");
     seal_seed((d / "seed.enc").string(), PASS, BIP39());
     auto c = make_ctx(d);
+    c.chain = nullptr;  // markers only: no node tip, so the checkpoint is stored as given
     std::string e;
     c.recovered_path = (d / "recovered.marker").string();
     c.fence_applied_path = (d / "keys" / "fence.applied").string();
@@ -559,6 +575,7 @@ int main() {
     fs::create_directories(d / "keys");
     seal_seed((d / "seed.enc").string(), PASS, BIP39());
     auto c = make_ctx(d);
+    c.chain = nullptr;  // provenance gates only, not node freshness
     std::string e;
     c.recovered_path = (d / "recovered.marker").string();
     c.origin_fresh_path = (d / "keys" / "origin.fresh").string();

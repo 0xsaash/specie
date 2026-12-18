@@ -114,6 +114,12 @@ if(BUILD_TESTING)
   target_compile_options(walletd_vault_freshness_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_vault_freshness_test
            COMMAND walletd_vault_freshness_test)
+  add_executable(walletd_freshness_unavailable_test
+                 test/walletd_freshness_unavailable_test.cpp)
+  target_link_libraries(walletd_freshness_unavailable_test PRIVATE specie_walletd)
+  target_compile_options(walletd_freshness_unavailable_test PRIVATE -w -UNDEBUG)
+  add_test(NAME walletd_freshness_unavailable_test
+           COMMAND walletd_freshness_unavailable_test)
   add_executable(walletd_freshness_blackbox_test test/walletd_freshness_blackbox_test.cpp)
   target_link_libraries(walletd_freshness_blackbox_test PRIVATE specie_walletd)
   target_compile_options(walletd_freshness_blackbox_test PRIVATE -w -UNDEBUG)
