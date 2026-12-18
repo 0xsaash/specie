@@ -72,8 +72,9 @@ struct ScriptedChain : public ChainClient {
 };
 
 static Hash fill(uint8_t b) {
-  Hash h;
-  h.fill(b);
+  Hash h{};
+  for (size_t i = 0; i < h.size(); i += 4)
+    h[i] = b;
   return h;
 }
 
@@ -149,7 +150,8 @@ int main() {
     b0.hash = fill(0xB0);
     b0.txs = {cb};
     Hash commit{};
-    specie_commit(5000, R.data(), fill(0xA1).data(), commit.data());
+    Check(specie_commit(5000, R.data(), fill(0xA1).data(), commit.data()) == SPECIE_SIG_VALID,
+          "the fixture creates a valid commitment for the observed spend");
     WTx sp;
     sp.txid = fill(0x02);
     WInput in;
@@ -157,8 +159,7 @@ int main() {
     in.owner = R;
     in.leaf_index = std::nullopt;
     sp.inputs = {in};
-    OwnerRoot X;
-    X.fill(0xEE);
+    const OwnerRoot X = fill(0xEE);
     sp.outputs = {{4000, X, fill(0xA2)}};
     WBlock b1;
     b1.height = 1;
@@ -209,8 +210,7 @@ int main() {
   {
     chain.blocks[1].txs[0].inputs[0].leaf_index = 0;
     {
-      OwnerRoot Y;
-      Y.fill(0x99);
+      const OwnerRoot Y = fill(0x99);
       WTx st;
       st.txid = fill(0x04);
       WInput in;
