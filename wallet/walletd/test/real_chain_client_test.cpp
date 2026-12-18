@@ -8,12 +8,14 @@
 // fail-closed sync posture, block identity checks, response-size and total-deadline limits,
 // abort handling, and fee-check scoping for bridge lock transactions.
 
+#include <consensus/bridge_release_gate.hpp>
 #include <consensus/consensus_constants.h>
 #include <node/node_context.hpp>
 #include <rpc/rpc_server_init.hpp>
 #include <tx/transaction.hpp>
 
 #include "real_chain_client.hpp"
+#include "specie/wallet/specie_wallet.h"
 #include "wallet_log.hpp"
 
 static_assert(specie::walletd::WALLET_TX_VERSION_BRIDGE_LOCK == specie::consensus::TX_VERSION_BRIDGE_LOCK,
@@ -566,6 +568,58 @@ int main() {
     Check(blk0.hash != specie::wallet::Hash{} && blk.prev_hash == blk0.hash,
           "get_block(1).prev_hash links to get_block(0).hash");
     Check(blk2.prev_hash == blk.hash, "get_block(2).prev_hash links to get_block(1).hash");
+    Check(blk.releases.empty(), "get_block(1) (ramp height) has empty releases");
+
+    // Seed a funded bridge chain, commit its bridgeRoot in the next block, then connect a
+    // post-ramp release block and verify RealChainClient::get_block parses releases[0].
+    auto mkword = [](uint8_t seed) {
+      specie::tx::Word w{};
+      for (size_t i = 0; i < 12; ++i)
+        w[i * 4] = static_cast<uint8_t>(seed + i);
+      return w;
+    };
+    const specie::tx::Word chain_id = mkword(0x33);
+    node->SeedBridgeForTest(chain_id, mkword(0x90), 500'000);
+    Check(node->ConnectCoinbaseBlock({{AMT, owner}}) && node->Height() == 2 + REGTEST_MATURITY,
+          "mine coinbase to commit seeded bridgeRoot");
+
+    specie::tx::BlockRelease rel_req;
+    rel_req.chain_id = chain_id;
+    rel_req.gross = 100'000;
+    rel_req.dest = mkword(0xD0);
+    rel_req.nf = mkword(0x44);
+    specie::tx::ReleaseWitness rel_w;
+    rel_w.proof = std::vector<uint8_t>(256, 0xAB);
+    rel_w.vk = std::vector<uint8_t>(64, 0xCD);
+    for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+      rel_w.params[i] = mkword(static_cast<uint8_t>(0x51 + i));
+
+    const auto rel_bytes = node->AssembleTemplateBlockBytesWithReleases(owner, {rel_req}, {rel_w});
+    Check(rel_bytes.has_value(), "assemble post-ramp release block template");
+    if (rel_bytes) {
+      const auto outcome = node->GrindAndSubmitTemplate(*rel_bytes);
+      Check(outcome == specie::chainstate::BlockSubmitOutcome::CONNECTED, "submit post-ramp release block");
+      const uint64_t rel_h = static_cast<uint64_t>(node->Height());
+      specie::consensus::ReleaseEffect eff{};
+      Check(specie::consensus::CheckRelease(rel_req, rel_h, eff) == specie::consensus::ReleaseGateError::Ok,
+            "compute expected release effect");
+      const specie::tx::Word expected_commit = specie::consensus::DeriveReleasedCoin(eff.net, rel_req.dest, rel_req.nf);
+      const specie::wallet::WBlock rel_blk = cli.get_block(rel_h);
+      Check(rel_blk.releases.size() == 1, "RealChainClient::get_block parses post-ramp release");
+      if (rel_blk.releases.size() == 1) {
+        const auto& got = rel_blk.releases[0];
+        Check(got.amount == eff.net && got.gross == rel_req.gross && got.fee == eff.fee,
+              "parsed release net/gross/fee match CheckRelease");
+        Check(std::equal(got.owner.begin(), got.owner.end(), rel_req.dest.begin()) &&
+                  std::equal(got.nf.begin(), got.nf.end(), rel_req.nf.begin()) &&
+                  std::equal(got.chain_id.begin(), got.chain_id.end(), rel_req.chain_id.begin()),
+              "parsed release owner/nf/chain_id match");
+        specie::wallet::Hash got_commit{};
+        Check(::specie_commit(got.amount, got.owner.data(), got.salt.data(), got_commit.data()) == 1 &&
+                  std::equal(got_commit.begin(), got_commit.end(), expected_commit.begin()),
+              "parsed release opening commits to DeriveReleasedCoin");
+      }
+    }
 
     bool bcast_rej = false;
     try {

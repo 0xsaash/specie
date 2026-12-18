@@ -101,6 +101,9 @@ struct InputProvenance {
 class IndexStore {
 public:
   virtual ~IndexStore() = default;
+  virtual void begin_tx() {}
+  virtual void commit_tx() {}
+  virtual void rollback_tx() {}
   virtual void put_block(const BlockRow&) = 0;
   virtual void put_tx(const TxRow&) = 0;
   virtual void put_coin(const CoinRow&) = 0;
@@ -131,6 +134,11 @@ class MemIndexStore : public IndexStore {
   std::map<std::string, TxRow> txs_;
   std::map<std::string, CoinRow> coins_;
   int64_t tip_ = -1;
+  bool in_tx_ = false;
+  int64_t pre_tx_tip_ = -1;
+  std::vector<std::pair<uint64_t, std::optional<BlockRow>>> undo_blocks_;
+  std::vector<std::pair<std::string, std::optional<TxRow>>> undo_txs_;
+  std::vector<std::pair<std::string, std::optional<CoinRow>>> undo_coins_;
   std::vector<WTx> mempool_;
   uint64_t mempool_ver_ = 0;
   void recompute_tip() { tip_ = blocks_.empty() ? -1 : int64_t(blocks_.rbegin()->first); }
@@ -151,18 +159,80 @@ class MemIndexStore : public IndexStore {
   }
 
 public:
+  void begin_tx() override {
+    in_tx_ = true;
+    pre_tx_tip_ = tip_;
+    undo_blocks_.clear();
+    undo_txs_.clear();
+    undo_coins_.clear();
+  }
+  void commit_tx() override {
+    in_tx_ = false;
+    undo_blocks_.clear();
+    undo_txs_.clear();
+    undo_coins_.clear();
+  }
+  void rollback_tx() override {
+    if (!in_tx_)
+      return;
+    for (auto it = undo_coins_.rbegin(); it != undo_coins_.rend(); ++it) {
+      if (it->second)
+        coins_[it->first] = *it->second;
+      else
+        coins_.erase(it->first);
+    }
+    for (auto it = undo_txs_.rbegin(); it != undo_txs_.rend(); ++it) {
+      if (it->second)
+        txs_[it->first] = *it->second;
+      else
+        txs_.erase(it->first);
+    }
+    for (auto it = undo_blocks_.rbegin(); it != undo_blocks_.rend(); ++it) {
+      if (it->second)
+        blocks_[it->first] = *it->second;
+      else
+        blocks_.erase(it->first);
+    }
+    tip_ = pre_tx_tip_;
+    in_tx_ = false;
+    undo_blocks_.clear();
+    undo_txs_.clear();
+    undo_coins_.clear();
+  }
+
   void put_block(const BlockRow& b) override {
+    if (in_tx_) {
+      auto it = blocks_.find(b.height);
+      undo_blocks_.emplace_back(b.height, it == blocks_.end() ? std::nullopt : std::optional<BlockRow>(it->second));
+    }
     blocks_[b.height] = b;
     if (int64_t(b.height) > tip_)
       tip_ = int64_t(b.height);
   }
-  void put_tx(const TxRow& t) override { txs_[tohex(t.txid)] = t; }
-  void put_coin(const CoinRow& c) override { coins_[tohex(c.commitment)] = c; }
+  void put_tx(const TxRow& t) override {
+    const std::string k = tohex(t.txid);
+    if (in_tx_) {
+      auto it = txs_.find(k);
+      undo_txs_.emplace_back(k, it == txs_.end() ? std::nullopt : std::optional<TxRow>(it->second));
+    }
+    txs_[k] = t;
+  }
+  void put_coin(const CoinRow& c) override {
+    const std::string k = tohex(c.commitment);
+    if (in_tx_) {
+      auto it = coins_.find(k);
+      undo_coins_.emplace_back(k, it == coins_.end() ? std::nullopt : std::optional<CoinRow>(it->second));
+    }
+    coins_[k] = c;
+  }
 
   uint64_t mark_spent(const Hash& c, const Hash& stx, uint64_t h, uint32_t vin) override {
-    auto it = coins_.find(tohex(c));
+    const std::string k = tohex(c);
+    auto it = coins_.find(k);
     if (it == coins_.end())
       return 0;
+    if (in_tx_)
+      undo_coins_.emplace_back(k, std::optional<CoinRow>(it->second));
     it->second.spent = true;
     it->second.spent_txid = stx;
     it->second.spent_height = h;
@@ -184,6 +254,7 @@ public:
         it->second.spent = false;
         it->second.spent_txid = Hash{};
         it->second.spent_height = 0;
+        it->second.spent_vin = 0;
       }
       ++it;
     }

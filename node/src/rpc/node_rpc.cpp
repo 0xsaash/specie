@@ -23,6 +23,7 @@
 #include <consensus/xmss_w24.hpp>
 #include <anchor/anchor_verify.h>
 #include <anchor/bitcoin_spv.h>
+#include <consensus/bridge_release_gate.hpp>
 #include <consensus/consensus_constants.h>
 #include <logging.h>
 #include <util/logging.hpp>
@@ -715,11 +716,12 @@ RPCMethod getblock() {
       "getblock",
       "Returns block data for the given block hash. verbosity 0: the raw serialized block as hex\n"
       "(header ‖ CompactSize(body) ‖ body — the P2P wire form). verbosity 1/2 are a JSON SUPERSET of\n"
-      "getblockheader: all header/metadata fields inlined, plus the block contents (1: txids; 2: decoded\n"
-      "txs/openings). (In-session index; see getblockhash for hashes.)\n",
+      "getblockheader: all header/metadata fields inlined, plus the block contents (coinbase[],\n"
+      "post-ramp bridge releases[], and tx[] as 1: txids or 2: decoded txs/openings). (In-session\n"
+      "index; see getblockhash for hashes.)\n",
       {{"blockhash", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The block hash"},
        {"verbosity", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "0 (raw hex), 1 (txids, default) or 2 (decoded)"}},
-      RPCResult{RPCResult::Type::ANY, "", "the block object (header fields ‖ size ‖ coinbase[] ‖ tx[])"},
+      RPCResult{RPCResult::Type::ANY, "", "the block object (header fields ‖ size ‖ coinbase[] ‖ releases[] ‖ tx[])"},
       RPCExamples{HelpExampleCli("getblock", "\"<hash>\" 2") + HelpExampleRpc("getblock", "\"<hash>\", 2")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         auto& node = EnsureNodeContext(req.context);
@@ -802,6 +804,33 @@ RPCMethod getblock() {
           cbarr.push_back(c);
         }
         o.pushKV("coinbase", cbarr);
+        UniValue relarr(UniValue::VARR);
+        if (height > static_cast<int64_t>(specie::consensus::AGG_LAG)) {
+          for (uint32_t j = 0; j < body.releases.size(); ++j) {
+            const auto& r = body.releases[j];
+            specie::consensus::ReleaseEffect eff;
+            if (specie::consensus::CheckRelease(r, static_cast<uint64_t>(height), eff) !=
+                specie::consensus::ReleaseGateError::Ok)
+              continue;
+            uint32_t nf_w[12], salt_w[12];
+            specie::ledger::WordFromBytes(r.nf.data(), nf_w);
+            specie_core::bridge_derived_salt_12(nf_w, salt_w);
+            specie::tx::Word salt{};
+            specie::ledger::WordToBytes(salt_w, salt.data());
+            UniValue ro(UniValue::VOBJ);
+            ro.pushKV("index", (uint64_t)j);
+            ro.pushKV("chain_id", HexWord(r.chain_id));
+            ro.pushKV("gross", (uint64_t)eff.gross);
+            ro.pushKV("fee", (uint64_t)eff.fee);
+            ro.pushKV("amount", (uint64_t)eff.net);
+            ro.pushKV("owner", HexWord(r.dest));
+            ro.pushKV("nf", HexWord(r.nf));
+            ro.pushKV("salt", HexWord(salt));
+            ro.pushKV("commitment", HexWord(eff.coin));
+            relarr.push_back(ro);
+          }
+        }
+        o.pushKV("releases", relarr);
         UniValue txarr(UniValue::VARR);
         for (const auto& tx : body.txs) {
           specie::tx::Word id{};

@@ -420,5 +420,122 @@ int main() {
     CHECK_MSG(!sp.address(addrB), "B's coins from the longer abandoned branch are rolled back");
   }
 
+  // Bridge release coins must be indexed (balance, UTXOs, supply, spend fee, provenance, reorg).
+  {
+    const OwnerRoot C = mkowner(0xC3);
+    const std::string addrC = encode_address(Network::Regtest, C);
+    const Salt relSalt = mksalt(0x71);
+    const uint64_t relNet = 900'000;
+    const Hash relCommit = commit(relNet, C, relSalt);
+
+    mock::MockChainClient rc;
+    WBlock rb0 = cbBlock(0, A, 0x80, 80);
+    WBlock rb1 = cbBlock(1, A, 0x81, 81);
+    rb1.releases.push_back(WRelease{relNet, C, relSalt, mktxid(0x91), mktxid(0x92), 910'000, 10'000});
+
+    WBlock rb2 = cbBlock(2, A, 0x82, 82);
+    WTx spendRel;
+    spendRel.txid = mktxid(0x88);
+    spendRel.coinbase = false;
+    spendRel.inputs.push_back(WInput{relCommit});
+    spendRel.outputs.push_back(WOutput{850'000, B, mksalt(0x72)});
+    rb2.txs.push_back(spendRel);
+
+    rc.add_block(rb0);
+    rc.add_block(rb1);
+    MemIndexStore rstore;
+    Indexer(rc, rstore, Network::Regtest).sync_once();
+
+    auto ac = rstore.address(addrC);
+    CHECK_MSG(ac && ac->balance == relNet && ac->utxo_count == 1 && ac->coin_count == 1,
+              "bridge release coin gives recipient balance and UTXO");
+    CHECK_MSG(rstore.balance_for_owner(C) == relNet, "balance_for_owner includes bridge release");
+    auto uc = rstore.unspent_for_owner(C);
+    CHECK_MSG(uc.size() == 1 && uc[0].tx_hash == rb1.hash && uc[0].tx_pos == 1 && uc[0].value == relNet,
+              "release UTXO uses block hash and vout offset past coinbase");
+    CHECK_MSG(rstore.stats().unspent_supply == 100'000'000 + relNet,
+              "unspent_supply includes minted bridge release coin");
+
+    // Spend the bridge release coin in block 2: fee must be in_sum - out_sum (50_000), not 0.
+    rc.add_block(rb2);
+    Indexer(rc, rstore, Network::Regtest).sync_once();
+    auto stx = rstore.tx(mktxid(0x88));
+    CHECK_MSG(stx && stx->fee == 50'000, "spend of bridge release coin computes exact fee (not 0)");
+    auto prov = rstore.inputs_for_tx(mktxid(0x88));
+    CHECK_MSG(prov.size() == 1 && prov[0].amount == relNet && prov[0].owner == C && !prov[0].coinbase &&
+                  prov[0].created_height == 1,
+              "release spend provenance records net amount, owner, height, and coinbase=false");
+    auto ac2 = rstore.address(addrC);
+    auto ab2 = rstore.address(addrB);
+    CHECK_MSG(ac2 && ac2->balance == 0 && ac2->utxo_count == 0, "C spent its release coin");
+    CHECK_MSG(ab2 && ab2->balance == 850'000 && ab2->utxo_count == 1, "B received 850_000 from release spend");
+    CHECK_MSG(rstore.stats().unspent_supply == 150'000'000 + 850'000,
+              "unspent_supply reflects coinbases + net release minus spend fee");
+
+    // Reorg rolling back block 2 unspends the release coin; rolling back block 1 removes it.
+    rstore.rollback_above(1);
+    CHECK_MSG(rstore.balance_for_owner(C) == relNet && !rstore.address(addrB),
+              "rollback past spend restores release coin unspent");
+    rstore.rollback_above(0);
+    CHECK_MSG(!rstore.address(addrC) && rstore.stats().unspent_supply == 50'000'000,
+              "rollback past release block removes released coin and restores supply");
+  }
+
+  // Atomic block indexing: a throw mid-block (after put_coin, mark_spent, put_tx) must roll back
+  // the entire block so zero partial rows survive a crash or reorg.
+  {
+    struct ThrowOnPutBlockStore : MemIndexStore {
+      uint64_t fail_height = 0;
+      bool armed = false;
+      void put_block(const specie::indexer::BlockRow& b) override {
+        if (armed && b.height == fail_height)
+          throw std::runtime_error("injected mid-block DB fault on put_block");
+        MemIndexStore::put_block(b);
+      }
+    };
+
+    const Salt sRel = mksalt(0xA7);
+    WBlock ab0 = cbBlock(0, A, 0x90, 90);
+    const Hash a0Commit = commit(50'000'000, A, mksalt(90));
+    WBlock ab1 = cbBlock(1, A, 0x91, 91);
+    WTx spend0;
+    spend0.txid = mktxid(0x95);
+    spend0.coinbase = false;
+    spend0.inputs.push_back(WInput{a0Commit});
+    spend0.outputs.push_back(WOutput{49'000'000, B, mksalt(0x96)});
+    ab1.txs.push_back(spend0);
+    ab1.releases.push_back(WRelease{100'000, B, sRel, mktxid(0x97), mktxid(0x98), 101'000, 1'000});
+
+    mock::MockChainClient ac;
+    ac.add_block(ab0);
+    ac.add_block(ab1);
+
+    ThrowOnPutBlockStore astore;
+    astore.fail_height = 1;
+    astore.armed = true;
+    Indexer(ac, astore, Network::Regtest).sync_once();
+
+    CHECK_MSG(astore.indexed_height() == 0, "mid-block fault leaves indexed_height at parent (0)");
+    CHECK_MSG(!astore.block(1), "failed block 1 row not persisted");
+    CHECK_MSG(!astore.tx(mktxid(0x95)), "failed block 1 tx row rolled back");
+    CHECK_MSG(!astore.address(addrB), "failed block 1 output and release coins rolled back");
+    auto aa = astore.address(addrA);
+    CHECK_MSG(aa && aa->balance == 50'000'000 && aa->utxo_count == 1,
+              "block 0 coin remains unspent after block 1 transaction rollback");
+    CHECK_MSG(astore.stats().coins == 1 && astore.stats().txs == 1 && astore.stats().unspent_supply == 50'000'000,
+              "no partial rows remain in store after mid-block failure");
+
+    // Reorg to a different block 1 after the failed attempt leaves zero stale rows
+    // from aborted ab1.
+    astore.armed = false;
+    mock::MockChainClient ac_fork;
+    ac_fork.add_block(ab0);
+    ac_fork.add_block(cbBlock(1, A, 0x92, 92));
+    Indexer(ac_fork, astore, Network::Regtest).sync_once();
+    CHECK_MSG(astore.indexed_height() == 1 && !astore.address(addrB) && !astore.tx(mktxid(0x95)),
+              "reorg after aborted block 1 has zero leftover partial rows");
+    CHECK_MSG(astore.stats().unspent_supply == 100'000'000, "supply equals clean fork coinbases");
+  }
+
   TU_DONE();
 }

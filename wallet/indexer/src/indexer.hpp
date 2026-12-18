@@ -31,8 +31,10 @@ public:
   Indexer(specie::wallet::ChainClient& c, IndexStore& s, specie::wallet::Network net)
       : chain_(c), store_(s), net_(net) {}
 
-  // Indexes block h if it links to the stored parent hash; returns false on a parent-link mismatch
-  // (mid-pass reorg), leaving the store untouched so sync_once can roll back and reconcile.
+  // Indexes block h atomically if it links to the stored parent hash; returns false on a
+  // parent-link mismatch (mid-pass reorg), leaving the store untouched so sync_once can roll back
+  // and reconcile. All coins (outputs and bridge releases), spends, txs and the block row are
+  // written in one store transaction so a crash or write fault mid-block leaves no partial rows.
   bool index_block(uint64_t h) {
     specie::wallet::WBlock b = chain_.get_block(h);
     if (b.height != h)
@@ -42,7 +44,24 @@ public:
       if (!prev_stored || b.prev_hash != *prev_stored)
         return false;
     }
-    for (const auto& tx : b.txs)
+    struct TxGuard {
+      IndexStore& s;
+      bool committed = false;
+      explicit TxGuard(IndexStore& store) : s(store) { s.begin_tx(); }
+      void commit() {
+        s.commit_tx();
+        committed = true;
+      }
+      ~TxGuard() {
+        if (!committed)
+          s.rollback_tx();
+      }
+    };
+    TxGuard tx_guard(store_);
+    uint32_t cb_outputs = 0;
+    for (const auto& tx : b.txs) {
+      if (tx.coinbase)
+        cb_outputs += static_cast<uint32_t>(tx.outputs.size());
       for (uint32_t v = 0; v < tx.outputs.size(); ++v) {
         const auto& o = tx.outputs[v];
         Hash c{};
@@ -59,6 +78,23 @@ public:
                                 {},
                                 0});
       }
+    }
+    for (uint32_t ri = 0; ri < b.releases.size(); ++ri) {
+      const auto& r = b.releases[ri];
+      Hash c{};
+      ::specie_commit(r.amount, r.owner.data(), r.salt.data(), c.data());
+      store_.put_coin(CoinRow{c,
+                              r.amount,
+                              r.owner,
+                              specie::wallet::encode_address(net_, r.owner),
+                              b.hash,
+                              cb_outputs + ri,
+                              h,
+                              false,
+                              false,
+                              {},
+                              0});
+    }
     for (const auto& tx : b.txs) {
       uint64_t in_sum = 0;
       for (uint32_t vi = 0; vi < tx.inputs.size(); ++vi)
@@ -71,6 +107,7 @@ public:
     }
     const int64_t btime = b.mediantime > 0 ? b.mediantime : b.time;
     store_.put_block(BlockRow{h, b.hash, uint32_t(b.txs.size()), btime});
+    tx_guard.commit();
     return true;
   }
 

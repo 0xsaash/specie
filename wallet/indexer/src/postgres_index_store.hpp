@@ -26,6 +26,9 @@ public:
   explicit PostgresIndexStore(const std::string& conninfo, bool reset = false);
   ~PostgresIndexStore() override;
 
+  void begin_tx() override;
+  void commit_tx() override;
+  void rollback_tx() override;
   void put_block(const BlockRow&) override;
   void put_tx(const TxRow&) override;
   void put_coin(const CoinRow&) override;
@@ -51,6 +54,8 @@ public:
 private:
   pg_conn* conn_ = nullptr;
   int64_t tip_ = -1;
+  bool in_tx_ = false;
+  int64_t pre_tx_tip_ = -1;
   std::vector<WTx> mempool_;
   uint64_t mempool_ver_ = 0;
 

@@ -15,6 +15,7 @@
 #include <chainstate/block.hpp>
 #include <chainstate/chainparams.hpp>
 #include <chainstate/pow.hpp>
+#include <consensus/bridge_release_gate.hpp>
 #include <consensus/consensus_constants.h>
 #include <consensus/fold/history_receipt_verifier.hpp>
 #include <consensus/fold/mock_aggregate.hpp>
@@ -766,6 +767,89 @@ BOOST_AUTO_TEST_CASE(node_rpc_release_rpcs_reject_noncanonical_words) {
   expect_noncanon("verifyrelease",
                   Params({canon, 40000, canon, canon, "00", "00", bad_pw_last}),
                   "verifyrelease param_words");
+}
+
+BOOST_AUTO_TEST_CASE(node_rpc_getblock_emits_post_ramp_releases_only) {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "specie-rpc-getblock-releases";
+  std::filesystem::remove_all(dir);
+
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  BOOST_REQUIRE(node->EnableMockProof());
+  node->SetAggproofEnforce(true);
+
+  auto mkword = [](uint8_t seed) {
+    specie::tx::Word w{};
+    for (size_t i = 0; i < 12; ++i)
+      w[i * 4] = static_cast<uint8_t>(seed + i);
+    return w;
+  };
+  const specie::tx::Word owner = mkword(0x11);
+  const specie::tx::Word chain_id = mkword(0x33);
+  node->SetMiningOwner(owner);
+
+  const int agg_lag = static_cast<int>(specie::consensus::AGG_LAG);
+  BOOST_REQUIRE(node->MineTo(agg_lag + 1));
+
+  CRPCTable table;
+  specie::rpc::RegisterNodeRpc(table);
+  if (RPCIsInWarmup(nullptr))
+    SetRPCWarmupFinished();
+
+  auto getblock_v2 = [&](const std::string& hash_hex) {
+    JSONRPCRequest req;
+    req.context = node.get();
+    req.strMethod = "getblock";
+    req.params = Params({hash_hex, 2});
+    return table.execute(req);
+  };
+
+  // Ramp-height blocks (h <= AGG_LAG) must report an empty releases array.
+  const UniValue ramp_blk = getblock_v2(*node->BlockHashAtHeightHex(agg_lag));
+  BOOST_REQUIRE(ramp_blk.find_value("releases").isArray());
+  BOOST_CHECK_EQUAL(ramp_blk.find_value("releases").size(), 0u);
+
+  // Seed a funded chain and commit its bridgeRoot in the parent header, then connect
+  // a post-ramp block containing a release.
+  node->SeedBridgeForTest(chain_id, mkword(0x90), 500'000);
+  BOOST_REQUIRE(node->MineTo(agg_lag + 2));
+
+  specie::tx::BlockRelease r;
+  r.chain_id = chain_id;
+  r.gross = 100'000;
+  r.dest = mkword(0xD0);
+  r.nf = mkword(0x44);
+
+  specie::tx::ReleaseWitness w;
+  w.proof = std::vector<uint8_t>(256, 0xAB);
+  w.vk = std::vector<uint8_t>(64, 0xCD);
+  for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+    w.params[i] = mkword(static_cast<uint8_t>(0x51 + i));
+
+  const auto bytes = node->AssembleTemplateBlockBytesWithReleases(owner, {r}, {w});
+  BOOST_REQUIRE(bytes.has_value());
+  BOOST_REQUIRE(node->GrindAndSubmitTemplate(*bytes) == specie::chainstate::BlockSubmitOutcome::CONNECTED);
+  const int rel_height = node->Height();
+  BOOST_REQUIRE_EQUAL(rel_height, agg_lag + 3);
+
+  specie::consensus::ReleaseEffect eff{};
+  BOOST_REQUIRE(specie::consensus::CheckRelease(r, static_cast<uint64_t>(rel_height), eff) ==
+                specie::consensus::ReleaseGateError::Ok);
+  const specie::tx::Word expected_commit = specie::consensus::DeriveReleasedCoin(eff.net, r.dest, r.nf);
+
+  const UniValue post_blk = getblock_v2(node->BestBlockHashHex());
+  const UniValue& rels = post_blk.find_value("releases");
+  BOOST_REQUIRE(rels.isArray());
+  BOOST_REQUIRE_EQUAL(rels.size(), 1u);
+  BOOST_CHECK_EQUAL(rels[0].find_value("gross").getInt<int64_t>(), static_cast<int64_t>(r.gross));
+  BOOST_CHECK_EQUAL(rels[0].find_value("fee").getInt<int64_t>(), static_cast<int64_t>(eff.fee));
+  BOOST_CHECK_EQUAL(rels[0].find_value("amount").getInt<int64_t>(), static_cast<int64_t>(eff.net));
+  BOOST_CHECK_EQUAL(rels[0].find_value("owner").get_str(), HexStr(r.dest));
+  BOOST_CHECK_EQUAL(rels[0].find_value("nf").get_str(), HexStr(r.nf));
+  BOOST_CHECK_EQUAL(rels[0].find_value("chain_id").get_str(), HexStr(r.chain_id));
+  BOOST_CHECK_EQUAL(rels[0].find_value("commitment").get_str(), HexStr(expected_commit));
+
+  std::filesystem::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

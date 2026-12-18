@@ -6,7 +6,7 @@ The explorer backend. It uses the wallet's chain-reading code to index every own
 
 | Reused from the wallet | Used for |
 |---|---|
-| `RealChainClient::get_block` | reads the node (`getblock` v2) and parses full bodies (`tx`/`vin`/`vout` and `coinbase[]`) |
+| `RealChainClient::get_block` | reads the node (`getblock` v2) and parses full bodies (`tx`/`vin`/`vout`, `coinbase[]` and post-ramp `releases[]`) |
 | `specie_commit` | each output's commitment, which is the coin's primary key |
 | `encode_address` | owner root to bech32m address |
 | `WBlock`/`WTx`/`Coin` model | the parsed chain view |
@@ -19,7 +19,7 @@ All sources are under `src/` and tests under `test/`.
 
 - `index_store.hpp`: the `IndexStore` interface (block, transaction, coin and spend rows, address totals, reorg rollback) and `MemIndexStore`, the in-memory store.
 - `postgres_index_store.{hpp,cpp}`: `PostgresIndexStore`, a PostgreSQL store behind the same interface. Built with the CMake option `SPECIE_INDEXER_POSTGRES` (needs libpq) and selected with `--postgres=<conninfo>`.
-- `indexer.hpp`: the engine. `index_block` records outputs as coins and inputs as spends, with fee = Σin − Σout; `sync_once` catches up to the tip; `handle_reorg` walks back while the chain's hash at the indexed tip disagrees.
+- `indexer.hpp`: the engine. `index_block` records transaction outputs, coinbases and bridge `releases[]` as coins and inputs as spends inside one store transaction, with fee = Σin − Σout; `sync_once` catches up to the tip; `handle_reorg` walks back while the chain's hash at the indexed tip disagrees.
 - `serve.hpp`, `routes.hpp`: the read-only JSON/HTTP API on libevent `evhttp`.
 - `electrum.hpp`: an Electrum-protocol server over the index (`--electrum=<port>`).
 - `main.cpp`: the command-line entry point.
