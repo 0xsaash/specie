@@ -22,6 +22,11 @@ loaders reject a wrong magic, bad authentication or malformed records. A MAC
 cannot distinguish a current file from an older authentic copy; the wallet
 specification defines the signing and restore obligations across rollback.
 
+The separate `keys/seed.fp` used during mnemonic import is SHA-256 of the nine ASCII
+bytes `SPCSEEDFP` followed by all 64 BIP39 seed bytes. Wallet unlock refreshes the
+file after authenticating the signing state. Import also recognizes legacy fingerprints
+supported by its backend and checks the authenticated range and binding stores.
+
 The vault writer checkpoint contains a length-prefixed device ID, a nonzero
 64-bit sequence, a 64-bit last scanned height and its 48-byte block hash.
 Integers use little-endian encoding. An unknown scan position uses the maximum

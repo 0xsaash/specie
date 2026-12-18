@@ -155,6 +155,10 @@ int main() {
   Check(restore_from_mnemonic(b.ctx, phrase, PASS, err, true, true), "replace the seed: " + err);
   Check(read_file(old_private.string(), after) && after == original,
         "different-seed restore preserves the private vault");
+  std::vector<uint8_t> fingerprint;
+  Check(read_file((b.dir / "keys/seed.fp").string(), fingerprint) &&
+            hex(fingerprint) == "a810b7d3a11e66aa31bef76350ea1a176ea29d697605372c705f022a0ee842de",
+        "the stored fingerprint covers every seed byte of the BIP39 test phrase");
   if (b.ctx.km) {
     select_folder(b, folder, true, err);
     Check(err.empty() && b.ctx.vault_path != old_shared && read_file(old_shared, after) && after == healthy,

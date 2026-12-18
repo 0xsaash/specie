@@ -1253,25 +1253,33 @@ int64_t current_tip(const WalletContext& w) {
   }
 }
 
-std::array<uint8_t, 48> seed_fingerprint(const specie::wallet::Bip39Seed& seed) {
-  std::array<uint8_t, 48> a{}, b{}, fp{};
-  specie::wallet::ScopeWipe _a(a), _b(b);
-  std::copy_n(seed.begin(), 48, a.begin());
-  std::copy_n(seed.begin() + 48, 16, b.begin());
-  b[47] = 0x5D;
-  if (specie_hash_h2(a.data(), b.data(), fp.data()) != SPECIE_SIG_VALID)
-    throw std::runtime_error("seed_fingerprint: h2 failed");
-  return fp;
+std::array<uint8_t, 32> seed_fingerprint(const Bip39Seed& seed) {
+  std::vector<uint8_t> bytes{'S', 'P', 'C', 'S', 'E', 'E', 'D', 'F', 'P'};
+  bytes.insert(bytes.end(), seed.begin(), seed.end());
+  ScopeWipe wipe(bytes);
+  return sha256(bytes);
 }
 std::string seed_fp_path(const WalletContext& w) {
   return w.keys_dir.empty() ? std::string{} : (sfs::path(w.keys_dir) / "seed.fp").string();
 }
-bool seed_fp_matches(const WalletContext& w, const std::array<uint8_t, 48>& fp) {
-  const std::string p = seed_fp_path(w);
-  std::vector<uint8_t> cur;
-  if (p.empty() || !specie::wallet::read_file(p, cur) || cur.size() != fp.size())
+bool seed_fp_matches(const WalletContext& w, const Bip39Seed& seed) {
+  std::vector<uint8_t> stored;
+  if (!read_file(seed_fp_path(w), stored))
     return false;
-  return std::equal(cur.begin(), cur.end(), fp.begin());
+  const auto current = seed_fingerprint(seed);
+  if (stored.size() == current.size())
+    return std::equal(stored.begin(), stored.end(), current.begin());
+  if (stored.size() != 48)
+    return false;
+  // Older backends accepted different input domains. When the ABI cannot verify
+  // a legacy fingerprint, restore still checks authenticated ranges and bindings.
+  std::array<uint8_t, 48> a{}, b{}, legacy{};
+  ScopeWipe wipe_a(a), wipe_b(b);
+  std::copy_n(seed.begin(), 48, a.begin());
+  std::copy_n(seed.begin() + 48, 16, b.begin());
+  b[47] = 0x5D;
+  return specie_hash_h2(a.data(), b.data(), legacy.data()) == SPECIE_SIG_VALID &&
+         std::equal(stored.begin(), stored.end(), legacy.begin());
 }
 
 void record_vault_conflicts(WalletContext& w,
@@ -4888,7 +4896,7 @@ bool restore_from_mnemonic(WalletContext& w,
   ScopeWipe wipe_payload(payload);
   specie::wallet::Bip39Seed master = specie::wallet::bip39_to_seed(mnemonic);
   specie::wallet::ScopeWipe wipe_master(master);
-  bool same_seed = seed_fp_matches(w, seed_fingerprint(master));
+  bool same_seed = seed_fp_matches(w, master);
   if (!same_seed && (!w.binding_path.empty() || has_state_file(range_store_path(w)))) {
     const uint32_t acct = w.account;
     auto seed_for = [&master, acct](const specie::wallet::Path& p) -> specie::wallet::Seed {
@@ -5260,9 +5268,11 @@ static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& e
     const uint32_t first_index = w.km->active_index();
     const bool fresh_keygen = !w.km->has_root(first_index);
     build_bind_signer(w, first_index);
-    if (const std::string fp_path = seed_fp_path(w); !fp_path.empty() && !sfs::exists(fp_path)) {
+    if (const std::string fp_path = seed_fp_path(w); !fp_path.empty()) {
+      std::vector<uint8_t> old_fp;
       try {
-        specie::wallet::atomic_write(fp_path, std::vector<uint8_t>(fp.begin(), fp.end()));
+        if (!read_file(fp_path, old_fp) || !std::equal(old_fp.begin(), old_fp.end(), fp.begin(), fp.end()))
+          specie::wallet::atomic_write(fp_path, std::vector<uint8_t>(fp.begin(), fp.end()));
       } catch (...) {
       }
     }
