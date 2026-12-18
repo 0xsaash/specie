@@ -22,6 +22,9 @@ void clear_crash_hook();
 // Atomically replaces path with bytes; throws std::runtime_error on IO error.
 void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes);
 
+// Persist changes to the entries of an existing directory.
+void sync_directory(const std::string& path);
+
 // Reads the whole file into out; false if it cannot be read as a plain file.
 bool read_file(const std::string& path, std::vector<uint8_t>& out);
 

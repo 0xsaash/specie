@@ -19,13 +19,17 @@
 
 #include "specie/wallet/chain_client.h"
 #include "specie/wallet/coin.h"
+#include "specie/wallet/leaf_cursor.h"
 
 namespace specie::wallet {
 
 class CoinTracker {
 public:
   // Registers an owner root (address) to scan for; idempotent.
-  void watch_owner(const OwnerRoot& owner);
+  bool watch_owner(const OwnerRoot& owner);
+
+  // Rebuilds the active-chain view while retaining observed leaves and watched addresses.
+  void rewind_scan();
 
   // Drops watched owners not in keep, with their coins; returns how many owners were dropped.
   size_t retain_owners(const std::set<OwnerRoot>& keep);
@@ -35,6 +39,8 @@ public:
 
   // Scans the inclusive height range [from, to] from the chain.
   void scan_range(ChainClient& c, uint64_t from, uint64_t to);
+  // Rebuilds the chain view from genesis through the supplied snapshot height.
+  void rescan_through(ChainClient& c, uint64_t tip);
   // Like scan_range but stops between blocks after the deadline; returns the height reached.
   uint64_t scan_range_until(ChainClient& c, uint64_t from, uint64_t to, std::chrono::steady_clock::time_point deadline);
   uint64_t last_node_count() const { return last_node_count_; }
@@ -65,9 +71,15 @@ public:
 
   // All known coins, including spent and immature ones.
   std::vector<Coin> coins() const;
+  // A spent or immature output counts if its creating block is still on the active chain.
+  bool has_chain_receipt(const OwnerRoot& owner, ChainClient& chain) const;
   size_t live_count(const Hash& commitment) const;
   uint32_t duplicate_sightings(const Hash& commitment) const;
   size_t duplicate_commitments() const;
+
+  // Observed signatures stay public across disconnects. Only leaves inside the device's ranges count.
+  uint64_t observed_leaf_floor(const OwnerRoot& owner, const std::vector<LeafRange>& ranges) const;
+  bool has_unindexed_spend(const OwnerRoot& owner) const;
 
   // Count of distinct confirmed txids spending coins of owner: a lower bound on leaves used.
   size_t distinct_spend_txids_for(const OwnerRoot& owner) const;
@@ -86,6 +98,8 @@ public:
   void reset() {
     owners_.clear();
     coins_.clear();
+    observed_leaves_.clear();
+    unindexed_spends_.clear();
     coinbase_at_.clear();
     invoices_.clear();
     block_hashes_.clear();
@@ -95,6 +109,8 @@ public:
 private:
   std::set<OwnerRoot> owners_;
   std::multimap<Hash, Coin> coins_;
+  std::map<OwnerRoot, std::set<uint32_t>> observed_leaves_;
+  std::map<uint64_t, std::set<OwnerRoot>> unindexed_spends_;
   std::map<uint64_t, std::set<Hash>> coinbase_at_;
   uint64_t last_node_count_ = 0;
   std::map<Hash, Invoice> invoices_;

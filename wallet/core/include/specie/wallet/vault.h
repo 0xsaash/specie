@@ -31,6 +31,16 @@ inline constexpr uint32_t DOM_VLT = 0x564c5430u;
 // Derives the 48-byte vault key from the BIP39 seed material.
 std::array<uint8_t, 48> derive_vault_key(const std::array<uint8_t, 64>& bip39);
 
+// Authenticated origin and scan position of one writer's snapshot.
+struct VaultWriter {
+  std::string device_id;
+  uint64_t sequence = 0;
+  int64_t scanned_height = -1;
+  Hash scanned_hash{};
+};
+
+using VaultSequences = std::map<std::string, uint64_t>;
+
 // Plaintext vault replica: bindings, pending allocations and leaf-range claims.
 struct VaultContent {
   std::map<Path, Binding> bindings;
@@ -38,6 +48,7 @@ struct VaultContent {
   // Safety-critical: ranges record authority (which leaves a device may take), bindings record fact;
   // losing or corrupting a range can cause leaf reuse.
   std::vector<RangeRecord> ranges;
+  std::optional<VaultWriter> writer;
 };
 
 // Overlapping leaf ranges on one branch; reuse may already have occurred, so signing must freeze.
@@ -63,9 +74,10 @@ struct MergeConflict {
 
 class Vault {
 public:
-  // Encodes only the range claims for the wallet's independently authenticated local record.
-  static std::vector<uint8_t> encode_ranges(const std::vector<RangeRecord>& ranges);
-  static std::optional<std::vector<RangeRecord>> decode_ranges(const std::vector<uint8_t>& bytes);
+  // Encodes range claims and per-writer sequence floors for the authenticated local record.
+  static std::vector<uint8_t> encode_ranges(const std::vector<RangeRecord>& ranges, const VaultSequences& sequences);
+  static std::optional<std::vector<RangeRecord>> decode_ranges(const std::vector<uint8_t>& bytes,
+                                                               VaultSequences& sequences);
 
   // Serializes and AEAD-seals content under vault_key into a vault blob.
   static std::vector<uint8_t> seal(const std::array<uint8_t, 48>& vault_key, const VaultContent& content);

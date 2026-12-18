@@ -380,8 +380,7 @@ int main() {
     specie::walletd::wallet_lock(c);
   }
 
-  std::printf(
-      "\n[9] the autoload-vault vault.synced writer is accepted and preserves the clock (loads as -1 when none was held)\n");
+  std::printf("\n[9] autoload of a wallet's own snapshot preserves its recovery tier and clock\n");
   {
     fs::path d = dir / "h2_autoload";
     fs::create_directories(d / "keys");
@@ -394,11 +393,9 @@ int main() {
     Check(fs::exists(c.vault_path), "a seed-sealed vault.bin was written");
     specie::walletd::wallet_lock(c);
     Check(specie::walletd::wallet_unlock(c, PASS, e), "second unlock (autoload runs)");
-    Check(c.vault_synced, "Tier-1 survives wallet_unlock's own reload of the autoload-written marker");
+    Check(!c.vault_synced && !fs::exists(c.vault_synced_path), "own autoload leaves Tier-1 unarmed");
     specie::walletd::load_vault_synced(c);
-    Check(
-        c.vault_synced && c.vault_sync_height == -1,
-        "the autoload-written vault.synced RELOADS as synced and carries NO clock this wallet never had (-1): autoload is not a sync");
+    Check(!c.vault_synced && c.vault_sync_height == -1, "reloading preserves the unknown clock");
     specie::walletd::wallet_lock(c);
   }
 

@@ -68,20 +68,22 @@ export function Settings() {
   };
   const vloc = useAsync(() => wallet.vaultlocation(), []);
   const [customDir, setCustomDir] = useState("");
+  const [locationPassphrase, setLocationPassphrase] = useState("");
   const [locBusy, setLocBusy] = useState(false);
   const [locErr, setLocErr] = useState<string>();
-  const setLocation = async (dir: string) => {
+  const setLocation = async (dir: string, passphrase?: string) => {
     if (!dir.trim()) return;
     setLocBusy(true);
     setLocErr(undefined);
     try {
-      await wallet.vaultsetlocation(dir.trim());
+      await wallet.vaultsetlocation(dir.trim(), passphrase);
       setCustomDir("");
       vloc.reload();
       vstat.reload();
     } catch (e) {
       setLocErr((e as Error).message);
     } finally {
+      setLocationPassphrase("");
       setLocBusy(false);
     }
   };
@@ -179,7 +181,7 @@ export function Settings() {
         <Stat
           k="Auto-save"
           v={vstat.data?.autosaved
-            ? <span className="pos">on · vault.bin (after every payment)</span>
+            ? <span className="pos">on · saved before broadcast</span>
             : <span className="neg">off (session-only)</span>}
         />
         <Stat k="Restore tier" v={tierLabel(d?.restore_tier, d?.vault_synced)} />
@@ -213,12 +215,15 @@ export function Settings() {
           <input
             value={customDir}
             onChange={(e) => setCustomDir(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && customDir.trim() && !locBusy) setLocation(customDir); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && customDir.trim() && !locBusy) setLocation(customDir, locationPassphrase); }}
             placeholder="…or a custom folder path"
             spellCheck={false}
             style={{ flex: 1 }}
           />
-          <button className="btn" onClick={() => setLocation(customDir)} disabled={locBusy || !customDir.trim()}>
+          <input type="password" aria-label="Wallet passphrase for custom backup folder"
+            placeholder="Wallet passphrase" autoComplete="current-password" value={locationPassphrase}
+            onChange={(e) => setLocationPassphrase(e.target.value)} />
+          <button className="btn" onClick={() => setLocation(customDir, locationPassphrase)} disabled={locBusy || !customDir.trim()}>
             {locBusy ? <><Spinner /> Saving…</> : "Use folder"}
           </button>
         </div>

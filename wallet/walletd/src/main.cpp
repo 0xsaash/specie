@@ -345,6 +345,14 @@ int main(int argc, char** argv) {
 
   specie::walletd::WalletContext ctx;
 
+  try {
+    ctx.installation_dir = specie::walletd::installation_directory();
+    if (ctx.installation_dir.empty())
+      throw std::runtime_error("wallet installation directory is unavailable");
+  } catch (const std::exception& e) {
+    Log(std::string("FATAL: ") + e.what());
+    return 1;
+  }
   ctx.min_peers = min_peers;
   ctx.net = net;
   ctx.allow_insecure_seed = allow_insecure_seed;
@@ -366,12 +374,6 @@ int main(int argc, char** argv) {
   ctx.origin_fresh_path = (fs::path(keys_dir) / "origin.fresh").string();
   ctx.vault_path = (fs::path(datadir) / "vault.bin").string();
   ctx.vault_location_path = (fs::path(datadir) / "vault.location").string();
-  try {
-    specie::walletd::load_vault_location(ctx);
-  } catch (const std::exception& e) {
-    Log(std::string("cannot load wallet vault location: ") + e.what());
-    return 1;
-  }
   ctx.recovered_path = (fs::path(datadir) / "recovered.marker").string();
   ctx.backup_pending_path = (fs::path(datadir) / "backup.pending").string();
   ctx.vault_synced_path = (fs::path(datadir) / "vault.synced").string();
@@ -451,12 +453,13 @@ int main(int argc, char** argv) {
       return 1;
     }
     try {
+      const bool legacy_creation_state = specie::walletd::datadir_in_creation_state(ctx);
+      ctx.installation_device = specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net);
       ctx.km_store =
           std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(keys_dir, seed, account));
       ctx.vault_key = specie::wallet::derive_vault_key(seed);
       ctx.vault_key_ready = true;
       const bool legacy_first_keygen = !ctx.km_store->has_root(account);
-      const bool legacy_creation_state = specie::walletd::datadir_in_creation_state(ctx);
       if (legacy_first_keygen) {
         std::string cerr;
         if (!specie::walletd::declare_wallet_creation(ctx, seed, cerr)) {
@@ -467,12 +470,12 @@ int main(int argc, char** argv) {
       }
       sodium_memzero(seed.data(), seed.size());
       ctx.km_store->mlock_seed();
-      if (!ctx.km_store->has_root(account)) {
+      ctx.km = ctx.km_store.get();
+      if (legacy_first_keygen)
         Log("generating wallet key (xmss-root; folds the address's 2^16-leaf tree, ~5 s) ...");
-        ctx.km_store->generate(account);
-        ctx.km = ctx.km_store.get();
+      specie::walletd::build_bind_signer(ctx, account);
+      if (legacy_first_keygen) {
         specie::walletd::persist_origin_fresh(ctx, true, legacy_creation_state);
-        ctx.km = nullptr;
         {
           std::error_code rec;
           fs::remove(specie::walletd::created_pending_path(ctx), rec);
@@ -480,8 +483,6 @@ int main(int argc, char** argv) {
       }
       for (const auto& o : ctx.km_store->all_roots())
         tracker.watch_owner(o);
-      ctx.km = ctx.km_store.get();
-      specie::walletd::build_bind_signer(ctx);
       specie::walletd::load_durable_state(ctx);
       Log("unlocked (legacy seed); address " + specie::wallet::encode_address(net, ctx.km->active_root()));
     } catch (const std::exception& e) {

@@ -13,6 +13,7 @@ describe("logSafe — console redaction (#1)", () => {
       "createwallet",
       "importmnemonic",
       "exportmnemonic",
+      "vaultsetlocation",
       "generatemnemonic",
       "walletpassphrasechange",
     ]) {

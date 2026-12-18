@@ -11,6 +11,7 @@
 #ifndef SPECIE_WALLETD_WALLET_RPC_HPP
 #define SPECIE_WALLETD_WALLET_RPC_HPP
 
+#include "installation.hpp"
 #include "specie/wallet/address.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/chain_client.h"
@@ -71,8 +72,18 @@ struct WalletContext {
   specie::wallet::HighWater highwater;
   std::string highwater_path;
   std::string vault_path;
+  // No selection uses the directory-private vault.bin. An empty selection uses
+  // a writer-specific file in the data directory, including after a seed change.
+  std::optional<std::string> vault_directory;
+  bool vault_replica_expected = false;
+  std::filesystem::path installation_dir;
+  std::filesystem::path signing_installation() const {
+    return installation_dir.empty() ? installation_directory() : installation_dir;
+  }
+  std::optional<SigningIdentity> installation_device;
   std::string device_id;
   std::vector<specie::wallet::RangeRecord> ranges;
+  specie::wallet::VaultSequences vault_sequences;
   std::set<uint32_t> frozen_branches;
   std::string vault_location_path;
 
@@ -121,7 +132,6 @@ std::set<uint32_t> frozen_branches_of(const WalletContext& w);
 std::vector<specie::wallet::RangeRecord> usable_ranges(const WalletContext& w);
 void persist_vault_fresh(WalletContext& w, uint64_t tip);
 void load_vault_fresh(WalletContext& w);
-std::vector<specie::wallet::MergeConflict> autoload_vault(WalletContext& w);
 
 // Restore tier: 0 never restored, 1 vault-assisted, 2 vault-less blanket cool-down.
 int restore_tier(const WalletContext& w);
@@ -236,16 +246,13 @@ void persist_origin_fresh(const WalletContext& w, bool first_keygen, bool creati
 // Decides whether to arm the cool-down because provenance is unknown and nothing armed it.
 bool should_arm_unknown_provenance(bool provenance_unknown, int64_t recovered_height);
 
-// Loads the chosen vault backup directory and points vault_path at it.
-void load_vault_location(WalletContext& w);
-
 // Builds the bind-once signer over the key manager and loads saved bindings.
-void build_bind_signer(WalletContext& w);
+void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants = false);
 
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
 void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);
 
-// True if blob is byte-identical to the replica this wallet last autosaved.
+// Identifies this writer by its sealed device ID or its saved digest for a legacy replica.
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob);
 bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob);
 
@@ -310,6 +317,7 @@ struct VaultImportResult {
   std::vector<specie::wallet::MergeConflict> conflicts;
   std::vector<specie::wallet::Hash> frozen_coins;
   bool tier1_armed = false;
+  std::string checkpoint_note;
   size_t range_conflicts = 0;
 };
 // Merges a vault blob into the wallet and reports additions, conflicts and frozen coins.

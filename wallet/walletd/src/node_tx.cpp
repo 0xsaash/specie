@@ -8,7 +8,10 @@
 
 #include "node_tx.hpp"
 
+#include "specie/wallet/address.h"
+#include "specie/wallet/consts.h"
 #include "specie/wallet/fee_model.h"
+
 #include <consensus/ledger.hpp>
 #include <tx/transaction.hpp>
 #include <consensus/signing_domain.hpp>
@@ -35,6 +38,11 @@ static specie::tx::Word W48(const std::array<uint8_t, 48>& w) {
   std::memcpy(out.data(), w.data(), 48);
   return out;
 }
+static specie::tx::Word CanonicalW48(const std::array<uint8_t, 48>& w, const char* what) {
+  if (!specie::wallet::canonical_word(w))
+    throw std::runtime_error(std::string("to_node_tx: non-canonical ") + what + " word (limb >= field prime)");
+  return W48(w);
+}
 specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std::vector<std::vector<uint8_t>>* sigs) {
   // Zero is the coinbase sentinel, expired at every height; the wallet never builds coinbase,
   // so a zero here is a build-path bug caught at this single chokepoint.
@@ -48,18 +56,28 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   nt.version = tx.version;
   nt.fee_max = tx.fee;
   nt.expiry_height = tx.expiry_height;
-  nt.chain_id = W48(tx.chain_id);
-  nt.a_lock = tx.a_lock;
-  nt.mint_selector = tx.mint_selector;
-  nt.dest = W48(tx.dest);
-  nt.nonce = W48(tx.nonce);
+  if (tx.version == specie::wallet::TX_VERSION_V2) {
+    if (tx.mint_selector >= specie::wallet::WORD_FIELD_PRIME)
+      throw std::runtime_error("to_node_tx: non-canonical mint_selector (>= field prime)");
+    nt.chain_id = CanonicalW48(tx.chain_id, "chain_id");
+    nt.a_lock = tx.a_lock;
+    nt.mint_selector = tx.mint_selector;
+    nt.dest = CanonicalW48(tx.dest, "dest");
+    nt.nonce = CanonicalW48(tx.nonce, "nonce");
+  } else {
+    nt.chain_id = W48(tx.chain_id);
+    nt.a_lock = tx.a_lock;
+    nt.mint_selector = tx.mint_selector;
+    nt.dest = W48(tx.dest);
+    nt.nonce = W48(tx.nonce);
+  }
   nt.inputs.reserve(tx.inputs.size());
   for (size_t i = 0; i < tx.inputs.size(); ++i) {
     specie::tx::TxInput in;
     in.amount = tx.inputs[i].coin.amount;
     in.index = tx.inputs[i].coin.slot.value_or(0);
-    in.owner = W48(tx.inputs[i].coin.owner);
-    in.salt = W48(tx.inputs[i].coin.salt);
+    in.owner = CanonicalW48(tx.inputs[i].coin.owner, "input owner");
+    in.salt = CanonicalW48(tx.inputs[i].coin.salt, "input salt");
     if (sigs && i < sigs->size())
       in.sig = (*sigs)[i];
     nt.inputs.push_back(std::move(in));
@@ -67,8 +85,8 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   for (const auto& o : tx.outputs) {
     specie::tx::TxOutput out;
     out.amount = o.amount;
-    out.owner = W48(o.owner);
-    out.salt = W48(o.salt);
+    out.owner = CanonicalW48(o.owner, "output owner");
+    out.salt = CanonicalW48(o.salt, "output salt");
     nt.outputs.push_back(out);
   }
   return nt;

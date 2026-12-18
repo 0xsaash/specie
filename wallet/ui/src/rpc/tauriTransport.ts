@@ -11,6 +11,7 @@ const SECRET_METHODS: ReadonlySet<string> = new Set([
   "createwallet",
   "importmnemonic",
   "exportmnemonic",
+  "vaultsetlocation",
   "generatemnemonic",
   "walletpassphrasechange",
 ]);

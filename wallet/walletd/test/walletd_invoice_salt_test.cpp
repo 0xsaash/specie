@@ -521,6 +521,7 @@ int main() {
         WBlock b;
         b.height = h;
         b.hash = hash_at(h);
+        b.prev_hash = h ? hash_at(h - 1) : Hash{};
         if (h == 9 && fork == 0) {
           WTx t1;
           t1.txid[0] = 0xA1;

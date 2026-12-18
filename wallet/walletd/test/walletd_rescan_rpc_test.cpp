@@ -51,6 +51,7 @@ struct ScriptedChain : public ChainClient {
   std::vector<WBlock> blocks;
   bool synced = true;
   bool replace_tip_after_discovery = false;
+  bool mismatched_parent = false;
   bool node_network_synced() override { return synced; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return blocks.size(); }
@@ -58,7 +59,12 @@ struct ScriptedChain : public ChainClient {
   WBlock get_block(uint64_t h) override {
     if (h >= blocks.size())
       throw std::runtime_error("no such block");
-    return blocks[h];
+    auto block = blocks[h];
+    if (h > 0)
+      block.prev_hash = blocks[h - 1].hash;
+    if (mismatched_parent && h == 1)
+      block.prev_hash[0] ^= 1;
+    return block;
   }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
@@ -72,8 +78,9 @@ struct ScriptedChain : public ChainClient {
 };
 
 static Hash fill(uint8_t b) {
-  Hash h;
-  h.fill(b);
+  Hash h{};
+  for (size_t i = 0; i < h.size(); i += 4)
+    h[i] = b;
   return h;
 }
 
@@ -149,7 +156,8 @@ int main() {
     b0.hash = fill(0xB0);
     b0.txs = {cb};
     Hash commit{};
-    specie_commit(5000, R.data(), fill(0xA1).data(), commit.data());
+    Check(specie_commit(5000, R.data(), fill(0xA1).data(), commit.data()) == SPECIE_SIG_VALID,
+          "the fixture creates a valid commitment for the observed spend");
     WTx sp;
     sp.txid = fill(0x02);
     WInput in;
@@ -157,8 +165,7 @@ int main() {
     in.owner = R;
     in.leaf_index = std::nullopt;
     sp.inputs = {in};
-    OwnerRoot X;
-    X.fill(0xEE);
+    const OwnerRoot X = fill(0xEE);
     sp.outputs = {{4000, X, fill(0xA2)}};
     WBlock b1;
     b1.height = 1;
@@ -193,17 +200,32 @@ int main() {
     std::string e;
     const UniValue r = rpc.call(ctx, "rescan", params(std::nullopt), e);
     Check(!r.isNull() && e.empty(), "a routine rescan is NOT refused (it keeps the durable forward-only cursor)");
+    bool refused = false;
+    try {
+      (void)ctx.signer->next_leaf_for(0, 0);
+    } catch (const std::runtime_error& e) {
+      refused = std::string(e.what()).find("leaf_index") != std::string::npos;
+    }
+    Check(refused, "an unindexed confirmed spend blocks leaf selection for that address");
     Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
           "... but the fence marker is still NOT written while a spend is unfenceable");
     Check(ctx.recovered_height < 0, "... and a routine rescan never arms the recovery marker");
+  }
+
+  {
+    std::string e;
+    chain.mismatched_parent = true;
+    const auto r = rpc.call(ctx, "rescan", params(true), e);
+    Check(r.isNull() && e.find("CHAIN_SCAN_CHANGED") != std::string::npos && !ctx.restore_fence_applied,
+          "discovery rejects an unlinked block even when the tip hash stays the same");
+    chain.mismatched_parent = false;
   }
 
   std::printf("\n[3] the node now reports leaf_index=0 for that spend: restore=true succeeds and FENCES\n");
   {
     chain.blocks[1].txs[0].inputs[0].leaf_index = 0;
     {
-      OwnerRoot Y;
-      Y.fill(0x99);
+      const OwnerRoot Y = fill(0x99);
       WTx st;
       st.txid = fill(0x04);
       WInput in;
@@ -366,12 +388,20 @@ int main() {
     init_wallet(d6a, c6a, t6a, w6a);
     std::string e6;
     Check(specie::walletd::wallet_unlock(w6a, PASS, e6), "t2-0spend: unlock");
+    sfs::copy_file(d6a / "keys/tree0", d6a / "before-fence");
     c6a.blocks.push_back(b0);
     std::string re;
     const UniValue res = rpc.call(w6a, "rescan", params(true), re);
     Check(!res.isNull() && re.empty(), "t2-0spend: restore=true succeeds");
     Check(w6a.km && w6a.km->tree_for(0, 0).cursor() == specie::wallet::TIER2_RESTORE_LEAF_STRIDE,
           "t2-0spend: touched address with 0 on-chain spends jumps to 1024 (clears expired txs)");
+    specie::walletd::wallet_lock(w6a);
+    sfs::copy_file(d6a / "before-fence", d6a / "keys/tree0", sfs::copy_options::overwrite_existing);
+    w6a.highwater = {};
+    t6a.reset();
+    Check(specie::walletd::wallet_unlock(w6a, PASS, e6) && w6a.km->tree_for(0, 0).cursor() == 0 &&
+              w6a.signer->next_leaf_for(0, 0) == TIER2_RESTORE_LEAF_STRIDE,
+          "the durable restore fence survives reopening an older tree file");
     specie::walletd::wallet_lock(w6a);
     sfs::remove_all(d6a);
 
@@ -402,7 +432,76 @@ int main() {
     Check(w6b.km && w6b.km->tree_for(0, 0).cursor() == 3,
           "t1-exact: vault-synced Tier-1 restore fences exactly to 2 + 1 = 3 (no stride burned)");
     specie::walletd::wallet_lock(w6b);
+    auto later = b1;
+    later.height = 2;
+    later.hash = fill(0xD2);
+    later.txs[0].inputs[0].leaf_index = 42;
+    c6b.blocks.push_back(later);
+    Check(specie::walletd::wallet_sync_tick(w6b, 0), "scan a skipped leaf while locked");
+    Check(specie::walletd::wallet_unlock(w6b, PASS, e6) && w6b.signer->next_leaf_for(0, 0) == 43,
+          "unlock checkpoints a leaf observed while locked at the same tip");
+    later.height = 3;
+    later.hash = fill(0xD3);
+    later.txs[0].inputs[0].leaf_index = 50;
+    c6b.blocks.push_back(later);
+    sfs::rename(w6b.highwater_path, d6b / "previous-highwater");
+    sfs::create_directory(w6b.highwater_path);
+    (void)specie::walletd::wallet_sync_tick(w6b, 0);
+    Check(w6b.highwater.high_water_for(0, 0) == 43,
+          "a failed checkpoint leaves the previous high-water eligible for retry");
+    sfs::remove(w6b.highwater_path);
+    sfs::rename(d6b / "previous-highwater", w6b.highwater_path);
+    w6b.sync_tick_next = {};
+    Check(specie::walletd::wallet_sync_tick(w6b, 0) && w6b.highwater.high_water_for(0, 0) == 51,
+          "ordinary sync checkpoints the highest observed leaf plus one");
+    specie::walletd::wallet_lock(w6b);
+    t6b.reset();
+    w6b.highwater = {};
+    Check(specie::walletd::wallet_unlock(w6b, PASS, e6) && w6b.km->tree_for(0, 0).cursor() == 3 &&
+              w6b.signer->next_leaf_for(0, 0) == 51,
+          "a reopened signer uses the durable chain floor before any new scan");
+    (void)specie::walletd::enroll_device(w6b, "peer", 128);
+    later.height = 4;
+    later.hash = fill(0xD4);
+    later.txs[0].inputs[0].leaf_index = 59;
+    auto peer_input = later.txs[0].inputs[0];
+    peer_input.leaf_index = LEAF_CAPACITY - 1;
+    WTx peer_spend;
+    peer_spend.txid = fill(0xE4);
+    peer_spend.inputs = {peer_input};
+    later.txs.push_back(peer_spend);
+    c6b.blocks.push_back(later);
+    Check(specie::walletd::wallet_sync_tick(w6b, 0) && w6b.signer->next_leaf_for(0, 0) == 60,
+          "ordinary sync excludes a peer's higher leaf on the same address");
+    Check(!rpc.call(w6b, "rescan", params(true), re).isNull() && w6b.km->tree_for(0, 0).cursor() == 60 &&
+              w6b.highwater.high_water_for(0, 0) == 60,
+          "recovery applies and checkpoints only this device's range");
+    specie::walletd::wallet_lock(w6b);
     sfs::remove_all(d6b);
+  }
+
+  {
+    std::string e;
+    WBlock paid;
+    paid.height = chain.blocks.size();
+    paid.hash = fill(0xC5);
+    WTx payment;
+    payment.txid = fill(0xD5);
+    payment.outputs = {{70000, R, fill(0x15)}};
+    paid.txs = {payment};
+    const auto commitment = tracker.watch_invoice(70000, R, fill(0x15));
+    chain.blocks.push_back(paid);
+    auto scan = [&] { return rpc.call(ctx, "rescan", params(false), e); };
+    Check(scan().isObject() && tracker.live_count(commitment) == 1 && tracker.invoices().at(0).paid,
+          "routine rescan records a live payment and marks its invoice paid");
+    const auto floor = ctx.highwater.high_water_for(0, 0);
+    chain.blocks.back().hash = fill(0xE5);
+    chain.blocks.back().txs.clear();
+    Check(scan().isObject() && tracker.live_count(commitment) == 0 && !tracker.invoices().at(0).paid &&
+              tracker.scanned_hash_at(paid.height) == chain.blocks.back().hash,
+          "rescan drops an orphaned coin and clears its registered invoice at the replacement tip");
+    Check(floor >= 2001 && ctx.highwater.high_water_for(0, 0) >= floor,
+          "rebuilding the active chain keeps the durable signing floor");
   }
 
   specie::walletd::wallet_lock(ctx);

@@ -8,6 +8,7 @@
 
 #include "specie/wallet/keychain_manifest.h"
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/sha256.h"
 
 #include <cstring>
@@ -128,6 +129,8 @@ std::optional<KeychainManifest> deserialize_manifest(const std::vector<uint8_t>&
     p += 4;
     std::memcpy(r.owner.data(), p, 48);
     p += 48;
+    if (!canonical_word(r.owner))
+      return std::nullopt;
     m.roots.push_back(r);
   }
   if (p != end)

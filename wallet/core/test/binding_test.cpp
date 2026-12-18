@@ -492,6 +492,12 @@ int main() {
               "FOREIGN: a store under a DIFFERENT seed's fingerprint");
     CHECK_MSG(binding_store_seed_matches((dir / "nope.dat").string(), seed_for) == SeedStoreMatch::Absent,
               "ABSENT: no file (a fresh restore — nothing to lose)");
+    std::vector<uint8_t> damaged;
+    CHECK_MSG(read_file(tstore, damaged), "read the authenticated binding store");
+    damaged.back() ^= 1;
+    atomic_write(tstore, damaged);
+    CHECK_MSG(binding_store_seed_matches(tstore, seed_for) == SeedStoreMatch::Unreadable,
+              "a matching header with a damaged MAC cannot authorize import");
     const std::string trunc = (dir / "truncated.dat").string();
     {
       std::ofstream f(trunc, std::ios::binary);

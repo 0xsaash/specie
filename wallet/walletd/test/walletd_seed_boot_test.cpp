@@ -185,6 +185,9 @@ int main() {
 #ifdef SPECIE_WALLETD_BIN
   namespace fs = std::filesystem;
   const std::string dd = (fs::temp_directory_path() / ("wd_seedboot_" + std::to_string(::getpid()))).string();
+  const auto installation = dd + ".installation";
+  fs::remove_all(installation);
+  setenv("SPECIE_FIXTURE_INSTALLATION", installation.c_str(), 1);
   const std::string out = dd + ".out";
   const std::string ddarg = "--datadir=" + dd;
 
@@ -585,6 +588,7 @@ int main() {
   }
 
   std::error_code ec;
+  fs::remove_all(installation, ec);
   fs::remove_all(dd, ec);
   fs::remove(out, ec);
 #else

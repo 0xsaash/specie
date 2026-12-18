@@ -563,6 +563,8 @@ int main() {
     Check(cli.get_coin(ch).live, "get_coin sees the matured coin live (over HTTP)");
     specie::wallet::WBlock blk0 = cli.get_block(0);
     specie::wallet::WBlock blk = cli.get_block(1);
+    Check(blk.prev_hash == cli.get_block(0).hash && blk.prev_hash == cli.get_block_hash(0),
+          "first block extends the actual genesis hash");
     specie::wallet::WBlock blk2 = cli.get_block(2);
     Check(blk.height == 1, "get_block(1) body-scan returns the block (height 1)");
     Check(blk0.hash != specie::wallet::Hash{} && blk.prev_hash == blk0.hash,

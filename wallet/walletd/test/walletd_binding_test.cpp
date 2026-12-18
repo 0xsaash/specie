@@ -55,7 +55,11 @@ struct MempoolChain : public ChainClient {
   bool throw_mem = false;
   uint64_t get_block_count() override { return 2000; }
   Hash get_best_block_hash() override { return Hash{}; }
-  WBlock get_block(uint64_t) override { return WBlock{}; }
+  WBlock get_block(uint64_t h) override {
+    WBlock b;
+    b.height = h;
+    return b;
+  }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
   std::vector<WTx> get_mempool() override {
@@ -231,7 +235,7 @@ int main() {
     (void)specie::walletd::wallet_unlock(ctx2, PASS, err);
     Check(ctx2.signer && ctx2.signer->is_bound(Path{1, 99}).has_value(),
           "unlock AUTO-LOADS a placed vault.bin (restore drops it in -> bindings merge)");
-    Check(ctx2.vault_synced, "auto-loaded vault flips the wallet to Tier-1 (vault_synced)");
+    Check(!ctx2.vault_synced, "autoload merges an unstamped backup without granting Tier-1");
     specie::walletd::wallet_lock(ctx2);
 
     fs::remove((dir / "vault.synced").string());
@@ -266,6 +270,8 @@ int main() {
     fvc.bindings[Path{0, 0, 1}] = fb;
     const std::vector<uint8_t> foreign_blob = Vault::seal(foreign_key, fvc);
     Check(!Vault::open(ctx.vault_key, foreign_blob).has_value(), "planted vault is undecryptable to us");
+    std::vector<uint8_t> original;
+    Check(read_file(ctx.vault_path, original), "read the original replica");
     {
       std::ofstream f(ctx.vault_path, std::ios::binary);
       f.write(reinterpret_cast<const char*>(foreign_blob.data()), std::streamsize(foreign_blob.size()));
@@ -278,12 +284,9 @@ int main() {
       return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     };
     const std::vector<uint8_t> now = readfile(ctx.vault_path);
-    Check(Vault::open(ctx.vault_key, now).has_value(), "autosave wrote OUR (decryptable) replica");
-    const std::vector<uint8_t> side = readfile(ctx.vault_path + ".unreadable");
-    Check(!side.empty() && side == foreign_blob,
-          "the undecryptable replica was PRESERVED to <path>.unreadable (was: blind-overwritten -> lost)");
+    Check(now == foreign_blob, "autosave leaves another seed's vault intact at its original path");
+    atomic_write(ctx.vault_path, original);
     specie::walletd::wallet_lock(ctx);
-    fs::remove(ctx.vault_path + ".unreadable");
   }
 
   {
@@ -305,7 +308,7 @@ int main() {
     const std::vector<uint8_t> newer = readfile(ctx.vault_path);
     Check(newer != own, "second autosave produced a distinct replica (fresh nonce)");
     Check(specie::walletd::vault_is_own_replica(ctx, own),
-          "an OLDER own replica is still recognized as self (.self is a ring, not just the latest)");
+          "an OLDER own replica is still recognized as self (the authenticated writer ID survives later writes)");
     Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
           "restored wallet does NOT arm Tier-1 from an OLDER own replica (was: stale self-replica bypass -> theft)");
     Check(specie::walletd::vault_is_own_replica(ctx, newer), "the newest own replica is recognized too");
@@ -320,11 +323,11 @@ int main() {
     evc.bindings[Path{0, 0, 2}] = eb;
     const std::vector<uint8_t> external = Vault::seal(ctx.vault_key, evc);
     Check(!specie::walletd::vault_is_own_replica(ctx, external), "an external backup is NOT our replica");
-    Check(specie::walletd::vault_authorizes_tier1(ctx, external),
-          "restored wallet ARMS Tier-1 from a vouched external backup");
+    Check(!specie::walletd::vault_authorizes_tier1(ctx, external),
+          "an external backup without a writer checkpoint cannot authorize Tier-1");
     ctx.recovered_height = -1;
-    Check(specie::walletd::vault_authorizes_tier1(ctx, own),
-          "never-restored wallet arms Tier-1 normally (no pre-restore coins)");
+    Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
+          "an own snapshot is recognized before any recovery marker exists");
     specie::walletd::wallet_lock(ctx);
     fs::remove(ctx.vault_path + ".self");
   }
@@ -420,30 +423,33 @@ int main() {
 
   {
     auto ctx = make_ctx(dir);
-    fs::remove(ctx.vault_location_path);
-    const std::string def = ctx.vault_path;
-    specie::walletd::load_vault_location(ctx);
-    Check(ctx.vault_path == def, "no location marker => default vault_path");
-    fs::create_directories(dir / "cloud");
-    {
-      std::ofstream f(ctx.vault_location_path);
-      f << (dir / "cloud").string();
-    }
-    specie::walletd::load_vault_location(ctx);
-    Check(ctx.vault_path == (dir / "cloud" / "vault.bin").string(),
-          "location marker retargets vault_path (cloud folder) across restart");
-    fs::remove(dir / "cloud");
-    auto offline = make_ctx(dir);
-    specie::walletd::load_vault_location(offline);
-    Check(offline.vault_path == ctx.vault_path, "an offline vault location never falls back to the default replica");
+    const auto cloud = dir / "cloud";
+    fs::create_directories(cloud);
     std::string err;
+    Check(specie::walletd::wallet_unlock(ctx, PASS, err), "open the wallet before testing legacy migration");
+    auto seed_for = [&](const Path& p) { return ctx.km->derive_path_seed(p.change, p.index); };
+    auto payload = Vault::encode_ranges(ctx.ranges, ctx.vault_sequences);
+    std::vector<uint8_t> legacy{'S', 'P', 'C', 'R', 'N', 'G', 'E', '1'};
+    legacy.insert(legacy.end(), payload.begin(), payload.end());
+    wallet_mac_append(legacy, seed_for);
+    atomic_write((dir / "keys" / "ranges.dat").string(), legacy);
+    fs::copy_file(ctx.vault_path, cloud / "vault.bin");
+    specie::walletd::wallet_lock(ctx);
+    const auto folder = cloud.string();
+    atomic_write(ctx.vault_location_path, {folder.begin(), folder.end()});
+    Check(specie::walletd::wallet_unlock(ctx, PASS, err) &&
+              fs::path(ctx.vault_path).parent_path() == fs::canonical(cloud) &&
+              fs::path(ctx.vault_path).filename() != "vault.bin",
+          "authenticated legacy backup migrated to a writer file");
+    specie::walletd::wallet_lock(ctx);
+    fs::rename(cloud, dir / "disconnected");
+    auto offline = make_ctx(dir);
     Check(!specie::walletd::wallet_unlock(offline, PASS, err) && !offline.signer &&
               err.find(ctx.vault_path) != std::string::npos,
-          "an enrolled wallet stays locked when its configured directory is offline");
-    fs::create_directories(dir / "cloud");
-    fs::copy_file(def, offline.vault_path);
+          "a missing configured backup directory blocks unlock");
+    fs::rename(dir / "disconnected", cloud);
     Check(specie::walletd::wallet_unlock(offline, PASS, err) && offline.signer,
-          "restoring an authentic vault at the reported location permits unlock");
+          "reconnecting the authenticated backup directory permits unlock");
     specie::walletd::wallet_lock(offline);
   }
 

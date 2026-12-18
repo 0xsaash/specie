@@ -124,7 +124,8 @@ struct Device {
              const std::array<uint8_t, 64>& seed,
              FakeChain& chain,
              Rpc& r,
-             const std::string& device_id) {
+             const std::string& device_id,
+             uint32_t account = 0) {
     sfs::remove_all(d);
     sfs::create_directories(d / "keys");
     {
@@ -133,6 +134,7 @@ struct Device {
       at_rest_write((d / "seed.enc").string(), PASS, payload);
     }
     configure(nm, d, chain, r, device_id);
+    ctx.account = account;
     std::string ce;
     Check(specie::walletd::declare_wallet_creation(ctx, seed, ce),
           name + ": declare the wallet's creation before its first unlock");

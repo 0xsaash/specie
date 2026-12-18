@@ -314,6 +314,32 @@ int main() {
   }
 
   {
+    const std::array<uint8_t, 48> key{};
+    VaultContent snapshot;
+    snapshot.writer = VaultWriter{"device", UINT64_MAX, 42};
+    snapshot.writer->scanned_hash.back() = 0xa5;
+    const auto back = Vault::open(key, Vault::seal(key, snapshot));
+    CHECK_MSG(back && back->writer && back->writer->device_id == "device" && back->writer->sequence == UINT64_MAX &&
+                  back->writer->scanned_height == 42 && back->writer->scanned_hash == snapshot.writer->scanned_hash,
+              "writer header preserves the full sequence and hash");
+    snapshot.writer->sequence = 0;
+    bool refused = false;
+    try {
+      (void)Vault::seal(key, snapshot);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    CHECK_MSG(refused, "zero is not an issued writer sequence");
+    const VaultSequences expected{{"a", 9}, {"b", UINT64_MAX}};
+    VaultSequences seen;
+    auto record = Vault::encode_ranges({}, expected);
+    CHECK_MSG(Vault::decode_ranges(record, seen) && seen == expected,
+              "writer floors survive a local record round trip");
+    record.pop_back();
+    CHECK_MSG(!Vault::decode_ranges(record, seen), "truncated local writer record fails closed");
+  }
+
+  {
     if (sodium_init() >= 0) {
       const std::array<uint8_t, 48> vk{};
       std::vector<uint8_t> pt = {'S', 'P', 'C', 'V', 'L', 'T', 'P', '1'};

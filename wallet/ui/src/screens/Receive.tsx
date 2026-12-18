@@ -43,7 +43,11 @@ export function Receive() {
       return;
     }
     try {
-      setInv(await wallet.createinvoice(units));
+      const invoice = await wallet.createinvoice(units);
+      setInv(invoice);
+      // Issuing an invoice can retire the active address.
+      setRotated(undefined);
+      await addr.reload();
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -95,10 +99,9 @@ export function Receive() {
       {tab === "address" && (
         <Panel title="Receiving address">
           <p className="notice" style={{ marginBottom: 18 }}>
-            Your post-quantum (XMSS) address. It's <b>reusable</b> — safe for many incoming payments. Tap
-            <b> New address</b> only if you want a fresh address for unlinkability; it isn't required for safety.
-            Reusing it lets anyone link your incoming payments to each other; each new address avoids that, at the
-            cost of one more address every future restore has to rediscover.
+            {current?.at_reserve
+              ? "This address has reached its signing-key reserve. Choose New address for future payments."
+              : <>You can receive multiple payments at this address. For more privacy, choose <b>New address</b> after a payment appears on chain.</>}
           </p>
           <div className="grid2">
             <div>
@@ -114,7 +117,7 @@ export function Receive() {
               <ErrText msg={addr.err ?? rotErr} />
             </div>
             <div style={{ display: "grid", placeItems: "center" }}>
-              {current && <Qr value={current.address} size={188} />}
+              {current && !current.at_reserve && <Qr value={current.address} size={188} />}
             </div>
           </div>
         </Panel>

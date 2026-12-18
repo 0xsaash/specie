@@ -65,18 +65,17 @@ SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::fu
   if (path.empty())
     return SeedStoreMatch::Absent;
   std::error_code ec;
-  const bool present = std::filesystem::exists(path, ec);
-  if (ec)
-    return SeedStoreMatch::Unreadable;
-  if (!present)
+  const auto type = std::filesystem::symlink_status(path, ec).type();
+  if (type == std::filesystem::file_type::not_found)
     return SeedStoreMatch::Absent;
   std::vector<uint8_t> buf;
-  if (!read_file(path, buf) || buf.size() < 8 + 32)
+  if (type != std::filesystem::file_type::regular || !read_file(path, buf) ||
+      buf.size() < sizeof(MAGIC) + 32 + WALLET_MAC_LEN || std::memcmp(buf.data(), MAGIC, sizeof(MAGIC)) != 0)
     return SeedStoreMatch::Unreadable;
-  if (std::memcmp(buf.data(), MAGIC, 8) != 0)
-    return SeedStoreMatch::Foreign;
-  return std::memcmp(buf.data() + 8, store_fingerprint(seed_for).data(), 32) == 0 ? SeedStoreMatch::Match
-                                                                                  : SeedStoreMatch::Foreign;
+  const bool fingerprint_matches = std::memcmp(buf.data() + sizeof(MAGIC), store_fingerprint(seed_for).data(), 32) == 0;
+  if (wallet_mac_verify_strip(buf, seed_for))
+    return fingerprint_matches ? SeedStoreMatch::Match : SeedStoreMatch::Unreadable;
+  return fingerprint_matches ? SeedStoreMatch::Unreadable : SeedStoreMatch::Foreign;
 }
 
 // Encodes the replay blob in the frozen wire order shared with the node transaction.
@@ -359,6 +358,8 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
       throw;
     }
   }
+  if (floor_for_ && p.leaf < next_leaf_for(p.change, p.index))
+    throw std::runtime_error("requested signing leaf is below the address floor");
   map_[p] = Binding{dig, replay};
   try {
     // On failure the in-memory binding is erased: a retry must not emit a signature with nothing durable.

@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -73,8 +74,6 @@ public:
   // Generates the root for the next index ahead of need.
   OwnerRoot pregenerate_next();
   bool next_ready() const { return has_root(active_ + 1); }
-  // Advances the active index to the next one, which must already be generated.
-  void rotate();
 
   // Previews the active change address without persisting it.
   OwnerRoot peek_change_address();
@@ -109,14 +108,21 @@ public:
   // Returns the root of the branch's address at index 0.
   OwnerRoot branch_address(uint32_t change);
 
-  // Returns the active receive address, retiring it to a fresh tree once it reaches its reserve.
-  OwnerRoot active_receive_address();
+  // Reads the active receive cursor without creating a tree or advancing the index.
+  bool active_receive_at_reserve();
+
+  // Before elective or reserve-driven retirement, the caller must verify an on-chain receipt.
+  OwnerRoot active_receive_address(const std::function<void()>& require_receipt = {}, bool request_rotation = false);
 
   // Leaves left before the address's tree is exhausted.
   uint64_t leaves_remaining_at(uint32_t change, uint32_t index);
 
   // Every recorded owner root, receive and change.
   std::vector<OwnerRoot> all_roots() const;
+
+  const std::map<uint32_t, OwnerRoot>& allocated_roots(uint32_t change) const {
+    return change == 0 ? roots_ : change_roots_;
+  }
 
   // The allocated address indices of a branch.
   std::vector<uint32_t> allocated_indices(uint32_t change) const;
@@ -135,6 +141,7 @@ private:
   KeyManager(std::string dir, Bip39Seed seed, uint32_t account);
 
   SecretSeed seed_for(uint32_t change, uint32_t address_index) const;
+  XmssTree* load_tree(uint32_t change, uint32_t index, bool create_if_missing);
   std::string tree_path(uint32_t change, uint32_t index) const;
   uint32_t active_change_index();
   OwnerRoot change_root_for(uint32_t change_index);

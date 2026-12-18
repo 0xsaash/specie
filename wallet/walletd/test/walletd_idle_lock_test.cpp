@@ -208,7 +208,7 @@ int main() {
       "vaultstatus+getbalance polled every 40ms -> still locks at the threshold (require_unlocked is a gate, not activity)");
 
   std::printf("\nan unlock is itself activity: the tick never relocks a just-unlocked wallet\n");
-  sfs::remove(sfs::path(c.keys_dir) / "ranges.dat");
+  c.watchonly_path = (dir / "watchonly.bin").string();
   bool delayed_write = false;
   specie::wallet::set_crash_hook([&](const char*) {
     if (!delayed_write) {
@@ -218,7 +218,7 @@ int main() {
   });
   const bool reopened = unlock();
   specie::wallet::clear_crash_hook();
-  Check(delayed_write && reopened, "unlock completes after a range checkpoint slower than the idle threshold");
+  Check(delayed_write && reopened, "unlock completes after a manifest write slower than the idle threshold");
   specie::walletd::wallet_idle_lock_tick(c, IDLE_MS);
   Check(c.km != nullptr, "the first tick after the unlock does NOT lock (wallet_unlock reset the clock)");
 

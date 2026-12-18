@@ -45,6 +45,48 @@ int main() {
   const OwnerRoot A = mkowner(0xA1);
   const OwnerRoot B = mkowner(0xB2);
 
+  {
+    struct SwitchingChain : MockChainClient {
+      bool switch_at_two = false;
+      WBlock get_block(uint64_t height) override {
+        if (height == 2 && switch_at_two) {
+          switch_at_two = false;
+          reorg_to(0);
+          WBlock replacement;
+          replacement.height = 1;
+          replacement.hash = mktxid(0xB1);
+          add_block(replacement);
+          add_empty_blocks(1);
+        }
+        return MockChainClient::get_block(height);
+      }
+    } chain;
+
+    chain.add_empty_blocks(1);
+    WTx payment;
+    payment.outputs = {{1000000, A, mksalt(1)}};
+    WBlock paid;
+    paid.height = 1;
+    paid.hash = mktxid(0xA1);
+    paid.txs = {payment};
+    chain.add_block(paid);
+    CoinTracker tracker;
+    tracker.watch_owner(A);
+    tracker.sync(chain);
+    chain.add_empty_blocks(1);
+    chain.switch_at_two = true;
+    bool interrupted = false;
+    try {
+      tracker.sync(chain);
+    } catch (const std::runtime_error& error) {
+      interrupted = std::string(error.what()).find("CHAIN_SCAN_CHANGED") != std::string::npos;
+    }
+    CHECK_MSG(interrupted && tracker.last_scanned() == 1, "an unrelated child cannot advance the scan");
+    CHECK_MSG(tracker.sync(chain) == 2 && tracker.scanned_hash_at(1) == mktxid(0xB1) &&
+                  tracker.balance(2).confirmed == 0,
+              "retry disconnects the orphan and scans the replacement history");
+  }
+
   MockChainClient cli;
   CoinTracker t;
   t.watch_owner(A);
@@ -252,7 +294,7 @@ int main() {
     {
       WTx tx;
       tx.txid = mktxid(0xF1);
-      tx.inputs = {{commitC(100, A, sA1)}, {commitC(200, A, sA2)}};
+      tx.inputs = {{commitC(100, A, sA1), A, 3}, {commitC(200, A, sA2), A, 3}};
       tx.outputs = {{250, B, mksalt(0x52)}};
       WBlock b;
       b.height = 1;
@@ -267,7 +309,7 @@ int main() {
     {
       WTx tx;
       tx.txid = mktxid(0xF2);
-      tx.inputs = {{commitC(300, A, sA3)}, {commitC(400, B, sB1)}};
+      tx.inputs = {{commitC(300, A, sA3), A, 42}, {commitC(400, B, sB1), B, 0}};
       tx.outputs = {{650, A, mksalt(0x44)}};
       WBlock b;
       b.height = 2;
@@ -279,10 +321,15 @@ int main() {
     CHECK_MSG(t4.distinct_spend_txids_for(A) == 2, "chain_floor: cross-address tx = +1 to A (now 2)");
     CHECK_MSG(t4.distinct_spend_txids_for(B) == 1, "chain_floor: same cross-address tx = +1 to B (once, not twice)");
 
+    CHECK_MSG(t4.observed_leaf_floor(A, {{0, LEAF_CAPACITY}}) == 43, "gaps advance the floor past leaf 42");
+    CHECK_MSG(t4.observed_leaf_floor(A, {{0, 42}}) == 4, "a peer leaf at the range end is excluded");
+    CHECK_MSG(t4.observed_leaf_floor(B, {{0, LEAF_CAPACITY}}) == 1, "leaf zero belongs to its own address");
+
     c4.reorg_to(1);
     t4.sync(c4);
     CHECK_MSG(t4.distinct_spend_txids_for(A) == 1, "chain_floor: reorg-out drops A back to 1 (spent_txid cleared)");
-    CHECK_MSG(t4.distinct_spend_txids_for(B) == 0, "chain_floor: reorg-out drops B back to 0");
+    CHECK_MSG(t4.distinct_spend_txids_for(B) == 0, "reorg removes the active-chain spend");
+    CHECK_MSG(t4.observed_leaf_floor(A, {{0, LEAF_CAPACITY}}) == 43, "disconnect preserves observed signing leaves");
   }
 
   {

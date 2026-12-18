@@ -482,10 +482,6 @@ WBlock RealChainClient::get_block(uint64_t height) {
   WBlock blk;
   blk.height = height;
   from_hex_blockhash(hash_hex, blk.hash);
-  if (b.exists("previousblockhash"))
-    need_blockhash(b["previousblockhash"], blk.prev_hash, "getblock previousblockhash");
-  else
-    throw std::runtime_error("RealChainClient: getblock missing previousblockhash for height > 0");
   if (b.exists("time"))
     blk.time = b["time"].getInt<int64_t>();
   if (b.exists("mediantime"))
@@ -502,6 +498,7 @@ WBlock RealChainClient::get_block(uint64_t height) {
   const auto body_size = ReadCompactSize(reader, false);
   if (header.GetHash().GetHex() != hash_hex || body_size != reader.size())
     throw std::runtime_error("getblock: raw block identity or length mismatch");
+  from_hex_blockhash(header.hashPrevBlock.GetHex(), blk.prev_hash);
   specie::tx::BlockBody body;
   if (reader.empty() && !header.payloadRoot.IsNull())
     throw std::runtime_error("getblock: missing committed body");

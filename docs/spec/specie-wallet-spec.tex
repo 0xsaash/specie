@@ -421,10 +421,13 @@ new binding is
 taking the maximum of an empty set as $-1$. The result MUST satisfy $\ell_{\mathrm{next}} < \mathit{hi}$
 and MUST NOT be reduced to resolve a disagreement.
 
-The \emph{anti-rollback floor} is the maximum of: (i)~a durable, strictly monotonic device-local high-water
-leaf counter for the address written before signature release, and (ii)~for a device holding the whole tree
-$[0, 2^{H})$ alone, the count of distinct confirmed transactions that spent from the address. A device
-holding a carved sub-range MUST NOT fold the unscoped on-chain spend count into its sub-range floor.
+The \emph{anti-rollback floor} includes the device-local high-water cursor for the address and
+one plus the highest signing leaf observed in a confirmed spend from this address within the
+device's assigned ranges (zero if none). A peer's spend outside those ranges MUST NOT raise the
+device's floor. A spend from the address with an unavailable or invalid leaf index MUST block new
+bindings for that address until the scan can establish its floor. The wallet MUST persist observed
+floors and applied restore fences in the authenticated high-water record. A disconnect MUST NOT
+lower a recorded floor. The wallet MUST also raise the high-water cursor before releasing a new signature.
 
 Reconciliation with the handle cursor obeys two asymmetric rules for any new binding:
 \begin{itemize}[nosep,leftmargin=1.4em]
@@ -528,6 +531,11 @@ Two bindings for the same signing path with distinct $\dig$ values constitute a 
 the wallet MUST surface the alarm immediately, MUST freeze all coins at the affected owner, and MUST refuse
 all further signing on that path.
 
+Devices sharing a backup directory MUST publish to separate wallet- and device-specific files.
+On load, the wallet MUST authenticate and merge all available replicas for its wallet account and
+network. Before first broadcasting a newly signed transaction it MUST durably save the bindings
+to its configured replica. A failed save MUST leave the inputs bound and withhold the transaction.
+
 \paragraph{Freshness gate.}
 A signer MUST NOT create a new binding unless its vault replica's last successful sync checkpoint is within
 the staleness window $W$, where
@@ -538,11 +546,20 @@ W \ge \max(\text{mempool-expiry horizon},\ \text{practical reorg window})
 freshness gate so offline replay remains possible. When the gate fails, the signer MUST refuse new bindings
 (\texttt{StaleFreshness}), not merely warn.
 
+Each vault writer MUST authenticate its device identity, a strictly increasing sequence, and the height
+and hash of its last scanned block in each snapshot. It MUST reserve the sequence durably before export.
+A receiver MUST persist the greatest sequence it has observed per writer across restarts. To authorize
+Tier~1 recovery, a replica MUST come from another writer with a strictly newer sequence and a scan
+checkpoint matching the receiver's synchronized chain within $W$ blocks of its tip. Replicas with an
+unknown scan position or missing writer metadata, and previously observed or superseded sequences,
+remain eligible for union merge and conflict detection only. A receiver with no surviving history for a
+writer can check the chain position but cannot establish whether a later sequence exists.
+
 Successful-sync accounting depends on enrollment topology:
 \begin{itemize}[nosep,leftmargin=1.4em]
 \item \emph{Multi-device enrollment.} When another device is enrolled on any branch, only an imported
-  replica adopting at least one binding or range record not previously held locally advances the sync
-  checkpoint. Local writes and re-imports of identical bytes do not advance it (though they MAY be retained
+  replica that passes these writer and chain checks and supplies at least one binding or range record
+  previously absent locally advances the sync checkpoint to the writer's scanned height. Local writes and re-imports of identical bytes do not advance it (though they MAY be retained
   as backups).
 \item \emph{Sole-device tree.} When a device provably holds $[0, 2^{H})$ alone on every branch, its own
   durable replica write advances the sync checkpoint, and the gate MUST NOT refuse signing on staleness
@@ -552,6 +569,18 @@ Successful-sync accounting depends on enrollment topology:
   across sources and never moves backward. A newly initialized wallet with no checkpoint MAY grant one
   initial window of $W$ blocks and MUST persist that window's start height immediately.
 \end{itemize}
+
+\paragraph{Installation identity.}
+An installation MUST bind each seed to one network across its data directories and wallet accounts.
+It MUST refuse the seed on a different network before creating or replacing signing state.
+Opening a copy of a signing directory MUST require a new device identity. An additional signer
+MUST obtain authenticated grants on both branches. A sole surviving signer MAY reclaim primary
+authority by importing the mnemonic, explicitly confirming sole ownership, and completing a
+Tier-2 recovery scan through a synced tip on the reserved network. Known delegated ranges or
+an active signer on the installation MUST prevent the transfer. The installation MUST persist
+the recovery fences before activating the new identity and retiring prior tickets.
+An installation MUST retain enough state outside the signing directory to distinguish a copy
+from its original. Copying a directory MUST NOT duplicate authority over the original leaves.
 
 \section{Leaf-range claims}\label{sec:ranges}
 Per-device leaf ranges partition signing authority across devices sharing a seed (Wallet

@@ -30,8 +30,8 @@ std::optional<Hash> try_commit_of(uint64_t amount, const OwnerRoot& owner, const
 }
 }
 
-void CoinTracker::watch_owner(const OwnerRoot& owner) {
-  owners_.insert(owner);
+bool CoinTracker::watch_owner(const OwnerRoot& owner) {
+  return owners_.insert(owner).second;
 }
 
 // Drops watched owners not in keep, with their coins; returns how many owners were dropped.
@@ -42,6 +42,7 @@ size_t CoinTracker::retain_owners(const std::set<OwnerRoot>& keep) {
       ++it;
       continue;
     }
+    observed_leaves_.erase(*it);
     it = owners_.erase(it);
     ++dropped;
   }
@@ -50,6 +51,13 @@ size_t CoinTracker::retain_owners(const std::set<OwnerRoot>& keep) {
       ++it;
     else
       it = coins_.erase(it);
+  }
+  for (auto it = unindexed_spends_.begin(); it != unindexed_spends_.end();) {
+    std::erase_if(it->second, [&](const auto& owner) { return !keep.contains(owner); });
+    if (it->second.empty())
+      it = unindexed_spends_.erase(it);
+    else
+      ++it;
   }
   return dropped;
 }
@@ -74,10 +82,17 @@ void CoinTracker::process_block(const WBlock& b) {
       }
     }
   }
+  unindexed_spends_.erase(b.height);
   for (uint32_t pos = 0; pos < b.txs.size(); ++pos) {
     const auto& tx = b.txs[pos];
     for (uint32_t vin = 0; vin < tx.inputs.size(); ++vin) {
       const auto& input = tx.inputs[vin];
+      if (owners_.count(input.owner)) {
+        if (input.leaf_index && *input.leaf_index < LEAF_CAPACITY)
+          observed_leaves_[input.owner].insert(*input.leaf_index);
+        else
+          unindexed_spends_[b.height].insert(input.owner);
+      }
       const auto [first, end] = coins_.equal_range(input.commitment);
       auto candidate = end;
       for (auto it = first; it != end; ++it) {
@@ -119,6 +134,7 @@ void CoinTracker::process_block(const WBlock& b) {
         coin.txid = tx.txid;
         coin.vout = vout;
         coin.height = b.height;
+        coin.block_hash = b.hash;
         coin.coinbase = tx.coinbase;
         coin.slot = o.slot;
         coin.tx_position = pos;
@@ -146,6 +162,7 @@ void CoinTracker::process_block(const WBlock& b) {
 
 // Undoes everything the block at height did, for reorg rollback.
 void CoinTracker::disconnect_block(uint64_t height) {
+  unindexed_spends_.erase(height);
   coinbase_at_.erase(height);
   for (auto it = coins_.begin(); it != coins_.end();) {
     if (it->second.coinbase && height >= g_coinbase_maturity && it->second.height == height - g_coinbase_maturity)
@@ -177,16 +194,42 @@ void CoinTracker::scan_range(ChainClient& c, uint64_t from, uint64_t to) {
   (void)scan_range_until(c, from, to, std::chrono::steady_clock::time_point::max());
 }
 
+void CoinTracker::rescan_through(ChainClient& c, uint64_t tip) {
+  rewind_scan();
+  scan_range(c, 0, tip);
+  last_node_count_ = tip + 1;
+}
+
 uint64_t CoinTracker::scan_range_until(ChainClient& c,
                                        uint64_t from,
                                        uint64_t to,
                                        std::chrono::steady_clock::time_point deadline) {
+  Hash parent{};
+  if (from > 0 && from <= to) {
+    const auto prior = scanned_hash_at(from - 1);
+    parent = prior ? *prior : c.get_block_hash(from - 1);
+  }
   for (uint64_t h = from; h <= to; ++h) {
     if (h > from && std::chrono::steady_clock::now() >= deadline)
       break;
-    process_block(c.get_block(h));
+    const auto block = c.get_linked_block(h, parent);
+    process_block(block);
+    parent = block.hash;
   }
   return last_scanned_ >= 0 ? uint64_t(last_scanned_) : 0;
+}
+
+void CoinTracker::rewind_scan() {
+  coins_.clear();
+  coinbase_at_.clear();
+  for (auto& [comm, inv] : invoices_) {
+    (void)comm;
+    inv.paid = false;
+    inv.paid_height = 0;
+  }
+  unindexed_spends_.clear();
+  block_hashes_.clear();
+  last_scanned_ = -1;
 }
 
 // Rolls back reorged blocks then scans forward, bounded by max_blocks and deadline.
@@ -210,15 +253,7 @@ uint64_t CoinTracker::sync(ChainClient& c, uint64_t max_blocks, std::chrono::ste
         if (reorg_log_)
           reorg_log_("reorg deeper than REORG_TRACK_DEPTH (" + std::to_string(REORG_TRACK_DEPTH) + ") below height " +
                      std::to_string(h) + " — forcing a full rescan from genesis");
-        coins_.clear();
-        coinbase_at_.clear();
-        for (auto& [comm, inv] : invoices_) {
-          (void)comm;
-          inv.paid = false;
-          inv.paid_height = 0;
-        }
-        block_hashes_.clear();
-        last_scanned_ = -1;
+        rewind_scan();
       }
       break;
     }
@@ -270,6 +305,13 @@ std::vector<Coin> CoinTracker::spendable(uint64_t tip) const {
   return out;
 }
 
+bool CoinTracker::has_chain_receipt(const OwnerRoot& owner, ChainClient& chain) const {
+  for (const auto& [commitment, coin] : coins_)
+    if (coin.owner == owner && coin.height < last_node_count_ && chain.get_block_hash(coin.height) == coin.block_hash)
+      return true;
+  return false;
+}
+
 size_t CoinTracker::live_count(const Hash& commitment) const {
   const auto [first, end] = coins_.equal_range(commitment);
   return std::count_if(first, end, [](const auto& item) { return !item.second.spent; });
@@ -296,6 +338,28 @@ std::vector<Coin> CoinTracker::coins() const {
   for (const auto& [c, coin] : coins_)
     out.push_back(coin);
   return out;
+}
+
+uint64_t CoinTracker::observed_leaf_floor(const OwnerRoot& owner, const std::vector<LeafRange>& ranges) const {
+  const auto it = observed_leaves_.find(owner);
+  if (it == observed_leaves_.end())
+    return 0;
+  uint64_t floor = 0;
+  for (const auto& range : ranges) {
+    const auto end = it->second.lower_bound(range.hi);
+    if (end != it->second.begin()) {
+      const auto leaf = *std::prev(end);
+      if (range.contains(leaf))
+        floor = std::max(floor, uint64_t(leaf) + 1);
+    }
+  }
+  return floor;
+}
+
+bool CoinTracker::has_unindexed_spend(const OwnerRoot& owner) const {
+  return std::any_of(unindexed_spends_.begin(), unindexed_spends_.end(), [&](const auto& entry) {
+    return entry.second.count(owner);
+  });
 }
 
 // Counts distinct spending txids for an owner, a lower bound on leaves consumed.

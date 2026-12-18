@@ -6,6 +6,7 @@
 // checksum is recomputed so only the network decode can catch it.
 // Pure value logic: no keygen and no ABI.
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/keychain_manifest.h"
 #include "specie/wallet/sha256.h"
 
@@ -77,6 +78,21 @@ int main() {
   const auto eb = serialize_manifest(e);
   const auto ebk = deserialize_manifest(eb);
   Check(ebk.has_value() && ebk->roots.empty() && ebk->net == Network::Regtest, "empty-roots round-trip");
+
+  {
+    KeychainManifest bad = m;
+    for (int b = 0; b < 4; ++b)
+      bad.roots[1].owner[b] = uint8_t(WORD_FIELD_PRIME >> (8 * b));
+    Check(!deserialize_manifest(serialize_manifest(bad)).has_value(),
+          "non-canonical owner root (limb == P) -> rejected even with valid checksum");
+
+    KeychainManifest ok = m;
+    const uint32_t max_canon = WORD_FIELD_PRIME - 1;
+    for (int b = 0; b < 4; ++b)
+      ok.roots[1].owner[b] = uint8_t(max_canon >> (8 * b));
+    Check(deserialize_manifest(serialize_manifest(ok)).has_value(),
+          "canonical owner root (limb == P - 1) -> accepted (control)");
+  }
 
   std::printf("\n%s: %d failure(s)\n", g_fail ? "FAILED" : "OK", g_fail);
   return g_fail ? 1 : 0;
