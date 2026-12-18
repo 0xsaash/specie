@@ -352,7 +352,7 @@ the \src{formal/instances/RefChainCompleteTip.lean}{reference decoder}.
 
 These two parent measurements appear as public field elements. To
 represent their integer values exactly, the
-\href{history-local.lean}{history theorem} requires the particular
+history theorem requires the particular
 parent body \(b_p\) to satisfy
 \[
  \mathrm{payloadVBytes}(b_p)<p,\qquad \mathrm{feeLoad}(b_p)<p.
@@ -455,7 +455,7 @@ lie outside this comparison. The extraction relies on the Rust symbolic
 evaluator. We rebuilt the recursive proof circuit for Specie's
 production network (mainnet) and its local regression-test network
 (regtest). In each case, the verification key and circuit parameters
-matched those recorded in the repository\footnote{\nolinkurl{prover/fold/specie-fold/tests/fold_vk_pin.rs}}.
+matched those recorded in the repository.
 The repository includes two aggregate proofs for each network configuration.
 Each covers a test chain through its second block after genesis and occupies
 415,457 bytes in serialized form, including the five-byte prefix.
@@ -472,7 +472,7 @@ reconstruction. Every equation held on every row of all four examples.
 Both evaluations used the exported public inputs and the fixed columns
 from the modeled layout. The first used Rust's values for all witness
 cells. In the second, Python evaluated the modeled builder's column
-formulas\footnote{\nolinkurl{formal/Specie/Machines/ColBuilder.lean}} and recomputed an inverse used to test for zero. We measured
+formulas and recomputed an inverse used to test for zero. We measured
 single-cell sensitivity on a subset of 1,871 named regional equations. They
 read 1,619 witness columns directly. Python recomputed 1,314 and
 copied 305 from Rust. Of the 305 copied columns, 192 hold hash
@@ -518,7 +518,7 @@ amount to its output row. On that row the floor comparison is active.
 The bit equations bound the two limbs, and the borrow equations with
 zero final borrow give an output amount of at least 21,000.
 
-For the ordinary spend, the Rust evaluator\footnote{\nolinkurl{prover/validity/tests/block_all_constraints_on_trace.rs}} checked a standalone block trace at
+For the ordinary spend, the Rust evaluator checked a standalone block trace at
 the production Merkle tree depth of 30. Three operations occupied 32
 rows each, and padding brought the trace to 128 rows. All 6,938 block
 equations held on every row, including the first and last rows and the
@@ -611,7 +611,7 @@ withdrawal. The sole premise for release acceptance is that the foreign
 burn proof verifies under the identified key for the stated burn.
 
 Separate from the Lean kernel development and the Aeneas body decoder,
-an on-demand Verus suite (\nolinkurl{formal/verus/}) checks arithmetic
+an on-demand Verus suite checks arithmetic
 safety and invariants on the Rust reference and fold code under
 \texttt{--no-cheating} with zero trusted escapes. Twenty-two distinct
 loop-free Rust functions---including \fld{base_fee_next},
@@ -641,12 +641,12 @@ its change output also meeting the 21,000-unit floor). We amended the
 formal validity rules in all three cases.
 
 The C++ node enforces all three rules. Its
-lock validator\footnote{\nolinkurl{node/consensus/ledger.hpp}}
+lock validator
 requires exactly one ordinary output and checks the minimum lock amount and
-change floor. Its block validator\footnote{\nolinkurl{node/consensus/ledger.hpp}}
+change floor. Its block validator
 rejects an ordinary spend following a lock or registration and enforces the
 32-operation bridge ceiling. In the
-C++ tests\footnote{\nolinkurl{node/test/consensus/reference/check_ledger.cpp}},
+C++ tests,
 locks with zero or two outputs were rejected, a spend followed by a
 lock or registration was accepted, and reversing the order
 caused both blocks to be rejected.
@@ -755,11 +755,11 @@ takes the hash, signature and bridge operations as parameters. Across
 the modules used by the two results, hand-maintained theorem statements
 and bodies occupy 61,645 lines, about 176 per line of this interface.
 
-The Rust extractor\footnote{\nolinkurl{prover/validity/tests/pq_w24_constraint_extract.rs}}
+The Rust extractor
 emits Lean definitions of circuit equations and lemmas identifying
 individual constraints. Python scripts generate proofs that the
-constructed trace columns satisfy their equations\footnote{\nolinkurl{ci/lean/gen_col_builder.py}}
-and that their values lie within the prescribed ranges\footnote{\nolinkurl{ci/lean/gen_canon_range.py}}.
+constructed trace columns satisfy their equations
+and that their values lie within the prescribed ranges.
 Lean's kernel checks each proof against its stated hypotheses and
 definitions. The evidence that the modeled layout and equations match
 the Rust block circuit comes from the symbolic extraction and comparisons
@@ -892,8 +892,7 @@ Proceedings of the ACM on Programming Languages, 7 (PLDI), article 168, 2023.
 \bibitem{clean} zkSecurity and contributors.
 \href{https://github.com/Verified-zkEVM/clean/tree/6f1214cc4619e324c3a32e94dea216c7cacb769e}{\emph{Clean}}, a Lean circuit language. 17 February 2026. \url{https://github.com/Verified-zkEVM/clean}.
 \bibitem{rust-block-limits} The Specie Developers.
-\emph{Rust block transaction circuit}\footnote{\nolinkurl{prover/validity/src/air/block_tx24.rs}}.
-\fld{block_tx24.rs}.
+\emph{Specie reference implementation: block transaction circuit}. 2026.
 \bibitem{cairo} Jeremy Avigad, Lior Goldberg, David Levit, Yoav Seginer
 and Alon Titelman.
 \href{https://doi.org/10.1145/3497775.3503675}{\emph{A Verified Algebraic Representation of Cairo Program Execution}}.
@@ -1186,7 +1185,7 @@ Coinbase salts, state encoding and registration identifier & \fld{hsalt} \fld{RC
 \endgroup
 
 \subsection{Soundness}
-In \fld{Specie.Block.BlockFromFieldEvents}\footnote{\nolinkurl{formal/Specie/Block/BlockFromFieldEvents.lean}}, the conclusion gives
+In \fld{Specie.Block.BlockFromFieldEvents}, the conclusion gives
 \fld{ValidBlock} for the state obtained by execution and \fld{RingInv}
 for the updated reward ring. The listing gives the soundness declaration with source comments omitted. This field-event declaration constructs \fld{CryptoAssumptions}
 and passes its structural fields to \fld{validBlock_scaffold}.
