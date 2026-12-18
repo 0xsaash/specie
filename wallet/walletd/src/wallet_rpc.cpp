@@ -1375,21 +1375,25 @@ struct Replicas {
   bool own = false;
 };
 
+std::optional<VaultContent> read_vault_file(const sfs::path& file, const Seed& key, bool optional_foreign) {
+  const auto type = sfs::symlink_status(file).type();
+  if (type == sfs::file_type::not_found)
+    return std::nullopt;
+  std::vector<uint8_t> bytes;
+  if (type != sfs::file_type::regular || read_file_status(file.string(), bytes) != ReadStatus::Ok)
+    throw std::runtime_error("signing-range vault is unreadable: " + file.string());
+  auto replica = Vault::open(key, bytes);
+  if (!replica && !optional_foreign)
+    throw std::runtime_error("signing-range vault is unreadable or unauthenticated: " + file.string());
+  return replica;
+}
+
 Replicas read_replicas(const WalletContext& w, const sfs::path& own, bool include_legacy = false) {
   Replicas result;
   auto read = [&](const sfs::path& file, bool optional_foreign) {
-    std::vector<uint8_t> bytes;
-    const auto type = sfs::symlink_status(file).type();
-    if (type == sfs::file_type::not_found)
+    auto replica = read_vault_file(file, w.vault_key, optional_foreign);
+    if (!replica)
       return false;
-    if (type != sfs::file_type::regular || read_file_status(file.string(), bytes) != ReadStatus::Ok)
-      throw std::runtime_error("signing-range vault is unreadable: " + file.string());
-    auto replica = Vault::open(w.vault_key, bytes);
-    if (!replica) {
-      if (optional_foreign)
-        return false;
-      throw std::runtime_error("signing-range vault is unreadable or unauthenticated: " + file.string());
-    }
     result.contents.push_back(std::move(*replica));
     return true;
   };
@@ -1926,7 +1930,10 @@ RPCMethod enroldevice() {
       "grantee's record is added and replicated through the vault (records are write-once: this device's own\n"
       "record is not rewritten — its effective interval shrinks by the slice).\n",
       {
-          {"device_id", RPCArg::Type::STR, RPCArg::Optional::NO, "the NEW device's id (its keys_dir/device_id)"},
+          {"device_id",
+           RPCArg::Type::STR,
+           RPCArg::Optional::NO,
+           "the new device ID reported by importmnemonic or unlock"},
           {"leaves", RPCArg::Type::NUM, RPCArg::Default{16384}, "leaves to grant per branch"},
       },
       RPCResult{RPCResult::Type::OBJ,
@@ -4426,8 +4433,9 @@ RPCMethod importmnemonic() {
         RPCArg::Optional::OMITTED,
         "confirm this is the ONLY device holding this phrase (default false — refused for a new seed). Without "
         "it, a restore that would claim the whole signing tree is refused (SECOND_DEVICE_UNCONFIRMED) to "
-        "prevent two devices double-signing. On a moved sole wallet, this authorizes reclaiming primary "
-        "after a full recovery scan against a synced node. Retire all older copies."}},
+        "prevent two devices double-signing. For a second device, place the existing wallet's vault.bin in the "
+        "new wallet directory and retry with its grants on both branches. On a moved sole wallet, this authorizes "
+        "reclaiming primary after a full recovery scan against a synced node. Retire all older copies."}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
@@ -4893,7 +4901,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   return res;
 }
 
-static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, bool sole_device);
+static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, DeviceRegistration mode);
 
 bool restore_from_mnemonic(WalletContext& w,
                            std::string mnemonic,
@@ -4902,6 +4910,7 @@ bool restore_from_mnemonic(WalletContext& w,
                            bool overwrite,
                            bool sole_device) {
   mnemonic = specie::wallet::bip39_canonicalize(mnemonic);
+  ScopeWipe wipe_mnemonic(mnemonic);
   if (!specie::wallet::bip39_validate(mnemonic)) {
     sodium_memzero(mnemonic.data(), mnemonic.size());
     err = "invalid recovery phrase (unknown word or bad checksum)";
@@ -4946,10 +4955,23 @@ bool restore_from_mnemonic(WalletContext& w,
       break;
     }
   }
-  const bool prior_wallet_exists =
-      (!w.seed_path.empty() && std::filesystem::exists(w.seed_path)) || datadir_has_history(w);
-  const bool need_overwrite = !same_seed && prior_wallet_exists && !overwrite;
-  const bool need_sole = !same_seed && !sole_device;
+  const bool sealed_wallet = has_state_file(w.seed_path);
+  const bool prior_wallet_exists = sealed_wallet || datadir_has_history(w);
+  bool enrol_from_vault = false;
+  // A copied vault is independent of any wallet already sealed in this directory.
+  // Enrolment preserves local state and can resume after an interrupted import.
+  const bool pending_import =
+      has_state_file(restore_pending_path(w)) && has_state_file((sfs::path(w.keys_dir) / "device.ticket").string());
+  if (!same_seed && !sole_device && !sealed_wallet && (!prior_wallet_exists || pending_import) && !w.keys_dir.empty() &&
+      !w.signing_installation().empty()) {
+    const auto path = sfs::path(w.keys_dir).parent_path() / "vault.bin";
+    auto key = derive_vault_key(master);
+    ScopeWipe wipe_key(key);
+    enrol_from_vault = read_vault_file(path, key, true).has_value();
+  }
+  const bool replace_local_state = !same_seed && !enrol_from_vault;
+  const bool need_overwrite = replace_local_state && prior_wallet_exists && !overwrite;
+  const bool need_sole = replace_local_state && !sole_device;
   if (need_overwrite || need_sole) {
     sodium_memzero(payload.data(), payload.size());
     sodium_memzero(mnemonic.data(), mnemonic.size());
@@ -4979,7 +5001,7 @@ bool restore_from_mnemonic(WalletContext& w,
     return false;
   }
   std::error_code ec;
-  if (!same_seed && !w.recovered_path.empty()) {
+  if (replace_local_state && !w.recovered_path.empty()) {
     try {
       specie::wallet::atomic_write(restore_pending_path(w), std::vector<uint8_t>{'1'});
     } catch (const std::exception& e) {
@@ -4989,7 +5011,7 @@ bool restore_from_mnemonic(WalletContext& w,
       return false;
     }
   }
-  if (!same_seed) {
+  if (replace_local_state) {
     if (!w.keys_dir.empty()) {
       std::filesystem::remove(range_store_path(w));
       std::filesystem::remove(sfs::path(w.keys_dir) / "device_id");
@@ -5069,17 +5091,20 @@ bool restore_from_mnemonic(WalletContext& w,
     if (!w.fence_applied_path.empty())
       std::filesystem::remove(w.fence_applied_path, ec);
     w.restore_fence_applied = false;
-  } else {
+  } else if (same_seed) {
     wlog(LogLevel::Info,
          "importmnemonic",
          "same-seed re-import — preserving used-key freeze, bindings, cursors, and vault (no wipe)");
   }
-  if (!same_seed)
+  if (replace_local_state)
     specie::wallet::at_rest_write(w.seed_path, passphrase, payload);
   sodium_memzero(mnemonic.data(), mnemonic.size());
   auto unlock_seed = master;
   ScopeWipe wipe_unlock(unlock_seed);
-  if (!unlock_seed_wallet(w, unlock_seed, err, sole_device))
+  const auto registration = enrol_from_vault ? DeviceRegistration::Enrol
+                            : sole_device    ? DeviceRegistration::Reclaim
+                                             : DeviceRegistration::Open;
+  if (!unlock_seed_wallet(w, unlock_seed, err, registration))
     return false;
   const bool reclaim = w.installation_device && w.installation_device->reclaiming;
   try {
@@ -5094,7 +5119,7 @@ bool restore_from_mnemonic(WalletContext& w,
         sfs::remove(w.vault_synced_path);
       sync_directory(sfs::path(w.recovered_path).parent_path().string());
     }
-    if (same_seed)
+    if (!replace_local_state)
       specie::wallet::at_rest_write(w.seed_path, passphrase, payload);
     if (reclaim)
       finish_wallet_reclaim(*w.installation_device, w.keys_dir, master, w.net);
@@ -5255,10 +5280,10 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     return false;
   }
   ScopeWipe wipe_seed(*seed_opt);
-  return unlock_seed_wallet(w, *seed_opt, err, false);
+  return unlock_seed_wallet(w, *seed_opt, err, DeviceRegistration::Open);
 }
 
-static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, bool sole_device) {
+static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, DeviceRegistration mode) {
   if (specie::walletd::is_demo_seed(seed.data(), seed.size()) && w.net != specie::wallet::Network::Regtest &&
       !w.allow_insecure_seed) {
     sodium_memzero(seed.data(), seed.size());
@@ -5272,7 +5297,11 @@ static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& e
   const bool creation_state_before_unlock = datadir_in_creation_state(w);
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
-      w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net, sole_device);
+      w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net, mode);
+    // Keep recovery pending before autoload can consume a peer checkpoint. The
+    // ticket is already durable so a failed grant check can retry the same ID.
+    if (mode == DeviceRegistration::Enrol && !w.recovered_path.empty())
+      atomic_write(restore_pending_path(w), std::vector<uint8_t>{'1'});
     w.km_store =
         std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(w.keys_dir, seed, w.account));
     w.vault_key = specie::wallet::derive_vault_key(seed);
@@ -5283,7 +5312,7 @@ static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& e
     w.km = w.km_store.get();
     const uint32_t first_index = w.km->active_index();
     const bool fresh_keygen = !w.km->has_root(first_index);
-    build_bind_signer(w, first_index);
+    build_bind_signer(w, first_index, mode == DeviceRegistration::Enrol);
     if (const std::string fp_path = seed_fp_path(w); !fp_path.empty()) {
       std::vector<uint8_t> old_fp;
       try {
@@ -5497,7 +5526,7 @@ static bool whole_tree_claim(const RangeRecord& r, const std::string& owner) {
   return r.device_id == owner && r.range.lo == 0 && r.range.hi == LEAF_CAPACITY;
 }
 
-void build_bind_signer(WalletContext& w, uint32_t initial_receive_index) {
+void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants) {
   if (!w.km_store)
     return;
   load_used(w);
@@ -5603,7 +5632,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index) {
     changed_ticket = status != ReadStatus::Ok || std::string(display_id.begin(), display_id.end()) != w.device_id;
     if (identity.primary && status == ReadStatus::Ok && changed_ticket)
       throw std::runtime_error("wallet device_id does not match the registered primary signer");
-    if (!identity.primary && !identity.reclaiming) {
+    if (require_grants || (!identity.primary && !identity.reclaiming)) {
       auto granted = [&](const std::vector<RangeRecord>& records) {
         return !effective_ranges(records, w.device_id, 0).empty() && !effective_ranges(records, w.device_id, 1).empty();
       };
@@ -5616,7 +5645,8 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index) {
           throw std::runtime_error("DEVICE_ENROLMENT_REQUIRED: enrol device " + w.device_id +
                                    " from an active wallet using enroldevice, place its authenticated vault at " +
                                    w.vault_path +
-                                   " and retry unlock. If this is the only surviving wallet, "
+                                   (require_grants ? " and retry importmnemonic. " : " and retry unlock. ") +
+                                   "If this is the only surviving wallet, "
                                    "use importmnemonic with sole_device=true and a synced node to reclaim it.");
       }
     }
@@ -5630,7 +5660,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index) {
   load_vault_synced(w);
   load_vault_fresh(w);
   load_replica_set(w, replicas);
-  const bool needs_grant = w.installation_device && !w.installation_device->primary && !reclaiming;
+  const bool needs_grant = require_grants || (w.installation_device && !w.installation_device->primary && !reclaiming);
   // Enrolment checks every allocated signing tree before issuing the first ranges.
   // Make the initial receive root visible to that check after authenticating the vaults.
   if (!w.km->has_root(initial_receive_index))

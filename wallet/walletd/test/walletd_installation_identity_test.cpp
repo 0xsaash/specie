@@ -109,6 +109,96 @@ static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc&
   replacement.lock();
 }
 
+static void check_phrase_enrolment(const sfs::path& base, const std::string& phrase, Rpc& rpc) {
+  FakeChain chain;
+  Device first, peer;
+  first.setup("first", base / "first", bip39_to_seed(phrase), chain, rpc, "");
+  first.ctx.installation_dir = base / "first-installation";
+  if (!first.unlock()) {
+    Check(false, "open the existing signer");
+    return;
+  }
+  const auto dir = base / "peer";
+  sfs::create_directories(dir / "keys");
+  auto open_peer = [&](Device& d) {
+    d.reopen("peer", dir, chain, rpc, "");
+    d.ctx.installation_dir = base / "peer-installation";
+  };
+  open_peer(peer);
+  std::string error;
+  auto restore = [&](Device& d) {
+    UniValue p(UniValue::VARR);
+    p.push_back(phrase);
+    p.push_back(PASS);
+    return rpc.call(d.ctx, "importmnemonic", std::move(p), error).isObject();
+  };
+  const auto backup = first.own_blob();
+  auto damaged = backup;
+  damaged.back() ^= 1;
+  atomic_write(peer.ctx.vault_path, damaged);
+  Check(!restore(peer) && error.starts_with("SECOND_DEVICE_UNCONFIRMED") && peer.own_blob() == damaged &&
+            !sfs::exists(dir / "keys/device.ticket"),
+        "an unauthenticated backup cannot authorize enrolment");
+
+  atomic_write(peer.ctx.vault_path, backup);
+  const bool refused = !restore(peer);
+  const auto id = peer.ctx.device_id;
+  Check(refused && error.starts_with("DEVICE_ENROLMENT_REQUIRED") && id.size() == 32 &&
+            error.find(id) != std::string::npos && !peer.ctx.signer && !sfs::exists(peer.ctx.seed_path) &&
+            peer.own_blob() == backup,
+        "the first import preserves the vault and returns the pending device ID");
+  if (id.empty())
+    return;
+  Device retry;
+  open_peer(retry);
+  Check(!restore(retry) && error.find(id) != std::string::npos && retry.ctx.device_id == id && !retry.ctx.signer,
+        "a cold retry reports the same ID");
+  UniValue grant(UniValue::VARR);
+  grant.push_back(id);
+  grant.push_back(2048);
+  const auto granted = rpc.call(first.ctx, "enroldevice", std::move(grant), error);
+  Check(granted.isObject() && granted["granted"].size() == 2, "the original wallet grants both branches");
+  const auto complete = first.own_blob();
+  auto partial = Vault::open(first.ctx.vault_key, complete);
+  if (!partial) {
+    Check(false, "open the granted backup");
+    return;
+  }
+  std::erase_if(partial->ranges, [&](const auto& r) { return r.device_id == id && r.change == 1; });
+  atomic_write(retry.ctx.vault_path, Vault::seal(first.ctx.vault_key, *partial));
+  Check(!restore(retry) && error.starts_with("DEVICE_ENROLMENT_REQUIRED") && !retry.ctx.signer &&
+            !sfs::exists(retry.ctx.seed_path),
+        "a receive-only grant leaves the new wallet locked");
+
+  atomic_write(retry.ctx.vault_path, complete);
+  const bool restored = restore(retry);
+  Check(restored && retry.ctx.device_id == id && !retry.whole_tree_claim() && !retry.ctx.vault_synced &&
+            retry.ctx.installation_device && !retry.ctx.installation_device->primary,
+        "phrase import uses the peer grants without a sole-device declaration: " + error);
+  if (!restored)
+    return;
+  retry.restart();
+  if (!retry.ctx.signer)
+    return;
+  for (uint32_t branch : {0U, 1U}) {
+    Check(retry.ctx.signer->next_leaf_for(branch, 0) == LEAF_CAPACITY - 2048 &&
+              first.ctx.signer->next_leaf_for(branch, 0) < LEAF_CAPACITY - 2048,
+          "restart preserves disjoint leaves on branch " + std::to_string(branch));
+  }
+  retry.lock();
+
+  // A genuine incoming vault is not evidence that the installed seed is replaceable.
+  Device other;
+  other.setup("different wallet", base / "other", bip39_to_seed(phrase, "other"), chain, rpc, "");
+  other.ctx.installation_dir = base / "other-installation";
+  atomic_write(other.ctx.vault_path, complete);
+  std::vector<uint8_t> before, after;
+  Check(read_file(other.ctx.seed_path, before) && !restore(other) && error.starts_with("IMPORT_OVERWRITE_NOT_ARMED") &&
+            read_file(other.ctx.seed_path, after) && before == after && other.own_blob() == complete,
+        "the staged backup cannot bypass replacement consent for another sealed wallet");
+  first.lock();
+}
+
 int main() {
   const auto base = sfs::temp_directory_path() / ("wallet-installation-" + std::to_string(getpid()));
   sfs::create_directories(base);
@@ -118,6 +208,7 @@ int main() {
   const auto seed = bip39_to_seed(phrase);
   FakeChain chain;
   Rpc rpc;
+  check_phrase_enrolment(base / "phrase-enrolment", phrase, rpc);
   check_reclaim(base / "reclaim", phrase, rpc, false);
   check_reclaim(base / "shared-reclaim", phrase, rpc, true);
   Device original;

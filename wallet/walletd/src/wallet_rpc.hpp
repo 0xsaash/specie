@@ -247,7 +247,7 @@ void persist_origin_fresh(const WalletContext& w, bool first_keygen, bool creati
 bool should_arm_unknown_provenance(bool provenance_unknown, int64_t recovered_height);
 
 // Builds the bind-once signer over the key manager and loads saved bindings.
-void build_bind_signer(WalletContext& w, uint32_t initial_receive_index);
+void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants = false);
 
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
 void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);

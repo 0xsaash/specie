@@ -28,13 +28,15 @@ void reserve_wallet_network(const std::filesystem::path& directory,
                             wallet::Network network,
                             const std::filesystem::path& existing_keys = {});
 
+enum class DeviceRegistration { Open, Enrol, Reclaim };
+
 // The local ticket travels with backups. Its placement and the primary device ID
 // are verified against the installation record before a signer uses either.
 SigningIdentity register_wallet_device(const std::filesystem::path& directory,
                                        const std::filesystem::path& keys,
                                        const wallet::Bip39Seed& seed,
                                        wallet::Network network,
-                                       bool sole_device = false);
+                                       DeviceRegistration mode = DeviceRegistration::Open);
 
 // Publish the successor only after the recovery scan and its fences are durable.
 void finish_wallet_reclaim(SigningIdentity& identity,

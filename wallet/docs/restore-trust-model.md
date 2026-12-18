@@ -20,6 +20,13 @@ directory inode identify the local directory. The old device keeps its grants.
 3. Retry unlock on the copy. It can select leaves in its new ranges. The ID in the refusal stays
    the same across retries at that location.
 
+To add a device from the recovery phrase, copy the existing signer's current vault to
+`vault.bin` in the new wallet data directory. Start walletd on the original network and run
+`importmnemonic` with the phrase and a new passphrase. Leave `sole_device` at its default.
+The first import reports the new device ID. Grant that ID leaves on both branches with
+`enroldevice` on the existing signer, replace the new device's `vault.bin` with the updated
+copy, and retry the import. Complete the recovery scan before spending.
+
 If you moved or restored your **only** signing wallet, lock any wallet processes using the seed.
 In the moved directory, run `importmnemonic` with the original phrase, the desired passphrase
 and `sole_device=true`. The same procedure works in an empty directory on the original network.
