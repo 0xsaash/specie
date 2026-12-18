@@ -1586,10 +1586,16 @@ header identifier (Def.~\ref{def:hdrid}). A Bitcoin anchor is an output script
 \mathrm{U8}(\valBTCAnchorVersion)\Vert\mathrm{LE64}(H)\Vert\mathit{id}_H,
 \]
 with no trailing opcode or byte. The first two bytes encode \texttt{OP\_RETURN} and the
-minimal direct push of the $\valBTCAnchorPayloadBytes$-byte payload.
+minimal direct push of the $\valBTCAnchorPayloadBytes$-byte payload. The $4$-byte magic binds
+each anchor to its Specie network (\texttt{SPCA} on mainnet, \texttt{SPCT} on testnet,
+\texttt{SPCR} on regtest); outputs carrying another network's magic are ignored. When a
+Bitcoin transaction contains multiple outputs matching the node's network magic, every such
+output is evaluated.
 
 A node accepts an anchor only after it has verified the transaction identifier and Merkle
-inclusion against the greatest-work valid Bitcoin-mainnet header chain and
+inclusion against the greatest-work valid Bitcoin-mainnet header chain (enforcing proof of work,
+retarget difficulty, block version $\ge 4$, median-time-past, and the $2$-hour future-time bound)
+and
 \[
 h_{\rm btc,tip}-h_{\rm btc,anchor}+1\ge\valBTCAnchorConfirmations.
 \]
@@ -2281,9 +2287,9 @@ Table~\ref{tab:consts} lists the consensus values. Network-specific parameters a
 by the network definition.
 
 \paragraph{Normative artifact bundle.}
-% SPEC_ARTIFACT_BUNDLE_SHA256: 1d32b115fbdaa1843efec833ae0aa1c92b2e3d16cc645f0e184fc0e5dcf8c28b
+% SPEC_ARTIFACT_BUNDLE_SHA256: b547fa8b3f6d5319295296c21ce635745f3a055c63e4c38cce62e95f1ccc230c
 Bundle version $5$ has manifest SHA-256
-\begin{center}\small\texttt{1d32b115fbdaa1843efec833ae0aa1c92b2e3d16cc645f0e184fc0e5dcf8c28b}\end{center}
+\begin{center}\small\texttt{b547fa8b3f6d5319295296c21ce635745f3a055c63e4c38cce62e95f1ccc230c}\end{center}
 and is enumerated in \path{docs/spec/spec-artifacts.json}, which records the
 specification, rules and export versions and the exact SHA-256 and byte length of each
 file. The listed files and stated scopes are normative; unlisted files are not.

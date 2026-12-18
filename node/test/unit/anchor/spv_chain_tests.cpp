@@ -271,4 +271,74 @@ BOOST_AUTO_TEST_CASE(mainnet_default_anchor_checkpoint_is_a_valid_root) {
   BOOST_CHECK_EQUAL(chain.TipHeight(), height);
 }
 
+BOOST_AUTO_TEST_CASE(rejects_bad_version_mtp_and_future_time_allows_mainnet_retarget_rollback) {
+  const uint32_t interval = 4;
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const BtcHeader cp = Checkpoint(pl);
+  SpvHeaderChain chain(cp, 0, SpvChainParams{pl, interval});
+  const int64_t now = 1005000;
+
+  // Version < 4 is rejected as BadVersion.
+  BtcHeader bad_ver = Mine(cp.Hash(), kEasyBits, 1000600, 91, pl);
+  bad_ver.version = 3;
+  bad_ver.nonce = 0;
+  while (!CheckHeaderPoW(bad_ver, pl))
+    ++bad_ver.nonce;
+  BOOST_CHECK(chain.AddHeader(bad_ver, now) == SpvHeaderChain::Accept::BadVersion);
+
+  // Timestamp <= MTP (checkpoint time = 1000000) is rejected as BadTime.
+  const BtcHeader bad_mtp = Mine(cp.Hash(), kEasyBits, 1000000, 92, pl);
+  BOOST_CHECK(chain.AddHeader(bad_mtp, now) == SpvHeaderChain::Accept::BadTime);
+
+  // Timestamp > now + 2h is rejected as BadTime (blocks single-boundary far-future 4x easing).
+  const BtcHeader bad_future =
+      Mine(cp.Hash(), kEasyBits, static_cast<uint32_t>(now + kMaxFutureBlockTimeSeconds + 1), 93, pl);
+  BOOST_CHECK(chain.AddHeader(bad_future, now) == SpvHeaderChain::Accept::BadTime);
+
+  // Build 3 valid headers up to the retarget boundary, with h3 advanced so MTP(h3) < h3.time - 600.
+  const BtcHeader h1 = Mine(cp.Hash(), kEasyBits, 1000600, 94, pl);
+  const BtcHeader h2 = Mine(h1.Hash(), kEasyBits, 1001200, 95, pl);
+  const BtcHeader h3 = Mine(h2.Hash(), kEasyBits, 1003000, 96, pl);
+  BOOST_REQUIRE(chain.AddHeader(h1, now) == SpvHeaderChain::Accept::Accepted);
+  BOOST_REQUIRE(chain.AddHeader(h2, now) == SpvHeaderChain::Accept::Accepted);
+  BOOST_REQUIRE(chain.AddHeader(h3, now) == SpvHeaderChain::Accept::Accepted);
+
+  // Bitcoin mainnet does not enforce BIP94's 600s retarget-boundary rule: a boundary header with
+  // time > MTP(h3) (1001200) and < h3.time - 600 (1002400) is valid on mainnet and must be accepted.
+  const uint32_t want = CalcNextWorkRequired(h3.bits, h3.time, cp.time, pl);
+  const BtcHeader rollback = Mine(h3.Hash(), want, 1002000, 97, PowLimitFor(want));
+  BOOST_CHECK(chain.AddHeader(rollback, now) == SpvHeaderChain::Accept::Accepted);
+}
+
+BOOST_AUTO_TEST_CASE(persists_and_reloads_spv_chain_file) {
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const BtcHeader cp = Checkpoint(pl);
+  const auto path = std::filesystem::temp_directory_path() / "specie-spv-chain-persist-test.bin";
+  std::filesystem::remove(path);
+
+  SpvHeaderChain src(cp, 0, SpvChainParams{pl, 2016});
+  const BtcHeader b1 = Mine(cp.Hash(), kEasyBits, 1000600, 101, pl);
+  const BtcHeader b2 = Mine(b1.Hash(), kEasyBits, 1001200, 102, pl);
+  const BtcHeader b3 = Mine(b2.Hash(), kEasyBits, 1001800, 103, pl);
+  BOOST_REQUIRE(src.AddHeader(b1, 1005000) == SpvHeaderChain::Accept::Accepted);
+  BOOST_REQUIRE(src.AddHeader(b2, 1005000) == SpvHeaderChain::Accept::Accepted);
+  BOOST_REQUIRE(src.AddHeader(b3, 1005000) == SpvHeaderChain::Accept::Accepted);
+  BOOST_REQUIRE(SaveSpvChainToFile(src, path));
+
+  SpvHeaderChain dst(cp, 0, SpvChainParams{pl, 2016});
+  BOOST_CHECK_EQUAL(LoadSpvChainFromFile(dst, path, 1005000), 3u);
+  BOOST_CHECK_EQUAL(dst.TipHeight(), 3);
+  BOOST_CHECK(dst.Tip() == b3.Hash());
+  BOOST_CHECK(dst.TipWork() == src.TipWork());
+  BOOST_CHECK_EQUAL(dst.TipTime(), b3.time);
+
+  // A chain rooted at a different checkpoint ignores the file.
+  const BtcHeader other_cp = Mine(uint256::FromHex(std::string(64, '0')).value(), kEasyBits, 1000000, 2, pl);
+  SpvHeaderChain other(other_cp, 0, SpvChainParams{pl, 2016});
+  BOOST_CHECK_EQUAL(LoadSpvChainFromFile(other, path, 1005000), 0u);
+  BOOST_CHECK_EQUAL(other.TipHeight(), 0);
+
+  std::filesystem::remove(path);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

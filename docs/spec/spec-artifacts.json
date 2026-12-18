@@ -271,8 +271,8 @@
     },
     {
       "path": "docs/spec/bitcoin-anchor-profile.json",
-      "sha256": "6028fa568f7127d959b8541721d1e71c93187c9a43d46ab388313bbe835a9341",
-      "bytes": 462,
+      "sha256": "a569bd9c2329840fcd2ddbf17b94d4112388457174bde45fe47768df68afdc67",
+      "bytes": 566,
       "normative_scope": "Bitcoin mainnet binding, anchor wire format and confirmation floor"
     },
     {

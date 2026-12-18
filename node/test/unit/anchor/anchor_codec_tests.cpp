@@ -156,4 +156,32 @@ BOOST_AUTO_TEST_CASE(producer_consumer_wire_binding) {
   BOOST_CHECK(a->height == H && a->id == R);
 }
 
+BOOST_AUTO_TEST_CASE(per_network_magic_roundtrip_and_isolation) {
+  const uint64_t H = 777;
+  const AnchorId R = Id(0x55);
+
+  BOOST_CHECK(AnchorMagicForNetwork("main") == ANCHOR_MAGIC_MAINNET);
+  BOOST_CHECK(AnchorMagicForNetwork("mainnet") == ANCHOR_MAGIC_MAINNET);
+  BOOST_CHECK(AnchorMagicForNetwork("test") == ANCHOR_MAGIC_TESTNET);
+  BOOST_CHECK(AnchorMagicForNetwork("testnet") == ANCHOR_MAGIC_TESTNET);
+  BOOST_CHECK(AnchorMagicForNetwork("testnet4") == ANCHOR_MAGIC_TESTNET);
+  BOOST_CHECK(AnchorMagicForNetwork("regtest") == ANCHOR_MAGIC_REGTEST);
+  BOOST_CHECK(!AnchorMagicForNetwork("").has_value());
+  BOOST_CHECK(!AnchorMagicForNetwork("signet").has_value());
+
+  const CScript s_main = EncodeAnchorScript(H, R, ANCHOR_MAGIC_MAINNET);
+  const CScript s_test = EncodeAnchorScript(H, R, ANCHOR_MAGIC_TESTNET);
+  const CScript s_reg = EncodeAnchorScript(H, R, ANCHOR_MAGIC_REGTEST);
+
+  BOOST_CHECK(DecodeAnchorFromScript(s_main, ANCHOR_MAGIC_MAINNET).has_value());
+  BOOST_CHECK(!DecodeAnchorFromScript(s_main, ANCHOR_MAGIC_TESTNET).has_value());
+  BOOST_CHECK(!DecodeAnchorFromScript(s_main, ANCHOR_MAGIC_REGTEST).has_value());
+
+  BOOST_CHECK(DecodeAnchorFromScript(s_test, ANCHOR_MAGIC_TESTNET).has_value());
+  BOOST_CHECK(!DecodeAnchorFromScript(s_test, ANCHOR_MAGIC_MAINNET).has_value());
+
+  BOOST_CHECK(DecodeAnchorFromScript(s_reg, ANCHOR_MAGIC_REGTEST).has_value());
+  BOOST_CHECK(!DecodeAnchorFromScript(s_reg, ANCHOR_MAGIC_MAINNET).has_value());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

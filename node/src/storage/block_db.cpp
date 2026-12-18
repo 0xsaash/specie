@@ -41,6 +41,13 @@ std::string FinalityFloorKey() {
 std::string AnchorConflictKey() {
   return std::string("AC");
 }
+std::string BtcSpvHeaderKey(uint64_t height, std::span<const uint8_t> hash32) {
+  std::string k(1, 'S');
+  for (int i = 7; i >= 0; --i)
+    k.push_back(static_cast<char>((height >> (8 * i)) & 0xff));
+  k.append(reinterpret_cast<const char*>(hash32.data()), hash32.size());
+  return k;
+}
 
 std::string IndexKey(std::span<const uint8_t> h) {
   std::string k(1, 'b');
@@ -445,6 +452,51 @@ bool BlockDB::EraseAnchorConflict() {
     return false;
   }
   return true;
+}
+
+bool BlockDB::WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers) {
+  if (headers.empty())
+    return true;
+  try {
+    if (m_test_fail_writes)
+      throw dbwrapper_error("BlockDB: injected SPV header write failure (test)");
+    CDBBatch batch(m_impl->db);
+    for (const auto& rec : headers) {
+      if (rec.height < 0)
+        continue;
+      batch.Write(BtcSpvHeaderKey(static_cast<uint64_t>(rec.height), rec.hash), ToBytes(rec.header));
+    }
+    m_impl->db.WriteBatch(batch, true);
+  } catch (const dbwrapper_error&) {
+    return false;
+  }
+  return true;
+}
+
+void BlockDB::ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const {
+  out.clear();
+  std::unique_ptr<CDBIterator> it(m_impl->db.NewIterator());
+  std::string start(1, 'S');
+  start.append(8 + 32, '\0');
+  it->Seek(start);
+  for (; it->Valid(); it->Next()) {
+    std::string k;
+    if (!it->GetKey(k))
+      continue;
+    if (k.size() != 1 + 8 + 32 || k[0] != 'S')
+      break;
+    Bytes v;
+    if (!it->GetValue(v) || v.size() != 80)
+      continue;
+    BtcSpvHeaderRecord rec;
+    uint64_t h = 0;
+    for (int i = 0; i < 8; ++i)
+      h = (h << 8) | static_cast<uint8_t>(k[1 + i]);
+    rec.height = static_cast<int64_t>(h);
+    std::memcpy(rec.hash.data(), k.data() + 9, 32);
+    std::memcpy(rec.header.data(), v.data(), 80);
+    out.push_back(rec);
+  }
 }
 
 void BlockDB::MarkFailedAtomic(std::span<const uint8_t> block_hash32, std::span<const uint8_t> index_entry) {

@@ -26,8 +26,10 @@ public:
   // Per-block transaction scan bound, above Bitcoin's consensus maximum of about 16,666.
   static constexpr int kMaxBlockTxScan = 20000;
 
-  explicit EsploraSource(Fetch fetch, int scan_tx_cap = kMaxBlockTxScan)
-      : m_fetch(std::move(fetch)), m_scan_tx_cap(scan_tx_cap) {}
+  explicit EsploraSource(Fetch fetch,
+                         int scan_tx_cap = kMaxBlockTxScan,
+                         AnchorMagic expected_magic = ANCHOR_MAGIC_MAINNET)
+      : m_fetch(std::move(fetch)), m_scan_tx_cap(scan_tx_cap), m_expected_magic(expected_magic) {}
 
   int64_t GetTipHeight() override;
   std::optional<SourceBlock> GetBlock(int64_t height) override;
@@ -37,6 +39,7 @@ private:
 
   Fetch m_fetch;
   int m_scan_tx_cap;
+  AnchorMagic m_expected_magic;
 };
 
 }

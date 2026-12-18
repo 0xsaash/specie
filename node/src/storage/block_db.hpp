@@ -109,6 +109,15 @@ public:
                           std::array<uint8_t, 32>& btc_txid) const;
   [[nodiscard]] bool EraseAnchorConflict();
 
+  // Durably persists verified Bitcoin SPV headers so restarts resume from the prior best-work tip.
+  struct BtcSpvHeaderRecord {
+    int64_t height{0};
+    std::array<uint8_t, 32> hash{};
+    std::array<uint8_t, 80> header{};
+  };
+  [[nodiscard]] bool WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers);
+  void ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const;
+
   // Encodes the journal key for a height and block hash.
   static std::string JournalKey(uint64_t height, std::span<const uint8_t> hash32);
 

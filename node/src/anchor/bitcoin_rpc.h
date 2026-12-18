@@ -41,7 +41,9 @@ public:
   // Uses the node wallet (createraw, fund, sign, send); the wallet must be funded and the
   // endpoint should target it, e.g. /wallet/<name>.
   // Publishes an OP_RETURN anchor for (height, id) via the node wallet and returns the txid.
-  std::string PublishAnchor(uint64_t specie_height, const AnchorId& id);
+  std::string PublishAnchor(uint64_t specie_height,
+                            const AnchorId& id,
+                            const AnchorMagic& magic = ANCHOR_MAGIC_MAINNET);
 
 private:
   BitcoinRpcConfig m_cfg;

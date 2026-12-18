@@ -188,11 +188,11 @@ void SetupNodeArgs(ArgsManager& args)
     args.AddArg("-servehistory", "Run the history accumulator: maintain a durable Poseidon2 MMR over block ids so clients can be served position-derived history receipts (gethistoryproof). Recovery/reorg I/O runs on a dedicated worker thread, off cs_main; works on validators and producers alike. Adds a small state DB. Off by default.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-provefri=<n>", "FRI parameter set the producer proves under: 0 = production (the pinned VK, what a mainnet -prove node must emit), 1 = dev (fast, DIFFERENT VK — vertical-slice testing only). Only meaningful with -prove (default: 0).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-provemock", "REGTEST ONLY: satisfy the -aggproof gate with a cheap MOCK aggregate (no proving) so functional/regtest tests can mine THROUGH the gate instantly. Installs a mock producer+verifier and implies -prove. Rejected off regtest (the mock is NOT a proof).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-btcanchorcheckpoint=<hex|none>", "Bitcoin-anchoring (positional gate-two-coinbase-outputs variant): the 80-byte Bitcoin checkpoint block header (160 hex) the node's own SPV header chain is anchored at — the trust ROOT it validates all Bitcoin headers forward from. Mainnet ships a release-authenticated default (a buried retarget-boundary header), so anchoring works out of the box; set this (with -btcanchorcheckpointheight) to OVERRIDE it (e.g. on signet/testnet, or a different mainnet boundary), or set it to \"none\" to DISABLE anchoring. Point the specie-anchord sidecar at the SAME checkpoint. When active, the node tracks Bitcoin headers fed via submitbtcheaders and submitanchor DERIVES confirmation depth from that chain instead of trusting the caller's btc_depth. LOCAL config (anchoring is local fork choice, not consensus); authenticate any override out-of-band (its PoW + retarget boundary are re-checked, but not that it is the canonical Bitcoin block at that height).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-btcanchorcheckpointheight=<n>", "Bitcoin-anchoring (positional gate-two-coinbase-outputs variant): the height of a -btcanchorcheckpoint override. MUST be a Bitcoin retarget-boundary height (a multiple of the retarget interval, 2016 on mainnet). Required when -btcanchorcheckpoint is given as a header.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-btcanchorpowlimit=<hex>", "Bitcoin-anchoring (positional gate-two-coinbase-outputs variant): 32-byte Bitcoin powLimit for the node's SPV chain (default Bitcoin mainnet). Set to the test-Bitcoin (e.g. signet) powLimit when anchoring a Specie testnet.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-btcanchorretarget=<n>", "Bitcoin-anchoring (positional gate-two-coinbase-outputs variant): the Bitcoin difficulty retarget interval for the node's SPV chain (default 2016).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-btcanchornoretarget", "Bitcoin-anchoring (positional gate-two-coinbase-outputs variant): the node's SPV chain never retargets, as Bitcoin regtest (default false).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-btcanchorcheckpoint=<hex|none>", "Bitcoin-anchoring: the 80-byte Bitcoin checkpoint block header (160 hex) the node's own SPV header chain is anchored at — the trust ROOT it validates all Bitcoin headers forward from. Mainnet ships a release-authenticated default (a buried retarget-boundary header), so anchoring works out of the box; set this (with -btcanchorcheckpointheight) to OVERRIDE it (on mainnet/testnet the header must still meet real Bitcoin mainnet difficulty), or set it to \"none\" to DISABLE anchoring. Point the specie-anchord sidecar at the SAME checkpoint. When active, the node tracks Bitcoin headers fed via submitbtcheaders and submitanchor DERIVES confirmation depth from that chain instead of trusting the caller's btc_depth.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-btcanchorcheckpointheight=<n>", "Bitcoin-anchoring: the height of a -btcanchorcheckpoint override. MUST be a Bitcoin retarget-boundary height (a multiple of the retarget interval, 2016 on mainnet/testnet). Required when -btcanchorcheckpoint is given as a header.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-btcanchorpowlimit=<hex>", "REGTEST ONLY: 32-byte Bitcoin powLimit for the node's SPV chain (default Bitcoin mainnet). Refused on mainnet and testnet.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-btcanchorretarget=<n>", "REGTEST ONLY: Bitcoin difficulty retarget interval for the node's SPV chain (default 2016). Refused on mainnet and testnet.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-btcanchornoretarget", "REGTEST ONLY: disable Bitcoin difficulty retargeting on the node's SPV chain (default false). Refused on mainnet and testnet.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-verifymock", "REGTEST ONLY: install the mock aggregate VERIFIER only (verify + P2P-relay aggregates, but do not produce them) — the enforcing/relaying validator role for relay tests. Rejected off regtest.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-getblockchaininfo", "Print getblockchaininfo and exit", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
 }
@@ -259,12 +259,13 @@ bool AppInitParameterInteraction(const ArgsManager& args)
     if (args.GetIntArg("-mine", -1) >= 0 && args.GetChainType() == ChainType::MAIN) {
         return InitError("-mine (built-in CPU miner) is for regtest/testnet dev chains, not mainnet");
     }
-    if (args.GetChainType() == ChainType::MAIN &&
+    if (args.GetChainType() != ChainType::REGTEST &&
         (args.IsArgSet("-btcanchorpowlimit") || args.IsArgSet("-btcanchorretarget") ||
          args.IsArgSet("-btcanchornoretarget"))) {
-        return InitError("-btcanchorpowlimit / -btcanchorretarget / -btcanchornoretarget weaken Bitcoin PoW validation and are for "
-                         "regtest/testnet anchoring (against signet/regtest Bitcoin), not mainnet — a mainnet "
-                         "node anchors against real Bitcoin with the built-in mainnet powLimit");
+        return InitError("-btcanchorpowlimit / -btcanchorretarget / -btcanchornoretarget are REGTEST-ONLY: weakening "
+                         "Bitcoin PoW validation on a value-bearing network (mainnet or testnet) allows fabricating "
+                         "Bitcoin-finality confirmations cheaply. Anchor mainnet and testnet against real Bitcoin "
+                         "mainnet with the built-in mainnet parameters.");
     }
     return true;
 }
@@ -393,6 +394,13 @@ bool AppInitMain(NodeInitState& state, const ArgsManager& args, const fs::path& 
             const std::vector<uint8_t> cpb = ParseHex(cp_hex);
             const auto cp = specie::spv::BtcHeaderFromBytes(std::span<const uint8_t>(cpb.data(), cpb.size()));
             if (!cp) return InitError("-btcanchorcheckpoint must be exactly 80 bytes (160 hex)");
+            if (value_bearing && from_args) {
+                if (cp_height <= 0)
+                    return InitError("-btcanchorcheckpointheight must be > 0 on a value-bearing network");
+                if (specie::spv::GetBlockProof(cp->bits) < specie::spv::MinBitcoinMainnetCheckpointWork())
+                    return InitError("-btcanchorcheckpoint header difficulty is below real Bitcoin mainnet difficulty "
+                                     "(requires >= 2^64 work per block on mainnet/testnet)");
+            }
             specie::spv::SpvChainParams params;
             if (args.IsArgSet("-btcanchorpowlimit")) {
                 const std::vector<uint8_t> pb = ParseHex(args.GetArg("-btcanchorpowlimit", ""));

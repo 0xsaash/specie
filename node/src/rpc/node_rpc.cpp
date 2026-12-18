@@ -2598,39 +2598,72 @@ RPCMethod submitanchor() {
         const int tip_h = node.Height();
         const uint64_t active_tip = tip_h > 0 ? static_cast<uint64_t>(tip_h) : 0;
 
-        const auto res = specie::anchor::NodeVerifyAnchor(*hdr,
-                                                          tx_bytes,
-                                                          branch,
-                                                          position,
-                                                          effective_depth,
-                                                          pow_limit,
-                                                          node.FinalityFloor(),
-                                                          active_tip,
-                                                          min_confs,
-                                                          id_at);
+        const auto results = specie::anchor::NodeVerifyAnchors(*hdr,
+                                                               tx_bytes,
+                                                               branch,
+                                                               position,
+                                                               effective_depth,
+                                                               pow_limit,
+                                                               node.FinalityFloor(),
+                                                               active_tip,
+                                                               min_confs,
+                                                               id_at,
+                                                               node.AnchorMagic());
+        const uint256 txid = specie::anchor::BtcTxid(tx_bytes);
 
-        if (res.status == specie::anchor::IntakeStatus::Conflict) {
-          const uint256 conflict_txid = specie::anchor::BtcTxid(tx_bytes);
-          LOG_ERROR_RL("ANCHOR CONFLICT at Specie height {}: a Bitcoin-confirmed anchor commits id {} "
-                       "which does NOT match our validated block id at that height (btc_txid={}). Not "
-                       "auto-reorging. Investigate: competing/attacker chain, or this node is on a "
-                       "minority fork.",
-                       static_cast<uint64_t>(res.anchor.height),
-                       HexStr(res.anchor.id),
-                       conflict_txid.GetHex());
-          specie::node::NodeContext::AnchorConflict c;
-          c.height = res.anchor.height;
-          if (const auto our = node.HeaderIdAtHeight(res.anchor.height))
-            c.our_id = *our;
-          c.anchored_id = res.anchor.id;
-          std::memcpy(c.btc_txid.data(), conflict_txid.begin(), 32);
-          node.RecordAnchorConflict(c);
+        const specie::anchor::IntakeResult* primary = &results.front();
+        const specie::anchor::IntakeResult* first_conflict = nullptr;
+        const specie::anchor::IntakeResult* best_advanced = nullptr;
+        bool any_advanced = false;
+        for (const auto& r : results) {
+          if (r.status == specie::anchor::IntakeStatus::Conflict) {
+            if (!first_conflict)
+              first_conflict = &r;
+            LOG_ERROR_RL("ANCHOR CONFLICT at Specie height {}: a Bitcoin-confirmed anchor commits id {} "
+                         "which does NOT match our validated block id at that height (btc_txid={}). Not "
+                         "auto-reorging. Investigate: competing/attacker chain, or this node is on a "
+                         "minority fork.",
+                         static_cast<uint64_t>(r.anchor.height),
+                         HexStr(r.anchor.id),
+                         txid.GetHex());
+            specie::node::NodeContext::AnchorConflict c;
+            c.height = r.anchor.height;
+            if (const auto our = node.HeaderIdAtHeight(r.anchor.height))
+              c.our_id = *our;
+            c.anchored_id = r.anchor.id;
+            std::memcpy(c.btc_txid.data(), txid.begin(), 32);
+            node.RecordAnchorConflict(c);
+          } else if (r.status == specie::anchor::IntakeStatus::Advanced) {
+            if (node.RaiseFinalityFloorForBtcAnchor(r.anchor.height, r.anchor.id, hdr->Hash(), min_confs)) {
+              any_advanced = true;
+            }
+            if (!best_advanced || r.anchor.height > best_advanced->anchor.height)
+              best_advanced = &r;
+          }
         }
-
-        bool advanced = false;
-        if (res.status == specie::anchor::IntakeStatus::Advanced) {
-          advanced = node.RaiseFinalityFloorForBtcAnchor(res.anchor.height, res.anchor.id, hdr->Hash(), min_confs);
+        if (first_conflict) {
+          primary = first_conflict;
+        } else if (best_advanced) {
+          primary = best_advanced;
+        } else {
+          for (const auto wanted : {specie::anchor::IntakeStatus::AwaitingSpecieDepth,
+                                    specie::anchor::IntakeStatus::NotYetValidated,
+                                    specie::anchor::IntakeStatus::NotDeepEnough,
+                                    specie::anchor::IntakeStatus::AlreadyFinal}) {
+            bool found = false;
+            for (const auto& r : results) {
+              if (r.status == wanted) {
+                primary = &r;
+                found = true;
+                break;
+              }
+            }
+            if (found)
+              break;
+          }
         }
+        const auto& res = *primary;
+        const bool advanced = any_advanced;
 
         using S = specie::anchor::IntakeStatus;
         const char* status = "no-anchor";
@@ -2668,7 +2701,7 @@ RPCMethod submitanchor() {
         o.pushKV("status", status);
         o.pushKV("finality_floor", node.FinalityFloor());
         o.pushKV("anchor_height", static_cast<uint64_t>(res.anchor.height));
-        o.pushKV("btc_txid", specie::anchor::BtcTxid(tx_bytes).GetHex());
+        o.pushKV("btc_txid", txid.GetHex());
         o.pushKV("advanced", advanced);
         return o;
       }};
@@ -2753,6 +2786,9 @@ RPCMethod getanchor() {
                "id_H — publish this as the anchor's 32-byte header identifier (64 hex chars; hashPow of the block at H)"},
               {RPCResult::Type::NUM, "tip", "the current chain tip height"},
               {RPCResult::Type::NUM, "confirmations", "the Specie-side depth used (tip - height)"},
+              {RPCResult::Type::STR,
+               "magic",
+               "the 4-byte ASCII anchor magic for this Specie network (SPCA mainnet, SPCT testnet, SPCR regtest)"},
           }},
       RPCExamples{HelpExampleCli("getanchor", "6") + HelpExampleRpc("getanchor", "6")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
@@ -2771,11 +2807,13 @@ RPCMethod getanchor() {
         const auto id = node.AnchorIdHexAt(static_cast<uint64_t>(H));
         if (!id)
           throw JSONRPCError(RPC_INTERNAL_ERROR, "could not obtain the header id at H");
+        const auto magic = node.AnchorMagic();
         UniValue o(UniValue::VOBJ);
         o.pushKV("height", H);
         o.pushKV("id", *id);
         o.pushKV("tip", tip);
         o.pushKV("confirmations", confs);
+        o.pushKV("magic", std::string(reinterpret_cast<const char*>(magic.data()), magic.size()));
         return o;
       }};
 }

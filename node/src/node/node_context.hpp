@@ -731,8 +731,10 @@ public:
   int64_t SubmitBtcHeaders(const std::vector<specie::spv::BtcHeader>& headers);
   std::optional<int64_t> BtcAnchorDepth(const uint256& btc_block_hash) const;
   int64_t BtcAnchorTipHeight() const;
+  uint32_t BtcAnchorTipTime() const;
   uint256 BtcAnchorTipHash() const;
   uint256 BtcAnchorPowLimit() const;
+  specie::anchor::AnchorMagic AnchorMagic() const;
 
   void SetMockTime(int64_t t);
 
@@ -740,6 +742,7 @@ private:
   friend struct BridgePositionTestAccess;
 
   uint64_t BaseFeeTarget() const;
+  void RestorePersistedBtcSpvLocked();
 
   std::unique_ptr<specie::chainstate::ChainParams> m_owned_params;
   const specie::chainstate::ChainParams& m_params;

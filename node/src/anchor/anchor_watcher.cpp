@@ -15,7 +15,7 @@
 
 namespace specie::anchor {
 
-std::vector<ObservedAnchor> ExtractAnchorsFromBlock(const UniValue& block) {
+std::vector<ObservedAnchor> ExtractAnchorsFromBlock(const UniValue& block, const AnchorMagic& expected_magic) {
   std::vector<ObservedAnchor> out;
   if (!block.isObject())
     return out;
@@ -50,7 +50,7 @@ std::vector<ObservedAnchor> ExtractAnchorsFromBlock(const UniValue& block) {
 
       const auto bytes = ParseHex(spk["hex"].get_str());
       const CScript script(bytes.begin(), bytes.end());
-      if (const auto a = DecodeAnchorFromScript(script)) {
+      if (const auto a = DecodeAnchorFromScript(script, expected_magic)) {
         out.push_back(ObservedAnchor{*a, txid, btc_height, confs});
       }
     }

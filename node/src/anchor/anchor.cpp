@@ -11,11 +11,21 @@
 
 namespace specie::anchor {
 
+std::optional<AnchorMagic> AnchorMagicForNetwork(std::string_view network_name) {
+  if (network_name == "main" || network_name == "mainnet")
+    return ANCHOR_MAGIC_MAINNET;
+  if (network_name == "test" || network_name == "testnet" || network_name == "testnet4")
+    return ANCHOR_MAGIC_TESTNET;
+  if (network_name == "regtest")
+    return ANCHOR_MAGIC_REGTEST;
+  return std::nullopt;
+}
+
 // Serializes the 45-byte anchor payload for (height, id).
-std::vector<uint8_t> EncodeAnchorPayload(uint64_t height, const AnchorId& id) {
+std::vector<uint8_t> EncodeAnchorPayload(uint64_t height, const AnchorId& id, const AnchorMagic& magic) {
   std::vector<uint8_t> p;
   p.reserve(ANCHOR_PAYLOAD_SIZE);
-  p.insert(p.end(), ANCHOR_MAGIC, ANCHOR_MAGIC + 4);
+  p.insert(p.end(), magic.begin(), magic.end());
   p.push_back(ANCHOR_VERSION);
   for (int i = 0; i < 8; ++i)
     p.push_back(static_cast<uint8_t>((height >> (8 * i)) & 0xff));
@@ -24,15 +34,15 @@ std::vector<uint8_t> EncodeAnchorPayload(uint64_t height, const AnchorId& id) {
 }
 
 // Builds the OP_RETURN output script carrying the anchor payload.
-CScript EncodeAnchorScript(uint64_t height, const AnchorId& id) {
-  return CScript() << OP_RETURN << EncodeAnchorPayload(height, id);
+CScript EncodeAnchorScript(uint64_t height, const AnchorId& id, const AnchorMagic& magic) {
+  return CScript() << OP_RETURN << EncodeAnchorPayload(height, id, magic);
 }
 
 // Parses a 45-byte payload; nullopt on wrong size, magic or version.
-std::optional<Anchor> DecodeAnchorPayload(const std::vector<uint8_t>& payload) {
+std::optional<Anchor> DecodeAnchorPayload(const std::vector<uint8_t>& payload, const AnchorMagic& expected_magic) {
   if (payload.size() != ANCHOR_PAYLOAD_SIZE)
     return std::nullopt;
-  if (std::memcmp(payload.data(), ANCHOR_MAGIC, 4) != 0)
+  if (std::memcmp(payload.data(), expected_magic.data(), 4) != 0)
     return std::nullopt;
   if (payload[4] != ANCHOR_VERSION)
     return std::nullopt;
@@ -47,7 +57,7 @@ std::optional<Anchor> DecodeAnchorPayload(const std::vector<uint8_t>& payload) {
 }
 
 // Parses an anchor from an exact OP_RETURN plus single canonical push; else nullopt.
-std::optional<Anchor> DecodeAnchorFromScript(const CScript& script) {
+std::optional<Anchor> DecodeAnchorFromScript(const CScript& script, const AnchorMagic& expected_magic) {
   CScript::const_iterator pc = script.begin();
   opcodetype op;
   if (!script.GetOp(pc, op) || op != OP_RETURN)
@@ -64,7 +74,7 @@ std::optional<Anchor> DecodeAnchorFromScript(const CScript& script) {
   if (pc != script.end())
     return std::nullopt;
 
-  return DecodeAnchorPayload(data);
+  return DecodeAnchorPayload(data, expected_magic);
 }
 
 // Maps a finality-floor raise attempt to its submit status string.

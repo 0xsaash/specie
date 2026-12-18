@@ -679,6 +679,10 @@ bool NodeContext::Startup() {
         m_anchor_conflict = c;
       }
     }
+    {
+      LOCK(::cs_main);
+      RestorePersistedBtcSpvLocked();
+    }
     const uint64_t ws_floor = m_params.GetConsensus().nAnchorFloorHeight;
     const std::array<uint8_t, 48>& ws_root = m_params.GetConsensus().anchorFloorRoot;
 
@@ -1280,12 +1284,48 @@ NodeContext::ClearOutcome NodeContext::ClearAnchorConflict(std::optional<uint64_
   return {true, true, h, false};
 }
 
+void NodeContext::RestorePersistedBtcSpvLocked() {
+  if (!m_btc_spv || !m_db)
+    return;
+  std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> persisted;
+  m_db->ReadBtcSpvHeaders(persisted);
+  if (persisted.empty())
+    return;
+  const int64_t now = GetTime<std::chrono::seconds>().count();
+  size_t replayed = 0;
+  for (const auto& rec : persisted) {
+    if (rec.height <= m_btc_spv->CheckpointHeight())
+      continue;
+    const auto hdr = specie::spv::BtcHeaderFromBytes(rec.header);
+    if (!hdr)
+      continue;
+    if (m_btc_spv->AddHeader(*hdr, now) == specie::spv::SpvHeaderChain::Accept::Accepted)
+      ++replayed;
+  }
+  if (replayed > 0) {
+    LOG_INFO("Bitcoin-anchoring: restored {} persisted SPV header(s); tip height {}", replayed, m_btc_spv->TipHeight());
+  }
+}
+
 void NodeContext::ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoint,
                                           int64_t checkpoint_height,
                                           const specie::spv::SpvChainParams& params) {
   LOCK(::cs_main);
   m_btc_spv = std::make_unique<specie::spv::SpvHeaderChain>(checkpoint, checkpoint_height, params);
   m_btc_anchor_powlimit = params.pow_limit;
+  RestorePersistedBtcSpvLocked();
+}
+
+specie::anchor::AnchorMagic NodeContext::AnchorMagic() const {
+  switch (m_params.GetChainType()) {
+  case specie::chainstate::ChainType::MAIN:
+    return specie::anchor::ANCHOR_MAGIC_MAINNET;
+  case specie::chainstate::ChainType::TESTNET:
+    return specie::anchor::ANCHOR_MAGIC_TESTNET;
+  case specie::chainstate::ChainType::REGTEST:
+    return specie::anchor::ANCHOR_MAGIC_REGTEST;
+  }
+  std::abort();
 }
 
 uint256 NodeContext::BtcAnchorPowLimit() const {
@@ -1297,14 +1337,36 @@ int64_t NodeContext::SubmitBtcHeaders(const std::vector<specie::spv::BtcHeader>&
   LOCK(::cs_main);
   if (!m_btc_spv)
     return -1;
+  const int64_t now = GetTime<std::chrono::seconds>().count();
   int64_t accepted = 0;
+  std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> to_persist;
   for (const auto& h : headers) {
-    const auto acc = m_btc_spv->AddHeader(h);
-    if (acc == specie::spv::SpvHeaderChain::Accept::Accepted || acc == specie::spv::SpvHeaderChain::Accept::Duplicate) {
+    const auto acc = m_btc_spv->AddHeader(h, now);
+    if (acc == specie::spv::SpvHeaderChain::Accept::Accepted) {
+      ++accepted;
+      if (m_db) {
+        const uint256 hh = h.Hash();
+        if (const auto height = m_btc_spv->HeightOf(hh)) {
+          specie::storage::BlockDB::BtcSpvHeaderRecord rec;
+          rec.height = *height;
+          std::memcpy(rec.hash.data(), hh.begin(), 32);
+          const auto bytes = specie::spv::BtcHeaderToBytes(h);
+          if (bytes.size() == 80) {
+            std::memcpy(rec.header.data(), bytes.data(), 80);
+            to_persist.push_back(rec);
+          }
+        }
+      }
+      continue;
+    }
+    if (acc == specie::spv::SpvHeaderChain::Accept::Duplicate) {
       ++accepted;
       continue;
     }
     break;
+  }
+  if (m_db && !to_persist.empty() && !m_db->WriteBtcSpvHeaders(to_persist)) {
+    LOG_ERROR("Bitcoin-anchoring: failed to persist {} SPV header(s) to BlockDB", to_persist.size());
   }
   return accepted;
 }
@@ -1319,6 +1381,11 @@ std::optional<int64_t> NodeContext::BtcAnchorDepth(const uint256& btc_block_hash
 int64_t NodeContext::BtcAnchorTipHeight() const {
   LOCK(::cs_main);
   return m_btc_spv ? m_btc_spv->TipHeight() : -1;
+}
+
+uint32_t NodeContext::BtcAnchorTipTime() const {
+  LOCK(::cs_main);
+  return m_btc_spv ? m_btc_spv->TipTime() : 0;
 }
 
 uint256 NodeContext::BtcAnchorTipHash() const {

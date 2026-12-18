@@ -33,7 +33,8 @@ struct ObservedAnchor {
 };
 
 // Returns every anchor in a getblock verbosity-2 result, skipping malformed or foreign outputs.
-std::vector<ObservedAnchor> ExtractAnchorsFromBlock(const UniValue& block);
+std::vector<ObservedAnchor> ExtractAnchorsFromBlock(const UniValue& block,
+                                                    const AnchorMagic& expected_magic = ANCHOR_MAGIC_MAINNET);
 
 // Result of ingesting one observed anchor into AnchorState.
 enum class Ingest {

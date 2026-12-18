@@ -65,15 +65,30 @@ std::string RawHex(const uint256& u) {
 }
 
 int main(int argc, char** argv) {
-  const bool esplora = (argc >= 2 && std::string(argv[1]) == "--esplora");
+  std::string spv_state_path;
+  std::vector<std::string> pos_args;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--spv-state" && i + 1 < argc) {
+      spv_state_path = argv[++i];
+      continue;
+    }
+    pos_args.emplace_back(argv[i]);
+  }
+  const int pargc = static_cast<int>(pos_args.size()) + 1;
+  auto parg = [&](int idx) -> const char* {
+    return idx == 0 ? argv[0] : pos_args[static_cast<size_t>(idx - 1)].c_str();
+  };
+
+  const bool esplora = (pargc >= 2 && std::string(parg(1)) == "--esplora");
   const int base = esplora ? 3 : 4;
-  if ((esplora && argc < 8) || (!esplora && argc < 9)) {
+  if ((esplora && pargc < 8) || (!esplora && pargc < 9)) {
     std::fprintf(
         stderr,
-        "usage: %s <btc_host> <btc_port> <btc_user:pass> <specie_host> <specie_port> <specie_user:pass>\n"
+        "usage: %s [--spv-state <path>] <btc_host> <btc_port> <btc_user:pass> <specie_host> <specie_port> <specie_user:pass>\n"
         "          <checkpoint_height> <checkpoint_header_80B_hex> [<confs=6> [<interval_secs=30> [<btc_powlimit_32B_hex>]]]\n"
-        "   or: %s --esplora <base_url> <specie_host> <specie_port> <specie_user:pass>\n"
+        "   or: %s [--spv-state <path>] --esplora <base_url> <specie_host> <specie_port> <specie_user:pass>\n"
         "          <checkpoint_height> <checkpoint_header_80B_hex> [<confs=6> [<interval_secs=30> [<btc_powlimit_32B_hex>]]]\n"
+        "  --spv-state <path> persists and reloads the tracked Bitcoin SPV header chain across restarts.\n"
         "  --esplora tracks a public Esplora REST node (e.g. https://blockstream.info/api) via curl.\n"
         "  checkpoint_height must be a Bitcoin retarget-boundary height (multiple of 2016).\n"
         "  btc_powlimit: raw internal-byte-order hex of the Bitcoin powLimit; omit for Bitcoin MAINNET.\n"
@@ -88,31 +103,31 @@ int main(int argc, char** argv) {
   BitcoinRpcConfig btc;
   std::string esplora_url;
   if (esplora) {
-    esplora_url = argv[2];
+    esplora_url = parg(2);
   } else {
-    btc.host = argv[1];
-    btc.port = static_cast<uint16_t>(std::atoi(argv[2]));
+    btc.host = parg(1);
+    btc.port = static_cast<uint16_t>(std::atoi(parg(2)));
   }
 
   BitcoinRpcConfig spc;
-  spc.host = argv[base];
-  spc.port = static_cast<uint16_t>(std::atoi(argv[base + 1]));
+  spc.host = parg(base);
+  spc.port = static_cast<uint16_t>(std::atoi(parg(base + 1)));
   try {
     if (!esplora)
-      btc.credential = ResolveCredential(argv[3]);
-    spc.credential = ResolveCredential(argv[base + 2]);
+      btc.credential = ResolveCredential(parg(3));
+    spc.credential = ResolveCredential(parg(base + 2));
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FATAL: %s\n", e.what());
     return 1;
   }
-  const int64_t cp_height = std::atoll(argv[base + 3]);
-  const std::string cp_hex = argv[base + 4];
-  const int confs = (argc >= base + 6) ? std::atoi(argv[base + 5]) : 6;
-  const int interval = (argc >= base + 7) ? std::atoi(argv[base + 6]) : 30;
+  const int64_t cp_height = std::atoll(parg(base + 3));
+  const std::string cp_hex = parg(base + 4);
+  const int confs = (pargc >= base + 6) ? std::atoi(parg(base + 5)) : 6;
+  const int interval = (pargc >= base + 7) ? std::atoi(parg(base + 6)) : 30;
 
   SpvChainParams spv_params;
-  if (argc >= base + 8) {
-    const auto pb = ParseHex(argv[base + 7]);
+  if (pargc >= base + 8) {
+    const auto pb = ParseHex(parg(base + 7));
     if (pb.size() != 32) {
       std::fprintf(stderr, "ERROR: btc_powlimit must be 32 bytes (64 hex)\n");
       return 2;
@@ -132,17 +147,49 @@ int main(int argc, char** argv) {
 
   try {
     SpvHeaderChain chain(*cp, cp_height, spv_params);
+    if (!spv_state_path.empty()) {
+      const size_t restored = LoadSpvChainFromFile(chain, spv_state_path);
+      if (restored > 0) {
+        std::fprintf(stderr,
+                     "specie-anchord: restored %zu persisted SPV header(s) from %s (tip=%lld)\n",
+                     restored,
+                     spv_state_path.c_str(),
+                     (long long)chain.TipHeight());
+      }
+    }
     AnchorSyncer syncer(chain, confs, esplora ? 50 : 0);
     BitcoinRpc spc_rpc(spc);
+
+    AnchorMagic expected_magic = ANCHOR_MAGIC_MAINNET;
+    try {
+      const UniValue bci = spc_rpc.Call("getblockchaininfo");
+      if (bci.isObject() && bci["chain"].isStr()) {
+        const std::string chain_name = bci["chain"].get_str();
+        const auto m = AnchorMagicForNetwork(chain_name);
+        if (!m) {
+          std::fprintf(stderr,
+                       "specie-anchord: unrecognized Specie chain '%s' from getblockchaininfo\n",
+                       chain_name.c_str());
+          return 1;
+        }
+        expected_magic = *m;
+      }
+    } catch (const std::exception& e) {
+      std::fprintf(stderr,
+                   "specie-anchord: warning: getblockchaininfo failed (%s); defaulting to SPCA magic\n",
+                   e.what());
+    }
 
     std::unique_ptr<BitcoinRpc> btc_rpc;
     std::unique_ptr<BitcoinSource> source;
     if (esplora) {
       const std::string url = esplora_url;
-      source = std::make_unique<EsploraSource>([url](const std::string& path) { return CurlGet(url + path); });
+      source = std::make_unique<EsploraSource>([url](const std::string& path) { return CurlGet(url + path); },
+                                               EsploraSource::kMaxBlockTxScan,
+                                               expected_magic);
     } else {
       btc_rpc = std::make_unique<BitcoinRpc>(btc);
-      source = std::make_unique<RpcBitcoinSource>(*btc_rpc);
+      source = std::make_unique<RpcBitcoinSource>(*btc_rpc, expected_magic);
     }
 
     std::fprintf(stderr,
@@ -164,6 +211,9 @@ int main(int argc, char** argv) {
     while (!g_stop.load()) {
       try {
         auto surfaced = syncer.Poll(*source);
+        if (!spv_state_path.empty() && !SaveSpvChainToFile(chain, spv_state_path)) {
+          std::fprintf(stderr, "specie-anchord: warning: failed to save SPV state to %s\n", spv_state_path.c_str());
+        }
         if (!retry.empty()) {
           surfaced.insert(surfaced.begin(), retry.begin(), retry.end());
           retry.clear();

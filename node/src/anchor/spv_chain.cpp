@@ -1,17 +1,36 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Bitcoin header-chain tracker (SPV) used to validate anchor headers.
-// Starting from a checkpoint on a retarget boundary, it admits a header only if its bits match the
-// expected difficulty and its proof of work is valid, and it follows the most-work tip, keeping an
-// index of the active chain by height.
-// Validation scope: timestamp rules (median-time-past, future limit) and testnet's min-difficulty
-// exception are not enforced.
+// Starting from a checkpoint on a retarget boundary, it admits a header only if its version,
+// timestamp (strictly above median-time-past and within the 2-hour future limit), expected
+// difficulty bits, and proof of work are valid. It follows the
+// most-work tip and keeps an index of the active chain by height.
+// Validation scope: Bitcoin testnet's min-difficulty exception and signet challenges are not
+// enforced; value-bearing Specie networks accept Bitcoin mainnet parameters only.
 
 #include "anchor/spv_chain.h"
 
+#include <util/fs_helpers.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <span>
 #include <stdexcept>
 
 namespace specie::spv {
+
+namespace {
+int64_t CurrentSystemSeconds() {
+  return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+constexpr uint8_t kSpvFileMagic[4] = {'S', 'P', 'V', 'H'};
+constexpr uint32_t kSpvFileVersion = 1;
+}
 
 SpvHeaderChain::SpvHeaderChain(const BtcHeader& checkpoint, int64_t checkpoint_height, SpvChainParams params)
     : m_params(std::move(params)), m_pow_limit(UintToArith256(m_params.pow_limit)),
@@ -30,6 +49,7 @@ SpvHeaderChain::SpvHeaderChain(const BtcHeader& checkpoint, int64_t checkpoint_h
   root.parent = checkpoint.hashPrev;
   root.height = checkpoint_height;
   root.chain_work = GetBlockProof(checkpoint.bits);
+  m_checkpoint_hash = root.hash;
   m_tip = root.hash;
   m_index.emplace(root.hash, root);
   m_active.assign(1, root.hash);
@@ -46,6 +66,20 @@ const SpvHeaderChain::Node* SpvHeaderChain::Ancestor(const Node* n, int64_t targ
   return (n && n->height == target_height) ? n : nullptr;
 }
 
+int64_t SpvHeaderChain::MedianTimePast(const Node& n) const {
+  std::array<int64_t, 11> times{};
+  size_t count = 0;
+  const Node* cur = &n;
+  while (cur && count < times.size()) {
+    times[count++] = static_cast<int64_t>(cur->header.time);
+    if (cur->height == m_checkpoint_height)
+      break;
+    cur = Find(cur->parent);
+  }
+  std::sort(times.begin(), times.begin() + static_cast<std::ptrdiff_t>(count));
+  return times[count / 2];
+}
+
 uint32_t SpvHeaderChain::ExpectedBits(const Node& parent) const {
   const int64_t child_height = parent.height + 1;
   if (m_params.no_retargeting || child_height % m_params.retarget_interval != 0) {
@@ -57,7 +91,7 @@ uint32_t SpvHeaderChain::ExpectedBits(const Node& parent) const {
   return CalcNextWorkRequired(parent.header.bits, parent.header.time, first->header.time, m_params.pow_limit);
 }
 
-SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h) {
+SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h, std::optional<int64_t> now_secs) {
   const uint256 hash = h.Hash();
   if (m_index.find(hash) != m_index.end())
     return Accept::Duplicate;
@@ -65,6 +99,19 @@ SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h) {
   const Node* parent = Find(h.hashPrev);
   if (!parent)
     return Accept::NoParent;
+
+  if (h.version < m_params.min_version)
+    return Accept::BadVersion;
+
+  const int64_t h_time = static_cast<int64_t>(h.time);
+  if (h_time <= MedianTimePast(*parent))
+    return Accept::BadTime;
+  if (m_params.max_future_drift > 0) {
+    const int64_t now = now_secs.value_or(CurrentSystemSeconds());
+    if (h_time > now + m_params.max_future_drift)
+      return Accept::BadTime;
+  }
+  const int64_t child_height = parent->height + 1;
 
   if (h.bits != ExpectedBits(*parent))
     return Accept::BadBits;
@@ -75,7 +122,7 @@ SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h) {
   n.header = h;
   n.hash = hash;
   n.parent = h.hashPrev;
-  n.height = parent->height + 1;
+  n.height = child_height;
   n.chain_work = parent->chain_work + GetBlockProof(h.bits);
   const arith_uint256 new_work = n.chain_work;
   m_index.emplace(hash, std::move(n));
@@ -101,6 +148,10 @@ void SpvHeaderChain::SetTip(const uint256& new_tip) {
 
 int64_t SpvHeaderChain::TipHeight() const {
   return Find(m_tip)->height;
+}
+
+uint32_t SpvHeaderChain::TipTime() const {
+  return Find(m_tip)->header.time;
 }
 
 arith_uint256 SpvHeaderChain::TipWork() const {
@@ -147,6 +198,103 @@ std::optional<int64_t> SpvHeaderChain::Depth(const uint256& hash) const {
 bool SpvHeaderChain::IsBuried(const uint256& hash, int64_t min_depth) const {
   const auto d = Depth(hash);
   return d.has_value() && *d >= min_depth;
+}
+
+std::vector<std::pair<int64_t, BtcHeader>> SpvHeaderChain::ExportHeadersAfterCheckpoint() const {
+  std::vector<std::pair<int64_t, BtcHeader>> out;
+  out.reserve(m_index.size() > 0 ? m_index.size() - 1 : 0);
+  for (const auto& [hash, node] : m_index) {
+    if (node.height > m_checkpoint_height)
+      out.emplace_back(node.height, node.header);
+  }
+  std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  return out;
+}
+
+bool SaveSpvChainToFile(const SpvHeaderChain& chain, const std::filesystem::path& path) {
+  std::error_code ec;
+  if (path.has_parent_path())
+    std::filesystem::create_directories(path.parent_path(), ec);
+  std::filesystem::path tmp = path;
+  tmp += ".tmp";
+
+  std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+  if (!out)
+    return false;
+
+  uint8_t preamble[4 + 4 + 32 + 8]{};
+  std::memcpy(preamble, kSpvFileMagic, 4);
+  for (int i = 0; i < 4; ++i)
+    preamble[4 + i] = static_cast<uint8_t>((kSpvFileVersion >> (8 * i)) & 0xff);
+  const uint256 cp_hash = chain.CheckpointHash();
+  std::memcpy(preamble + 8, cp_hash.begin(), 32);
+  const uint64_t cp_h = static_cast<uint64_t>(chain.CheckpointHeight());
+  for (int i = 0; i < 8; ++i)
+    preamble[40 + i] = static_cast<uint8_t>((cp_h >> (8 * i)) & 0xff);
+  out.write(reinterpret_cast<const char*>(preamble), sizeof(preamble));
+
+  for (const auto& [h, hdr] : chain.ExportHeadersAfterCheckpoint()) {
+    (void)h;
+    const auto bytes = BtcHeaderToBytes(hdr);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  }
+  out.flush();
+  if (!out.good())
+    return false;
+  out.close();
+
+  {
+    FILE* fp = std::fopen(tmp.string().c_str(), "rb");
+    if (!fp)
+      return false;
+    const bool committed = FileCommit(fp);
+    std::fclose(fp);
+    if (!committed)
+      return false;
+  }
+
+  std::filesystem::rename(tmp, path, ec);
+  if (ec)
+    return false;
+  if (path.has_parent_path())
+    DirectoryCommit(path.parent_path());
+  return true;
+}
+
+size_t LoadSpvChainFromFile(SpvHeaderChain& chain, const std::filesystem::path& path, std::optional<int64_t> now_secs) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return 0;
+
+  uint8_t preamble[4 + 4 + 32 + 8]{};
+  in.read(reinterpret_cast<char*>(preamble), sizeof(preamble));
+  if (in.gcount() != static_cast<std::streamsize>(sizeof(preamble)))
+    return 0;
+  if (std::memcmp(preamble, kSpvFileMagic, 4) != 0)
+    return 0;
+  uint32_t ver = 0;
+  for (int i = 0; i < 4; ++i)
+    ver |= static_cast<uint32_t>(preamble[4 + i]) << (8 * i);
+  if (ver != kSpvFileVersion)
+    return 0;
+  uint256 cp_hash;
+  std::memcpy(cp_hash.begin(), preamble + 8, 32);
+  uint64_t cp_h = 0;
+  for (int i = 0; i < 8; ++i)
+    cp_h |= static_cast<uint64_t>(preamble[40 + i]) << (8 * i);
+  if (cp_hash != chain.CheckpointHash() || static_cast<int64_t>(cp_h) != chain.CheckpointHeight())
+    return 0;
+
+  size_t replayed = 0;
+  uint8_t buf[80]{};
+  while (in.read(reinterpret_cast<char*>(buf), sizeof(buf))) {
+    const auto hdr = BtcHeaderFromBytes(std::span<const uint8_t>(buf, sizeof(buf)));
+    if (!hdr)
+      break;
+    if (chain.AddHeader(*hdr, now_secs) == SpvHeaderChain::Accept::Accepted)
+      ++replayed;
+  }
+  return replayed;
 }
 
 }
