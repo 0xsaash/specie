@@ -11,6 +11,7 @@
 
 #include <tx/transaction.hpp>
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/tx_builder.h"
 #include "specie/wallet/tx_sign.h"
 
@@ -154,6 +155,82 @@ int main() {
     Check(serialize_throws(0), "to_node_tx REFUSES 0 sigs for a 1-input tx (count mismatch)");
     Check(serialize_throws(2), "to_node_tx REFUSES 2 sigs for a 1-input tx (count mismatch)");
     Check(!serialize_throws(1), "to_node_tx ACCEPTS exactly one sig per input (control)");
+  }
+
+  {
+    // Non-canonical words (limb >= WORD_FIELD_PRIME) must be rejected before Txid/commitment.
+    std::array<uint8_t, 48> bad_word{};
+    for (int b = 0; b < 4; ++b)
+      bad_word[b] = uint8_t(WORD_FIELD_PRIME >> (8 * b));
+
+    auto expect_noncanon = [&](const Tx& t, const char* label) {
+      std::string what;
+      try {
+        (void)specie::walletd::node_digest(t);
+      } catch (const std::exception& e) {
+        what = e.what();
+      }
+      Check(what.find("non-canonical") != std::string::npos, label);
+    };
+
+    {
+      Tx bad = tx;
+      bad.inputs[0].coin.owner = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical input owner");
+    }
+    {
+      Tx bad = tx;
+      bad.inputs[0].coin.salt = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical input salt");
+    }
+    {
+      Tx bad = tx;
+      bad.outputs[0].owner = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical output owner");
+    }
+    {
+      Tx bad = tx;
+      bad.outputs[0].salt = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical output salt");
+    }
+
+    Tx v2 = tx;
+    v2.version = TX_VERSION_V2;
+    v2.outputs.resize(1);
+    v2.chain_id = mkowner(0x21);
+    v2.a_lock = 100'000;
+    v2.mint_selector = 7;
+    v2.dest = mkowner(0x22);
+    v2.nonce = mkowner(0x23);
+    bool v2_ok = false;
+    try {
+      (void)specie::walletd::node_digest(v2);
+      v2_ok = true;
+    } catch (const std::exception&) {
+      v2_ok = false;
+    }
+    Check(v2_ok, "node_digest accepts canonical v2 bridge-lock tx (control)");
+
+    {
+      Tx bad = v2;
+      bad.chain_id = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical v2 chain_id");
+    }
+    {
+      Tx bad = v2;
+      bad.dest = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical v2 dest");
+    }
+    {
+      Tx bad = v2;
+      bad.nonce = bad_word;
+      expect_noncanon(bad, "node_digest rejects non-canonical v2 nonce");
+    }
+    {
+      Tx bad = v2;
+      bad.mint_selector = WORD_FIELD_PRIME;
+      expect_noncanon(bad, "node_digest rejects non-canonical v2 mint_selector");
+    }
   }
 
   std::printf("\n%s: %d failure(s)\n", g_fail ? "FAILED" : "OK", g_fail);

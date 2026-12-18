@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "test_util.h"
+#include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/key_manager.h"
@@ -565,6 +566,50 @@ int main() {
       CHECK_MSG(km.fold_count() == f0 + 1, "... and generating it again folds nothing");
     }
     fs::remove_all(dm7);
+  }
+
+  {
+    // A MAC-authentic keychain with a non-canonical receive or change root must be refused.
+    const fs::path dnc = fs::temp_directory_path() / ("specie-km-noncanon-" + std::to_string(::getpid()));
+    fs::remove_all(dnc);
+    fs::create_directories(dnc);
+    KeyManager km = KeyManager::open(dnc.string(), SEED, 0);
+    (void)km.generate(0);
+    (void)km.commit_change_address();
+
+    std::vector<uint8_t> orig;
+    {
+      std::ifstream in((dnc / "keychain").string(), std::ios::binary);
+      orig.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    auto seed_fn = [&](const Path& p) -> Seed { return km.derive_path_seed(p.change, p.index); };
+    // Layout: magic(8) + fp(32) + acct(4) + active(4) + chg_active(4) + n_recv(4) + idx(4) +
+    // recv_owner(48) + n_chg(4) + idx(4) + chg_owner(48) + mac(32).
+    constexpr size_t kRecvOwnerOff = 8 + 32 + 4 + 4 + 4 + 4 + 4;
+    constexpr size_t kChgOwnerOff = kRecvOwnerOff + 48 + 4 + 4;
+    CHECK_MSG(orig.size() == kChgOwnerOff + 48 + WALLET_MAC_LEN, "keychain has expected 1-recv/1-chg layout");
+
+    for (const auto& [off, label] : std::vector<std::pair<size_t, const char*>>{
+             {kRecvOwnerOff, "non-canonical receive root in keychain is refused with clear error"},
+             {kChgOwnerOff, "non-canonical change root in keychain is refused with clear error"}}) {
+      std::vector<uint8_t> bad = orig;
+      bad.resize(bad.size() - WALLET_MAC_LEN);
+      for (int b = 0; b < 4; ++b)
+        bad[off + b] = uint8_t(WORD_FIELD_PRIME >> (8 * b));
+      wallet_mac_append(bad, seed_fn);
+      {
+        std::ofstream o((dnc / "keychain").string(), std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(bad.data()), std::streamsize(bad.size()));
+      }
+      std::string what;
+      try {
+        (void)KeyManager::open(dnc.string(), SEED, 0);
+      } catch (const std::exception& e) {
+        what = e.what();
+      }
+      CHECK_MSG(what.find("non-canonical") != std::string::npos, label);
+    }
+    fs::remove_all(dnc);
   }
 
   TU_DONE();

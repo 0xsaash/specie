@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "specie/wallet/abi.h"
+#include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/leaf_cursor.h"
@@ -293,6 +294,9 @@ KeyManager KeyManager::open(const std::string& dir, const Bip39Seed& seed, uint3
         OwnerRoot owner{};
         std::memcpy(owner.data(), p, 48);
         p += 48;
+        if (!canonical_word(owner))
+          throw std::runtime_error(
+              "KeyManager: keychain contains a non-canonical owner root (limb >= field prime); refusing to load");
         m[idx] = owner;
       }
     };

@@ -5794,8 +5794,12 @@ size_t load_watchonly(WalletContext& w) {
     return 0;
   const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   auto m = specie::wallet::deserialize_manifest(bytes);
-  if (!m)
+  if (!m) {
+    wlog(LogLevel::Info,
+         "watchonly",
+         "watchonly.dat is malformed or contains a non-canonical owner root — refusing to load");
     return 0;
+  }
   for (const auto& r : m->roots) {
     w.tracker->watch_owner(r.owner);
     if (r.index == m->active_index)
