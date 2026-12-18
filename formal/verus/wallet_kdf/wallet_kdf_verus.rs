@@ -29,7 +29,7 @@ pub const DOM_POW: u32 = 0x5350_5057;
 pub const DOM_DIGEST: u32 = 0x5350_5458;
 pub const DOM_LAST_OUTPUT: u32 = 0x4C41_5354;
 pub const DOM_NULLIFIER: u32 = 0x4E55_4C4C;
-pub const DOM_HIST_LEAF: u32 = 0x484C_4541;
+pub const DOM_HIST_LEAF: u32 = 0x484C_4546;
 pub const DOM_HIST_NODE: u32 = 0x484E_4F44;
 pub const DOM_HIST_BAG: u32 = 0x4842_4147;
 

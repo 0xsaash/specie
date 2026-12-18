@@ -794,18 +794,6 @@ bool NodeContext::Startup() {
                   "bridgeRoot no other node computes.");
         return false;
       }
-    } else if (!at_genesis && !m_bridge->HasCompleteRegWords()) {
-      const bool is_regtest = (m_params.GetChainType() == specie::chainstate::ChainType::REGTEST);
-      LOG_WARN("bridge: durable state is missing registration words for one or more chains — rebuilding from chain");
-      const std::vector<uint8_t> saved_blob = m_bridge->EncodeSnapshotBlob();
-      if (!RebuildBridgeFromChain()) {
-        if (!is_regtest) {
-          LOG_ERROR("FATAL: bridge state could not be rebuilt to restore missing registration words.");
-          return false;
-        }
-        LOG_WARN("bridge: regtest seeded bridge state has no on-chain registration txs; keeping root-matching state");
-        (void)m_bridge->LoadSnapshotBlob(saved_blob);
-      }
     }
   }
 

@@ -472,7 +472,11 @@ bool BridgeState::Decode(std::span<const uint8_t> blob) {
       return false;
     reg.leaves[idx] = e;
   }
-  if (reg.leaves.size() != reg.H || reg.leaves.at(0).chain_id != specie_core::W12ZERO)
+  if (reg.leaves.size() != reg.H)
+    return false;
+  const auto& sentinel = reg.leaves.at(0);
+  if (sentinel.chain_id != specie_core::W12ZERO || sentinel.anchor_state != specie_core::W12ZERO ||
+      sentinel.mono != 0 || sentinel.balance != 0)
     return false;
 
   if (!GetU64(f, nul.H) || !GetU64(f, n))
