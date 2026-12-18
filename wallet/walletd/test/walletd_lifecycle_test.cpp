@@ -7,6 +7,7 @@
 // over HTTP, the owner-only cookie permissions, and the passphrase-attempt rate limit.
 // Successful key generation is covered by other tests.
 
+#include "regtest_chain_client.hpp"
 #include "node_tx.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
@@ -106,7 +107,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
   return r;
 }
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }

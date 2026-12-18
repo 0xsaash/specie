@@ -12,6 +12,7 @@
 // Uses an unlocked walletd over HTTP (real KeyManager and BindOnceSigner) and a FakeChain that
 // reports a tip and accepts broadcasts. Keygen-bearing, so it runs in the slow tier.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
 #include "node_tx.hpp"
@@ -124,7 +125,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
   return r;
 }
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }

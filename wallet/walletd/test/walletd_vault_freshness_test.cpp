@@ -7,6 +7,7 @@
 // its durable clock. A vault-less (Tier-2) restored wallet stays strict inside its cool-down.
 // The test drives the real send handler (which autosaves) and restarts through the real lock and
 // unlock (self-enrolment, autoload of the own replica, marker loaders, in production order).
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/abi.h"
@@ -77,7 +78,13 @@ static ReplayBlob mkreplay(uint64_t fee) {
   r.outputs = {a, z};
   return r;
 }
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
+  std::string network = "regtest";
+  NodeStatus node_status() override {
+    auto status = RegtestChainClient::node_status();
+    status.chain = network;
+    return status;
+  }
   uint64_t count = 200;
   int broadcasts = 0;
   uint64_t get_base_fee() override { return 0; }
@@ -347,6 +354,21 @@ int main() {
     peerc.bindings[Path{0, 0, 40000}] = Binding{mkdig(0x7A), mkreplay(777)};
     const auto height = int64_t(chain.count - 2);
     peerc.writer = VaultWriter{"peer", 7, height, chain.get_block_hash(height)};
+    auto network_peer = peerc;
+    network_peer.writer->device_id = "network-peer";
+    network_peer.bindings.clear();
+    for (const std::string network : {"", "testnet"}) {
+      chain.network = network;
+      const auto seq = ++network_peer.writer->sequence;
+      network_peer.bindings[Path{0, 0, static_cast<uint32_t>(41000 + seq)}] = Binding{mkdig(0x6E), mkreplay(777)};
+      const auto result =
+          specie::walletd::import_vault(ctx, Vault::seal(ctx.vault_key, ctx.vault_scope(), network_peer));
+      const auto expected = network.empty() ? "NODE_CHAIN_UNKNOWN" : "NODE_CHAIN_MISMATCH";
+      Check(result.added == 1 && !result.tier1_armed && result.checkpoint_note.starts_with(expected) &&
+                ctx.vault_sync_height == int64_t(h4),
+            std::string(expected) + ": peer binding merges without advancing the recovery checkpoint");
+    }
+    chain.network = "regtest";
     auto unavailable = peerc;
     unavailable.writer->device_id = "unverified-peer";
     unavailable.writer->scanned_hash[0] ^= 1;

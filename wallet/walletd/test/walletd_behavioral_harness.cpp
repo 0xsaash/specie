@@ -5,6 +5,7 @@
 // checked as scenarios rather than known-answer vectors. Uses the real ABI and a real walletd
 // context. See walletd_binding_test and the vault test for the underlying mechanics.
 
+#include "regtest_chain_client.hpp"
 #include "specie/wallet/testutil/binding_trees.h"
 #include "wallet_rpc.hpp"
 #include "seed_boot_policy.hpp"
@@ -80,11 +81,12 @@ void seal_seed(const std::string& path, const std::string& pass, const std::arra
   payload.insert(payload.end(), seed.begin(), seed.end());
   at_rest_write(path, pass, payload);
 }
-struct OnlineChain : public ChainClient {
+struct OnlineChain : public specie::wallet::test::RegtestChainClient {
   uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
-  uint64_t get_block_count() override { return 2000; }
+  uint64_t count = 2000;
+  uint64_t get_block_count() override { return count; }
   Hash get_best_block_hash() override { return Hash{}; }
   WBlock get_block(uint64_t h) override {
     WBlock b;
@@ -105,7 +107,6 @@ WalletContext make_ctx(const fs::path& dir) {
   ctx.vault_location_path = (dir / "vault.location").string();
   ctx.vault_synced_path = (dir / "vault.synced").string();
   ctx.account = 0;
-  ctx.chain = &g_online_chain;
   return ctx;
 }
 }
@@ -145,6 +146,7 @@ int main() {
   std::printf("\n[2] vault merge conflict -> double-sign alarm + freeze + refuse\n");
   {
     auto ctx = make_ctx(dir);
+    ctx.chain = &g_online_chain;
     std::string e;
     (void)specie::walletd::wallet_unlock(ctx, PASS, e);
     const OwnerRoot own = ctx.km->generate(0);
@@ -340,7 +342,6 @@ int main() {
     fs::create_directories(d / "keys");
     seal_seed((d / "seed.enc").string(), PASS, BIP39());
     auto c = make_ctx(d);
-    c.chain = nullptr;  // markers only: no node tip, so the checkpoint is stored as given
     std::string e;
     c.recovered_path = (d / "recovered.marker").string();
     c.fence_applied_path = (d / "keys" / "fence.applied").string();
@@ -576,7 +577,6 @@ int main() {
     fs::create_directories(d / "keys");
     seal_seed((d / "seed.enc").string(), PASS, BIP39());
     auto c = make_ctx(d);
-    c.chain = nullptr;  // provenance gates only, not node freshness
     std::string e;
     c.recovered_path = (d / "recovered.marker").string();
     c.origin_fresh_path = (d / "keys" / "origin.fresh").string();
@@ -592,6 +592,9 @@ int main() {
     Check(fs::exists(c.origin_fresh_path), "first keygen wrote keys/origin.fresh — the positive fresh attestation");
     specie::walletd::load_recovered(c);
     Check(c.recovered_height == -1 && !c.provenance_unknown, "attested fresh -> never restored, provenance KNOWN");
+    OnlineChain genesis;
+    genesis.count = 1;
+    c.chain = &genesis;
     Check(gate_msg(c).empty(), "a fresh, attested wallet is NOT sign-gated");
 
     c.recovered_height = 130;

@@ -12,6 +12,7 @@
 // A non-owned address spent without leaf_index must not block a restore. A scripted ChainClient
 // plays the node, because an honest node never omits leaf_index.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 
 #include "specie/wallet/abi.h"
@@ -47,9 +48,11 @@ static void Check(bool c, const char* w) {
     ++g_fail;
 }
 
-struct ScriptedChain : public ChainClient {
+struct ScriptedChain : public specie::wallet::test::RegtestChainClient {
   std::vector<WBlock> blocks;
   bool synced = true;
+  bool network_known = true;
+  NodeStatus node_status() override { return network_known ? RegtestChainClient::node_status() : NodeStatus{}; }
   bool mempool_available = true;
   bool replace_tip_after_discovery = false;
   bool mismatched_parent = false;
@@ -268,6 +271,11 @@ int main() {
           "pending recovery survives a restart before the tip is reached");
 
     chain.synced = true;
+    chain.network_known = false;
+    Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("NODE_CHAIN_UNKNOWN") != std::string::npos &&
+              !ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
+          "unknown network keeps recovery pending even on a synced node");
+    chain.network_known = true;
     Check(!rpc.call(ctx, "rescan", params(std::nullopt), e).isNull() && e.empty(),
           "a routine scan can rediscover wallet coins");
     Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),

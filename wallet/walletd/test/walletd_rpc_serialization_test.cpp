@@ -10,6 +10,7 @@
 //   3. control: once A is done, getinfo returns promptly.
 // Dropping RpcTrace from getinfo makes B return while A still holds the lock.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
 #include "node_tx.hpp"
@@ -118,7 +119,7 @@ public:
   uint32_t ctr_ = 0;
 };
 
-struct HoldingChain : public ChainClient {
+struct HoldingChain : public specie::wallet::test::RegtestChainClient {
   std::atomic<int> hold_ms{0};
   std::atomic<bool> in_mine{false};
   uint64_t get_base_fee() override { return 0; }

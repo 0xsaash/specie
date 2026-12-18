@@ -5,6 +5,7 @@
 // coins because an unattended path has no step to acknowledge the recovery risk. The test shows
 // bridgelock refuses with insufficient funds and never offers a recovery warning, while a deliberate
 // send that sets allow_recovery_risk spends the same coin and reports the warning.
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/at_rest.h"
@@ -41,7 +42,7 @@ public:
   Salt next() override { return mksalt(uint8_t(0x40 + ctr_++)); }
   uint32_t ctr_ = 0;
 };
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 400;
   int broadcasts = 0;
   uint64_t get_base_fee() override { return 0; }

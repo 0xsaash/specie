@@ -8,6 +8,7 @@
 // un-spends -> dropped again -> expired (release height).
 // Also checks that a legacy outbound row with no binding reads unknown, and that an unreadable node
 // reads pending with Resend still offered.
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "real_chain_client.hpp"
 #include "node_tx.hpp"
@@ -60,11 +61,13 @@ static std::string hx(const Hash& h) {
   }
   return s;
 }
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
   std::vector<WTx> mempool;
   bool mempool_unreadable = false;
+  bool network_known = true;
+  NodeStatus node_status() override { return network_known ? RegtestChainClient::node_status() : NodeStatus{}; }
   UniValue fee_header{UniValue::VOBJ};
   uint64_t get_base_fee() override { return specie::walletd::base_fee_from_header(fee_header); }
   bool node_network_synced() override { return true; }
@@ -211,6 +214,18 @@ int main() {
   check_fee_refusal(true);
   chain.fee_header = UniValue(UniValue::VOBJ);
   chain.fee_header.pushKV("basefee", 0);
+  chain.network_known = false;
+  {
+    std::string e;
+    UniValue p(UniValue::VARR);
+    p.push_back(to);
+    p.push_back(int64_t(1'000'000));
+    const auto result = rpc.call(ctx, "send", p, e);
+    Check(result.isNull() && e.find("NODE_CHAIN_UNKNOWN") != std::string::npos && chain.broadcasts == 0 &&
+              ctx.signer->size() == bindings && ctx.km->tree_for(0, 0).cursor() == cursor && ctx.used_coins.empty(),
+          "a synced node with unknown network cannot authorize a new signing leaf");
+  }
+  chain.network_known = true;
 
   std::printf("\n[0] buildtx preview carries expiry_height + expiry_window_blocks\n");
   {

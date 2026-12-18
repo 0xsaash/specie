@@ -12,6 +12,7 @@
 //   5. a frozen commitment with no binding stays frozen (fail closed);
 //   6. the node's "tx-expired" rebroadcast verdict classifies as Expired.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 
@@ -62,7 +63,7 @@ public:
   uint32_t ctr_ = 0;
 };
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
   uint64_t get_base_fee() override { return 0; }
