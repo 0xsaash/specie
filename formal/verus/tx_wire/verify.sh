@@ -41,7 +41,7 @@ checks = [
         "pub const TX_VERSION_V3: u8 = 3;",
         "pub const P: u32 = 0x7F00_0001;",
         "pub const WORD_BYTES: usize = N2 * 4;",
-        "pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 21;",
+        "pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 19;",
         "pub const MAX_RELEASE_VK_BYTES: usize = 1 << 18;",
         "if version != TX_VERSION && version != TX_VERSION_V2 && version != TX_VERSION_V3 { return Err(TxError::BadVersion); }",
         "if n_out != 1 { return Err(TxError::BridgeLockInvalidOutputs); }",
@@ -72,7 +72,7 @@ checks = [
 ]
 
 expected_shas = {
-    "tx_wire.rs": "63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184",
+    "tx_wire.rs": "16a887256a736c9e5ef9b50fcef95a248eece262e4a435123cd623c56d8ff651",
     "state_machine.rs": "afa64d4ca290792152ec904073d3b1eecf464177540116a127d2278b7786faea",
     "hash.rs": "e2bb1b786857147c990d1032553baf8fb15061e7171b32a01dfc4b6be988c871",
     "indexed_tree_w24.rs": "580b7cabf93b42eeeb695fdec578d2d45b22954ae68e0387338f86e63ac021c7",

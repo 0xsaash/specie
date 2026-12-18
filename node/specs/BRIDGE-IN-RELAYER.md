@@ -38,7 +38,7 @@ ReleaseBatch (unplaced P2P / RPC wire form):
     u64    gross_amount                // 8 B; carried verbatim into block release record
     Word   dest_owner                  // 48 B
     Word   nf                          // 48 B
-  u32      proof_len                   // 1 <= proof_len <= MAX_RELEASE_PROOF_BYTES (2,097,152)
+  u32      proof_len                   // 1 <= proof_len <= MAX_RELEASE_PROOF_BYTES (524,288)
   u8[proof_len]  proof_bytes           // 57-PI Π_meta ProofWithPublicInputs
   u32      vk_len                      // 1 <= vk_len <= MAX_RELEASE_VK_BYTES (262,144)
   u8[vk_len]     vk_bytes              // VerifierOnlyCircuitData for release wrapper
@@ -49,7 +49,7 @@ ReleaseBatch (unplaced P2P / RPC wire form):
   ```text
   MAX_RELEASE_BATCH_WIRE_BYTES
     = 4 + 32 * 152 + 4 + MAX_RELEASE_PROOF_BYTES + 4 + MAX_RELEASE_VK_BYTES + 240
-    = 2,364,412 bytes
+    = 791,548 bytes
   ```
   Decoders MUST reject any input exceeding `MAX_RELEASE_BATCH_WIRE_BYTES` **before** allocating parse buffers, MUST validate every `Word` limb `< P`, and MUST reject trailing bytes.
 - **Canonical relay identifier (`batch_id`):**
@@ -212,7 +212,7 @@ Native FRI verification of `Π_meta` takes `~25–50 ms`. Full nodes MUST run ev
 ## 5. Release Mempool State Machine, Replacement and Reorgs
 
 1. **Capacity, entry schema & eviction:**
-   - Bounded volatile RAM pool: **`MAX_RELEASE_MEMPOOL_BATCHES = 64`** (`~18 MiB` typical footprint at `~280 KiB` per `Π_meta` batch; **`~144.3 MiB` worst-case raw payload** at `64 × 2,364,412 B` before index and queue overhead).
+   - Bounded volatile RAM pool: **`MAX_RELEASE_MEMPOOL_BATCHES = 64`** (`~18 MiB` typical footprint at `~280 KiB` per `Π_meta` batch; **`~48.3 MiB` worst-case raw payload** at `64 × 791,548 B` before index and queue overhead).
    - Each pool entry persists: **`(batch_id, raw_bytes, decoded_batch, total_fee, reg_words, anchor, admission_tip_hash, admission_time)`** (so §5.3 revalidation can compare live `RegWordsFor`/`AnchorFor` against the exact values verified at admission).
    - Indexed by `batch_id` (primary), secondary 1-to-1 map `(chain_id, nf) -> batch_id`, ordered by descending `total_fee` (FIFO on ties).
    - When inserting a 65th batch with `total_fee > min_entry.total_fee` (checked atomically under the pool lock), evict the lowest-fee batch (`min_entry`) and remove its nullifier keys.

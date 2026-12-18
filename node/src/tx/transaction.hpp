@@ -165,8 +165,18 @@ struct ReleaseWitness {
   std::array<Word, pw::COUNT> params{};
 };
 
-inline constexpr size_t MAX_RELEASE_PROOF_BYTES = 1u << 21;
+// Matches prover/fold/specie-fold/src/vk.rs MAX_WRAP_PROOF_BYTES (512 KiB).
+inline constexpr size_t MAX_RELEASE_PROOF_BYTES = 1u << 19;
 inline constexpr size_t MAX_RELEASE_VK_BYTES = 1u << 18;
+
+// Canonical transaction wire minimum (1 input with full WIRE_SIG_LEN signature + 1 output) strictly
+// exceeds the 188-byte release leaf length so payloadRoot leaves are disjoint by construction.
+inline constexpr size_t kMinCanonicalTxWireBytes =
+    19u + (8u + 48u + 48u + 4u + 4u + 4u + static_cast<size_t>(specie::consensus::WIRE_SIG_LEN)) +
+    (8u + 48u + 48u + 4u);
+inline constexpr size_t kReleaseLeafBytes = 156u + 32u;
+static_assert(kMinCanonicalTxWireBytes > kReleaseLeafBytes,
+              "minimum canonical tx wire length must strictly exceed the 188-byte release leaf");
 
 // A parsed block body: coinbase, matured-slot section, transactions, releases and witnesses.
 struct BlockBody {

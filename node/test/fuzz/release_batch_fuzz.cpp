@@ -1,7 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Coverage-guided fuzzer for the unplaced ReleaseBatch wire codec (src/tx/release_batch.cpp).
 // A ReleaseBatch arrives from peers (RELBATCH) and from RPC before any proof is checked, carrying up
-// to MAX_BRIDGE_PROOFS (32) burn records and a witness of up to 2,364,412 bytes, so its decoder is
+// to MAX_BRIDGE_PROOFS (32) burn records and a witness of up to 791,548 bytes, so its decoder is
 // untrusted-input code that scales with the bridge-operation count.
 // Oracles, for every input accepted by DeserializeUnplaced:
 // (1) no crash or UB on arbitrary bytes;

@@ -1,5 +1,5 @@
 # Committed source of the in-tree Rust prover static library.
 # Refresh after source changes and the required C++/Rust agreement tests.
-prover_source_tree	5fb6a73c90c9254b47214b7557bb7d56458aa57a
-prover_source_commit	c02335aae43bd4021fe066895d59726fbb046960
+prover_source_tree	2d993fbcff33e9bab0fc8ddee777ca78bfb070e0
+prover_source_commit	f1c55f6e9d8078c047a0785653316c60f752f419
 prover_lib_relpath	target/release/libspecie_prover.a

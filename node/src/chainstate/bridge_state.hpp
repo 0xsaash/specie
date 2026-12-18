@@ -17,6 +17,7 @@
 #include <consensus/nullifier_tree.hpp>
 #include <consensus/bridge_release.hpp>
 #include <consensus/fold/release_verifier.hpp>
+#include <crypto/siphash.h>
 #include <ledger/ledger_abi.h>
 #include <tx/transaction.hpp>
 
@@ -27,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <unordered_set>
 #include <span>
 #include <utility>
@@ -266,13 +268,19 @@ private:
 #endif
 
   struct WordHash {
+    static std::pair<uint64_t, uint64_t> ProcessSalt() noexcept {
+      static const std::pair<uint64_t, uint64_t> k = [] {
+        std::random_device rd;
+        const uint64_t k0 = (static_cast<uint64_t>(rd()) << 32) | static_cast<uint64_t>(rd());
+        const uint64_t k1 = (static_cast<uint64_t>(rd()) << 32) | static_cast<uint64_t>(rd());
+        return std::pair<uint64_t, uint64_t>{k0, k1};
+      }();
+      return k;
+    }
     size_t operator()(const Word& w) const noexcept {
-      uint64_t h = 14695981039346656037ULL;
-      for (uint8_t b : w) {
-        h ^= b;
-        h *= 1099511628211ULL;
-      }
-      return static_cast<size_t>(h);
+      const auto [k0, k1] = ProcessSalt();
+      return static_cast<size_t>(
+          CSipHasher(k0, k1).Write(std::span<const unsigned char>(w.data(), w.size())).Finalize());
     }
   };
   void RebuildNullifierKeyIndex();

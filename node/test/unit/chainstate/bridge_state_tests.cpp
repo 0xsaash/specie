@@ -1725,4 +1725,18 @@ BOOST_AUTO_TEST_CASE(root_and_snapshot_caches_skip_work_on_non_bridge_blocks_and
 }
 #endif
 
+BOOST_AUTO_TEST_CASE(salted_nullifier_key_index_tracks_spent_and_reverts_cleanly) {
+  BridgeState b;
+  const specie::tx::Word cid = FundedChain(b, 0x95, 10'000'000);
+  const auto m0 = b.Checkpoint();
+  const auto bb = KReleases(cid, 4, 100'000, {4});
+  BOOST_REQUIRE(b.ApplyBlock(bb, ExactFee, kPostRamp) == BridgeState::ApplyError::Ok);
+  for (const auto& r : bb.releases)
+    BOOST_CHECK(b.IsNullifierSpent(cid, r.nf));
+
+  b.RevertTo(m0);
+  for (const auto& r : bb.releases)
+    BOOST_CHECK(!b.IsNullifierSpent(cid, r.nf));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

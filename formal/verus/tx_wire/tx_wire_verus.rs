@@ -45,7 +45,7 @@ pub const A_MAX: u64 = 4_294_967_295; // (1u64 << 32) - 1
 pub const CAPACITY: u64 = 1_073_741_824; // 1u64 << 30
 pub const MAX_BRIDGE_PROOFS: usize = 32;
 pub const WIRE_SIG_LEN: usize = 7192;
-pub const MAX_RELEASE_PROOF_BYTES: usize = 2_097_152; // 1 << 21
+pub const MAX_RELEASE_PROOF_BYTES: usize = 524_288; // 1 << 19
 pub const MAX_RELEASE_VK_BYTES: usize = 262_144; // 1 << 18
 
 pub type Word12 = [u32; 12];
@@ -54,13 +54,13 @@ pub proof fn lemma_const_identities()
     ensures
         A_MAX == ((1u64 << 32) - 1),
         CAPACITY == (1u64 << 30),
-        MAX_RELEASE_PROOF_BYTES == (1usize << 21),
+        MAX_RELEASE_PROOF_BYTES == (1usize << 19),
         MAX_RELEASE_VK_BYTES == (1usize << 18),
         WORD_BYTES == N2 * 4,
 {
     assert(((1u64 << 32) - 1) == 4_294_967_295u64) by (bit_vector);
     assert((1u64 << 30) == 1_073_741_824u64) by (bit_vector);
-    assert((1usize << 21) == 2_097_152usize) by (bit_vector);
+    assert((1usize << 19) == 524_288usize) by (bit_vector);
     assert((1usize << 18) == 262_144usize) by (bit_vector);
 }
 

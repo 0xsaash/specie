@@ -11,14 +11,14 @@ use specie_prover::tx_wire::{word_from_bytes_checked_12, word_to_bytes_12, WORD_
 /// Maximum burns in one ReleaseBatch; the engine selects at most this many per proof.
 pub const MAX_BRIDGE_PROOFS: usize = 32;
 
-/// Maximum wrapped proof size in bytes (2 MiB, matching node DeserializeUnplaced).
-pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 21;
+/// Maximum wrapped proof size in bytes (512 KiB, matching node DeserializeUnplaced).
+pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 19;
 
 /// Maximum verifying-key size in bytes (256 KiB, matching node DeserializeUnplaced).
 pub const MAX_RELEASE_VK_BYTES: usize = 1 << 18;
 
 /// Maximum unplaced ReleaseBatch wire size in bytes (BRIDGE-IN-RELAYER.md section 2.1).
-pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 2_364_412;
+pub const MAX_RELEASE_BATCH_WIRE_BYTES: usize = 791_548;
 
 /// One unplaced 152-byte item: chain_id, gross, dest, and nf, with no placement idx.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,7 +192,7 @@ mod tests {
             "vk over MAX_RELEASE_VK_BYTES is refused"
         );
 
-        assert_eq!(MAX_RELEASE_BATCH_WIRE_BYTES, 2_364_412, "matches the node's pre-parse ceiling");
+        assert_eq!(MAX_RELEASE_BATCH_WIRE_BYTES, 791_548, "matches the node's pre-parse ceiling");
         let max_batch = encode_unplaced(&full, &max_proof, &max_vk, &params())
             .expect("K items with max proof and max vk hits the exact wire ceiling");
         assert_eq!(max_batch.len(), MAX_RELEASE_BATCH_WIRE_BYTES);

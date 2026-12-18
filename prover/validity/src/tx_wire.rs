@@ -707,8 +707,8 @@ pub struct WireReleaseWitness {
     pub vk_bytes: Vec<u8>,
     pub param_words: [Word12; 5],
 }
-/// Hard cap on a release proof's declared length, checked before reading it.
-pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 21;
+/// Hard cap on a release proof's declared length (512 KiB, matching MAX_WRAP_PROOF_BYTES).
+pub const MAX_RELEASE_PROOF_BYTES: usize = 1 << 19;
 /// Hard cap on a release verifying key's declared length, checked before reading it.
 pub const MAX_RELEASE_VK_BYTES: usize = 1 << 18;
 

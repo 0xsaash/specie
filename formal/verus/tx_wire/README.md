@@ -31,7 +31,7 @@ cargo test --manifest-path formal/verus/diff_tests/Cargo.toml diff_03_tx_wire
 
 - Verus `0.2026.12.13.c2ee748` (Z3 `4.16.0`, Rust `1.100.1-aarch64-apple-darwin`)
 - Enforced SHA-256 pins:
-  - `tx_wire.rs`: `63d75fd7da4910941f7ac4ee86a0695199855d653be6e1e695ad22930ceb9184`
+  - `tx_wire.rs`: `16a887256a736c9e5ef9b50fcef95a248eece262e4a435123cd623c56d8ff651`
   - `state_machine.rs`: `afa64d4ca290792152ec904073d3b1eecf464177540116a127d2278b7786faea`
   - `hash.rs`: `e2bb1b786857147c990d1032553baf8fb15061e7171b32a01dfc4b6be988c871`
   - `indexed_tree_w24.rs`: `580b7cabf93b42eeeb695fdec578d2d45b22954ae68e0387338f86e63ac021c7`

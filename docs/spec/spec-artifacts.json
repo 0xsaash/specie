@@ -283,8 +283,8 @@
     },
     {
       "path": "docs/spec/generated/profile-consts.tex",
-      "sha256": "8d8e05c2e99d155b49febb43b5ce640e2a95206cc0820c574d212b71816e65bd",
-      "bytes": 1359,
+      "sha256": "d216e2aeccd847a6362ffedcfe1d541ad6c6e918d22f15cfec622d52d037b8e7",
+      "bytes": 1358,
       "normative_scope": "source-derived limits and envelope pins"
     },
     {
