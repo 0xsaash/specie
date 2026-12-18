@@ -118,6 +118,8 @@ pub trait NodeRpc {
     fn send_release_batch(&self, raw_bytes: &[u8]) -> Result<SendReleaseBatchResponse, RpcError>;
 
     fn verify_release_batch(&self, raw_bytes: &[u8]) -> Result<Value, RpcError>;
+
+    fn get_block_hash(&self, height: i64) -> Result<String, RpcError>;
 }
 
 /// One specied JSON-RPC endpoint: host, path, and optional cookie or Basic auth.
@@ -497,6 +499,13 @@ impl NodeRpc for HttpNodeRpc {
 
     fn verify_release_batch(&self, raw_bytes: &[u8]) -> Result<Value, RpcError> {
         self.call("verifyreleasebatch", json!([hex::encode(raw_bytes)]))
+    }
+
+    fn get_block_hash(&self, height: i64) -> Result<String, RpcError> {
+        let v = self.call("getblockhash", json!([height]))?;
+        v.as_str()
+            .map(ToString::to_string)
+            .ok_or_else(|| RpcError::Protocol("getblockhash: expected hex string".to_string()))
     }
 }
 

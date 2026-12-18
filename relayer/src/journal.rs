@@ -55,6 +55,8 @@ pub struct JournalBurn {
     pub first_seen_spent_unix: Option<u64>,
     #[serde(default)]
     pub first_seen_spent_height: Option<i64>,
+    #[serde(default)]
+    pub first_seen_spent_tip_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +185,7 @@ impl RelayerJournal {
             // Replace the record in place and keep ingested_unix so a corrected witness does not reset age.
             if existing.first_seen_spent_unix.is_none()
                 && existing.first_seen_spent_height.is_none()
+                && existing.first_seen_spent_tip_hash.is_none()
                 && !in_cached
                 && existing.record != stored
             {
@@ -199,6 +202,7 @@ impl RelayerJournal {
                 ingested_unix: now_unix,
                 first_seen_spent_unix: None,
                 first_seen_spent_height: None,
+                first_seen_spent_tip_hash: None,
             },
         );
         true
