@@ -95,6 +95,9 @@ enum class SeedStoreMatch {
 // Match requires a valid seed-keyed MAC and the expected fingerprint.
 SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::function<Seed(const Path&)>& seed_for);
 
+class KeyManager;
+struct SignedTx;
+
 // Signer that binds each path to one digest durably before emitting its signature.
 class BindOnceSigner {
 public:
@@ -110,29 +113,19 @@ public:
   // Enrols this device against the vault's leaf-range claims, consulted on every leaf selection.
   void set_device(std::string device_id, std::function<std::vector<RangeRecord>()> ranges_for);
 
-  // True iff static-address mode is active; the caller then must not choose the leaf.
-  bool static_addressing() const { return bool(tree_for_); }
-
   // With a device enrolled, a device holding no range for the branch is refused, never given the
   // whole tree; defaulting to the full range is how two devices pick the same leaf.
   // Next unconsumed leaf: max of range floor, highest bound leaf plus one, and tree cursor.
   uint64_t next_leaf_for(uint32_t change, uint32_t index) const;
 
-  // Binds an unbound path before signing, re-signs the same digest, or throws AlreadyBoundToOther.
-  std::vector<uint8_t> bind_and_sign(const Path& p,
-                                     const Msg& dig,
-                                     const ReplayBlob& replay,
-                                     bool freshness_prechecked = false);
+  // An explicit new path must match the signer's ordinary allocation. Bound paths replay only their digest.
+  std::vector<uint8_t> bind_and_sign(const Path& expected, const Msg& dig, const ReplayBlob& replay);
 
   // Regenerates the signature of an existing binding without a freshness check; throws Unbound.
   std::vector<uint8_t> resign(const Path& p) const;
 
   // Sets the vault-freshness gate; when it returns false, new bindings are refused.
   void set_freshness(std::function<bool()> fresh) { fresh_ = std::move(fresh); }
-
-  // Checking freshness per input could flip mid-commit on a block arrival and leave a partial binding.
-  // Evaluates the freshness gate once, so a multi-input batch commits under one decision.
-  bool freshness_ok() const { return !fresh_ || fresh_(); }
 
   // Sets an external lower bound on consumed leaves, folded into next_leaf_for's maximum.
   void set_floor_provider(std::function<uint64_t(uint32_t, uint32_t, bool)> f) { floor_for_ = std::move(f); }
@@ -162,6 +155,18 @@ public:
   }
 
 private:
+  // The transaction entry point derives the digest, addresses and replay data from the same transaction.
+  friend SignedTx sign_tx(const Tx&, KeyManager&, const std::function<Msg(const Tx&)>&, BindOnceSigner*, bool);
+  // Select one leaf per address under one lock and freshness decision, returning signatures in input order.
+  // Reserve leaves require a sweep to outputs owned by the supplied change address.
+  std::vector<std::vector<uint8_t>> bind_inputs(const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
+                                                const Msg& dig,
+                                                const ReplayBlob& replay,
+                                                std::optional<uint32_t> sweep_change_index);
+
+  void require_fresh() const;
+  std::vector<uint8_t> sign_new(const Path& p, const Msg& dig, const ReplayBlob& replay);
+  bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
   void persist() const;
   void load();

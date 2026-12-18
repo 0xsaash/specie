@@ -395,16 +395,6 @@ std::optional<std::pair<uint32_t, uint32_t>> KeyManager::locate(const OwnerRoot&
   return std::nullopt;
 }
 
-std::vector<uint8_t> KeyManager::unsafe_sign_leaf0(const OwnerRoot& owner, const Msg& msg) {
-  auto loc = locate(owner);
-  if (!loc)
-    throw std::runtime_error("KeyManager: unsafe_sign_leaf0 on unknown owner root");
-  Seed seed = seed_for(loc->first, loc->second);
-  auto sig = wots_sign(seed, msg);
-  sodium_munlock(seed.data(), seed.size());
-  return sig;
-}
-
 OwnerRoot KeyManager::active_root() const {
   return root(active_);
 }

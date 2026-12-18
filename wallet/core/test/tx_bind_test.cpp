@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "specie/wallet/testutil/binding_trees.h"
 #include "test_util.h"
 #include "mock_tx_digest.h"
 #include "specie/wallet/binding.h"
@@ -59,8 +60,8 @@ int main() {
   Bip39Seed seed{};
   seed[0] = 0x42;
   KeyManager km = KeyManager::open(dir.string(), seed, 0);
-  BindOnceSigner signer([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
-                        (dir / "bindings.dat").string());
+  test::SignerWithTrees signer([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
+                               (dir / "bindings.dat").string());
 
   const OwnerRoot o0 = km.generate(0), o1 = km.generate(1), o2 = km.generate(2);
   CounterSalt salts;
@@ -84,13 +85,12 @@ int main() {
   CHECK(st.sigs.size() == 1);
   CHECK_MSG(signer.is_bound(p00).has_value() && *signer.is_bound(p00) == st.txid, "v1 sign binds the key to dig(tx)");
 
-  SignedTx st2 = sign_tx(tx, km, mock::digest_tx, &signer);
-  CHECK_MSG(st2.sigs == st.sigs, "resigning the same tx is byte-identical");
+  CHECK_MSG(signer.resign(p00) == st.sigs[0], "resigning the same tx is byte-identical");
 
   Tx tx3 = builder.build({mkcoin(3000000, 2, o0)}, BuildRequest{R, 1000000, CHG, std::nullopt, 0});
   bool refused = false;
   try {
-    sign_tx(tx3, km, mock::digest_tx, &signer);
+    signer.bind_and_sign(p00, mock::digest_tx(tx3), *signer.replay_of(p00));
   } catch (const AlreadyBoundToOther&) {
     refused = true;
   }
@@ -119,6 +119,7 @@ int main() {
   {
     BindOnceSigner ssig([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
                         (dir / "static_bindings.dat").string());
+    ssig.set_freshness([] { return true; });
     ssig.set_tree_provider([&km](uint32_t change, uint32_t index) -> XmssTree& { return km.tree_for(change, index); },
                            [&km](uint32_t change, uint32_t index, const std::vector<uint8_t>& s) {
                              km.persist_tree_state(change, index, s);
@@ -142,8 +143,8 @@ int main() {
   }
 
   {
-    BindOnceSigner fsig([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
-                        (dir / "floor_bindings.dat").string());
+    test::SignerWithTrees fsig([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
+                               (dir / "floor_bindings.dat").string());
     fsig.set_tree_provider([&km](uint32_t change, uint32_t index) -> XmssTree& { return km.tree_for(change, index); },
                            [&km](uint32_t change, uint32_t index, const std::vector<uint8_t>& s) {
                              km.persist_tree_state(change, index, s);
@@ -158,8 +159,8 @@ int main() {
     bool refused = false;
     try {
       fsig.bind_and_sign(below_floor, Msg{}, ReplayBlob{});
-    } catch (const std::runtime_error& e) {
-      refused = std::string(e.what()).find("below the address floor") != std::string::npos;
+    } catch (const LeafBehindCursor&) {
+      refused = true;
     }
     CHECK_MSG(refused && !fsig.is_bound(below_floor), "a new explicit binding must also respect the floor");
     CHECK_MSG(fsig.next_leaf_for(0, 1) == base1, "floor: per-address — (0,1) is unaffected by (0,0)'s floor");
@@ -233,8 +234,30 @@ int main() {
       threw = true;
     }
     CHECK_MSG(threw, "sign_tx refuses a tx whose input rests in the sweep-only reserve");
+    bool invalid_sweep = false;
+    try {
+      sign_tx(tx2, km, mock::digest_tx, &asig, true);
+    } catch (const AddressSweepOnly&) {
+      invalid_sweep = true;
+    }
+    CHECK_MSG(invalid_sweep && asig.size() == 0, "a payment to an external owner cannot use reserve leaves");
     CHECK_MSG(!asig.is_address_used(0, 0),
               "a mid-tx throw left NO binding for input 0 (atomic: validated all inputs before binding)");
+
+    tx2.outputs.front().owner = km.commit_change_address();
+    tx2.outputs.push_back(out);
+    asig.set_freshness([] { return true; });
+    invalid_sweep = false;
+    try {
+      sign_tx(tx2, km, mock::digest_tx, &asig, true);
+    } catch (const AddressSweepOnly&) {
+      invalid_sweep = true;
+    }
+    CHECK_MSG(invalid_sweep && asig.size() == 0, "every sweep output must pay the wallet's change address");
+    tx2.outputs.pop_back();
+    auto sweep = sign_tx(tx2, km, mock::digest_tx, &asig, true);
+    CHECK_MSG(sweep.sigs.size() == 2 && asig.is_bound({0, 1, LEAF_CAPACITY - LEAF_RESERVE_R}) == sweep.txid,
+              "a sweep into wallet change may use the reserve");
   }
 
   {
@@ -261,14 +284,15 @@ int main() {
   }
 
   {
-    BindOnceSigner fsig([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
-                        (dir / "fresh_bindings.dat").string());
+    test::SignerWithTrees fsig([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
+                               (dir / "fresh_bindings.dat").string());
     int fresh_calls = 0;
     fsig.set_freshness([&fresh_calls]() { return ++fresh_calls == 1; });
 
     Tx txf;
     txf.inputs.push_back(TxIn{mkcoin(2000000, 40, o0)});
     txf.inputs.push_back(TxIn{mkcoin(2000000, 41, o1)});
+    txf.inputs.push_back(TxIn{mkcoin(2000000, 42, o0)});
     TxOut of;
     of.amount = 1000;
     of.owner = R;
@@ -279,7 +303,8 @@ int main() {
     bool threw = false;
     try {
       SignedTx stf = sign_tx(txf, km, mock::digest_tx, &fsig);
-      CHECK_MSG(stf.sigs.size() == 2, "both inputs signed under one freshness decision");
+      CHECK_MSG(stf.sigs.size() == 3 && stf.sigs[0] == stf.sigs[2] && fsig.size() == 2,
+                "repeated inputs from one owner share a leaf and preserve input order");
     } catch (const StaleFreshness&) {
       threw = true;
     }

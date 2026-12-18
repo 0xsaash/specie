@@ -249,7 +249,7 @@ void BindOnceSigner::set_tree_provider(
 OwnerRoot BindOnceSigner::expected_owner(const Path& p) const {
   if (owner_for_)
     return owner_for_(p.change, p.index);
-  Seed seed = seed_for_(tree_for_ ? Path{p.change, p.index, 0} : p);
+  Seed seed = seed_for_(Path{p.change, p.index, 0});
   ScopeWipe wipe(seed);
   return XmssTree::owner_root_for_seed(seed);
 }
@@ -279,6 +279,8 @@ bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {
 }
 
 void BindOnceSigner::require_unfrozen(uint32_t change, uint32_t index) const {
+  if (storage_failed_)
+    throw std::runtime_error("signer storage write failed; reopen the wallet before signing");
   if (frozen_branches_.count(change))
     throw NoLeafRange();
   if (frozen_owners_.count({change, index}))
@@ -332,86 +334,121 @@ bool BindOnceSigner::is_address_used(uint32_t change, uint32_t index) const {
   return false;
 }
 
-// Binds a path to a digest durably, then signs; a bound path only re-signs the same digest.
-std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
-                                                   const Msg& dig,
-                                                   const ReplayBlob& replay,
-                                                   bool freshness_prechecked) {
-  std::lock_guard<std::recursive_mutex> lk(mu_);
-  require_unfrozen(p.change, p.index);
-  auto it = map_.find(p);
-  if (it != map_.end()) {
-    // Signing a second digest under a one-time key would disclose it, so there is no override.
-    if (it->second.dig != dig)
-      throw AlreadyBoundToOther(it->second.dig);
-    return regenerate_(p, dig);
-  }
-  if (!freshness_prechecked && fresh_ && !fresh_())
-    throw StaleFreshness();
+static void validate_replay(const ReplayBlob& replay) {
   if (replay.version != 1 && replay.version != 2)
     throw UnbindableVersion();
   // The binding must still be readable after restart, before this leaf is consumed.
   if (replay.inputs.size() > UINT8_MAX || replay.outputs.size() > UINT8_MAX ||
       !ReplayBlob::deserialize(replay.serialize()))
     throw std::invalid_argument("bind_and_sign: invalid replay record");
-  if (!tree_for_) {
-    map_[p] = Binding{dig, replay};
-    try {
-      persist();
-    } catch (...) {
-      map_.erase(p);
-      throw;
-    }
-    Seed seed = seed_for_(p);
-    ScopeWipe wipe(seed);
-    auto sig = wots_sign(seed, dig);
-    sig_cache_[p] = sig;
-    return sig;
+}
+
+void BindOnceSigner::require_fresh() const {
+  if (!fresh_ || !fresh_())
+    throw StaleFreshness();
+}
+
+std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p, const Msg& dig, const ReplayBlob& replay) {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_unfrozen(p.change, p.index);
+  const auto it = map_.find(p);
+  if (it != map_.end()) {
+    if (it->second.dig != dig)
+      throw AlreadyBoundToOther(it->second.dig);
+    return regenerate_(p, dig);
   }
-  if (floor_for_ && p.leaf < next_leaf_for(p.change, p.index))
-    throw std::runtime_error("requested signing leaf is below the address floor");
+  const auto leaf = next_leaf_for(p.change, p.index);
+  if (p.leaf < leaf)
+    throw LeafBehindCursor(p.leaf, leaf);
+  if (p.leaf != leaf)
+    throw std::runtime_error("requested leaf differs from the next assigned leaf");
+  if (leaf_in_reserve(leaf))
+    throw AddressSweepOnly();
+  require_fresh();
+  validate_replay(replay);
+  return sign_new(p, dig, replay);
+}
+
+std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
+    const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
+    const Msg& dig,
+    const ReplayBlob& replay,
+    std::optional<uint32_t> sweep_change_index) {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  validate_replay(replay);
+  if (addresses.size() != replay.inputs.size())
+    throw std::invalid_argument("signer input count differs from replay");
+  std::map<std::pair<uint32_t, uint32_t>, Path> paths;
+  if (sweep_change_index) {
+    const auto target = expected_owner({1, *sweep_change_index, 0});
+    if (replay.version != 1 || replay.outputs.empty() ||
+        !std::all_of(replay.outputs.begin(), replay.outputs.end(), [&](const auto& out) {
+          return out.owner == target;
+        }))
+      throw AddressSweepOnly();
+  }
+  for (const auto& address : addresses) {
+    if (paths.count(address))
+      continue;
+    const auto [change, index] = address;
+    const auto leaf = next_leaf_for(change, index);
+    if (leaf_in_reserve(leaf) && (!sweep_change_index || (change == 1 && index == *sweep_change_index)))
+      throw AddressSweepOnly();
+    paths.emplace(address, Path{change, index, uint32_t(leaf)});
+  }
+  if (!paths.empty())
+    require_fresh();
+  std::vector<std::vector<uint8_t>> signatures;
+  std::map<Path, size_t> signed_inputs;
+  for (const auto& address : addresses) {
+    const auto& path = paths.at(address);
+    const auto [it, first] = signed_inputs.emplace(path, signatures.size());
+    signatures.push_back(first ? sign_new(path, dig, replay) : signatures[it->second]);
+  }
+  return signatures;
+}
+
+std::vector<uint8_t> BindOnceSigner::sign_new(const Path& p, const Msg& dig, const ReplayBlob& replay) {
   const OwnerRoot owner = expected_owner(p);
-  map_[p] = Binding{dig, replay};
-  bool state_saved = false;
+  if (!map_.emplace(p, Binding{dig, replay}).second)
+    throw std::runtime_error("selected signing leaf is already bound");
+  bool write_started = false;
   try {
     XmssTree& tree = tree_for_(p.change, p.index);
     auto sig = tree.sign_at(
         p.leaf,
         dig,
         [&](const std::vector<uint8_t>& state) {
+          write_started = true;
+          storage_failed_ = true;
           persist();
           persist_state_(p.change, p.index, state);
-          state_saved = true;
+          storage_failed_ = false;
         },
         owner);
     sig_cache_[p] = sig;
     return sig;
   } catch (...) {
-    // Once persisted, the binding must still forbid other digests after a verification failure.
-    if (!state_saved)
+    // A failed write may already have renamed the binding file. Preserve the record until reload.
+    if (!write_started)
       map_.erase(p);
     throw;
   }
 }
 
 std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) const {
+  if (!tree_for_)
+    throw CursorUnavailable();
   auto cached = sig_cache_.find(p);
   if (cached != sig_cache_.end()) {
     const auto owner = expected_owner(p);
     try {
-      verify_signed_leaf(owner, dig, tree_for_ ? p.leaf : 0, cached->second, cached->second.size());
+      verify_signed_leaf(owner, dig, p.leaf, cached->second, cached->second.size());
     } catch (...) {
       sig_cache_.erase(cached);
       throw;
     }
     return cached->second;
-  }
-  if (!tree_for_) {
-    Seed s = seed_for_(p);
-    ScopeWipe _s(s);
-    auto sig = wots_sign(s, dig);
-    sig_cache_[p] = sig;
-    return sig;
   }
   Seed rseed = seed_for_(Path{p.change, p.index, 0});
   ScopeWipe _r(rseed);

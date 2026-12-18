@@ -59,11 +59,6 @@ public:
   OwnerRoot root(uint32_t address_index) const;
   std::optional<uint32_t> index_of(const OwnerRoot& owner) const;
 
-  // Two different digests under one owner reuse leaf 0 and disclose the key. Production
-  // must sign through a bind-once signer with a cursor.
-  // Signs msg with raw leaf 0 and no cursor; for single-spend fixtures and KATs only.
-  std::vector<uint8_t> unsafe_sign_leaf0(const OwnerRoot& owner, const Msg& msg);
-
   // Derives a path's address seed so a signer works over paths without seeing the master seed.
   SecretSeed derive_path_seed(uint32_t change, uint32_t index) const { return seed_for(change, index); }
   // Maps an owner to its (change, index), if known.

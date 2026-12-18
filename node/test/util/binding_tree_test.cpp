@@ -57,6 +57,7 @@ int main() {
   int state_writes = 0;
 
   BindOnceSigner signer([&](const Path&) { return tree_seed; }, "");
+  signer.set_freshness([] { return true; });
   signer.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return *tree; },
                            [&](uint32_t, uint32_t, const std::vector<uint8_t>&) { state_writes++; });
 
@@ -103,8 +104,10 @@ int main() {
     auto t2 = fresh_tree();
     BindOnceSigner s2b([&](const Path&) { return tree_seed; }, "");
     int w2 = 0;
+    s2b.set_freshness([] { return true; });
     s2b.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return *t2; },
                           [&](uint32_t, uint32_t, const std::vector<uint8_t>&) { w2++; });
+    t2->skip_to(10);
     s2b.bind_and_sign(Path{0, 0, 10}, dig_of(0xC0), rb_v1());
     bool behind = false;
     try {
@@ -120,6 +123,7 @@ int main() {
   {
     auto tv = fresh_tree();
     BindOnceSigner sv([&](const Path&) { return tree_seed; }, "");
+    sv.set_freshness([] { return true; });
     sv.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return *tv; },
                          [](uint32_t, uint32_t, const std::vector<uint8_t>&) {});
     const OwnerRoot addr = tv->root();
@@ -163,6 +167,7 @@ int main() {
     std::vector<uint8_t> original_sig;
     {
       BindOnceSigner a([&](const Path&) { return tree_seed; }, store);
+      a.set_freshness([] { return true; });
       a.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return *tr; },
                           [&](uint32_t, uint32_t, const std::vector<uint8_t>& st) { persisted_state = st; });
       a.bind_and_sign(Path{0, 0, 0}, dig_of(0x50), rb_v1());
@@ -172,6 +177,7 @@ int main() {
     check(tr2.has_value(), "reload the tree state");
     auto tr2p = std::make_unique<XmssTree>(std::move(*tr2));
     BindOnceSigner b([&](const Path&) { return tree_seed; }, store);
+    b.set_freshness([] { return true; });
     b.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return *tr2p; },
                         [](uint32_t, uint32_t, const std::vector<uint8_t>&) {});
     const auto resigned = b.resign(Path{0, 0, 1});

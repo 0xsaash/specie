@@ -10,6 +10,7 @@
 #include <cstring>
 #include <vector>
 
+#include "specie/wallet/testutil/tx_sign_rawleaf.h"
 #include "test_util.h"
 #include "mock_abi.h"
 #include "specie/wallet/abi.h"

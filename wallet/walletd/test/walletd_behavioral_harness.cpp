@@ -5,6 +5,7 @@
 // checked as scenarios rather than known-answer vectors. Uses the real ABI and a real walletd
 // context. See walletd_binding_test and the vault test for the underlying mechanics.
 
+#include "specie/wallet/testutil/binding_trees.h"
 #include "wallet_rpc.hpp"
 #include "seed_boot_policy.hpp"
 #include <univalue.h>
@@ -110,10 +111,10 @@ int main() {
     const ReplayBlob rb = mkreplay(500);
     std::vector<uint8_t> sig;
     {
-      BindOnceSigner s(seed_for, store);
+      test::SignerWithTrees s(seed_for, store);
       sig = s.bind_and_sign(p, d1, rb);
     }
-    BindOnceSigner s2(seed_for, store);
+    test::SignerWithTrees s2(seed_for, store);
     Check(s2.is_bound(p) && *s2.is_bound(p) == d1, "binding is durable across the crash");
     bool refused = false;
     try {
@@ -160,7 +161,7 @@ int main() {
     const std::string store = (dir / "s3.dat").string();
     const Path pa{0, 0}, pb{0, 1};
     const ReplayBlob rb = mkreplay(500);
-    BindOnceSigner s(seed_for, store);
+    test::SignerWithTrees s(seed_for, store);
     const auto sig = s.bind_and_sign(pa, mkdig(1), rb);
     bool stale = true;
     s.set_freshness([&] { return !stale; });
@@ -186,12 +187,12 @@ int main() {
     std::vector<uint8_t> orig_sig;
     std::map<Path, Binding> vault;
     {
-      BindOnceSigner s(seed_for, (dir / "s4o.dat").string());
+      test::SignerWithTrees s(seed_for, (dir / "s4o.dat").string());
       orig_sig = s.bind_and_sign(p, d, rb);
       vault = s.bindings();
     }
     auto restore_arm = [&](const std::string& arm) {
-      BindOnceSigner s(seed_for, (dir / ("s4-" + arm + ".dat")).string());
+      test::SignerWithTrees s(seed_for, (dir / ("s4-" + arm + ".dat")).string());
       s.adopt_bindings(vault);
       Check(s.is_bound(p) && *s.is_bound(p) == d,
             arm == "broadcast" ? "arm A: restored wallet sees the in-flight binding"
@@ -261,7 +262,7 @@ int main() {
   {
     const Path p{0, 0};
     const ReplayBlob rb = mkreplay(1234);
-    BindOnceSigner s(seed_for, (dir / "s6.dat").string());
+    test::SignerWithTrees s(seed_for, (dir / "s6.dat").string());
     s.bind_and_sign(p, mkdig(1), rb);
     const auto stored = s.replay_of(p);
     Check(stored.has_value() && *stored == rb, "the vault carries the replay_blob for the bound path");
