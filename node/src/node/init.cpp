@@ -35,6 +35,7 @@
 #include <chainparamsbase.h>
 #include <util/specie_networks.h>
 #include <logging.h>
+#include <scheduler.h>
 #include <util/chaintype.h>
 #include <util/exception.h>
 #include <util/fs.h>
@@ -52,6 +53,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -79,6 +81,8 @@ struct NodeInitState {
     std::unique_ptr<specie::chainstate::ChainParams> chainparams;
     std::unique_ptr<NodeContext> node;
     std::unique_ptr<PeerStack> peer_stack;
+    std::unique_ptr<CScheduler> log_scheduler;
+    std::thread log_scheduler_thread;
     bool rpc_started{false};
     bool daemonized{false};
 };
@@ -153,6 +157,7 @@ void SetupNodeArgs(ArgsManager& args)
     args.AddArg("-regtest", "Use the regression test chain", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
     args.AddArg("-testnet", "Use the test chain", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
     args.AddArg("-debug=<category>", "Enable a debug logging category (e.g. net; repeatable). Logs to <datadir>/debug.log", ArgsManager::ALLOW_ANY, OptionsCategory::DEBUG_TEST);
+    args.AddArg("-logratelimit", strprintf("Apply rate limiting to unconditional logging to mitigate disk-filling attacks (default: %u)", BCLog::DEFAULT_LOGRATELIMIT), ArgsManager::ALLOW_ANY, OptionsCategory::DEBUG_TEST);
     args.AddArg("-rpc", "Start the HTTP JSON-RPC server (cookie auth: <datadir>/.cookie)", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     args.AddArg("-rpcport=<port>", "Listen for JSON-RPC connections on <port>", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     args.AddArg("-lightserve", "Enable the read-only, NO-AUTH, CORS-enabled /light/ REST surface for browser light clients (blockcount/bestblockhash/blockhash/header/headers/aggregate; membership?commitment= when -servemembership is also set). Opt-in; the admin JSON-RPC at / stays cookie-gated. The listener is loopback-only and NOT configurable (-rpcbind/-rpcallowip are not accepted by specied), so serving browsers publicly means fronting it with a reverse proxy. Expensive endpoints (aggregate/headers) are rate-limited to 8/min per DIRECT peer IP; behind a reverse proxy or CDN all users share one budget (X-Forwarded-For is not trusted), so rate-limit at the proxy instead. (default: off)", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
@@ -299,10 +304,23 @@ void Shutdown(NodeInitState& state)
     state.peer_stack.reset();
     state.node.reset();
     LogInfo("clean shutdown");
+    LogInstance().SetRateLimiting(nullptr);
+    if (state.log_scheduler) state.log_scheduler->stop();
+    if (state.log_scheduler_thread.joinable()) state.log_scheduler_thread.join();
+    state.log_scheduler.reset();
 }
 
 bool AppInitMain(NodeInitState& state, const ArgsManager& args, const fs::path& datadir, specie::chainstate::ChainType net)
 {
+    if (args.GetBoolArg("-logratelimit", BCLog::DEFAULT_LOGRATELIMIT)) {
+        state.log_scheduler = std::make_unique<CScheduler>();
+        state.log_scheduler_thread = std::thread([s = state.log_scheduler.get()] { s->serviceQueue(); });
+        auto limiter = BCLog::LogRateLimiter::Create(
+            [s = state.log_scheduler.get()](auto func, auto window) { s->scheduleEvery(std::move(func), window); },
+            BCLog::RATELIMIT_MAX_BYTES,
+            BCLog::RATELIMIT_WINDOW);
+        LogInstance().SetRateLimiting(std::move(limiter));
+    }
     LogInfo("specied %d.%d.%d starting on chain '%s' (datadir %s)",
             SPECIE_VERSION_MAJOR, SPECIE_VERSION_MINOR, SPECIE_VERSION_PATCH,
             ChainTypeStr(net), fs::PathToString(datadir));

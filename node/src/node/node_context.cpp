@@ -3985,39 +3985,51 @@ std::optional<uint64_t> NodeContext::AggregateSizeForBlockHex(const std::string&
 std::optional<NodeContext::HeldAggregate> NodeContext::HeldAggregateForBlockHex(const std::string& hash_hex) const {
   if (!m_chainstate || !m_agg_store)
     return std::nullopt;
-  LOCK(::cs_main);
   const auto parsed = uint256::FromHex(hash_hex);
   if (!parsed)
     return std::nullopt;
-  const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(*parsed);
-  if (!idx)
-    return std::nullopt;
+  uint256 bh;
+  int64_t height = -1;
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(*parsed);
+    if (!idx)
+      return std::nullopt;
+    bh = idx->GetBlockHash();
+    height = idx->nHeight;
+  }
   HeldAggregate out;
-  if (!m_agg_store->Read(idx->GetBlockHash(), out.bytes))
+  if (!m_agg_store->Read(bh, out.bytes))
     return std::nullopt;
-  out.hash_hex = idx->GetBlockHash().GetHex();
-  out.height = idx->nHeight;
+  out.hash_hex = bh.GetHex();
+  out.height = height;
   return out;
 }
 
 std::optional<NodeContext::HeldAggregate> NodeContext::ActiveAggregateBytes() const {
   if (!m_chainstate || !m_agg_store)
     return std::nullopt;
-  LOCK(::cs_main);
-  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
-  if (!tip)
-    return std::nullopt;
-  const int64_t cov = CoverageHeight();
-  if (cov < 0)
-    return std::nullopt;
-  const ::CBlockIndex* cov_idx = tip->GetAncestor(static_cast<int>(cov));
-  if (!cov_idx)
-    return std::nullopt;
+  uint256 bh;
+  int64_t height = -1;
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+    if (!tip)
+      return std::nullopt;
+    const int64_t cov = CoverageHeight();
+    if (cov < 0)
+      return std::nullopt;
+    const ::CBlockIndex* cov_idx = tip->GetAncestor(static_cast<int>(cov));
+    if (!cov_idx)
+      return std::nullopt;
+    bh = cov_idx->GetBlockHash();
+    height = cov_idx->nHeight;
+  }
   HeldAggregate out;
-  if (!m_agg_store->Read(cov_idx->GetBlockHash(), out.bytes))
+  if (!m_agg_store->Read(bh, out.bytes))
     return std::nullopt;
-  out.hash_hex = cov_idx->GetBlockHash().GetHex();
-  out.height = cov_idx->nHeight;
+  out.hash_hex = bh.GetHex();
+  out.height = height;
   return out;
 }
 

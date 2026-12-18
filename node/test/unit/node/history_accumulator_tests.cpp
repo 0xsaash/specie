@@ -580,4 +580,37 @@ BOOST_AUTO_TEST_CASE(stale_connect_and_out_of_range_reorg_are_refused_without_dr
   sfs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(onreorg_updates_incrementally_without_generation_rewrite) {
+  const sfs::path dir = FreshDir("specie-histacc-inc-reorg");
+  MockHeaders h;
+  h.FillBranch(1, 16);
+  {
+    HistoryStore store(dir, false, true);
+    HistoryAccumulator acc(store, h.Reads());
+    BOOST_REQUIRE(acc.Recover());
+    BOOST_REQUIRE_EQUAL(store.Generation(), 1u);
+
+    // Shallow reorg at fork_count = 12 (shorter and then longer branch).
+    h.ids.resize(12);
+    for (uint64_t ht = 12; ht < 14; ++ht)
+      h.ids.push_back(MkId(2, ht));
+    BOOST_REQUIRE(acc.OnReorg(12));
+    BOOST_CHECK_EQUAL(acc.Count(), 14u);
+    BOOST_CHECK_MESSAGE(store.Generation() == 1u,
+                        "incremental reorg must update active generation in-place without full rewrite");
+    const auto r14 = acc.AuthenticatedRootAt(14);
+    BOOST_REQUIRE(r14);
+    BOOST_CHECK(*r14 == FrontierRoot(h.ids, 14));
+  }
+  {
+    HistoryStore store(dir, false, false);
+    const auto L = store.Load();
+    BOOST_REQUIRE(L.status == HistoryStore::LoadStatus::Loaded);
+    BOOST_CHECK_EQUAL(L.count, 14u);
+    BOOST_CHECK_EQUAL(store.Generation(), 1u);
+    BOOST_CHECK(HistoryAccumulator::FromWord(L.root) == FrontierRoot(h.ids, 14));
+  }
+  sfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

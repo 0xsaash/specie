@@ -200,6 +200,7 @@ struct Peer {
     Mutex m_misbehavior_mutex;
     bool m_should_discourage GUARDED_BY(m_misbehavior_mutex){false};
     int m_release_penalty_score GUARDED_BY(m_misbehavior_mutex){0};
+    int64_t m_release_penalty_last_ms GUARDED_BY(m_misbehavior_mutex){0};
 
     Mutex m_block_inv_mutex;
     std::vector<uint256> m_blocks_for_inv_relay GUARDED_BY(m_block_inv_mutex);
@@ -1570,9 +1571,31 @@ void PeerManagerImpl::RelayAggregateExcept(const uint256& ancestor, NodeId exclu
 void PeerManagerImpl::AddReleasePenalty(Peer& peer, int score, const std::string& reason)
 {
     if (score <= 0) return;
+    // Decay accumulated release-relay penalties at 20 points per 120 s so occasional slow-link
+    // late replies over a long-lived connection do not accumulate into an honest-peer ban,
+    // while sustained invalid or unsolicited floods still reach the 100-point threshold quickly.
+    static constexpr int64_t kDecayStepMs = 120'000;
+    static constexpr int kDecayPoints = 20;
+    const int64_t now_ms = ReleaseSteadyNowMs();
     bool discourage = false;
     {
         LOCK(peer.m_misbehavior_mutex);
+        if (peer.m_release_penalty_score > 0 && peer.m_release_penalty_last_ms > 0 &&
+            now_ms > peer.m_release_penalty_last_ms) {
+            const int64_t steps = (now_ms - peer.m_release_penalty_last_ms) / kDecayStepMs;
+            if (steps > 0) {
+                const int64_t decay = steps * kDecayPoints;
+                if (decay >= peer.m_release_penalty_score) {
+                    peer.m_release_penalty_score = 0;
+                    peer.m_release_penalty_last_ms = now_ms;
+                } else {
+                    peer.m_release_penalty_score -= static_cast<int>(decay);
+                    peer.m_release_penalty_last_ms += steps * kDecayStepMs;
+                }
+            }
+        } else if (peer.m_release_penalty_score == 0) {
+            peer.m_release_penalty_last_ms = now_ms;
+        }
         peer.m_release_penalty_score += score;
         discourage = (peer.m_release_penalty_score >= 100);
     }
@@ -1946,56 +1969,55 @@ void PeerManagerImpl::ProcessGetData(CNode& pfrom, Peer& peer, const std::atomic
     std::deque<CInv>::iterator it = peer.m_getdata_requests.begin();
     std::vector<CInv> vNotFound;
 
-    while (it != peer.m_getdata_requests.end() && it->IsGenTxMsg()) {
+    while (it != peer.m_getdata_requests.end()) {
         if (interruptMsgProc) return;
         if (pfrom.fPauseSend) break;
 
-        const CInv &inv = *it++;
-
-        if (tx_relay == nullptr) {
+        if (it->IsGenTxMsg()) {
+            const CInv &inv = *it++;
+            if (tx_relay == nullptr) {
+                continue;
+            }
+            {
+                LOCK(tx_relay->m_bloom_filter_mutex);
+                if (!tx_relay->m_tx_inventory_known_filter.contains(inv.hash)) { vNotFound.push_back(inv); continue; }
+            }
+            std::vector<uint8_t> txbytes;
+            bool have_tx = false;
+            { LOCK(cs_main); have_tx = m_mempool.GetSpecieTxBytes(inv.hash, txbytes); }
+            if (have_tx) {
+                MakeAndPushMessage(pfrom, NetMsgType::TX, txbytes);
+            } else {
+                vNotFound.push_back(inv);
+            }
             continue;
         }
 
-        {
-            LOCK(tx_relay->m_bloom_filter_mutex);
-            if (!tx_relay->m_tx_inventory_known_filter.contains(inv.hash)) { vNotFound.push_back(inv); continue; }
+        if (it->type == MSG_AGGPROOF) {
+            vNotFound.push_back(*it++);
+            continue;
         }
 
-        std::vector<uint8_t> txbytes;
-        bool have_tx = false;
-        { LOCK(cs_main); have_tx = m_mempool.GetSpecieTxBytes(inv.hash, txbytes); }
-        if (have_tx) {
-            MakeAndPushMessage(pfrom, NetMsgType::TX, txbytes);
-        } else {
-            vNotFound.push_back(inv);
+        if (it->type == MSG_RELEASE_BATCH) {
+            const CInv& inv = *it++;
+            std::vector<uint8_t> raw;
+            if (m_opts.release_batch_relay &&
+                m_opts.release_batch_relay->ReleaseRelayEnabled() &&
+                m_opts.release_batch_relay->ReadReleaseBatch(inv.hash, raw)) {
+                MakeAndPushMessage(pfrom, NetMsgType::RELBATCH, std::span<const uint8_t>{raw});
+            } else {
+                vNotFound.push_back(inv);
+            }
+            continue;
         }
-    }
 
-    while (it != peer.m_getdata_requests.end() && it->type == MSG_AGGPROOF) {
-        if (interruptMsgProc) return;
-        if (pfrom.fPauseSend) break;
-        vNotFound.push_back(*it++);
-    }
-
-    while (it != peer.m_getdata_requests.end() && it->type == MSG_RELEASE_BATCH) {
-        if (interruptMsgProc) return;
-        if (pfrom.fPauseSend) break;
-        const CInv& inv = *it++;
-        std::vector<uint8_t> raw;
-        if (m_opts.release_batch_relay &&
-            m_opts.release_batch_relay->ReleaseRelayEnabled() &&
-            m_opts.release_batch_relay->ReadReleaseBatch(inv.hash, raw)) {
-            MakeAndPushMessage(pfrom, NetMsgType::RELBATCH, std::span<const uint8_t>{raw});
-        } else {
-            vNotFound.push_back(inv);
-        }
-    }
-
-    if (it != peer.m_getdata_requests.end() && !pfrom.fPauseSend) {
         const CInv &inv = *it++;
         if (inv.IsGenBlkMsg()) {
             ProcessGetBlockData(pfrom, peer, inv);
+        } else {
+            vNotFound.push_back(inv);
         }
+        break;
     }
 
     peer.m_getdata_requests.erase(peer.m_getdata_requests.begin(), it);

@@ -57,9 +57,11 @@ void CoinStateCommitSink::GetPayload(const ::CBlockIndex& index,
   std::memcpy(h.data(), bh.data(), 32);
   auto it = m_pending.find(h);
   if (it != m_pending.end()) {
-    std::vector<uint8_t> pbody = std::move(it->second.first);
-    std::vector<uint8_t> peffects = std::move(it->second.second);
-    m_pending.erase(it);
+    const std::size_t entry_bytes = it->second.body.size() + it->second.effects.size();
+    std::vector<uint8_t> pbody = std::move(it->second.body);
+    std::vector<uint8_t> peffects = std::move(it->second.effects);
+    it->second.bytes = entry_bytes;
+    ErasePendingEntry(it);
     if (m_verify_pending) {
       std::vector<uint8_t> derived;
       pending_outcome = m_verify_pending(index, pbody, derived);
@@ -91,14 +93,62 @@ void CoinStateCommitSink::GetPayload(const ::CBlockIndex& index,
   body.clear();
 }
 
-static constexpr std::size_t kMaxPendingPayloads = 64;
+void CoinStateCommitSink::ErasePendingEntry(std::map<std::array<uint8_t, 32>, PendingEntry>::iterator it) {
+  const std::size_t bytes = it->second.Bytes();
+  m_pending_bytes = (m_pending_bytes >= bytes) ? (m_pending_bytes - bytes) : 0;
+  m_pending_order.erase(it->second.order_it);
+  m_pending.erase(it);
+}
+
+void CoinStateCommitSink::PruneExpiredPendingPayloads() {
+  if (m_pending.empty() || m_pending_ttl.count() <= 0)
+    return;
+  const auto now = PendingNow();
+  while (!m_pending_order.empty()) {
+    auto it = m_pending.find(m_pending_order.front());
+    if (it == m_pending.end()) {
+      m_pending_order.pop_front();
+      continue;
+    }
+    if (IsPendingExpired(it->second, now)) {
+      ErasePendingEntry(it);
+    } else {
+      break;
+    }
+  }
+}
 
 void CoinStateCommitSink::SetPendingPayload(const std::array<uint8_t, 32>& block_hash,
                                             std::vector<uint8_t> body,
                                             std::vector<uint8_t> effects) {
-  if (m_pending.size() >= kMaxPendingPayloads && m_pending.find(block_hash) == m_pending.end())
-    m_pending.erase(m_pending.begin());
-  m_pending[block_hash] = {std::move(body), std::move(effects)};
+  PruneExpiredPendingPayloads();
+  if (auto existing = m_pending.find(block_hash); existing != m_pending.end()) {
+    ErasePendingEntry(existing);
+  }
+  const std::size_t entry_bytes = body.size() + effects.size();
+  if (entry_bytes > m_max_pending_bytes) {
+    // Larger than the whole pending budget: skip staging (durable body reconstructor serves connect).
+    return;
+  }
+  while (!m_pending_order.empty() &&
+         (m_pending.size() >= kMaxPendingPayloads || m_pending_bytes + entry_bytes > m_max_pending_bytes)) {
+    auto oldest = m_pending.find(m_pending_order.front());
+    if (oldest == m_pending.end()) {
+      m_pending_order.pop_front();
+      continue;
+    }
+    ErasePendingEntry(oldest);
+  }
+  m_pending_order.push_back(block_hash);
+  auto order_it = std::prev(m_pending_order.end());
+  PendingEntry entry;
+  entry.body = std::move(body);
+  entry.effects = std::move(effects);
+  entry.bytes = entry_bytes;
+  entry.staged_at = PendingNow();
+  entry.order_it = order_it;
+  m_pending_bytes += entry_bytes;
+  m_pending.emplace(block_hash, std::move(entry));
 }
 
 bool CoinStateCommitSink::PersistBridge(uint64_t height, std::span<const uint8_t> hash) const {

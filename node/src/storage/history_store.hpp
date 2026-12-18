@@ -65,6 +65,16 @@ public:
                      uint64_t new_count,
                      const Word& new_root);
 
+  // Atomically truncates tail nodes past fork_count and appends the new branch delta in one
+  // synced batch within the active generation, after verifying the stored prefix peaks at fork_count.
+  bool PersistReorg(uint64_t expect_count,
+                    const Word& expect_root,
+                    uint64_t fork_count,
+                    const std::vector<PeakRef>& fork_peaks,
+                    const Levels& delta,
+                    uint64_t new_count,
+                    const Word& new_root);
+
   // Replaces the whole tree in a new generation, published by one atomic pointer flip.
   bool PersistRewrite(const Levels& levels, uint64_t count, const Word& root);
 

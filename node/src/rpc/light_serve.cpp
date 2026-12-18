@@ -17,32 +17,37 @@
 #include <univalue.h>
 
 #include <any>
+#include <atomic>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
 namespace {
 
-std::map<std::string, std::string> ParseQuery(const std::string& uri) {
-  std::map<std::string, std::string> q;
-  const auto qpos = uri.find('?');
-  if (qpos == std::string::npos)
-    return q;
-  size_t i = qpos + 1;
-  while (i <= uri.size()) {
-    const auto amp = uri.find('&', i);
-    const std::string kv = uri.substr(i, amp == std::string::npos ? std::string::npos : amp - i);
-    const auto eq = kv.find('=');
-    if (eq != std::string::npos && eq > 0)
-      q[kv.substr(0, eq)] = kv.substr(eq + 1);
-    if (amp == std::string::npos)
-      break;
-    i = amp + 1;
+std::atomic<int> g_light_inflight{0};
+
+struct LightInflightGuard {
+  bool acquired{false};
+  LightInflightGuard() {
+    int cur = g_light_inflight.load(std::memory_order_relaxed);
+    while (cur < kLightMaxConcurrent) {
+      if (g_light_inflight.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel)) {
+        acquired = true;
+        return;
+      }
+    }
   }
-  return q;
-}
+  ~LightInflightGuard() {
+    if (acquired)
+      g_light_inflight.fetch_sub(1, std::memory_order_acq_rel);
+  }
+  LightInflightGuard(const LightInflightGuard&) = delete;
+  LightInflightGuard& operator=(const LightInflightGuard&) = delete;
+};
 
 std::string Endpoint(const std::string& uri) {
   std::string path = uri.substr(0, uri.find('?'));
@@ -78,10 +83,16 @@ void HTTPReq_Light(const std::any& context, HTTPRequest* req) {
     req->WriteReply(HTTP_BAD_METHOD, "light: GET only");
     return;
   }
+  LightInflightGuard slot;
+  if (!slot.acquired) {
+    req->WriteHeader("Retry-After", "1");
+    req->WriteReply(HTTP_SERVICE_UNAVAILABLE, "light: busy (admin RPC worker slots reserved)");
+    return;
+  }
+
   const std::string uri = req->GetURI();
   const std::string ep = Endpoint(uri);
-  const auto q = ParseQuery(uri);
-
+  // Malformed requests are charged too, so the budget counts every request.
   if (ep == "aggregate" || ep == "headers") {
     // Keyed on the direct peer address; X-Forwarded-For is not trusted because any client can set it.
     // Behind a reverse proxy all users share one budget, so rate-limit at the proxy instead.
@@ -100,16 +111,39 @@ void HTTPReq_Light(const std::any& context, HTTPRequest* req) {
     }
   }
 
+  std::map<std::string, std::string> q;
+  std::string qerr;
+  if (!LightParseQueryStrict(uri, q, qerr)) {
+    req->WriteReply(HTTP_BAD_REQUEST, "light: bad query (" + qerr + ")");
+    return;
+  }
+
   // The hardcoded endpoint-to-method allowlist below is the security boundary:
   // /light can only ever invoke these read-only RPC methods.
   std::string method;
   UniValue params(UniValue::VARR);
   try {
+    auto require_only = [&](std::initializer_list<const char*> allowed) {
+      for (const auto& [k, _] : q) {
+        bool ok = false;
+        for (const char* a : allowed) {
+          if (k == a) {
+            ok = true;
+            break;
+          }
+        }
+        if (!ok)
+          throw std::runtime_error("unexpected query parameter ?" + k);
+      }
+    };
     auto num = [&](const char* k) -> int {
       const auto it = q.find(k);
       if (it == q.end())
         throw std::runtime_error(std::string("missing ?") + k);
-      return std::stoi(it->second);
+      const auto v = LightParseNonNegInt(it->second);
+      if (!v)
+        throw std::runtime_error(std::string("invalid integer ?") + k);
+      return *v;
     };
     auto str = [&](const char* k) -> const std::string& {
       const auto it = q.find(k);
@@ -118,29 +152,36 @@ void HTTPReq_Light(const std::any& context, HTTPRequest* req) {
       return it->second;
     };
     if (ep == "blockcount") {
+      require_only({});
       method = "getblockcount";
     } else if (ep == "bestblockhash") {
+      require_only({});
       method = "getbestblockhash";
     } else if (ep == "blockhash") {
+      require_only({"height"});
       method = "getblockhash";
       params.push_back(num("height"));
     } else if (ep == "header") {
+      require_only({"hash"});
       method = "getblockheader";
       params.push_back(str("hash"));
       params.push_back(false);
     } else if (ep == "headers") {
+      require_only({"start", "count"});
       method = "getblockheadersbytes";
       params.push_back(num("start"));
       params.push_back(num("count"));
     } else if (ep == "aggregate") {
+      require_only({"hash"});
       method = "getaggregatebytes";
-      if (uri.find('?') != std::string::npos) {
+      if (!q.empty()) {
         const std::string& h = str("hash");
         if (h.empty())
           throw std::runtime_error("empty ?hash");
         params.push_back(h);
       }
     } else if (ep == "membership") {
+      require_only({"commitment"});
       method = "getmembershipproof";
       params.push_back(str("commitment"));
     } else {
@@ -167,6 +208,66 @@ void HTTPReq_Light(const std::any& context, HTTPRequest* req) {
     req->WriteReply(status, reply.write() + "\n");
 }
 
+}
+
+// Strict query parser: rejects duplicate keys, percent-encoding, and malformed segments.
+bool LightParseQueryStrict(const std::string& uri, std::map<std::string, std::string>& out, std::string& err) {
+  out.clear();
+  err.clear();
+  const auto qpos = uri.find('?');
+  if (qpos == std::string::npos)
+    return true;
+  if (uri.find('?', qpos + 1) != std::string::npos) {
+    err = "multiple '?' in URI";
+    return false;
+  }
+  const std::string qs = uri.substr(qpos + 1);
+  if (qs.empty())
+    return true;
+  if (qs.find('%') != std::string::npos) {
+    err = "percent-encoding not permitted";
+    return false;
+  }
+  size_t i = 0;
+  while (i <= qs.size()) {
+    const auto amp = qs.find('&', i);
+    const std::string kv = qs.substr(i, amp == std::string::npos ? std::string::npos : amp - i);
+    if (kv.empty()) {
+      err = "empty query segment";
+      return false;
+    }
+    const auto eq = kv.find('=');
+    if (eq == std::string::npos || eq == 0 || kv.find('=', eq + 1) != std::string::npos) {
+      err = "malformed query key=value";
+      return false;
+    }
+    const std::string key = kv.substr(0, eq);
+    const std::string val = kv.substr(eq + 1);
+    if (!out.emplace(key, val).second) {
+      err = "duplicate query parameter ?" + key;
+      return false;
+    }
+    if (amp == std::string::npos)
+      break;
+    i = amp + 1;
+  }
+  return true;
+}
+
+std::optional<int> LightParseNonNegInt(const std::string& s) {
+  if (s.empty() || s.size() > 10)
+    return std::nullopt;
+  if (s.size() > 1 && s[0] == '0')
+    return std::nullopt;
+  uint64_t v = 0;
+  for (unsigned char c : s) {
+    if (c < '0' || c > '9')
+      return std::nullopt;
+    v = v * 10 + static_cast<uint64_t>(c - '0');
+    if (v > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+      return std::nullopt;
+  }
+  return static_cast<int>(v);
 }
 
 // Returns the rate-limit bucket key for a peer; an IPv6 address maps to its /64 prefix.

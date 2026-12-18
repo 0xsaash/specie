@@ -1387,13 +1387,12 @@ BOOST_AUTO_TEST_CASE(private_broadcast_version_does_not_update_addrman_services)
 
 BOOST_AUTO_TEST_CASE(v1transport_message_size_limit)
 {
-    // The v1 header is rejected only when its declared size exceeds 32 MiB; a size of exactly
-    // 32 MiB is accepted and the transport waits for the body.
+    // Per-command v1 framing caps: only BLOCK allows up to 32 MiB; small commands are tightly bounded.
     BOOST_REQUIRE(MAX_PROTOCOL_MESSAGE_LENGTH == 32u * 1024 * 1024);
-    auto header_accepted = [](uint32_t size) -> bool {
+    auto header_accepted = [](const char* cmd, uint32_t size) -> bool {
         V1Transport transport{0};
         DataStream ds;
-        ds << CMessageHeader(Params().MessageStart(), "ping", size);
+        ds << CMessageHeader(Params().MessageStart(), cmd, size);
         std::vector<uint8_t> raw(ds.size());
         std::memcpy(raw.data(), ds.data(), ds.size());
         BOOST_REQUIRE_EQUAL(raw.size(), CMessageHeader::HEADER_SIZE);
@@ -1405,9 +1404,17 @@ BOOST_AUTO_TEST_CASE(v1transport_message_size_limit)
         }
         return ok;
     };
-    BOOST_CHECK(header_accepted(0));
-    BOOST_CHECK(header_accepted(MAX_PROTOCOL_MESSAGE_LENGTH));
-    BOOST_CHECK(!header_accepted(MAX_PROTOCOL_MESSAGE_LENGTH + 1));
+    BOOST_CHECK(header_accepted("block", MAX_PROTOCOL_MESSAGE_LENGTH));
+    BOOST_CHECK(!header_accepted("block", MAX_PROTOCOL_MESSAGE_LENGTH + 1));
+    BOOST_CHECK(header_accepted("ping", 0));
+    BOOST_CHECK(header_accepted("ping", 64));
+    BOOST_CHECK(!header_accepted("ping", 65));
+    BOOST_CHECK(header_accepted("verack", 0));
+    BOOST_CHECK(!header_accepted("verack", 1));
+    BOOST_CHECK(header_accepted("version", 4096));
+    BOOST_CHECK(!header_accepted("version", 4097));
+    BOOST_CHECK(header_accepted("unknowncmd", 65536));
+    BOOST_CHECK(!header_accepted("unknowncmd", 65537));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

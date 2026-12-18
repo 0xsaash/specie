@@ -105,21 +105,24 @@ public:
     return true;
   }
 
-  // Truncates to the shared prefix, re-appends the new branch and rewrites the store.
+  // Truncates to the shared prefix, re-appends the new branch and updates the store incrementally
+  // (falling back to a full generation rewrite only when fork_count == 0 or incremental reorg fails).
   bool OnReorg(uint64_t fork_count, const std::atomic<bool>* cancel = nullptr) {
     if (!m_ready)
       return false;
-    if (fork_count > m_archive.Count())
+    const uint64_t prev_count = m_archive.Count();
+    if (fork_count > prev_count)
       return false;
     const uint64_t target = m_reads.header_count();
     if (target < fork_count)
       return false;
+    const auto prev_root = m_archive.Root();
     std::vector<std::array<uint8_t, 32>> ids;
     if (!ReadRange(fork_count, target, ids, cancel))
       return false;
     m_ready = false;
-    // Readiness was dropped before this destructive step; it is restored only after the
-    // rewrite is persisted, so a half-updated archive is never served.
+    // Readiness was dropped before this destructive step; it is restored only after persistence
+    // succeeds, so a half-updated archive is never served.
     m_archive.TruncateTo(fork_count);
     for (const auto& id : ids) {
       if (Cancelled(cancel))
@@ -129,7 +132,14 @@ public:
     }
     if (Cancelled(cancel))
       return false;
-    if (!PersistRewriteFrom(m_archive))
+    bool persisted = false;
+    if (fork_count > 0 && prev_root) {
+      persisted = PersistReorgFrom(m_archive, prev_count, ToWord(*prev_root), fork_count);
+    }
+    if (!persisted && !Cancelled(cancel)) {
+      persisted = PersistRewriteFrom(m_archive);
+    }
+    if (!persisted)
       return false;
     m_ready = true;
     return true;
@@ -297,6 +307,22 @@ private:
     if (!BuildAppendArgs(arc, expect_count, delta, peaks))
       return false;
     return m_store.PersistAppend(expect_count, expect_root, delta, peaks, arc.Count(), ToWord(*root));
+  }
+
+  bool PersistReorgFrom(const HistoryArchive& arc,
+                        uint64_t expect_count,
+                        const storage::HistoryStore::Word& expect_root,
+                        uint64_t fork_count) {
+    if (fork_count == 0)
+      return false;
+    const auto root = arc.Root();
+    if (!root)
+      return false;
+    storage::HistoryStore::Levels delta;
+    std::vector<storage::HistoryStore::PeakRef> peaks;
+    if (!BuildAppendArgs(arc, fork_count, delta, peaks))
+      return false;
+    return m_store.PersistReorg(expect_count, expect_root, fork_count, peaks, delta, arc.Count(), ToWord(*root));
   }
 
   bool PersistRewriteFrom(const HistoryArchive& arc) {

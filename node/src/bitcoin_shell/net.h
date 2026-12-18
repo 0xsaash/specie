@@ -66,6 +66,32 @@ inline constexpr auto FEELER_INTERVAL = 2min;
 inline constexpr auto EXTRA_BLOCK_RELAY_ONLY_PEER_INTERVAL = 5min;
 // SPECIE: 32 MiB (Bitcoin: 4 MB) so a maximum-size block fits in one message; MAX_SIZE still bounds it.
 inline constexpr unsigned int MAX_PROTOCOL_MESSAGE_LENGTH = 32 * 1024 * 1024;
+/** Per-command P2P payload size cap enforced at header framing before buffering.
+ * Only BLOCK requires the full MAX_PROTOCOL_MESSAGE_LENGTH (32 MiB) ceiling; all
+ * smaller commands are bounded to their protocol maximum plus modest framing slack. */
+inline constexpr size_t MaxP2PMessageSize(std::string_view msg_type) noexcept
+{
+    if (msg_type == NetMsgType::BLOCK) return MAX_PROTOCOL_MESSAGE_LENGTH;
+    if (msg_type == NetMsgType::RELBATCH || msg_type == NetMsgType::AGGPROOF) return 4 * 1024 * 1024;
+    if (msg_type == NetMsgType::INV || msg_type == NetMsgType::GETDATA || msg_type == NetMsgType::NOTFOUND) {
+        return 2 * 1024 * 1024;
+    }
+    if (msg_type == NetMsgType::TX || msg_type == NetMsgType::HEADERS) return 1 * 1024 * 1024;
+    if (msg_type == NetMsgType::ADDR || msg_type == NetMsgType::ADDRV2) return 64 * 1024;
+    if (msg_type == NetMsgType::VERSION || msg_type == NetMsgType::GETBLOCKS || msg_type == NetMsgType::GETHEADERS) {
+        return 4 * 1024;
+    }
+    if (msg_type == NetMsgType::PING || msg_type == NetMsgType::PONG || msg_type == NetMsgType::FEEFILTER ||
+        msg_type == NetMsgType::SENDCMPCT || msg_type == NetMsgType::GETAGGTIP) {
+        return 64;
+    }
+    if (msg_type == NetMsgType::VERACK || msg_type == NetMsgType::GETADDR || msg_type == NetMsgType::MEMPOOL ||
+        msg_type == NetMsgType::SENDHEADERS || msg_type == NetMsgType::SENDADDRV2 ||
+        msg_type == NetMsgType::WTXIDRELAY || msg_type == NetMsgType::FILTERCLEAR) {
+        return 0;
+    }
+    return 64 * 1024;
+}
 /** Maximum length of the user agent string in `version` message */
 inline constexpr unsigned int MAX_SUBVERSION_LENGTH = 256;
 /** Maximum number of automatic outgoing nodes over which we'll relay everything (blocks, tx, addrs, etc) */

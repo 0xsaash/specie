@@ -408,37 +408,99 @@ BOOST_AUTO_TEST_CASE(pending_eviction_is_lowest_hash_not_recency) {
   BOOST_REQUIRE_EQUAL(sink.PendingPayloadCount(), kCap);
   sink.SetPendingPayload(Key(kCap), body, effects);
   BOOST_CHECK_EQUAL(sink.PendingPayloadCount(), kCap);
-  BOOST_CHECK_MESSAGE(!staged(0), "the evicted entry is m_pending.begin() — the LOWEST hash, not the oldest insert");
+  BOOST_CHECK_MESSAGE(!staged(0), "the evicted entry is the oldest staged insert (FIFO)");
   for (std::size_t i = 1; i <= kCap; ++i)
-    BOOST_CHECK_MESSAGE(staged(i), "key " << i << " must survive — only the lowest-hash entry is evicted");
+    BOOST_CHECK_MESSAGE(staged(i), "key " << i << " must survive — only the oldest entry is evicted");
   BOOST_CHECK_MESSAGE(out == body, "a surviving entry keeps its staged payload intact");
 
   const std::vector<uint8_t> body2{0x03, 0x04, 0x05};
   sink.SetPendingPayload(Key(5), body2, effects);
   BOOST_CHECK_MESSAGE(sink.PendingPayloadCount() == kCap,
                       "re-staging a present key at capacity evicts nothing, got " << sink.PendingPayloadCount());
-  BOOST_CHECK_MESSAGE(staged(1), "re-staging a present key does not evict the lowest entry");
+  BOOST_CHECK_MESSAGE(staged(1), "re-staging a present key does not evict the oldest entry");
   BOOST_CHECK_MESSAGE(staged(5) && out == body2, "re-staging a present key replaces its payload");
 
-  sink.SetPendingPayload(Key(1), body, effects);
-  sink.SetPendingPayload(Key(kCap + 1), body, effects);
-  BOOST_CHECK_EQUAL(sink.PendingPayloadCount(), kCap);
-  BOOST_CHECK_MESSAGE(!staged(1), "hash-ordered, not recency: the just-re-staged lowest key is still evicted");
-  BOOST_CHECK_MESSAGE(staged(2), "an LRU cache would have evicted key 2 (oldest untouched) instead");
-  BOOST_CHECK_MESSAGE(staged(kCap + 1), "the triggering insert itself always survives the eviction it caused");
-
-  // Staged in descending order, the lowest hash is the newest entry, so hash order and insertion
-  // order pick different victims.
+  // Byte-cap eviction and TTL expiry.
   specie::chainstate::CoinStateCommitSink sink2(commit, eng);
-  for (std::size_t i = 0; i < kCap; ++i)
-    sink2.SetPendingPayload(Key(200 - i), body, effects);
-  BOOST_REQUIRE_EQUAL(sink2.PendingPayloadCount(), kCap);
-  sink2.SetPendingPayload(Key(100), body, effects);
-  BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), kCap);
-  BOOST_CHECK_MESSAGE(!sink2.PeekPendingBody(Key(200 - (kCap - 1)), out),
-                      "the lowest pre-existing hash (the newest insert) is evicted");
-  BOOST_CHECK_MESSAGE(sink2.PeekPendingBody(Key(200), out), "the oldest insert survives (eviction is not FIFO)");
-  BOOST_CHECK_MESSAGE(sink2.PeekPendingBody(Key(100), out), "the triggering insert survives");
+  auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours{1};
+  sink2.SetPendingClockForTest([&] { return now; });
+  sink2.SetPendingPayloadLimitsForTest(100, std::chrono::seconds{60});
+
+  const std::vector<uint8_t> b40(40, 0xAA);
+  const std::vector<uint8_t> e10(10, 0xBB);
+  sink2.SetPendingPayload(Key(1), b40, e10);
+  sink2.SetPendingPayload(Key(2), b40, e10);
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), 2u);
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadBytes(), 100u);
+
+  // Third 50-byte entry evicts oldest (key 1) to stay within the 100-byte budget.
+  sink2.SetPendingPayload(Key(3), b40, e10);
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), 2u);
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadBytes(), 100u);
+  BOOST_CHECK(!sink2.PeekPendingBody(Key(1), out));
+  BOOST_CHECK(sink2.PeekPendingBody(Key(2), out));
+  BOOST_CHECK(sink2.PeekPendingBody(Key(3), out));
+
+  // Entry larger than the whole byte budget is skipped cleanly without wiping existing entries.
+  sink2.SetPendingPayload(Key(4), std::vector<uint8_t>(120, 0xCC), e10);
+  BOOST_CHECK(!sink2.PeekPendingBody(Key(4), out));
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), 2u);
+
+  // Advancing past TTL does not expire staged entries on read (which could invalidate a chosen
+  // tip between chain selection and ConnectTip); expired entries are dropped on the next insert.
+  uint256 h2{};
+  std::memcpy(h2.begin(), Key(2).data(), 32);
+  ::CBlockIndex blk2;
+  blk2.phashBlock = &h2;
+  blk2.nHeight = 2;
+  blk2.nStatus = 0;
+  BOOST_CHECK(sink2.ClassifyBody(blk2) == specie::chainstate::BodyResolution::Pending);
+  now += std::chrono::seconds{61};
+  BOOST_CHECK_MESSAGE(sink2.ClassifyBody(blk2) == specie::chainstate::BodyResolution::Pending,
+                      "ClassifyBody must not drop a staged payload on read after TTL");
+  BOOST_CHECK(sink2.PeekPendingBody(Key(2), out));
+  sink2.SetPendingPayload(Key(5), b40, e10);
+  BOOST_CHECK(!sink2.PeekPendingBody(Key(2), out));
+  BOOST_CHECK(!sink2.PeekPendingBody(Key(3), out));
+  BOOST_CHECK(sink2.PeekPendingBody(Key(5), out));
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), 1u);
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadBytes(), 50u);
+  now += std::chrono::seconds{61};
+  sink2.PruneExpiredPendingPayloads();
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), 0u);
+  BOOST_CHECK_EQUAL(sink2.PendingPayloadBytes(), 0u);
+
+  // Staging and connecting a block must subtract its full entry size from PendingPayloadBytes().
+  {
+    const auto rgen = specie::consensus::RGenesisStateRootBytes();
+    const std::vector<uint8_t> fx0(4, 0x00);
+    ::CBlockIndex genesis;
+    uint256 gh = PatU(0x01);
+    genesis.phashBlock = &gh;
+    genesis.nHeight = 0;
+    genesis.stateRoot = U384(rgen);
+    ::CBlockIndex blk1;
+    uint256 h1 = PatU(0x55);
+    blk1.phashBlock = &h1;
+    blk1.pprev = &genesis;
+    blk1.nHeight = 1;
+    blk1.stateRoot = U384(rgen);
+    specie::tx::BlockBody cbb;
+    cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+    const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
+    std::array<uint8_t, 32> key{};
+    std::memcpy(key.data(), h1.begin(), 32);
+    sink2.SetPendingVerifier([fx0](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+      fx = fx0;
+      return specie::chainstate::PayloadOutcome::Ok;
+    });
+    sink2.SetPendingPayloadLimitsForTest(64 * 1024, std::chrono::seconds{600});
+    sink2.SetPendingPayload(key, cb_body, fx0);
+    BOOST_REQUIRE_EQUAL(sink2.PendingPayloadBytes(), cb_body.size() + fx0.size());
+    BOOST_REQUIRE(sink2.OnConnect(blk1) == specie::chainstate::IStateCommitSink::Result::COMMITTED);
+    BOOST_CHECK_EQUAL(sink2.PendingPayloadCount(), 0u);
+    BOOST_CHECK_EQUAL(sink2.PendingPayloadBytes(), 0u);
+  }
 
   sfs::remove_all(tmp);
 }

@@ -516,7 +516,7 @@ BOOST_AUTO_TEST_CASE(drive_follows_reorgs_across_a_restart) {
     BOOST_REQUIRE(svc.Drive(b));
     BOOST_CHECK_EQUAL(svc.Count(), 12u);
     BOOST_CHECK(svc.ServeProof(0)->hist_root == FrontierRoot(b.ids, 12));
-    BOOST_CHECK_EQUAL(svc.StoreForTest().Generation(), 2u);
+    BOOST_CHECK_EQUAL(svc.StoreForTest().Generation(), 1u);
 
     VecAncestry c;
     c.ids.assign(b.ids.begin(), b.ids.begin() + 7);
