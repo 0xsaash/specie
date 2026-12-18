@@ -518,6 +518,14 @@ public:
   void SetMonotonicNowForTest(int64_t secs) { m_mono_now_for_test = secs; }
 
   uint64_t RequiredBaseFeeForTest(const ::CBlockIndex* parent, uint64_t target, bool* io_err) const;
+#ifdef SPECIE_TEST_SEAMS
+  // Test-only seam: throw std::bad_alloc inside ProjectPlacedStateRoot after ApplyPlaced succeeds.
+  void TestThrowAfterProjectionApplyForTest(bool enable) { m_test_throw_after_projection_apply = enable; }
+  specie::ledger::Word EngineLiveRootForTest() const {
+    LOCK(::cs_main);
+    return m_state->Root();
+  }
+#endif
   const std::filesystem::path& Datadir() const;
 
   specie::tx::Word BridgeRoot() const;
@@ -870,8 +878,19 @@ private:
   std::function<void(int64_t, int, const std::string&)> m_relbatch_peer_penalty;
   mutable std::mutex m_relbatch_hooks_mtx;
 
-  void PackReleaseMempoolBatches(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const
-      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  void PackReleaseMempoolBatches(specie::tx::BlockBody& bb,
+                                 uint64_t base_fee,
+                                 uint64_t height,
+                                 uint64_t min_cb_outputs = 1) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  // Projects pblk onto live coin state under an RAII revert guard and writes out_applied.
+  // Any exception or revert failure restores live state (or falls back to Reopen/EmitFatalError).
+  bool ProjectPlacedStateRoot(const specie::ledger::PlacedBlock& pblk,
+                              specie::ledger::Word& out_applied,
+                              const char* context) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+#ifdef SPECIE_TEST_SEAMS
+  bool m_test_throw_after_projection_apply{false};
+#endif
 
   bool ConnectAssembledBlock(specie::tx::BlockBody body);
 

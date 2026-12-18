@@ -141,6 +141,10 @@ BOOST_AUTO_TEST_CASE(a_spurious_matured_slot_list_is_rejected_by_the_count_check
   const std::vector<uint8_t> clean_effects = EffectsOf({}, clean, 1);
   BOOST_REQUIRE_EQUAL(clean_effects.size(), 4u);
 
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = clean_effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, clean_body, clean_effects);
   BOOST_CHECK_MESSAGE(
       sink.OnConnect(blk1) == Result::COMMITTED,
@@ -675,6 +679,52 @@ BOOST_AUTO_TEST_CASE(release_coinbase_pays_the_release_fee) {
   BOOST_CHECK_MESSAGE(bad == specie::chainstate::CommitResult::VALUE_FAIL,
                       "coinbase = emission (missing the release fee) must be VALUE_FAIL (weld 7) — got "
                           << static_cast<int>(bad));
+
+  sfs::remove_all(tmp);
+}
+
+BOOST_AUTO_TEST_CASE(unwired_sink_refuses_forged_pending_effects) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-unwired-sink-failclosed";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x19);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(rgen);
+
+  specie::tx::BlockBody clean;
+  clean.coinbase.push_back({specie::tx::Emission(1), Pat(0x20)});
+  const std::vector<uint8_t> clean_body = specie::tx::SerializeBlockBody(clean);
+  std::vector<uint8_t> forged_effects(4 + 49, 0x00);
+  forged_effects[0] = 1;
+  forged_effects[4] = 0x00;
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+
+  sink.SetPendingPayload(key, clean_body, forged_effects);
+  const Result r = sink.OnConnect(blk1);
+  BOOST_CHECK_MESSAGE(r == Result::BODY_MISMATCH,
+                      "unwired sink (no pending verifier) must fail closed instead of trusting caller effects; got "
+                          << static_cast<int>(r));
+  BOOST_CHECK_MESSAGE(eng.Root() == specie::ledger::Word(eng.PersistedRoot()),
+                      "unwired sink refusal must leave coin state untouched");
 
   sfs::remove_all(tmp);
 }

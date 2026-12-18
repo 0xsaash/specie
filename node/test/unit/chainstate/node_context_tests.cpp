@@ -497,6 +497,8 @@ BOOST_AUTO_TEST_CASE(required_base_fee_counts_every_shape_term_of_the_parent_bod
     uint64_t fee = 0;
     {
       LOCK(::cs_main);
+      const auto pr = specie::ledger::ComputePayloadRoot(bb);
+      std::memcpy(p.payloadRoot.begin(), pr.data(), 32);
       p.phashBlock = &ph;
       p.nHeight = 9;
       p.baseFee = B;
@@ -2771,5 +2773,72 @@ BOOST_AUTO_TEST_CASE(node_mempool_network_binding) {
   check(specie::chainstate::ChainParams::CreateRegTest(), 3u, "regtest");
   sfs::remove_all(base);
 }
+
+BOOST_AUTO_TEST_CASE(required_base_fee_rejects_corrupted_parent_payload_root) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-req-basefee-payloadroot";
+  sfs::remove_all(dir);
+  sfs::create_directories(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+
+  specie::tx::BlockBody bb;
+  bb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(bb);
+  const FlatFilePos pos = node.Bodies().WriteBody(body);
+  BOOST_REQUIRE(!pos.IsNull());
+
+  uint256 ph{};
+  ph.begin()[0] = 0x77;
+  ::CBlockIndex p;
+  bool io = false;
+  {
+    LOCK(::cs_main);
+    const auto pr = specie::ledger::ComputePayloadRoot(bb);
+    std::memcpy(p.payloadRoot.begin(), pr.data(), 32);
+    p.payloadRoot.begin()[0] ^= 0xFF;
+    p.phashBlock = &ph;
+    p.nHeight = 5;
+    p.baseFee = static_cast<uint64_t>(specie::consensus::BASE_FEE_GENESIS);
+    p.nStatus = BLOCK_HAVE_DATA;
+    p.nFile = pos.nFile;
+    p.nDataPos = pos.nPos;
+    (void)node.RequiredBaseFeeForTest(&p, static_cast<uint64_t>(specie::consensus::TARGET_PAYLOAD_BYTES), &io);
+  }
+  BOOST_CHECK_MESSAGE(io, "corrupted parent body failing payloadRoot check must report io_err (local fault)");
+
+  sfs::remove_all(dir);
+}
+
+#ifdef SPECIE_TEST_SEAMS
+BOOST_AUTO_TEST_CASE(template_projection_exception_reverts_live_state_via_raii) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-template-proj-raii";
+  sfs::remove_all(dir);
+  sfs::create_directories(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+
+  specie::tx::Word owner{};
+  owner[0] = 0x11;
+  BOOST_REQUIRE(node.MineTo(1));
+  const auto root_after_1 = node.EngineLiveRootForTest();
+
+  node.TestThrowAfterProjectionApplyForTest(true);
+  bool caught = false;
+  try {
+    (void)node.GetBlockTemplate(owner);
+  } catch (const std::bad_alloc&) {
+    caught = true;
+  }
+  BOOST_CHECK_MESSAGE(caught, "injected bad_alloc after projection ApplyPlaced must propagate to caller");
+  BOOST_CHECK_MESSAGE(node.EngineLiveRootForTest() == root_after_1,
+                      "RAII guard must revert live coin state on exception so no unmined value leaks");
+  BOOST_CHECK_MESSAGE(node.MineTo(2), "subsequent MineTo after reverted projection exception must succeed cleanly");
+  BOOST_CHECK_EQUAL(node.Height(), 2);
+
+  sfs::remove_all(dir);
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -678,6 +678,13 @@ BOOST_AUTO_TEST_CASE(txfee_excludes_bridge_lock_principal) {
   lock0.a_lock = 21000;
   lock0.inputs.push_back({21005, Wd(0x11), Wd(0x21), std::vector<uint8_t>(SIG_BYTES, 0x09)});
   BOOST_CHECK_EQUAL(TxFee(lock0), 5u);
+
+  SpecieTransaction reg;
+  reg.version = specie::consensus::TX_VERSION_BRIDGE_REGISTER;
+  const uint64_t reg_fee = static_cast<uint64_t>(specie::consensus::REGISTRATION_FEE_UNITS);
+  reg.inputs.push_back({reg_fee + 25000, Wd(0x12), Wd(0x22), std::vector<uint8_t>(SIG_BYTES, 0x0a)});
+  reg.outputs.push_back({24993, Wd(0x52), Wd(0x62)});
+  BOOST_CHECK_MESSAGE(TxFee(reg) == 7u, "BRIDGE_REGISTER fee must exclude REGISTRATION_FEE_UNITS; got " << TxFee(reg));
 }
 
 BOOST_AUTO_TEST_CASE(txid_rejects_unsupported_versions) {

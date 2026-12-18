@@ -1393,7 +1393,7 @@ BOOST_AUTO_TEST_CASE(a_wrong_execroot_body_under_a_header_only_parent_parks_not_
   BOOST_CHECK_MESSAGE(sim.test.engine_tracks_tip(), "engine root tracks the connected tip P");
 }
 
-BOOST_AUTO_TEST_CASE(swapped_parent_body_condemns_an_honest_child_KNOWN_RESIDUAL) {
+BOOST_AUTO_TEST_CASE(swapped_parent_body_is_system_error_not_condemn_child) {
   ReorgSim sim(sfs::temp_directory_path() / "specie-swap-parent");
   const Chain trunk = sim.build_trunk(3, 0x01);
   const Chain P = sim.build_branch(trunk, 1, 0x50);
@@ -1424,13 +1424,11 @@ BOOST_AUTO_TEST_CASE(swapped_parent_body_condemns_an_honest_child_KNOWN_RESIDUAL
 
   const auto co = sim.submit(C.back());
   BOOST_CHECK_MESSAGE(
-      co == BlockSubmitOutcome::INVALID,
-      "KNOWN RESIDUAL (CSM 4 ⚠): the receipt path condemns an HONEST child (rejects it consensus-INVALID and "
-      "bans the relaying peer) on a hash-valid-but-wrong PARENT body — a self-eclipse on a torn LOCAL ancestor "
-      "copy. Got outcome "
-          << (int)co
-          << ". INVERT when the receipt condemn gains the per-input payloadRoot "
-             "intactness check: P's torn body must then read as OUR fault (SYSTEM_ERROR), never a verdict on honest C.");
+      co == BlockSubmitOutcome::SYSTEM_ERROR,
+      "P's torn body fails the parent payloadRoot check and must read as OUR fault (SYSTEM_ERROR), never a "
+      "consensus-INVALID verdict on honest C. Got outcome "
+          << (int)co);
+  BOOST_CHECK_MESSAGE(!sim.test.is_failed(c_hash), "honest child C must NOT be marked FAILED on a torn local parent");
   BOOST_CHECK_MESSAGE(sim.test.height() == 4, "the honest child did not connect — tip stranded at P");
 }
 

@@ -535,4 +535,43 @@ BOOST_AUTO_TEST_CASE(unset_bridge_fails_closed_on_release_or_expected_bridge_roo
   sfs::remove_all(tmp);
 }
 
+BOOST_AUTO_TEST_CASE(connect_fails_closed_on_empty_expected_bridge_root) {
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-empty-bridge-root";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+
+  specie::chainstate::BridgeState bridge;
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  commit.SetBridge(&bridge);
+
+  specie::tx::BlockBody bb;
+  bb.coinbase.push_back({specie::tx::Emission(1), Pat(0x20)});
+  const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(bb);
+  const std::vector<uint8_t> effects(4, 0x00);
+  const auto rgen = eng.Root();
+  std::array<uint8_t, 32> hash{};
+  hash.fill(0x33);
+  const auto make_entry = [](const FlatFilePos&) { return std::vector<uint8_t>{0x01}; };
+
+  const auto r = commit.Connect(1,
+                                specie::consensus::BASE_FEE_GENESIS,
+                                hash,
+                                std::span<const uint8_t>(rgen.data(), rgen.size()),
+                                {},
+                                {},
+                                make_entry,
+                                body,
+                                effects,
+                                {});
+  BOOST_CHECK_MESSAGE(
+      r == specie::chainstate::CommitResult::BRIDGE_MISMATCH,
+      "Connect with a bridge set and empty expected_bridge_root48 must fail closed (BRIDGE_MISMATCH); got "
+          << static_cast<int>(r));
+
+  sfs::remove_all(tmp);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

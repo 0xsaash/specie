@@ -71,10 +71,9 @@ void CoinStateCommitSink::GetPayload(const ::CBlockIndex& index,
       }
       pending_verify_failed = true;
     } else {
-      body = std::move(pbody);
-      effects = std::move(peffects);
-      m_payload_outcome = PayloadOutcome::Ok;
-      return;
+      // Fail closed: never trust caller-supplied pending effects without a verifier.
+      pending_verify_failed = true;
+      pending_outcome = PayloadOutcome::Unavailable;
     }
   }
   if (m_reconstruct) {

@@ -175,6 +175,12 @@ uint64_t RequiredBaseFee(specie::chainstate::BodyStore& bodies,
         *io_err = true;
       return static_cast<uint64_t>(specie::consensus::BASE_FEE_GENESIS);
     }
+    const auto got_pr = specie::ledger::ComputePayloadRoot(bb);
+    if (std::memcmp(got_pr.data(), parent->payloadRoot.begin(), 32) != 0) {
+      if (io_err)
+        *io_err = true;
+      return static_cast<uint64_t>(specie::consensus::BASE_FEE_GENESIS);
+    }
     const auto shape = specie::consensus::TallyTxShape(bb.txs);
     parent_payload_len = specie::consensus::BlockPayloadVbytes(shape, bb.coinbase.size(), bb.releases.size());
     parent_load = specie::consensus::BlockLoad(shape, bb.coinbase.size(), bb.releases.size());
@@ -1691,16 +1697,8 @@ bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
     return false;
 
   specie::ledger::Word applied{};
-  std::vector<uint8_t> prec;
-  if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+  if (!ProjectPlacedStateRoot(pblk, applied, "mint"))
     return false;
-  specie::ledger::Word back{};
-  if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-    if (!m_state->Reopen())
-      EmitFatalError(
-          "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
-    return false;
-  }
 
   CBlockHeader h;
   h.nVersion = 1;
@@ -1923,16 +1921,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
     if (!DeriveV9Transition(tip, height, bb, effects, ringRoot, execRoot, nullptr, &pblk))
       return MintOutcome::Failed;
     specie::ledger::Word applied{};
-    std::vector<uint8_t> prec;
-    if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+    if (!ProjectPlacedStateRoot(pblk, applied, "mint"))
       return MintOutcome::Failed;
-    specie::ledger::Word back{};
-    if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-      if (!m_state->Reopen())
-        EmitFatalError(
-            "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
-      return MintOutcome::Failed;
-    }
 
     h.nVersion = 1;
     h.hashPrevBlock = tip->GetBlockHash();
@@ -2154,7 +2144,7 @@ std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const sp
                               EXCLUSIVE_LOCKS_REQUIRED(::cs_main) { return m_chainstate->CoinIsLive(c.data()) == 1; });
   const uint64_t min_cb_outputs = (split.bps > 0 && split.owner != owner) ? 2 : 1;
   ApplyAutoTemplatePolicy(bb, base_fee, height, MAX_BLOCK_TEMPLATE_BYTES, min_cb_outputs);
-  PackReleaseMempoolBatches(bb, base_fee, height);
+  PackReleaseMempoolBatches(bb, base_fee, height, min_cb_outputs);
   if (AutoTemplateReproducesReorgFailed(tip->GetBlockHash(), owner, height, bb.txs, split))
     bb.txs.clear();
   uint64_t cb_value = CoinbaseReward(bb.txs, bb.releases, height);
@@ -2169,18 +2159,8 @@ std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const sp
   if (!DeriveV9Transition(tip, height, bb, effects, ringRoot, execRoot, nullptr, &pblk))
     return std::nullopt;
   specie::ledger::Word applied{};
-  std::vector<uint8_t> prec;
-  if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+  if (!ProjectPlacedStateRoot(pblk, applied, "mint/template"))
     return std::nullopt;
-  {
-    specie::ledger::Word back{};
-    if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-      if (!m_state->Reopen())
-        EmitFatalError(
-            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
-      return std::nullopt;
-    }
-  }
 
   BlockTemplate t;
   t.base_fee = base_fee;
@@ -2279,18 +2259,8 @@ std::optional<std::vector<uint8_t>> NodeContext::AssembleTemplateBlockBytesWithR
   if (!DeriveV9Transition(tip, height, bb, effects, ringRoot, execRoot, nullptr, &pblk))
     return std::nullopt;
   specie::ledger::Word applied{};
-  std::vector<uint8_t> prec;
-  if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+  if (!ProjectPlacedStateRoot(pblk, applied, "mint/template"))
     return std::nullopt;
-  {
-    specie::ledger::Word back{};
-    if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-      if (!m_state->Reopen())
-        EmitFatalError(
-            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
-      return std::nullopt;
-    }
-  }
 
   CBlockHeader h;
   h.nVersion = 1;
@@ -5197,7 +5167,84 @@ NodeContext::ReleaseMempoolSnapshot NodeContext::GetReleaseMempoolSnapshot() con
   return s;
 }
 
-void NodeContext::PackReleaseMempoolBatches(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const {
+bool NodeContext::ProjectPlacedStateRoot(const specie::ledger::PlacedBlock& pblk,
+                                         specie::ledger::Word& out_applied,
+                                         const char* context) {
+  AssertLockHeld(::cs_main);
+  const specie::ledger::Word expected_back = m_state->Root();
+  specie::ledger::Word applied{};
+  std::vector<uint8_t> prec;
+  const auto apply_status = m_state->ApplyPlaced(pblk, applied, prec);
+  if (apply_status != specie::ledger::CoinStateStatus::OK) {
+    if (apply_status == specie::ledger::CoinStateStatus::IO_ERROR ||
+        apply_status == specie::ledger::CoinStateStatus::CORRUPT) {
+      if (!m_state->Reopen()) {
+        EmitFatalError(std::string(context) +
+                       ": coin-state projection apply faulted and Reopen() failed — engine unrecoverable");
+      }
+    }
+    return false;
+  }
+
+  struct ProjectionRevertGuard {
+    NodeContext* self;
+    specie::ledger::ICoinState* state;
+    const std::vector<uint8_t>* prec;
+    const specie::ledger::Word expected_back;
+    const char* context;
+    bool reverted{false};
+    bool ok{false};
+
+    void RevertNow() noexcept {
+      if (reverted)
+        return;
+      reverted = true;
+      bool revert_ok = false;
+      try {
+        specie::ledger::Word back{};
+        revert_ok = (state->RevertPlaced(*prec, back) == specie::ledger::CoinStateStatus::OK && back == expected_back);
+      } catch (...) {
+        revert_ok = false;
+      }
+      if (revert_ok) {
+        ok = true;
+        return;
+      }
+      bool reopened = false;
+      try {
+        reopened = state->Reopen();
+      } catch (...) {
+        reopened = false;
+      }
+      if (!reopened) {
+        try {
+          self->EmitFatalError(
+              std::string(context) +
+              ": coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
+        } catch (...) {
+        }
+      }
+      ok = false;
+    }
+
+    ~ProjectionRevertGuard() { RevertNow(); }
+  } guard{this, m_state.get(), &prec, expected_back, context};
+
+#ifdef SPECIE_TEST_SEAMS
+  if (m_test_throw_after_projection_apply) {
+    m_test_throw_after_projection_apply = false;
+    throw std::bad_alloc();
+  }
+#endif
+  out_applied = applied;
+  guard.RevertNow();
+  return guard.ok;
+}
+
+void NodeContext::PackReleaseMempoolBatches(specie::tx::BlockBody& bb,
+                                            uint64_t base_fee,
+                                            uint64_t height,
+                                            uint64_t min_cb_outputs) const {
   AssertLockHeld(::cs_main);
   if (height <= specie::consensus::AGG_LAG)
     return;
@@ -5269,7 +5316,7 @@ void NodeContext::PackReleaseMempoolBatches(specie::tx::BlockBody& bb, uint64_t 
       continue;
 
     const uint64_t trial_cb_val = CoinbaseReward(bb.txs, bb.releases, height) + batch_fee_sum;
-    const uint64_t trial_cb_outs = CoinbaseOutputCount(trial_cb_val);
+    const uint64_t trial_cb_outs = std::max(CoinbaseOutputCount(trial_cb_val), min_cb_outputs);
     if (specie::consensus::BlockCapacityClass(shape, trial_cb_outs, specie_core::MAXCB, n_rel + b_cnt) == 0) {
       continue;
     }

@@ -66,6 +66,11 @@ public:
   // True iff this instance is backed by an on-disk store.
   [[nodiscard]] bool IsDurable() const;
 
+#ifdef SPECIE_TEST_SEAMS
+  // Test-only seam: throw std::bad_alloc inside the next ApplyPlaced call.
+  void TestFailNextApplyWithBadAlloc(bool enable = true);
+#endif
+
 private:
   struct Impl;
   static void OpenDurableInto(Impl& impl, const std::filesystem::path& dir, int depth, leveldb::Env* env);

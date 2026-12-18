@@ -149,7 +149,9 @@ CommitResult BlockCommit::Connect(uint64_t height,
     if (!m_bridge && (has_bridge_ops || has_nonzero_expected_bridge))
       return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
 
-    if (m_bridge && (!expected_bridge_root48.empty() || has_bridge_ops)) {
+    if (m_bridge) {
+      if (expected_bridge_root48.size() != sizeof(Word))
+        return CommitResult::BRIDGE_MISMATCH;
       const auto fee_burned = BridgeState::BurnedFeeAt(base_fee, height);
       const auto bridge_err =
           m_bridge->ApplyBlock(bb, fee_burned, height, m_release_verifier, m_require_release_verify);
@@ -178,18 +180,15 @@ CommitResult BlockCommit::Connect(uint64_t height,
         }
         return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
       }
-      if (!expected_bridge_root48.empty()) {
-        Word bd{};
-        if (!bridge_op_digest48.empty()) {
-          if (bridge_op_digest48.size() != bd.size())
-            return CommitResult::BRIDGE_MISMATCH;
-          std::memcpy(bd.data(), bridge_op_digest48.data(), bd.size());
-        }
-        const Word post = m_bridge->BridgeRoot(bd);
-        if (expected_bridge_root48.size() != post.size() ||
-            std::memcmp(post.data(), expected_bridge_root48.data(), post.size()) != 0) {
+      Word bd{};
+      if (!bridge_op_digest48.empty()) {
+        if (bridge_op_digest48.size() != bd.size())
           return CommitResult::BRIDGE_MISMATCH;
-        }
+        std::memcpy(bd.data(), bridge_op_digest48.data(), bd.size());
+      }
+      const Word post = m_bridge->BridgeRoot(bd);
+      if (std::memcmp(post.data(), expected_bridge_root48.data(), post.size()) != 0) {
+        return CommitResult::BRIDGE_MISMATCH;
       }
     }
 

@@ -122,6 +122,7 @@ struct ILedgerEngine {
   virtual LedgerReject forward_placed(const std::vector<PlacedJournal>& journal,
                                       std::vector<PlacedJournal>& out_journal,
                                       AllocJournal& out_aj) = 0;
+  virtual void poison_io(const std::string& reason) = 0;
 };
 
 inline ICoinState::Consistency MapConsistency(specie_core::IncIndexedState::Consistency c) {
@@ -311,14 +312,30 @@ struct IncImpl final : ILedgerEngine {
     st.finish_block(out_aj);
     return LedgerReject::Ok;
   }
+  void poison_io(const std::string& reason) override {
+    st.tree.store.backend.poison(specie_core::EnginePoisoned::Cause::Io, reason);
+  }
 };
 
 struct MemImpl final : ILedgerEngine {
   specie_core::LedgerState st;
+  bool poisoned{false};
+  std::string poison_cause;
   explicit MemImpl(int depth) : st(depth) {}
-  [[nodiscard]] W12 root() const override { return st.root(); }
-  [[nodiscard]] bool contains(const W12& c) const override { return st.map.count(c) != 0; }
+  void check_poison() const {
+    if (poisoned)
+      throw specie_core::EnginePoisoned(specie_core::EnginePoisoned::Cause::Io, poison_cause);
+  }
+  [[nodiscard]] W12 root() const override {
+    check_poison();
+    return st.root();
+  }
+  [[nodiscard]] bool contains(const W12& c) const override {
+    check_poison();
+    return st.map.count(c) != 0;
+  }
   [[nodiscard]] bool live_slots(const W12& c, std::vector<uint64_t>& out) const override {
+    check_poison();
     out.clear();
     auto it = st.map.find(c);
     if (it == st.map.end() || it->second.empty())
@@ -344,26 +361,37 @@ struct MemImpl final : ILedgerEngine {
     FillAllocSnapshot(st.alloc, out);
     return true;
   }
-  void commit() override { st.commit(); }
-  bool reopen() override { return true; }
+  void commit() override {
+    check_poison();
+    st.commit();
+  }
+  bool reopen() override {
+    poisoned = false;
+    poison_cause.clear();
+    return true;
+  }
   [[nodiscard]] ICoinState::Consistency check(bool) override { return ICoinState::Consistency::Ok; }
 
   LedgerReject apply_placed(const PlacedLedgerBlock& b,
                             std::vector<PlacedJournal>& journal,
                             AllocJournal& aj) override {
+    check_poison();
     aj.clear();
     return specie_core::ledger_apply_block_placed(st, b, journal);
   }
   void revert_placed(const std::vector<PlacedJournal>& journal, const AllocJournal&) override {
+    check_poison();
     specie_core::ledger_revert_placed(st, journal);
   }
   [[nodiscard]] bool uses_alloc_journal() const override { return false; }
   [[nodiscard]] bool validate_placed_undo(const std::vector<PlacedJournal>&, const AllocJournal&) override {
+    check_poison();
     return true;
   }
   LedgerReject forward_placed(const std::vector<PlacedJournal>& journal,
                               std::vector<PlacedJournal>& out_journal,
                               AllocJournal& out_aj) override {
+    check_poison();
     out_journal.clear();
     out_aj.clear();
     std::set<uint64_t> consumed, created;
@@ -378,6 +406,10 @@ struct MemImpl final : ILedgerEngine {
     st.alloc.commit_frees();
     return LedgerReject::Ok;
   }
+  void poison_io(const std::string& reason) override {
+    poisoned = true;
+    poison_cause = reason;
+  }
 };
 }
 
@@ -389,6 +421,9 @@ struct CoinState::Impl {
   fs::path dir;
   int depth = 0;
   leveldb::Env* env = nullptr;
+#ifdef SPECIE_TEST_SEAMS
+  bool test_fail_next_apply_bad_alloc = false;
+#endif
 };
 
 namespace {
@@ -471,6 +506,12 @@ CoinStateStatus CoinState::ApplyPlaced(const PlacedBlock& b, Word& out_root, std
   std::vector<PlacedJournal> journal;
   AllocJournal aj;
   try {
+#ifdef SPECIE_TEST_SEAMS
+    if (m_impl->test_fail_next_apply_bad_alloc) {
+      m_impl->test_fail_next_apply_bad_alloc = false;
+      throw std::bad_alloc();
+    }
+#endif
     const LedgerReject r = m_impl->engine->apply_placed(pb, journal, aj);
     if (r != LedgerReject::Ok)
       return CoinStateStatus::REJECTED;
@@ -480,6 +521,12 @@ CoinStateStatus CoinState::ApplyPlaced(const PlacedBlock& b, Word& out_root, std
     return CoinStateStatus::OK;
   } catch (const specie_core::StorageError& e) {
     return StorageFaultStatus(e);
+  } catch (const std::exception& e) {
+    m_impl->engine->poison_io(std::string("ApplyPlaced unexpected exception: ") + e.what());
+    return CoinStateStatus::IO_ERROR;
+  } catch (...) {
+    m_impl->engine->poison_io("ApplyPlaced unexpected unknown exception");
+    return CoinStateStatus::IO_ERROR;
   }
 }
 
@@ -509,6 +556,12 @@ CoinStateStatus CoinState::RevertPlaced(std::span<const uint8_t> record, Word& o
     return CoinStateStatus::OK;
   } catch (const specie_core::StorageError& e) {
     return StorageFaultStatus(e);
+  } catch (const std::exception& e) {
+    m_impl->engine->poison_io(std::string("RevertPlaced unexpected exception: ") + e.what());
+    return CoinStateStatus::IO_ERROR;
+  } catch (...) {
+    m_impl->engine->poison_io("RevertPlaced unexpected unknown exception");
+    return CoinStateStatus::IO_ERROR;
   }
 }
 
@@ -536,6 +589,12 @@ CoinStateStatus CoinState::ApplyPlacedRecordForward(std::span<const uint8_t> rec
     return CoinStateStatus::OK;
   } catch (const specie_core::StorageError& e) {
     return StorageFaultStatus(e);
+  } catch (const std::exception& e) {
+    m_impl->engine->poison_io(std::string("ApplyPlacedRecordForward unexpected exception: ") + e.what());
+    return CoinStateStatus::IO_ERROR;
+  } catch (...) {
+    m_impl->engine->poison_io("ApplyPlacedRecordForward unexpected unknown exception");
+    return CoinStateStatus::IO_ERROR;
   }
 }
 
@@ -570,6 +629,12 @@ Word CoinState::PersistedRoot() const {
 bool CoinState::IsDurable() const {
   return m_impl->durable;
 }
+
+#ifdef SPECIE_TEST_SEAMS
+void CoinState::TestFailNextApplyWithBadAlloc(bool enable) {
+  m_impl->test_fail_next_apply_bad_alloc = enable;
+}
+#endif
 
 CoinStateStatus CoinState::Checkpoint() {
   specie::storage::MaybeKill("engine_commit_pre");

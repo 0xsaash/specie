@@ -10,6 +10,7 @@
 // The test scripts an ICoinState whose Apply succeeds with a non-matching root and whose Revert
 // fails, and checks the sink returns ENGINE_POISONED.
 #include <chainstate/coin_state_commit_sink_graft.hpp>
+#include <ledger/coin_state.hpp>
 #include <chainstate/block_commit.hpp>
 #include <chainstate/body_store.hpp>
 #include <storage/block_db.hpp>
@@ -257,6 +258,10 @@ VfOutcome RunValueFailWithConsistency(specie::ledger::ICoinState::Consistency c,
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
   std::vector<uint8_t> effects(4, 0x00);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, body, effects);
 
   const auto r = sink.OnConnect(blk1);
@@ -300,6 +305,10 @@ VfOutcome RunStateMismatchWithConsistency(specie::ledger::ICoinState::Consistenc
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
   std::vector<uint8_t> effects(4, 0x00);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, body, effects);
 
   const auto r = sink.OnConnect(blk1);
@@ -350,6 +359,10 @@ TwoAttempt RunTwoStateMismatchAttempts(bool throw1,
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
   const std::vector<uint8_t> effects(4, 0x00);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
 
   eng.throw_consistency = throw1;
   eng.consistency = c1;
@@ -405,6 +418,10 @@ BOOST_AUTO_TEST_CASE(revert_failure_is_engine_poisoned_not_reject_invalid) {
   std::memcpy(key.data(), h1.begin(), 32);
 
   std::vector<uint8_t> effects(4, 0x00);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, cb_body, effects);
 
   const Result r = sink.OnConnect(blk1);
@@ -489,6 +506,10 @@ BOOST_AUTO_TEST_CASE(same_process_retry_after_coinstate_err_does_not_double_appl
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
   std::vector<uint8_t> effects(4, 0x00);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
 
   eng.fail_checkpoint_once = true;
   sink.SetPendingPayload(key, cb_body, effects);
@@ -947,16 +968,76 @@ BOOST_AUTO_TEST_CASE(on_connect_poisons_when_live_coin_state_diverges_from_paren
   specie::tx::BlockBody cbb;
   cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
   const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(cbb);
+  const std::vector<uint8_t> effects(4, 0x00);
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
-  sink.SetPendingPayload(key, body, std::vector<uint8_t>(4, 0x00));
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
+  sink.SetPendingPayload(key, body, effects);
 
   const Result r = sink.OnConnect(blk1);
   BOOST_CHECK_MESSAGE(
       r == Result::ENGINE_POISONED,
       "live coin-state root diverging from pprev->stateRoot must halt (ENGINE_POISONED), never connect or condemn");
   BOOST_CHECK(!eng.checked);
+
   sfs::remove_all(tmp);
 }
+
+#ifdef SPECIE_TEST_SEAMS
+BOOST_AUTO_TEST_CASE(apply_placed_bad_alloc_poisons_engine_and_returns_coinstate_err) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-coinstate-bad-alloc";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  const specie::ledger::Word root_before = eng.Root();
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x21);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(rgen);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
+  const std::vector<uint8_t> effects(4, 0x00);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
+  sink.SetPendingPayload(key, cb_body, effects);
+
+  eng.TestFailNextApplyWithBadAlloc(true);
+  const Result r = sink.OnConnect(blk1);
+  BOOST_CHECK_MESSAGE(r == Result::ENGINE_POISONED,
+                      "std::bad_alloc inside CoinState::ApplyPlaced must poison and return ENGINE_POISONED (not "
+                      "REJECT_INVALID or escaping exception); got "
+                          << static_cast<int>(r));
+  BOOST_CHECK_MESSAGE(eng.Root() == root_before,
+                      "after sink RecoverCoinState() (Reopen), live coin state must match the prior checkpoint root");
+
+  sfs::remove_all(tmp);
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -101,7 +101,8 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
     return AcceptResult::REJECT_CONSERVATION;
   if (fee < static_cast<uint64_t>(specie::consensus::F_FEE_UNITS))
     return AcceptResult::REJECT_FEE;
-  const uint64_t cand_h = m_tip_height ? static_cast<uint64_t>(m_tip_height()) + 1 : 0;
+  const int64_t tip_now = m_tip_height ? m_tip_height() : -1;
+  const uint64_t cand_h = tip_now >= 0 ? static_cast<uint64_t>(tip_now) + 1 : 0;
   const uint64_t sec_fee = static_cast<uint64_t>(specie_sec_fee(cand_h, sin));
   const uint64_t tx_load = TxLoad(t);
   {
@@ -126,8 +127,6 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   const bool is_bridge = (t.version == specie::consensus::TX_VERSION_BRIDGE_LOCK ||
                           t.version == specie::consensus::TX_VERSION_BRIDGE_REGISTER);
   if (t.outputs.size() >= 2 || (is_bridge && t.outputs.size() <= 1)) {
-    const int64_t h_now = m_tip_height ? m_tip_height() : 0;
-    const uint64_t sec_min = specie_sec_fee(h_now > 0 ? static_cast<uint64_t>(h_now) : 0, sin);
     const uint64_t realized_min = specie_realized_fee(static_cast<uint64_t>(specie::consensus::F_FEE_UNITS),
                                                       t.version,
                                                       static_cast<uint32_t>(t.inputs.size()),
@@ -140,7 +139,7 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
                                : (t.version == specie::consensus::TX_VERSION_BRIDGE_REGISTER)
                                    ? static_cast<uint64_t>(specie::consensus::REGISTRATION_FEE_UNITS)
                                    : 0;
-    const uint64_t leaves = realized_min + sec_min + extra_out + fixed;
+    const uint64_t leaves = realized_min + sec_fee + extra_out + fixed;
     const bool floor_applies = (t.outputs.size() >= 2) || (t.version == specie::consensus::TX_VERSION_BRIDGE_LOCK);
     if (sin < leaves || (floor_applies && (sin - leaves) < static_cast<uint64_t>(specie::consensus::FLOOR_UNITS)))
       return AcceptResult::REJECT_CHANGE_FLOOR;

@@ -821,10 +821,11 @@ RPCMethod getblocktemplate() {
   return RPCMethod{
       "getblocktemplate",
       "Returns a block template built from the current tip + mempool (external mining, 12-limb words).\n"
-      "The coinbase (body leaf 0) pays `owner` 'coinbasevalue' = emission(height) + Σsec_fee and is\n"
-      "already baked into 'body' + 'stateroot' (the node owns R' because the coinbase salt is\n"
-      "consensus-derived). NOTE it is not emission + all fees: the REALIZED (congestion) fee is\n"
-      "BURNED and reaches no output, while the SECURITY fee is what the coinbase absorbs.\n"
+      "The coinbase (body leaf 0) pays `owner` 'coinbasevalue' = emission(height) + Σsec_fee +\n"
+      "Σrelease_fee and is already baked into 'body' + 'stateroot' (the node owns R' because the\n"
+      "coinbase salt is consensus-derived). NOTE it is not emission + all fees: the REALIZED\n"
+      "(congestion) fee is BURNED and reaches no output, while security and release fees go to the\n"
+      "coinbase.\n"
       "\n"
       "The miner MUST commit ALL FIVE roots into the header — 'stateroot', 'payloadroot',\n"
       "'ringroot', 'executionroot' and 'bridgeroot' — plus 'basefee'. Committing only\n"

@@ -97,6 +97,10 @@ BOOST_AUTO_TEST_CASE(reorg_flap_reconnect_without_restage) {
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
 
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, cb_body, fx1);
   BOOST_REQUIRE_MESSAGE(sink.OnConnect(blk1) == Result::COMMITTED, "first connect -> COMMITTED");
   BOOST_REQUIRE_MESSAGE(sink.OnDisconnect(blk1) == Result::COMMITTED, "disconnect (reorg away) -> COMMITTED");
@@ -238,6 +242,10 @@ BOOST_AUTO_TEST_CASE(has_connectable_body_guard) {
   const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, cb_body, fx1);
   BOOST_CHECK_MESSAGE(sink.HasConnectableBody(blk1), "staged pending payload -> connectable (mint path)");
   BOOST_CHECK(sink.ClassifyBody(blk1) == BR::Pending);
@@ -287,6 +295,10 @@ BOOST_AUTO_TEST_CASE(a_mismatching_stored_body_parks_not_condemns) {
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
 
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, cb_body, fx1);
   BOOST_REQUIRE(sink.OnConnect(blk1) == Result::COMMITTED);
   BOOST_REQUIRE_MESSAGE(blk1.nStatus & BLOCK_HAVE_DATA, "the block must carry a durable body for this case");
@@ -481,6 +493,10 @@ BOOST_AUTO_TEST_CASE(persist_bridge_exception_after_commit_still_returns_committ
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
 
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, cb_body, fx1);
   BOOST_CHECK_MESSAGE(sink.OnConnect(blk1) == Result::COMMITTED,
                       "a bad_alloc in post-commit bridge Persist must not escape OnConnect");
@@ -533,6 +549,10 @@ BOOST_AUTO_TEST_CASE(rebuild_bridge_exception_on_disconnect_restores_bridge_and_
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
 
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
   sink.SetPendingPayload(key, cb_body, fx1);
   BOOST_REQUIRE(sink.OnConnect(blk1) == Result::COMMITTED);
 
@@ -598,6 +618,11 @@ BOOST_AUTO_TEST_CASE(bridge_mismatch_poisons_when_local_bridge_diverges_from_par
   const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
+
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
 
   // Local bridge disagrees with parent -> must poison rather than condemn.
   int verify_calls = 0;
@@ -693,6 +718,11 @@ BOOST_AUTO_TEST_CASE(coinstate_rejected_runs_local_soundness_check_before_condem
   const std::vector<uint8_t> cb_body = specie::tx::SerializeBlockBody(cbb);
   std::array<uint8_t, 32> key{};
   std::memcpy(key.data(), h1.begin(), 32);
+
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = fx1;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
 
   // Torn local coin state -> COINSTATE_REJECTED must poison rather than condemn.
   eng.consistency = specie::ledger::ICoinState::Consistency::MapTreeMismatch;

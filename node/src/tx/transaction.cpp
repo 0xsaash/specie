@@ -523,9 +523,12 @@ uint64_t TxFee(const SpecieTransaction& tx) {
   for (const auto& o : tx.outputs)
     sout += o.amount;
   unsigned long long sink = sout;
-  // a_lock is principal moved into the bridge reserve, not a fee, so it is excluded from the fee.
+  // a_lock is principal moved into the bridge reserve and REGISTRATION_FEE_UNITS is the burned
+  // registration fee; neither is a regular tx fee.
   if (tx.version == specie::consensus::TX_VERSION_BRIDGE_LOCK)
     sink += tx.a_lock;
+  else if (tx.version == specie::consensus::TX_VERSION_BRIDGE_REGISTER)
+    sink += static_cast<uint64_t>(specie::consensus::REGISTRATION_FEE_UNITS);
   return sin < sink ? 0 : static_cast<uint64_t>(sin - sink);
 }
 
