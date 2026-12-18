@@ -5725,7 +5725,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   w.signer->set_freshness([wp]() -> bool {
     int64_t tip = current_tip(*wp);
     if (tip < 0)
-      return true;
+      return false;  // unread tip cannot show the replica is within W
     if (wp->vault_sync_height < 0) {
       wp->vault_sync_height = tip;
       persist_vault_fresh(*wp, uint64_t(tip));

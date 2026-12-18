@@ -69,6 +69,8 @@ struct MempoolChain : public ChainClient {
   }
 };
 
+static MempoolChain g_online_chain;
+
 static specie::walletd::WalletContext make_ctx(const fs::path& dir) {
   specie::walletd::WalletContext ctx;
   ctx.net = Network::Regtest;
@@ -80,6 +82,7 @@ static specie::walletd::WalletContext make_ctx(const fs::path& dir) {
   ctx.vault_location_path = (dir / "vault.location").string();
   ctx.vault_synced_path = (dir / "vault.synced").string();
   ctx.account = 0;
+  ctx.chain = &g_online_chain;
   return ctx;
 }
 
