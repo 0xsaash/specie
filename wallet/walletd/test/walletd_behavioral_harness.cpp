@@ -280,7 +280,7 @@ int main() {
     specie::walletd::fill_demo_seed(demo.data(), demo.size());
     auto seal_demo = [&](const fs::path& d) {
       fs::create_directories(d / "keys");
-      at_rest_write((d / "seed.enc").string(), "pw", std::vector<uint8_t>(demo.begin(), demo.end()));
+      seal_seed((d / "seed.enc").string(), "pw", demo);
     };
     {
       fs::path d = dir / "h1_main";

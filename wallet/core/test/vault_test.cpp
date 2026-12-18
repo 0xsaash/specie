@@ -5,6 +5,7 @@
 // crypto is available), the AEAD seal/open round trip with tamper and wrong-key rejection, and
 // that merging vaults is a set union that detects double signing.
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <vector>
@@ -64,6 +65,23 @@ bool same_content(const VaultContent& x, const VaultContent& y) {
 }
 }
 
+static constexpr VaultScope test_scope{{}, Network::Regtest, 0};
+
+// Build the documented header independently for authenticated plaintext fixtures.
+static std::vector<uint8_t> vault_header(const Seed& key, VaultScope scope, const uint8_t* nonce) {
+  std::vector<uint8_t> header{'S', 'P', 'C', 'V', 'A', 'U', 'L', '2'};
+  header.insert(header.end(), nonce, nonce + crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
+  auto identity = header;
+  identity.insert(identity.end(), scope.fingerprint.begin(), scope.fingerprint.end());
+  identity.push_back(static_cast<uint8_t>(scope.network));
+  for (int i = 0; i < 4; ++i)
+    identity.push_back(uint8_t(scope.account >> (8 * i)));
+  std::array<uint8_t, 16> tag;
+  CHECK(crypto_generichash(tag.data(), tag.size(), identity.data(), identity.size(), key.data(), key.size()) == 0);
+  header.insert(header.end(), tag.begin(), tag.end());
+  return header;
+}
+
 int main() {
   {
     auto k1 = derive_vault_key(mkseed(0x11));
@@ -83,25 +101,26 @@ int main() {
 
   {
     VaultContent c;
+    c.writer = VaultWriter{"test-writer", 1};
     c.bindings[Path{0, 0}] = Binding{mkdig(0x01), mkreplay(100)};
     c.bindings[Path{1, 3}] = Binding{mkdig(0x02), mkreplay(200)};
     c.pending_allocs = {Path{0, 5}, Path{1, 4}};
 
-    auto blob = Vault::seal(vkey, c);
-    auto back = Vault::open(vkey, blob);
+    auto blob = Vault::seal(vkey, test_scope, c);
+    auto back = Vault::open(vkey, test_scope, blob);
     CHECK_MSG(back.has_value() && same_content(*back, c), "seal -> open round-trips the content");
 
-    auto blob2 = Vault::seal(vkey, c);
+    auto blob2 = Vault::seal(vkey, test_scope, c);
     CHECK(blob2 != blob);
-    CHECK(Vault::open(vkey, blob2).has_value());
+    CHECK(Vault::open(vkey, test_scope, blob2).has_value());
 
     auto t = blob;
     t.back() ^= 1;
-    CHECK_MSG(!Vault::open(vkey, t).has_value(), "tampered blob rejected");
+    CHECK_MSG(!Vault::open(vkey, test_scope, t).has_value(), "tampered blob rejected");
     auto t2 = blob;
     t2[10] ^= 1;
-    CHECK_MSG(!Vault::open(vkey, t2).has_value(), "header/nonce tamper rejected");
-    CHECK_MSG(!Vault::open(derive_vault_key(mkseed(0x99)), blob).has_value(), "wrong key rejected");
+    CHECK_MSG(!Vault::open(vkey, test_scope, t2).has_value(), "header/nonce tamper rejected");
+    CHECK_MSG(!Vault::open(derive_vault_key(mkseed(0x99)), test_scope, blob).has_value(), "wrong key rejected");
   }
 
   {
@@ -134,17 +153,31 @@ int main() {
   {
     const std::array<uint8_t, 48> k{};
     VaultContent c;
+    c.writer = VaultWriter{"test-writer", 1};
     c.ranges.push_back(RangeRecord{"phoneA", 0, {0, 32768}});
     c.ranges.push_back(RangeRecord{"phoneB", 0, {32768, 65536}});
-    const auto blob = Vault::seal(k, c);
-    const auto back = Vault::open(k, blob);
+    const auto blob = Vault::seal(k, test_scope, c);
+    const auto back = Vault::open(k, test_scope, blob);
+    const VaultScope other_account{{}, Network::Regtest, 1};
+    const auto again = Vault::seal(k, test_scope, c);
+    CHECK_MSG(!std::equal(blob.begin() + 32, blob.begin() + 48, again.begin() + 32),
+              "separate exports have independent public scope tags");
+    CHECK_MSG(!Vault::open(k, other_account, blob), "same seed cannot open a different account's vault");
+    auto relabelled = blob;
+    const auto header = vault_header(k, other_account, blob.data() + 8);
+    std::copy(header.begin(), header.end(), relabelled.begin());
+    CHECK_MSG(Vault::scope_match(k, other_account, relabelled) == VaultScopeMatch::Matching &&
+                  !Vault::open(k, other_account, relabelled),
+              "the AEAD authenticates the claimed scope");
     CHECK_MSG(back && back->ranges.size() == 2, "ranges survive seal/open");
     CHECK_MSG(back->ranges[0].device_id == "phoneA" && back->ranges[0].range.hi == 32768, "range fields round-trip");
 
     VaultContent none_enrolled;
+
+    none_enrolled.writer = VaultWriter{"test-writer", 1};
     none_enrolled.pending_allocs.push_back(Path{0, 3});
-    const auto none_blob = Vault::seal(k, none_enrolled);
-    const auto none_back = Vault::open(k, none_blob);
+    const auto none_blob = Vault::seal(k, test_scope, none_enrolled);
+    const auto none_back = Vault::open(k, test_scope, none_blob);
     CHECK_MSG(none_back && none_back->ranges.empty(), "explicit zero-count range section opens with no ranges");
     if (sodium_init() >= 0) {
       std::vector<uint8_t> pt = {'S', 'P', 'C', 'V', 'L', 'T', 'P', 'F'};
@@ -158,9 +191,8 @@ int main() {
       pu32(3);
       pu32(0);
       const auto key = sha256(std::vector<uint8_t>(k.begin(), k.end()));
-      std::vector<uint8_t> blob = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
       unsigned char nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES] = {0};
-      blob.insert(blob.end(), nonce, nonce + sizeof nonce);
+      auto blob = vault_header(k, test_scope, nonce);
       std::vector<uint8_t> ct(pt.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
       unsigned long long ctlen = 0;
       crypto_aead_xchacha20poly1305_ietf_encrypt(ct.data(),
@@ -174,11 +206,11 @@ int main() {
                                                  key.data());
       ct.resize(ctlen);
       blob.insert(blob.end(), ct.begin(), ct.end());
-      CHECK_MSG(!Vault::open(k, blob).has_value(),
+      CHECK_MSG(!Vault::open(k, test_scope, blob).has_value(),
                 "a plaintext that ends before the range section is REFUSED (malformed, not 'no ranges')");
       pu32(0);
-      std::vector<uint8_t> blob2 = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
-      blob2.insert(blob2.end(), nonce, nonce + sizeof nonce);
+      nonce[0] = 1;
+      auto blob2 = vault_header(k, test_scope, nonce);
       std::vector<uint8_t> ct2(pt.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
       unsigned long long ctlen2 = 0;
       crypto_aead_xchacha20poly1305_ietf_encrypt(ct2.data(),
@@ -192,9 +224,8 @@ int main() {
                                                  key.data());
       ct2.resize(ctlen2);
       blob2.insert(blob2.end(), ct2.begin(), ct2.end());
-      const auto ctrl = Vault::open(k, blob2);
-      CHECK_MSG(ctrl && ctrl->ranges.empty() && ctrl->pending_allocs.size() == 1,
-                "control: the same bytes plus an explicit zero-count range section open");
+      const auto ctrl = Vault::open(k, test_scope, blob2);
+      CHECK_MSG(!ctrl, "an authenticated snapshot with no writer is refused even with a complete range section");
     }
 
     VaultContent local;
@@ -318,14 +349,14 @@ int main() {
     VaultContent snapshot;
     snapshot.writer = VaultWriter{"device", UINT64_MAX, 42};
     snapshot.writer->scanned_hash.back() = 0xa5;
-    const auto back = Vault::open(key, Vault::seal(key, snapshot));
+    const auto back = Vault::open(key, test_scope, Vault::seal(key, test_scope, snapshot));
     CHECK_MSG(back && back->writer && back->writer->device_id == "device" && back->writer->sequence == UINT64_MAX &&
                   back->writer->scanned_height == 42 && back->writer->scanned_hash == snapshot.writer->scanned_hash,
               "writer header preserves the full sequence and hash");
     snapshot.writer->sequence = 0;
     bool refused = false;
     try {
-      (void)Vault::seal(key, snapshot);
+      (void)Vault::seal(key, test_scope, snapshot);
     } catch (const std::invalid_argument&) {
       refused = true;
     }
@@ -351,9 +382,8 @@ int main() {
       pu32(0);
       pu32(0);
       const auto key = sha256(std::vector<uint8_t>(vk.begin(), vk.end()));
-      std::vector<uint8_t> blob = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
       unsigned char nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES] = {0};
-      blob.insert(blob.end(), nonce, nonce + sizeof nonce);
+      auto blob = vault_header(vk, test_scope, nonce);
       std::vector<uint8_t> ct(pt.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
       unsigned long long ctlen = 0;
       crypto_aead_xchacha20poly1305_ietf_encrypt(ct.data(),
@@ -368,7 +398,7 @@ int main() {
       ct.resize(ctlen);
       blob.insert(blob.end(), ct.begin(), ct.end());
 
-      const auto back = Vault::open(vk, blob);
+      const auto back = Vault::open(vk, test_scope, blob);
       CHECK_MSG(!back.has_value(), "a vault with an OLD content magic is REFUSED (no migration, single format)");
     }
   }

@@ -122,8 +122,7 @@ int main() {
     raw[0] = 'M';
     std::string mn;
     auto r = seed_from_blob(raw, &mn);
-    CHECK(r && std::equal(r->begin(), r->end(), raw.begin()) && mn.empty(),
-          "a 64-byte untagged raw seed starting with 0x4D ('M') reads as THAT raw seed (not 'malformed')");
+    CHECK(!r && mn.empty(), "an untagged 64-byte seed payload is refused");
     std::vector<uint8_t> tagged{'S'};
     tagged.insert(tagged.end(), raw.begin(), raw.end());
     r = seed_from_blob(tagged, nullptr);

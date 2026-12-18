@@ -457,8 +457,7 @@ int main(int argc, char** argv) {
       ctx.installation_device = specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net);
       ctx.km_store =
           std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(keys_dir, seed, account));
-      ctx.vault_key = specie::wallet::derive_vault_key(seed);
-      ctx.vault_key_ready = true;
+      ctx.set_vault_key(seed);
       const bool legacy_first_keygen = !ctx.km_store->has_root(account);
       if (legacy_first_keygen) {
         std::string cerr;

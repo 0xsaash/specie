@@ -155,10 +155,12 @@ int main() {
     Check(*ctx.signer->is_bound(P) == dig1, "reloaded binding maps P -> dig1");
 
     VaultContent vc;
+
+    vc.writer = VaultWriter{"test-writer", 1};
     vc.bindings = ctx.signer->bindings();
-    exported_blob = Vault::seal(ctx.vault_key, vc);
+    exported_blob = Vault::seal(ctx.vault_key, ctx.vault_scope(), vc);
     Check(!exported_blob.empty(), "vaultexport: sealed the binding map");
-    auto reopened = Vault::open(ctx.vault_key, exported_blob);
+    auto reopened = Vault::open(ctx.vault_key, ctx.vault_scope(), exported_blob);
     Check(reopened && reopened->bindings.size() == 1, "the sealed blob reopens under the vault key");
     specie::walletd::wallet_lock(ctx);
   }
@@ -215,6 +217,7 @@ int main() {
     auto ctxk = make_ctx(dir);
     (void)specie::walletd::wallet_unlock(ctxk, PASS, err);
     VaultContent vc;
+    vc.writer = VaultWriter{"test-writer", 1};
     Binding b3;
     b3.dig.fill(0x33);
     b3.replay.version = 1;
@@ -223,7 +226,7 @@ int main() {
     o.salt.fill(0x0b);
     b3.replay.outputs.push_back(o);
     vc.bindings[Path{1, 99}] = b3;
-    const std::vector<uint8_t> blob = Vault::seal(ctxk.vault_key, vc);
+    const std::vector<uint8_t> blob = Vault::seal(ctxk.vault_key, ctxk.vault_scope(), vc);
     specie::walletd::wallet_lock(ctxk);
     fs::remove((dir / "vault.synced").string());
     {
@@ -235,7 +238,7 @@ int main() {
     (void)specie::walletd::wallet_unlock(ctx2, PASS, err);
     Check(ctx2.signer && ctx2.signer->is_bound(Path{1, 99}).has_value(),
           "unlock AUTO-LOADS a placed vault.bin (restore drops it in -> bindings merge)");
-    Check(!ctx2.vault_synced, "autoload merges an unstamped backup without granting Tier-1");
+    Check(!ctx2.vault_synced, "a writer without a scan checkpoint supplies records only");
     specie::walletd::wallet_lock(ctx2);
 
     fs::remove((dir / "vault.synced").string());
@@ -260,6 +263,7 @@ int main() {
     std::array<uint8_t, 48> foreign_key = ctx.vault_key;
     foreign_key[0] ^= 0xFF;
     VaultContent fvc;
+    fvc.writer = VaultWriter{"test-writer", 1};
     Binding fb;
     fb.dig.fill(0x7e);
     fb.replay.version = 1;
@@ -268,8 +272,9 @@ int main() {
     fo.salt.fill(0x22);
     fb.replay.outputs.push_back(fo);
     fvc.bindings[Path{0, 0, 1}] = fb;
-    const std::vector<uint8_t> foreign_blob = Vault::seal(foreign_key, fvc);
-    Check(!Vault::open(ctx.vault_key, foreign_blob).has_value(), "planted vault is undecryptable to us");
+    const std::vector<uint8_t> foreign_blob = Vault::seal(foreign_key, ctx.vault_scope(), fvc);
+    Check(!Vault::open(ctx.vault_key, ctx.vault_scope(), foreign_blob).has_value(),
+          "planted vault is undecryptable to us");
     std::vector<uint8_t> original;
     Check(read_file(ctx.vault_path, original), "read the original replica");
     {
@@ -313,6 +318,7 @@ int main() {
           "restored wallet does NOT arm Tier-1 from an OLDER own replica (was: stale self-replica bypass -> theft)");
     Check(specie::walletd::vault_is_own_replica(ctx, newer), "the newest own replica is recognized too");
     VaultContent evc;
+    evc.writer = VaultWriter{"test-writer", 1};
     Binding eb;
     eb.dig.fill(0x4e);
     eb.replay.version = 1;
@@ -321,7 +327,7 @@ int main() {
     eo.salt.fill(0x6a);
     eb.replay.outputs.push_back(eo);
     evc.bindings[Path{0, 0, 2}] = eb;
-    const std::vector<uint8_t> external = Vault::seal(ctx.vault_key, evc);
+    const std::vector<uint8_t> external = Vault::seal(ctx.vault_key, ctx.vault_scope(), evc);
     Check(!specie::walletd::vault_is_own_replica(ctx, external), "an external backup is NOT our replica");
     Check(!specie::walletd::vault_authorizes_tier1(ctx, external),
           "an external backup without a writer checkpoint cannot authorize Tier-1");
@@ -329,7 +335,6 @@ int main() {
     Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
           "an own snapshot is recognized before any recovery marker exists");
     specie::walletd::wallet_lock(ctx);
-    fs::remove(ctx.vault_path + ".self");
   }
 
   {
@@ -362,12 +367,6 @@ int main() {
     fs::remove(ctx.vault_synced_path);
     specie::walletd::load_vault_synced(ctx);
     Check(!ctx.vault_synced, "no marker => Tier-2 (vault_synced false)");
-    {
-      std::ofstream f(ctx.vault_synced_path);
-      f << "1";
-    }
-    specie::walletd::load_vault_synced(ctx);
-    Check(ctx.vault_synced, "marker present => Tier-1 (vault_synced true) across restart");
   }
 
   {
@@ -423,59 +422,28 @@ int main() {
 
   {
     auto ctx = make_ctx(dir);
-    const auto cloud = dir / "cloud";
-    fs::create_directories(cloud);
     std::string err;
-    Check(specie::walletd::wallet_unlock(ctx, PASS, err), "open the wallet before testing legacy migration");
+    Check(specie::walletd::wallet_unlock(ctx, PASS, err), "open the wallet before testing range format refusal");
     auto seed_for = [&](const Path& p) { return ctx.km->derive_path_seed(p.change, p.index); };
     auto payload = Vault::encode_ranges(ctx.ranges, ctx.vault_sequences);
     std::vector<uint8_t> legacy{'S', 'P', 'C', 'R', 'N', 'G', 'E', '1'};
     legacy.insert(legacy.end(), payload.begin(), payload.end());
     wallet_mac_append(legacy, seed_for);
     atomic_write((dir / "keys" / "ranges.dat").string(), legacy);
-    fs::copy_file(ctx.vault_path, cloud / "vault.bin");
     specie::walletd::wallet_lock(ctx);
-    const auto folder = cloud.string();
-    atomic_write(ctx.vault_location_path, {folder.begin(), folder.end()});
-    Check(specie::walletd::wallet_unlock(ctx, PASS, err) &&
-              fs::path(ctx.vault_path).parent_path() == fs::canonical(cloud) &&
-              fs::path(ctx.vault_path).filename() != "vault.bin",
-          "authenticated legacy backup migrated to a writer file");
-    specie::walletd::wallet_lock(ctx);
-    fs::rename(cloud, dir / "disconnected");
-    auto offline = make_ctx(dir);
-    Check(!specie::walletd::wallet_unlock(offline, PASS, err) && !offline.signer &&
-              err.find(ctx.vault_path) != std::string::npos,
-          "a missing configured backup directory blocks unlock");
-    fs::rename(dir / "disconnected", cloud);
-    Check(specie::walletd::wallet_unlock(offline, PASS, err) && offline.signer,
-          "reconnecting the authenticated backup directory permits unlock");
-    specie::walletd::wallet_lock(offline);
+    Check(!specie::walletd::wallet_unlock(ctx, PASS, err) && !ctx.signer &&
+              err.find("signing-range record") != std::string::npos,
+          "an authenticated obsolete range record prevents unlock");
   }
 
   fs::remove_all(dir);
   {
     fs::create_directories(dir / "keys");
     auto ctx = make_ctx(dir);
-    {
-      std::ofstream f(ctx.vault_synced_path, std::ios::binary);
-      f << "4200";
-    }
-    ctx.vault_sync_height = -1;
-    specie::walletd::load_vault_synced(ctx);
-    Check(ctx.vault_synced && ctx.vault_sync_height == 4200,
-          "load_vault_synced reads the persisted HEIGHT (was: bare '1' -> -1 -> boot exemption)");
     Check(specie::walletd::vault_replica_fresh(4200, 4200 + specie::wallet::FRESHNESS_WINDOW_W),
-          "replica within W of tip is FRESH");
+          "replica within W of tip is fresh");
     Check(!specie::walletd::vault_replica_fresh(4200, 4200 + specie::wallet::FRESHNESS_WINDOW_W + 1),
-          "replica staler than W is REFUSED (the gate now actually bites after restart)");
-    {
-      std::ofstream f(ctx.vault_synced_path, std::ios::binary);
-      f << "1";
-    }
-    ctx.vault_sync_height = 999;
-    specie::walletd::load_vault_synced(ctx);
-    Check(ctx.vault_synced && ctx.vault_sync_height == -1, "legacy '1' marker -> synced, height unknown");
+          "replica beyond W is stale");
   }
 
   {
@@ -613,9 +581,22 @@ int main() {
     specie::walletd::persist_vault_synced(c);
     specie::walletd::load_vault_synced(c);
     Check(c.vault_synced, "an AUTHENTIC (seed-MAC'd) vault.synced is honored (vault_synced=true)");
-    put(c.vault_synced_path, std::vector<uint8_t>{'1'});
-    specie::walletd::load_vault_synced(c);
-    Check(!c.vault_synced, "a PLANTED unauthenticated vault.synced is IGNORED (no Tier-1 forgery)");
+    for (bool framed : {false, true}) {
+      std::vector<uint8_t> marker{'1'};
+      if (framed) {
+        marker = {'S', 'P', 'C', 'V', 'S', 'Y', 'N', '2', uint8_t(c.net), '1'};
+        wallet_mac_append(marker, seed_for);
+      }
+      put(c.vault_synced_path, marker);
+      bool rejected = false;
+      try {
+        specie::walletd::load_vault_synced(c);
+      } catch (const std::runtime_error&) {
+        rejected = true;
+      }
+      Check(rejected && !c.vault_synced, "obsolete sync marker is refused with or without a valid MAC");
+    }
+    fs::remove(c.vault_synced_path);
 
     c.recovered_height = 130;
     specie::walletd::persist_recovered(c);
@@ -986,9 +967,10 @@ int main() {
             "the stale replica cannot widen or erase B's assignment");
     const LeafRange slice{LEAF_CAPACITY - 50, LEAF_CAPACITY};
     VaultContent concurrent;
+    concurrent.writer = VaultWriter{"test-writer", 1};
     concurrent.ranges = stale.ranges;
     concurrent.ranges.push_back({"device-C", 0, slice});
-    atomic_write(stale.vault_path, Vault::seal(stale.vault_key, concurrent));
+    atomic_write(stale.vault_path, Vault::seal(stale.vault_key, stale.vault_scope(), concurrent));
     std::string grant_error;
     try {
       specie::walletd::enroll_device(stale, "device-D", 50);
@@ -1007,7 +989,7 @@ int main() {
     };
     std::vector<uint8_t> saved;
     Check(read_file(stale.vault_path, saved), "read the vault after the enrolment error");
-    const auto replica = Vault::open(stale.vault_key, saved);
+    const auto replica = Vault::open(stale.vault_key, stale.vault_scope(), saved);
     Check(replica && recorded(replica->ranges), "the vault contains both grants after the enrolment error");
     specie::walletd::wallet_lock(stale);
     atomic_write(stale.vault_path, after_grant);
@@ -1062,13 +1044,17 @@ int main() {
     auto w = make_ctx(dv);
     w.device_id = "device-A";
     VaultContent initial;
+    initial.writer = VaultWriter{"test-writer", 1};
     initial.ranges.push_back(RangeRecord{"device-A", 0, LeafRange{0, 30000}});
     initial.ranges.push_back(RangeRecord{"device-A", 1, LeafRange{0, 30000}});
-    atomic_write(w.vault_path, Vault::seal(derive_vault_key(bip39_to_seed(mnem)), initial));
+    const auto master = bip39_to_seed(mnem);
+    atomic_write(w.vault_path,
+                 Vault::seal(derive_vault_key(master), {seed_fingerprint(master), w.net, w.account}, initial));
     Check(specie::walletd::wallet_unlock(w, PASS, err), "vimport: unlock with the assigned ranges");
     VaultContent disj;
+    disj.writer = VaultWriter{"test-writer", 1};
     disj.ranges.push_back(RangeRecord{"device-B", 0, LeafRange{30000, LEAF_CAPACITY}});
-    const auto vr1 = specie::walletd::import_vault(w, specie::wallet::Vault::seal(w.vault_key, disj));
+    const auto vr1 = specie::walletd::import_vault(w, specie::wallet::Vault::seal(w.vault_key, w.vault_scope(), disj));
     (void)vr1;
     bool has_peer = false;
     for (const auto& r : w.ranges)
@@ -1076,8 +1062,9 @@ int main() {
         has_peer = true;
     Check(has_peer, "vaultimport MERGES a disjoint peer range into w.ranges (union; handler wiring)");
     VaultContent ov;
+    ov.writer = VaultWriter{"test-writer", 1};
     ov.ranges.push_back(RangeRecord{"device-C", 0, LeafRange{20000, 40000}});
-    const auto vr2 = specie::walletd::import_vault(w, specie::wallet::Vault::seal(w.vault_key, ov));
+    const auto vr2 = specie::walletd::import_vault(w, specie::wallet::Vault::seal(w.vault_key, w.vault_scope(), ov));
     (void)vr2;
     size_t br0_claims = 0, br1_claims = 0;
     for (const auto& r : w.ranges)
@@ -1101,7 +1088,7 @@ int main() {
     {
       std::vector<uint8_t> blob;
       Check(specie::wallet::read_file(w.vault_path, blob) && !blob.empty(), "vimport: replica autosaved");
-      auto disk = specie::wallet::Vault::open(w.vault_key, blob);
+      auto disk = specie::wallet::Vault::open(w.vault_key, w.vault_scope(), blob);
       size_t disk_c = 0;
       if (disk)
         for (const auto& r : disk->ranges)
@@ -1126,10 +1113,11 @@ int main() {
     local.dig = dig1;
     w.signer->adopt_bindings({{bound, local}});
     VaultContent peer;
+    peer.writer = VaultWriter{"test-writer", 1};
     peer.ranges.push_back({"device-B", 0, {0, LEAF_CAPACITY}});
     peer.bindings[bound] = local;
     peer.bindings[bound].dig = dig2;
-    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, peer));
+    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, w.vault_scope(), peer));
     specie::walletd::autosave_vault(w);
     auto check_freezes = [&](auto& wallet) {
       Check(wallet.signer->frozen_branches() == std::set<uint32_t>{0}, "overlapping range freezes branch zero");
@@ -1161,8 +1149,9 @@ int main() {
     };
     check_freezes(w);
     VaultContent old_replica;
+    old_replica.writer = VaultWriter{"test-writer", 1};
     old_replica.ranges = w.ranges;
-    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, old_replica));
+    specie::wallet::atomic_write(w.vault_path, Vault::seal(w.vault_key, w.vault_scope(), old_replica));
     specie::walletd::wallet_lock(w);
     auto reopened = make_ctx(alarm_dir);
     reopened.device_id = w.device_id;

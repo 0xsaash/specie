@@ -28,7 +28,7 @@ static void put(const fs::path& p, const std::string& s) {
 int main() {
   const fs::path dir = fs::temp_directory_path() / "specie-recovery-marker";
   fs::remove_all(dir);
-  fs::create_directories(dir);
+  fs::create_directories(dir / "keys");
   const std::string path = (dir / "recovered.marker").string();
 
   specie::walletd::WalletContext w;
@@ -39,9 +39,18 @@ int main() {
 
   put(path, "130");
   specie::walletd::load_recovered(w);
+  Check(w.recovered_height == -1, "an unframed height cannot arm the recovery warning");
+  auto km = specie::wallet::KeyManager::open((dir / "keys").string(), specie::wallet::Bip39Seed{}, 0);
+  specie::walletd::WalletContext writer;
+  writer.km = &km;
+  writer.recovered_path = path;
+  writer.recovered_height = 130;
+  specie::walletd::persist_recovered(writer);
+  specie::walletd::load_recovered(w);
   Check(w.recovered_height == 130, "valid marker '130' reloads as 130 (survives restart)");
 
-  put(path, "0");
+  writer.recovered_height = 0;
+  specie::walletd::persist_recovered(writer);
   specie::walletd::load_recovered(w);
   Check(w.recovered_height == 0, "marker '0' (restored at genesis tip) reloads as 0, still armed");
 

@@ -50,6 +50,15 @@ public:
           immature.erase(mature);
         }
       }
+      auto record_output = [&](const WOutput& o, bool coinbase) {
+        Hash c{};
+        if (specie_commit(o.amount, o.owner.data(), o.salt.data(), c.data()) != SPECIE_SIG_VALID)
+          throw std::runtime_error("invalid coin opening during recovery scan");
+        if (coinbase)
+          immature[h].push_back(recs.size());
+        live.emplace(c, recs.size());
+        recs.push_back({o.owner, Out{o.amount, b.height, coinbase, false}, c, o.slot});
+      };
       for (const auto& tx : b.txs) {
         for (const auto& in : tx.inputs) {
           const auto [first, end] = live.equal_range(in.commitment);
@@ -68,15 +77,11 @@ public:
             spent_without_leaf_.insert(in.owner);
           }
         }
-        for (const auto& o : tx.outputs) {
-          Hash c{};
-          specie_commit(o.amount, o.owner.data(), o.salt.data(), c.data());
-          if (tx.coinbase)
-            immature[h].push_back(recs.size());
-          live.emplace(c, recs.size());
-          recs.push_back({o.owner, Out{o.amount, b.height, tx.coinbase, false}, c, o.slot});
-        }
+        for (const auto& o : tx.outputs)
+          record_output(o, tx.coinbase);
       }
+      for (const auto& release : b.releases)
+        record_output(release.output(), false);
     }
     for (const auto& r : recs)
       by_owner_[r.owner].push_back(r.out);

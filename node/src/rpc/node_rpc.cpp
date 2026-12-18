@@ -815,11 +815,7 @@ RPCMethod getblock() {
             if (specie::consensus::CheckRelease(r, static_cast<uint64_t>(height), eff) !=
                 specie::consensus::ReleaseGateError::Ok)
               continue;
-            uint32_t nf_w[12], salt_w[12];
-            specie::ledger::WordFromBytes(r.nf.data(), nf_w);
-            specie_core::bridge_derived_salt_12(nf_w, salt_w);
-            specie::tx::Word salt{};
-            specie::ledger::WordToBytes(salt_w, salt.data());
+            const auto salt = specie::consensus::ReleaseSalt(r.nf);
             UniValue ro(UniValue::VOBJ);
             ro.pushKV("index", (uint64_t)j);
             ro.pushKV("chain_id", HexWord(r.chain_id));

@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "specie/wallet/address.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/leaf_cursor.h"
 
@@ -30,6 +31,18 @@ inline constexpr uint32_t DOM_VLT = 0x564c5430u;
 
 // Derives the 48-byte vault key from the BIP39 seed material.
 std::array<uint8_t, 48> derive_vault_key(const std::array<uint8_t, 64>& bip39);
+
+// The installed-wallet fingerprint covers all 64 seed bytes, including raw-seed imports.
+std::array<uint8_t, 32> seed_fingerprint(const std::array<uint8_t, 64>& seed);
+
+// A seed may have independent signing records for each account and network.
+struct VaultScope {
+  std::array<uint8_t, 32> fingerprint;
+  Network network;
+  uint32_t account;
+};
+
+enum class VaultScopeMatch { Matching, Unrelated, Indeterminate };
 
 // Authenticated origin and scan position of one writer's snapshot.
 struct VaultWriter {
@@ -80,10 +93,19 @@ public:
                                                                VaultSequences& sequences);
 
   // Serializes and AEAD-seals content under vault_key into a vault blob.
-  static std::vector<uint8_t> seal(const std::array<uint8_t, 48>& vault_key, const VaultContent& content);
+  static std::vector<uint8_t> seal(const std::array<uint8_t, 48>& vault_key,
+                                   VaultScope scope,
+                                   const VaultContent& content);
 
-  // Decrypts a blob; nullopt on wrong key, tampering or malformed content.
-  static std::optional<VaultContent> open(const std::array<uint8_t, 48>& vault_key, const std::vector<uint8_t>& blob);
+  // The scope tag selects candidate replicas. Only a successful open authenticates their contents.
+  static VaultScopeMatch scope_match(const std::array<uint8_t, 48>& vault_key,
+                                     VaultScope scope,
+                                     const std::vector<uint8_t>& blob);
+
+  // Decrypts a blob; nullopt on wrong scope, wrong key, tampering or malformed content.
+  static std::optional<VaultContent> open(const std::array<uint8_t, 48>& vault_key,
+                                          VaultScope scope,
+                                          const std::vector<uint8_t>& blob);
 
   // Merges incoming into into by set union; returns double-sign conflicts and keeps local bindings.
   static std::vector<MergeConflict> merge(VaultContent& into,

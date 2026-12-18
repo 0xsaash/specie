@@ -88,7 +88,14 @@ struct WalletContext {
   std::string vault_location_path;
 
   std::array<uint8_t, 48> vault_key{};
+  std::array<uint8_t, 32> vault_seed_fingerprint{};
   bool vault_key_ready = false;
+  void set_vault_key(const specie::wallet::Bip39Seed& seed) {
+    vault_key = specie::wallet::derive_vault_key(seed);
+    vault_seed_fingerprint = specie::wallet::seed_fingerprint(seed);
+    vault_key_ready = true;
+  }
+  specie::wallet::VaultScope vault_scope() const { return {vault_seed_fingerprint, net, account}; }
   unsigned unlock_fails = 0;
   std::chrono::steady_clock::time_point unlock_cooldown_until{};
   std::string seed_path;
@@ -252,7 +259,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
 void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = false);
 
-// Identifies this writer by its sealed device ID or its saved digest for a legacy replica.
+// Identifies this writer by its sealed device ID.
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob);
 bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob);
 

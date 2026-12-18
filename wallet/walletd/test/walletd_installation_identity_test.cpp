@@ -235,13 +235,13 @@ static void check_phrase_enrolment(const sfs::path& base, const std::string& phr
   const auto granted = rpc.call(first.ctx, "enroldevice", std::move(grant), error);
   Check(granted.isObject() && granted["granted"].size() == 2, "the original wallet grants both branches");
   const auto complete = first.own_blob();
-  auto partial = Vault::open(first.ctx.vault_key, complete);
+  auto partial = Vault::open(first.ctx.vault_key, first.ctx.vault_scope(), complete);
   if (!partial) {
     Check(false, "open the granted backup");
     return;
   }
   std::erase_if(partial->ranges, [&](const auto& r) { return r.device_id == id && r.change == 1; });
-  atomic_write(retry.ctx.vault_path, Vault::seal(first.ctx.vault_key, *partial));
+  atomic_write(retry.ctx.vault_path, Vault::seal(first.ctx.vault_key, first.ctx.vault_scope(), *partial));
   Check(!restore(retry) && error.starts_with("DEVICE_ENROLMENT_REQUIRED") && !retry.ctx.signer &&
             !sfs::exists(retry.ctx.seed_path),
         "a receive-only grant leaves the new wallet locked");

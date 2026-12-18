@@ -126,8 +126,9 @@ int main() {
   {
     Bip39Seed seed{};
     seed[0] = 0x42;
-    std::vector<uint8_t> sb(seed.begin(), seed.end());
-    at_rest_write(seed_path, "right", sb);
+    std::vector<uint8_t> payload{'S'};
+    payload.insert(payload.end(), seed.begin(), seed.end());
+    at_rest_write(seed_path, "right", payload);
   }
   Check(fs::exists(seed_path), "seed.enc sealed (at-rest)");
 
@@ -231,12 +232,13 @@ int main() {
           "walletunlock after 3 failures is RATE-LIMITED (cooldown, no further Argon2 attempt)");
     std::this_thread::sleep_for(std::chrono::milliseconds(3200));
     const Resp unlock_after_cooldown = call("walletunlock", R"(["right"])");
-    if (unlock_after_cooldown.code != 200)
+    const bool unlocked = unlock_after_cooldown.code == 200 && Has(unlock_after_cooldown.body, "\"unlocked\":true");
+    if (!unlocked)
       std::fprintf(stderr,
                    "walletunlock after cooldown: HTTP %d, body: %s\n",
                    unlock_after_cooldown.code,
                    unlock_after_cooldown.body.c_str());
-    Check(unlock_after_cooldown.code == 200, "a clean unlock after the cooldown resets the limiter");
+    Check(unlocked, "a clean unlock after the cooldown resets the limiter");
     for (int i = 1; i <= 3; ++i)
       Check(Has(call("exportmnemonic", R"(["wrong"])").body, "\"code\":-14"),
             "exportmnemonic(wrong) -> -14 (a COUNTED miss)");

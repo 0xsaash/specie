@@ -78,7 +78,10 @@ int main() {
   seed2[32] ^= 0x01;
   assert(derive_vault_key(seed2) != vk && "vault_key must depend on bip39[32:64]");
 
+  const VaultScope scope{seed_fingerprint(seed), Network::Regtest, 0};
   VaultContent vc;
+
+  vc.writer = VaultWriter{"test-writer", 1};
   Binding b;
   b.dig = mk48(0x5a);
   b.replay.version = 1;
@@ -90,18 +93,18 @@ int main() {
   b.replay.outputs.push_back(o);
   vc.bindings[Path{0, 3}] = b;
 
-  const std::vector<uint8_t> blob = Vault::seal(vk, vc);
-  auto got = Vault::open(vk, blob);
+  const std::vector<uint8_t> blob = Vault::seal(vk, scope, vc);
+  auto got = Vault::open(vk, scope, blob);
   assert(got && got->bindings.size() == 1 && "seal/open round-trips under the real vault key");
   assert(got->bindings.at(Path{0, 3}).dig == b.dig);
 
   std::array<uint8_t, 48> vk_wrong = vk;
   vk_wrong[0] ^= 0x01;
-  assert(!Vault::open(vk_wrong, blob) && "wrong key must fail AEAD open");
+  assert(!Vault::open(vk_wrong, scope, blob) && "wrong key must fail AEAD open");
 
   std::vector<uint8_t> tampered = blob;
   tampered[tampered.size() / 2] ^= 0x01;
-  assert(!Vault::open(vk, tampered) && "tampered blob must fail AEAD open");
+  assert(!Vault::open(vk, scope, tampered) && "tampered blob must fail AEAD open");
 
   std::printf("OK\n");
   return 0;

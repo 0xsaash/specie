@@ -610,6 +610,11 @@ int main() {
       Check(rel_blk.releases.size() == 1, "RealChainClient::get_block parses post-ramp release");
       if (rel_blk.releases.size() == 1) {
         const auto& got = rel_blk.releases[0];
+        specie::tx::BlockBody accepted;
+        int block_height = -1;
+        Check(node->GetBlockBody(node->BestBlockHashHex(), accepted, block_height) && accepted.releases.size() == 1 &&
+                  got.slot == accepted.releases.front().index,
+              "release placement matches the accepted block");
         Check(got.amount == eff.net && got.gross == rel_req.gross && got.fee == eff.fee,
               "parsed release net/gross/fee match CheckRelease");
         Check(std::equal(got.owner.begin(), got.owner.end(), rel_req.dest.begin()) &&

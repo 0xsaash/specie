@@ -551,9 +551,10 @@ and hash of its last scanned block in each snapshot. It MUST reserve the sequenc
 A receiver MUST persist the greatest sequence it has observed per writer across restarts. To authorize
 Tier~1 recovery, a replica MUST come from another writer with a strictly newer sequence and a scan
 checkpoint matching the receiver's synchronized chain within $W$ blocks of its tip. Replicas with an
-unknown scan position or missing writer metadata, and previously observed or superseded sequences,
-remain eligible for union merge and conflict detection only. A receiver with no surviving history for a
-writer can check the chain position but cannot establish whether a later sequence exists.
+unknown scan position, and previously observed or superseded sequences, remain eligible for union
+merge and conflict detection only. The wallet rejects snapshots without writer metadata. A receiver
+with no surviving history for a writer can check the chain position but cannot establish whether a
+later sequence exists.
 
 Successful-sync accounting depends on enrollment topology:
 \begin{itemize}[nosep,leftmargin=1.4em]
