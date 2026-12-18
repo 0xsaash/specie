@@ -169,14 +169,16 @@ specie::wallet::Hash node_digest(const specie::wallet::Tx& tx) {
   return h48;
 }
 
-std::optional<specie::wallet::Hash> wire_txid(const std::vector<uint8_t>& wire,
-                                              specie::wallet::Network net,
-                                              uint64_t inclusion_height) {
+std::optional<ReplayWireCheck> check_replay_wire(const std::vector<uint8_t>& wire,
+                                                 specie::wallet::Network net,
+                                                 uint64_t inclusion_height) {
   specie::tx::SpecieTransaction tx;
   specie::tx::Word id{};
   if (!specie::tx::Deserialize(wire, tx) || !specie::tx::Txid(tx, signing_network_id(net), inclusion_height, id))
     return std::nullopt;
-  return id;
+  return ReplayWireCheck{id,
+                         !tx.inputs.empty() &&
+                             specie::tx::VerifyTxSignatures(tx, signing_network_id(net), inclusion_height)};
 }
 
 // Serializes a signed transaction to the node wire format.

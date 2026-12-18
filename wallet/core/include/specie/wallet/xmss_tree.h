@@ -64,7 +64,8 @@ public:
   // Signs msg at leaf, persisting the post-sign state first; throws if the leaf is consumed.
   std::vector<uint8_t> sign_at(uint64_t leaf,
                                const Msg& msg,
-                               const std::function<void(const std::vector<uint8_t>&)>& persist);
+                               const std::function<void(const std::vector<uint8_t>&)>& persist,
+                               std::optional<OwnerRoot> expected_owner = std::nullopt);
 
 private:
   XmssTree() = default;

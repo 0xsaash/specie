@@ -166,7 +166,8 @@ void XmssTree::skip_to(uint64_t leaf) {
 
 std::vector<uint8_t> XmssTree::sign_at(uint64_t leaf,
                                        const Msg& msg,
-                                       const std::function<void(const std::vector<uint8_t>&)>& persist) {
+                                       const std::function<void(const std::vector<uint8_t>&)>& persist,
+                                       std::optional<OwnerRoot> expected_owner) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   require_live();
   const uint64_t cur = cursor();
@@ -176,15 +177,16 @@ std::vector<uint8_t> XmssTree::sign_at(uint64_t leaf,
     if (specie_xmss_skip_to(h_->p, leaf) != SPECIE_SIG_VALID)
       throw TreeExhausted();
   }
+  const OwnerRoot owner = expected_owner ? *expected_owner : root();
   std::vector<uint8_t> sig(SPECIE_SIG_BYTES);
   size_t n = sig.size();
   if (specie_xmss_sign(h_->p, msg.data(), sig.data(), &n) != SPECIE_SIG_VALID)
     throw TreeExhausted();
-  sig.resize(n);
 
   // The advanced state is persisted before the signature escapes: a failure burns a leaf
   // instead of allowing the same leaf to sign twice.
   persist(save());
+  verify_signed_leaf(owner, msg, leaf, sig, n);
   return sig;
 }
 

@@ -2382,20 +2382,20 @@ RPCMethod rebroadcast() {
       "the same signature is safe; re-signing a one-time key discloses it. Omit txid = replay all\n"
       "pending. A tx detected as settled on-chain is pruned. Needs no unlock (no key use).\n",
       {{"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "specific txid (omit = all pending)"}},
-      RPCResult{
-          RPCResult::Type::ARR,
-          "",
-          "",
-          {{RPCResult::Type::OBJ,
-            "",
-            "",
-            {
-                {RPCResult::Type::STR_HEX, "txid", ""},
-                {RPCResult::Type::STR,
-                 "status",
-                 "resent | confirming | confirmed | pending | expired | abandoned | domain-not-applicable | failed"},
-                {RPCResult::Type::NUM, "wire_bytes", ""},
-            }}}},
+      RPCResult{RPCResult::Type::ARR,
+                "",
+                "",
+                {{RPCResult::Type::OBJ,
+                  "",
+                  "",
+                  {
+                      {RPCResult::Type::STR_HEX, "txid", ""},
+                      {RPCResult::Type::STR,
+                       "status",
+                       "resent | confirming | confirmed | pending | expired | abandoned | domain-not-applicable | "
+                       "signature-verification-failed | failed"},
+                      {RPCResult::Type::NUM, "wire_bytes", ""},
+                  }}}},
       RPCExamples{HelpExampleCli("rebroadcast", "")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         RpcTrace _rpct{req};
@@ -2468,8 +2468,8 @@ RPCMethod rebroadcast() {
         const std::set<std::string> settled = settled_spend_txids(w, tip);
         UniValue arr(UniValue::VARR);
         for (const auto& [txid, wire] : targets) {
-          const auto prospective = wire_txid(wire, w.net, tip + 1);
-          const bool applicable = prospective && hexa(*prospective) == txid;
+          const auto prospective = check_replay_wire(wire, w.net, tip + 1);
+          const bool applicable = prospective && hexa(prospective->txid) == txid;
           if (!applicable || included.count(txid)) {
             const char* status = "domain-not-applicable";
             if (applicable) {
@@ -2482,6 +2482,14 @@ RPCMethod rebroadcast() {
             UniValue entry(UniValue::VOBJ);
             entry.pushKV("txid", txid);
             entry.pushKV("status", status);
+            entry.pushKV("wire_bytes", int64_t(wire.size()));
+            arr.push_back(entry);
+            continue;
+          }
+          if (!prospective->signatures_valid) {
+            UniValue entry(UniValue::VOBJ);
+            entry.pushKV("txid", txid);
+            entry.pushKV("status", "signature-verification-failed");
             entry.pushKV("wire_bytes", int64_t(wire.size()));
             arr.push_back(entry);
             continue;
@@ -5613,6 +5621,15 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
         HighWater next = wp->highwater;
         if (next.raise(change, index, cursor))
           checkpoint_highwater(*wp, std::move(next));
+      },
+      [kmp](uint32_t change, uint32_t index) {
+        const auto& owners = kmp->allocated_roots(change);
+        const auto it = owners.find(index);
+        if (it != owners.end())
+          return it->second;
+        // A vault can restore a binding before this address has been rediscovered locally.
+        const auto seed = kmp->derive_path_seed(change, index);
+        return specie::wallet::XmssTree::owner_root_for_seed(seed);
       });
   if (w.vault_path.empty() && !w.keys_dir.empty())
     w.vault_path = (sfs::path(w.keys_dir).parent_path() / "vault.bin").string();

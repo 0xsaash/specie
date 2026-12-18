@@ -104,7 +104,8 @@ public:
   // Enables static-address mode: signs leaf p.leaf of an address tree and persists its state.
   void set_tree_provider(
       std::function<XmssTree&(uint32_t change, uint32_t index)> tree_for,
-      std::function<void(uint32_t change, uint32_t index, const std::vector<uint8_t>& state)> persist_state);
+      std::function<void(uint32_t change, uint32_t index, const std::vector<uint8_t>& state)> persist_state,
+      std::function<OwnerRoot(uint32_t, uint32_t)> owner_for = {});
 
   // Enrols this device against the vault's leaf-range claims, consulted on every leaf selection.
   void set_device(std::string device_id, std::function<std::vector<RangeRecord>()> ranges_for);
@@ -174,6 +175,8 @@ private:
   std::function<std::vector<RangeRecord>()> ranges_for_;
   std::function<XmssTree&(uint32_t, uint32_t)> tree_for_;
   std::function<void(uint32_t, uint32_t, const std::vector<uint8_t>&)> persist_state_;
+  OwnerRoot expected_owner(const Path& p) const;
+  std::function<OwnerRoot(uint32_t, uint32_t)> owner_for_;
   std::string store_path_;
   std::map<Path, Binding> map_;
   std::function<bool()> fresh_;
