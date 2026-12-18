@@ -127,4 +127,37 @@ BOOST_AUTO_TEST_CASE(reward_and_claim_boundaries) {
   }
 }
 
+BOOST_AUTO_TEST_CASE(coinbase_output_count_bounds) {
+  // spec: rule:coinbase — 1 <= n_cb <= MAXCB (2), even when total coinbase value equals emission.
+  const uint64_t height = 1;
+  const uint64_t em = 50000000;
+  auto mk = [&](uint64_t idx, uint64_t amt, uint8_t pat) {
+    SpecieOutputView cb{};
+    cb.amount = amt;
+    const Word owner = Pat(pat);
+    const Word salt = specie::tx::CoinbaseSalt(height, idx);
+    std::memcpy(cb.owner, owner.data(), 48);
+    std::memcpy(cb.salt, salt.data(), 48);
+    cb.index = idx;
+    return cb;
+  };
+  SpecieOutputView two[2] = {mk(0, em / 2, 0x30), mk(1, em - em / 2, 0x40)};
+  SpecieBlockView v2{};
+  v2.coinbase = two;
+  v2.n_coinbase = 2;
+  int32_t sub = -1;
+  BOOST_CHECK_EQUAL(specie_ledger_check_block_view(&v2, height, BASE_FEE, LiveFn, nullptr, &sub, nullptr, 0), ACCEPT);
+
+  SpecieOutputView three[3] = {
+      mk(0, em / 3, 0x30),
+      mk(1, em / 3, 0x40),
+      mk(2, em - 2 * (em / 3), 0x50),
+  };
+  SpecieBlockView v3{};
+  v3.coinbase = three;
+  v3.n_coinbase = 3;
+  BOOST_CHECK_EQUAL(specie_ledger_check_block_view(&v3, height, BASE_FEE, LiveFn, nullptr, &sub, nullptr, 0),
+                    WRONG_EMISSION);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

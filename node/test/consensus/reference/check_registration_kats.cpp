@@ -1,8 +1,9 @@
 // Conformance check for block-level bridge registration (rule:bridgeregister).
-// Reproduces conformance/registration_kats.json in C++: applies the pre-registration and the block's
-// registrations to a RegistryTree and compares pre_root and post_root against the JSON.
-// Rejects apply in the precedence envelope, then duplicate, then fee, and each reject must leave the
-// registry root unchanged (atomicity). This is the C++ mirror of the Rust registration logic.
+// Reproduces conformance/registration_kats.json against the standalone RegistryTree model: applies
+// the pre-registration and the block's registrations and compares pre_root and post_root against
+// the JSON. This header-only reference check verifies the standalone tree/precedence model; the
+// production node gate (specie::consensus::CheckRegistration and BridgeState) is exercised against
+// the same JSON by node/test/unit/consensus/bridge_register_gate_tests.cpp.
 // chain_id derivation is pinned by check_registry_kats; here chain ids are read from the JSON.
 // Usage: check_registration_kats [dir containing registration_kats.json]
 #include <cstdio>

@@ -171,6 +171,39 @@ par_tests() {
   ' _ {} "${rt[@]}"
 }
 
+# Run a cargo test command in $1, streaming live output to stderr while capturing summaries,
+# and fail unless exit == 0, at least one test passed, and no binary ran 0 tests with 0 ignored
+# (catches empty targets and unmatched filters).
+run_cargo_tests() {
+  local dir="$1"; shift
+  local log
+  log="$(mktemp "$GATE_TMPDIR/cargo-step.XXXXXX")"
+  local rc=0
+  set +e
+  ( cd "$dir" && "$@" ) 2>&1 | tee "$log" >&2
+  rc=${PIPESTATUS[0]}
+  set -e
+  local summaries
+  summaries="$(grep -E '^test result:' "$log" || true)"
+  if [ "$rc" -ne 0 ] || [ -z "$summaries" ]; then
+    echo "  FAIL: cargo test exited $rc or produced no test result summary" >&2
+    rm -f "$log"
+    return 1
+  fi
+  if grep -Eq '^test result: ok\. 0 passed; 0 failed; 0 ignored;' <<< "$summaries"; then
+    echo "  FAIL: cargo test binary reported 0 passed and 0 ignored (empty target or unmatched filter)" >&2
+    rm -f "$log"
+    return 1
+  fi
+  if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$summaries"; then
+    echo "  FAIL: cargo test reported zero passing tests" >&2
+    rm -f "$log"
+    return 1
+  fi
+  printf '%s\n' "$summaries"
+  rm -f "$log"
+}
+
 if [ "$SHARD" = all ] || [ "$SHARD" = base ]; then
 stage "gate self-check (every ci/ script parses + canary)"
 bash "$ROOT/ci/check_gate_parses.sh"
@@ -234,8 +267,8 @@ stage "bridge gate outcomes: listed error names and referenced Rust files"
 "$ROOT/ci/check_outcome_matrix.sh"
 
 stage "release acceptance comparison vectors"
-( cd "$ROOT/prover/fold/specie-fold" && SPECIE_ACCEPT_EXPORT_OUT="$GATE_TMPDIR/accept_vectors.json" \
-    cargo test --release --test lean_accept_export 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/fold/specie-fold" env SPECIE_ACCEPT_EXPORT_OUT="$GATE_TMPDIR/accept_vectors.json" \
+    cargo test --release --test lean_accept_export
 if ! cmp -s "$GATE_TMPDIR/accept_vectors.json" "$ROOT/formal/kat/accept_vectors.json"; then
   echo "FAILED: lean_accept_export did not reproduce formal/kat/accept_vectors.json (or did not run)."
   echo "        Regenerate from production and commit the vector plus AcceptKat.lean."
@@ -248,11 +281,11 @@ if [ "$PREFLIGHT_ONLY" = 1 ]; then
 fi
 
 stage "Rust prover suite (prover/validity/)"
-( cd "$ROOT/prover/validity" && cargo test --release --features test-fixtures --test fork_activation_negatives 2>&1 | tee >(cat >&2) | grep -E "test result" )
-( cd "$ROOT/prover/validity" && cargo test --release --test fingerprint_depth_invariance --test tx_end_class_pin --test lock_slack_determinacy --test pq_w24_primitives --test pq_w24_exec_digest_vs_circuit --test pq_w24_tx_seam_fuzz --test pq_w24_base_fee_sweep --test pq_w24_l2_attribution --test pq_w24_block_tx_audit_merged --test pq_w24_bridge_selector_pins --test pq_w24_registry_index_pi --test pq_w24_placement_accumulator --test duplicate_input_values --test pq_w24_bridge_lock_l2 --test pq_w24_block_tx_audit_degenerate --test consensus_interaction_corpus --test pq_w24_bridge_op_fold --test pq_w24_msg_binding --test release_boundary_battery --test mixed_block_air_repro --test bridge_root --test native_gate_negatives --test domain_binding_negatives  --test state_root_differential --test reconstruct_live_sibs_gate --test stateless_composition_gate --test wire_fuzz_bridge --test panic_unwind_pinned 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --features test-fixtures --test fork_activation_negatives
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test fingerprint_depth_invariance --test tx_end_class_pin --test lock_slack_determinacy --test pq_w24_primitives --test pq_w24_exec_digest_vs_circuit --test pq_w24_tx_seam_fuzz --test pq_w24_base_fee_sweep --test pq_w24_l2_attribution --test pq_w24_block_tx_audit_merged --test pq_w24_bridge_selector_pins --test pq_w24_registry_index_pi --test pq_w24_placement_accumulator --test duplicate_input_values --test pq_w24_bridge_lock_l2 --test pq_w24_block_tx_audit_degenerate --test consensus_interaction_corpus --test pq_w24_bridge_op_fold --test pq_w24_msg_binding --test release_boundary_battery --test mixed_block_air_repro --test bridge_root --test native_gate_negatives --test domain_binding_negatives --test state_root_differential --test reconstruct_live_sibs_gate --test stateless_composition_gate --test wire_fuzz_bridge --test panic_unwind_pinned
 VALIDITY_SWEEP="$(python3 "$ROOT/ci/validity_sweep.py")"
-( cd "$ROOT/prover/validity" && cargo test --release $VALIDITY_SWEEP 2>&1 | tee >(cat >&2) | grep -E "test result" )
-( cd "$ROOT/prover/validity" && cargo test --release --lib 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/validity" cargo test --release $VALIDITY_SWEEP
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --lib
 
 stage "C++ three-way byte identity gate (node/consensus/)"
 ( cd "$ROOT/node/consensus" && SPECIE_SLOW="$([ "$TIER" = full ] && echo 1)" make -j"$J" check 2>&1 | tee >(cat >&2) | grep -E "====|rror|not found|No such|Segmentation" )
@@ -292,7 +325,7 @@ if [ "$TIER" = full ]; then
     echo "  ok   poseidon2_packed [$SIMD_NAME]: $SIMD_LANES lanes equal scalar"
   done
   stage "every composed constraint on the production class-128 signed trace"
-  ( cd "$ROOT/prover/validity" && cargo test --release --test class128_signed_all_constraints 2>&1 | tee >(cat >&2) | grep -E "test result" )
+  run_cargo_tests "$ROOT/prover/validity" cargo test --release --test class128_signed_all_constraints
   stage "fold VK pins — do both committed pins describe the CURRENT production circuits?"
   VK_PIN_LOG="$GATE_TMPDIR/fold_vk_pin.log"
   if ! ( cd "$ROOT/prover/fold" && cargo test --release --test fold_vk_pin -- --ignored --nocapture ) > "$VK_PIN_LOG" 2>&1; then
@@ -308,7 +341,7 @@ if [ "$TIER" = full ]; then
 fi
 
 stage "fold consensus lane (IVC / canonicity / PoW-combiner soundness anchors)"
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release \
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release \
     --test specie_profile_pin \
     --test derive_bundle_gate \
     --test bundle_chain_conformance \
@@ -330,6 +363,7 @@ stage "fold consensus lane (IVC / canonicity / PoW-combiner soundness anchors)"
     --test inner_air_crosscheck \
     --test subext_algebra \
     --test arithmetic_subext_gate \
+    --test poseidon2_koalabear_gate \
     --test release_accept_kats \
     --test release_native_fold_parity \
     --test fold_bundle_abi \
@@ -340,11 +374,11 @@ stage "fold consensus lane (IVC / canonicity / PoW-combiner soundness anchors)"
     --test fold_poison_pill_fuzz \
     --test height_limb_binding \
     --test slot_opening_depth \
-    --test u32_add_contract 2>&1 | tee >(cat >&2) | grep -E "test result" )
+    --test u32_add_contract
 
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release --lib 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release --lib
 
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release --test bridge_op_ceiling_negative negative_body_is_well_formed_and_over_budget 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release --test bridge_op_ceiling_negative negative_body_is_well_formed_and_over_budget
 
 stage "fold cdylib isolation boundary (only the specie_* C ABI is globally exported)"
 "$ROOT/prover/fold/ci/cdylib_boundary.sh"
@@ -384,14 +418,14 @@ else
 fi
 
 if proof_selected block_from_body_roundtrip/durable_cache; then
-( cd "$ROOT/prover/fold/specie-fold" && env -u SPECIE_FOLD_SAMPLE_CACHE cargo test --release --test block_from_body_roundtrip durable_cache_bake_store_then_load_and_prove_dev_fri -- --ignored 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/fold/specie-fold" env -u SPECIE_FOLD_SAMPLE_CACHE cargo test --release --test block_from_body_roundtrip durable_cache_bake_store_then_load_and_prove_dev_fri -- --ignored
 fi
 
 if proof_selected fold_poison_pill_fuzz/isolated; then
 poison_worker_stderr="$GATE_TMPDIR/poison-worker.stderr"
-if ! ( cd "$ROOT/prover/fold/specie-fold" && \
-    POISON_MEM_KB="${POISON_MEM_KB:-134217728}" POISON_STDERR="$poison_worker_stderr" \
-    cargo test --release --test fold_poison_pill_fuzz poison_pill_fuzz_block_seam -- --ignored --show-output 2>&1 | tee >(cat >&2) | grep -E "test result" ); then
+if ! run_cargo_tests "$ROOT/prover/fold/specie-fold" \
+    env POISON_MEM_KB="${POISON_MEM_KB:-134217728}" POISON_STDERR="$poison_worker_stderr" \
+    cargo test --release --test fold_poison_pill_fuzz poison_pill_fuzz_block_seam -- --ignored --show-output; then
   [ ! -f "$poison_worker_stderr" ] || cat "$poison_worker_stderr" >&2
   exit 1
 fi
@@ -423,27 +457,27 @@ par_tests "$ROOT/prover/fold/specie-fold" --features fault-injection \
     --test fold_bridge_k32 \
     --test bridge_fold_weld_soundness
 if proof_selected wire_block_tx24_differential/ignored; then
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release --test wire_block_tx24_differential -- --ignored 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release --test wire_block_tx24_differential -- --ignored
 fi
 
 if proof_selected release_digest_and_rogue; then
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release \
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release \
     --test release_bridged_digest_welds \
     --test rogue_translator_cross_chain_release \
-    --test rogue_translator_burn_chain_weld 2>&1 | tee >(cat >&2) | grep -E "test result" )
+    --test rogue_translator_burn_chain_weld
 fi
 
 if proof_selected composition_and_network; then
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release \
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release \
     --test consensus_composition \
     --test bridge_pi_weld_gate \
     --test fold_step_pi_weld_gate \
-    --test network_binding_negatives 2>&1 | tee >(cat >&2) | grep -E "test result" )
+    --test network_binding_negatives
 fi
 
 if proof_selected cabi_network_and_atomicity; then
-( cd "$ROOT/prover/fold/specie-fold" && cargo test --release \
-    --test cabi_network_and_atomicity -- --show-output 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release \
+    --test cabi_network_and_atomicity -- --show-output
 fi
 
 par_tests "$ROOT/prover/fold/specie-fold" \
@@ -480,13 +514,13 @@ stage "wrap-verifier mutation-matrix profile freshness"
 "$ROOT/ci/check_wrap_matrix_fresh.sh"
 
 stage "constraint extractor: eval-generated grouping algebra vs golden"
-( cd "$ROOT/prover/validity" && cargo test --release --test pq_w24_constraint_extract 2>&1 | tee >(cat >&2) | grep -E "test result|drifted" )
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test pq_w24_constraint_extract
 
 stage 'Poseidon2 perm block: the export IS `emit_perm`, at every compression site'
-( cd "$ROOT/prover/validity" && cargo test --release --test pq_w24_perm_export --test pq_w24_perm_sites --test pq_w24_perm_model --test perm_block_gating_census 2>&1 | tee >(cat >&2) | grep -E "test result|drifted|does not match" )
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test pq_w24_perm_export --test pq_w24_perm_sites --test pq_w24_perm_model --test perm_block_gating_census
 
 stage "component leaf-field census: every committed leaf field is bound into the hash"
-( cd "$ROOT/prover/validity" && cargo test --release --test component_field_census 2>&1 | tee >(cat >&2) | grep -E "test result|DRIFTED|UNCONSTRAINED" )
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test component_field_census
 
 stage "consensus differential: C++ authority <-> Rust reference"
 DUMP_LOG="$GATE_TMPDIR/dumpcorpus.log"
@@ -525,9 +559,9 @@ fi
 
 if [ "$TIER" = full ]; then
 stage "full tier: #[ignore]d soundness guards (deep sweeps + production-FRI 1000-tx e2e)"
-( cd "$ROOT/prover/validity" && cargo test --release --test consensus_differential differential_deep_sweep -- --ignored 2>&1 | tee >(cat >&2) | grep -E "test result" )
-( cd "$ROOT/prover/validity" && cargo test --release --test pq_w24_tx_seam_fuzz seam_deep_sweep -- --ignored 2>&1 | tee >(cat >&2) | grep -E "test result" )
-( cd "$ROOT/prover/validity" && cargo test --release --test pq_w24_e2e_1000 w24_1000tx_production_total -- --ignored 2>&1 | tee >(cat >&2) | grep -E "test result" )
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test consensus_differential differential_deep_sweep -- --ignored
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test pq_w24_tx_seam_fuzz seam_deep_sweep -- --ignored
+run_cargo_tests "$ROOT/prover/validity" cargo test --release --test pq_w24_e2e_1000 w24_1000tx_production_total -- --ignored
 else
   echo "  (fast tier: #[ignore]d soundness guards skipped; run GATE_TIER=full before a release)"
 fi

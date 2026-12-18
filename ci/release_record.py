@@ -50,7 +50,7 @@ REQUIRED_ADOPTION_RUNS = {
     "storage_fault_engine":  "the engine fault-injection gate (make -C node/consensus test-indexed_engine_inc_io)",
     "storage_fault_recovery": "node-level recovery: an injected WRITE fault mid-commit halts, and on restart the node opens a NEW engine, reads the recovered m/meta root, reconciles it with the block index (old XOR new checkpoint, either accepted) and resumes; an injected CORRUPTION refuses the root and enters REINDEX",
 }
-RUNNERS = ["requirements", "block_tx24", "fold_bridge", "fold_release", "fold_step", "registry_index"]
+RUNNERS = ["requirements", "block_tx24", "fold_bridge", "fold_release", "fold_step", "fold_wrap", "registry_index"]
 MUTANTS_OUT = os.path.join(ROOT, "ci", "mutants_out")
 sys.path.insert(0, os.path.join(ROOT, "ci"))
 from mutants_lib import expected_verdict, evidence_hash  # noqa: E402

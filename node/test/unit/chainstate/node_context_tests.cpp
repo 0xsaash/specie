@@ -2841,4 +2841,83 @@ BOOST_AUTO_TEST_CASE(template_projection_exception_reverts_live_state_via_raii) 
 }
 #endif
 
+BOOST_AUTO_TEST_CASE(consensus_invalid_block_stays_rejected_after_reconsider_and_restart) {
+  using Outcome = specie::chainstate::BlockSubmitOutcome;
+  const sfs::path dir = sfs::temp_directory_path() / "specie-invalid-reconsider-restart";
+  sfs::remove_all(dir);
+  sfs::create_directories(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+
+  auto check_indexed_and_failed = [](specie::node::NodeContext& node, const uint256& hash, const char* phase) {
+    const ::CBlockIndex* idx = WITH_LOCK(::cs_main, return node.Chainstate().LookupBlockIndex(hash));
+    BOOST_REQUIRE_MESSAGE(idx != nullptr, phase << ": invalid block must stay indexed");
+    BOOST_CHECK_MESSAGE((idx->nStatus & BLOCK_HAVE_DATA) != 0,
+                        phase << ": invalid block body must stay stored so ReconsiderBlock re-evaluates it");
+    BOOST_CHECK_MESSAGE((idx->nStatus & BLOCK_FAILED_VALID) != 0,
+                        phase << ": invalid block must remain marked BLOCK_FAILED_VALID");
+  };
+
+  uint256 tip1_hash;
+  uint256 bad_hash;
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE(node.Startup());
+    {
+      LOCK(::cs_main);
+      node.Chainstate().TestSetSkipPoWChecks(true);
+    }
+    specie::tx::Word owner{};
+    owner[0] = 0x22;
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(1), owner}}));
+    BOOST_REQUIRE_EQUAL(node.Height(), 1);
+    tip1_hash = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+
+    // Assemble a valid height-2 template (valid baseFee, payloadRoot, ringRoot, executionRoot)
+    // and corrupt stateRoot so SubmitBlock stores the body and ConnectTip condemns it with
+    // BLOCK_FAILED_VALID.
+    const auto tmpl = node.AssembleTemplateBlockBytes(owner);
+    BOOST_REQUIRE(tmpl.has_value());
+    CBlockHeader h;
+    BOOST_REQUIRE(h.Deserialize(tmpl->data(), CBlockHeader::HEADER_SIZE));
+    h.stateRoot.data()[0] ^= 0x01;
+    bad_hash = h.GetHash();
+    const auto hb = h.Serialize();
+    std::vector<uint8_t> wire(hb.begin(), hb.end());
+    wire.insert(wire.end(), tmpl->begin() + CBlockHeader::HEADER_SIZE, tmpl->end());
+
+    const Outcome out = node.SubmitBlock(wire);
+    BOOST_CHECK_MESSAGE(out == Outcome::INVALID, "corrupted stateRoot block must be rejected");
+    BOOST_CHECK_EQUAL(node.Height(), 1);
+    check_indexed_and_failed(node, bad_hash, "after SubmitBlock");
+
+    // ReconsiderBlock clears the failure flag and re-runs ConnectTip against the stored body,
+    // which must reject and re-mark BLOCK_FAILED_VALID.
+    (void)node.ReconsiderBlock(bad_hash);
+    BOOST_CHECK_EQUAL(node.Height(), 1);
+    const uint256 cur_tip = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+    BOOST_CHECK(cur_tip == tip1_hash);
+    check_indexed_and_failed(node, bad_hash, "after ReconsiderBlock");
+  }
+
+  // After restart on the same datadir, the block stays indexed and failed both before and after
+  // ReconsiderBlock, and tip remains at height 1.
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE(node.Startup());
+    {
+      LOCK(::cs_main);
+      node.Chainstate().TestSetSkipPoWChecks(true);
+    }
+    BOOST_CHECK_EQUAL(node.Height(), 1);
+    check_indexed_and_failed(node, bad_hash, "after restart before ReconsiderBlock");
+    (void)node.ReconsiderBlock(bad_hash);
+    BOOST_CHECK_EQUAL(node.Height(), 1);
+    const uint256 cur_tip = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+    BOOST_CHECK(cur_tip == tip1_hash);
+    check_indexed_and_failed(node, bad_hash, "after restart and ReconsiderBlock");
+  }
+
+  sfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

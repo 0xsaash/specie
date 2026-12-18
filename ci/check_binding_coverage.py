@@ -111,6 +111,79 @@ def manifest_scheduled():
     return rows
 
 
+def check_consensus_coverage_citations(gated):
+    """Resolve every file::fn citation in prover/validity/tests/consensus_coverage.rs `negative:` legs."""
+    cov_path = os.path.join(ROOT, "prover", "validity", "tests", "consensus_coverage.rs")
+    if not os.path.exists(cov_path):
+        return 0, ["prover/validity/tests/consensus_coverage.rs is missing"]
+    all_tests = {}
+    search_roots = [
+        ("validity_tests", os.path.join(ROOT, "prover", "validity", "tests")),
+        ("validity_src", os.path.join(ROOT, "prover", "validity", "src")),
+        ("fold_tests", FOLD_TESTS),
+        ("fold_src", FOLD_SRC),
+    ]
+    for kind, base_dir in search_roots:
+        for dirpath, _, filenames in os.walk(base_dir):
+            for fname in sorted(filenames):
+                if not fname.endswith(".rs"):
+                    continue
+                mod = fname[:-3]
+                lines = open(os.path.join(dirpath, fname)).read().splitlines()
+                for i, l in enumerate(lines):
+                    if not re.match(r"\s*#\[test\]", l):
+                        continue
+                    ignored = any(
+                        re.match(r"\s*#\[ignore", lines[k])
+                        for k in range(max(0, i - 3), min(len(lines), i + 4))
+                    )
+                    for j in range(i + 1, min(i + 6, len(lines))):
+                        m = re.search(r"\bfn\s+([a-z_0-9]+)", lines[j])
+                        if m:
+                            all_tests[(mod, m.group(1))] = (kind, ignored)
+                            break
+    val_sweep = set()
+    sweep_table = os.path.join(ROOT, "ci", "validity_tests.tsv")
+    excluded_val = set()
+    if os.path.exists(sweep_table):
+        for raw in open(sweep_table).read().splitlines():
+            if raw.strip() and not raw.startswith("#"):
+                parts = raw.rstrip("\n").split("\t")
+                if parts:
+                    excluded_val.add(parts[0])
+    for fname in os.listdir(os.path.join(ROOT, "prover", "validity", "tests")):
+        if fname.endswith(".rs") and fname[:-3] not in excluded_val:
+            val_sweep.add(fname[:-3])
+    all_scheduled = set()
+    manifest = os.path.join(ROOT, "ci", "test_manifest.tsv")
+    if os.path.exists(manifest):
+        for raw in open(manifest).read().splitlines():
+            if raw.strip() and not raw.startswith("#"):
+                _, key, disp = (raw.split("\t") + ["", "", ""])[:3]
+                if disp != "exempt":
+                    all_scheduled.add(key)
+    src = open(cov_path).read()
+    refs = []
+    for m in re.finditer(r'negative:\s*"([^"]*)"', src):
+        for ref in re.findall(r"\b([a-z][a-z0-9_]*)::([a-z][a-z0-9_]*)\b", m.group(1)):
+            refs.append(ref)
+    probs = []
+    for mod, fn in sorted(set(refs)):
+        info = all_tests.get((mod, fn))
+        if info is None:
+            probs.append(f"consensus_coverage.rs: cited negative test `{mod}::{fn}` does not exist as a #[test]")
+            continue
+        kind, ignored = info
+        if ignored and f"{mod}::{fn}" not in all_scheduled:
+            probs.append(f"consensus_coverage.rs: cited negative test `{mod}::{fn}` is #[ignore]d and not manifest-scheduled")
+            continue
+        if kind == "fold_tests" and mod not in gated:
+            probs.append(f"consensus_coverage.rs: cited negative test file `{mod}` (fold) is in no gate lane")
+        elif kind == "validity_tests" and mod not in gated and mod not in val_sweep:
+            probs.append(f"consensus_coverage.rs: cited negative test file `{mod}` (validity) is in no gate lane")
+    return len(set(refs)), probs
+
+
 def load_runner(name):
     p = os.path.join(ROOT, "ci", f"mutants_{name}.py")
     if not os.path.exists(p):
@@ -239,6 +312,9 @@ def main():
     if reg_only:
         print("  REGISTERED-ONLY (an alarm, not coverage): " + "; ".join(reg_only))
     print("  (S is not E; m is not M. Demonstration lives in ci/mutants_out; the release record requires it at the release commit.)")
+    cov_count, cov_probs = check_consensus_coverage_citations(gated)
+    problems.extend(cov_probs)
+    print(f"  consensus_coverage.rs negative citations: {cov_count} unique test(s) resolved ({len(cov_probs)} problem(s))")
     if problems:
         print("\n==== binding coverage: FAILED ====")
         for p in problems:

@@ -455,6 +455,14 @@ target_compile_definitions(
   bridge_real_fold_test
   PRIVATE SPECIE_PROVERD_PATH="${SPECIE_FOLD_TARGET_DIR}/release/specie-proverd"
 )
+add_test(
+  NAME bridge_real_fold_test
+  COMMAND bridge_real_fold_test
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(
+  bridge_real_fold_test
+  PROPERTIES SKIP_RETURN_CODE 77 LABELS "slow;release" PROCESSORS
+             ${SPECIE_NPROC})
 
 add_executable(
   prove_restart_real_fold_test
@@ -470,6 +478,14 @@ target_compile_definitions(
   prove_restart_real_fold_test
   PRIVATE SPECIE_PROVERD_PATH="${SPECIE_FOLD_TARGET_DIR}/release/specie-proverd"
 )
+add_test(
+  NAME prove_restart_real_fold_test
+  COMMAND prove_restart_real_fold_test
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(
+  prove_restart_real_fold_test
+  PROPERTIES SKIP_RETURN_CODE 77 LABELS "slow;release" PROCESSORS
+             ${SPECIE_NPROC})
 
 add_executable(
   submitblock_deferred_test
