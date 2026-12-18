@@ -117,6 +117,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
 
 struct FakeChain : public ChainClient {
   NodeStatus node_status() override { return {true, false, 0, 0, 1, "regtest"}; }
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   std::mutex mu;

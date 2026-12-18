@@ -9,6 +9,7 @@
 // Also checks that a legacy outbound row with no binding reads unknown, and that an unreadable node
 // reads pending with Resend still offered.
 #include "wallet_rpc.hpp"
+#include "real_chain_client.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/abi.h"
 #include "specie/wallet/address.h"
@@ -64,6 +65,8 @@ struct FakeChain : public ChainClient {
   int broadcasts = 0;
   std::vector<WTx> mempool;
   bool mempool_unreadable = false;
+  UniValue fee_header{UniValue::VOBJ};
+  uint64_t get_base_fee() override { return specie::walletd::base_fee_from_header(fee_header); }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return count; }
@@ -186,6 +189,28 @@ int main() {
       std::printf("      gethistory error: %s\n", e.c_str());
     return h;
   };
+
+  const auto cursor = ctx.km->tree_for(0, 0).cursor();
+  const auto bindings = ctx.signer->size();
+  auto check_fee_refusal = [&](bool manual_fee) {
+    std::string e;
+    UniValue p(UniValue::VARR);
+    p.push_back(to);
+    p.push_back(int64_t(1'000'000));
+    if (manual_fee) {
+      p.push_back(UniValue());
+      p.push_back(int64_t(100'000));
+    }
+    const auto result = rpc.call(ctx, "send", std::move(p), e);
+    Check(result.isNull() && e.find("BASE_FEE_UNAVAILABLE") != std::string::npos && chain.broadcasts == 0 &&
+              ctx.signer->size() == bindings && ctx.km->tree_for(0, 0).cursor() == cursor && ctx.used_coins.empty(),
+          "a failed fee read refuses the send before binding a leaf, freezing inputs or broadcasting");
+  };
+  check_fee_refusal(false);
+  chain.fee_header.pushKV("basefee", "bad");
+  check_fee_refusal(true);
+  chain.fee_header = UniValue(UniValue::VOBJ);
+  chain.fee_header.pushKV("basefee", 0);
 
   std::printf("\n[0] buildtx preview carries expiry_height + expiry_window_blocks\n");
   {

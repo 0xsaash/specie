@@ -441,24 +441,28 @@ int main() {
 
   {
     using specie::walletd::base_fee_from_header;
-    auto hdr = [](const UniValue& basefee, bool with) {
+    auto header = [](UniValue fee) {
       UniValue h(UniValue::VOBJ);
-      h.pushKV("version", 1);
-      if (with)
-        h.pushKV("basefee", basefee);
+      h.pushKV("basefee", fee);
       return h;
     };
-    Check(base_fee_from_header(hdr(UniValue(int64_t(42)), true)) == 42,
-          "base_fee: a well-formed basefee passes through (42)");
-    Check(base_fee_from_header(hdr(UniValue(int64_t(0)), true)) == 0, "base_fee: 0 is a valid base fee");
-    Check(base_fee_from_header(hdr(UniValue(0), false)) == 0,
-          "base_fee: MISSING basefee -> 0 (older node / fail-safe)");
-    Check(base_fee_from_header(hdr(UniValue(int64_t(-5)), true)) == 0,
-          "base_fee: NEGATIVE basefee -> 0 (never a negative fee)");
-    Check(base_fee_from_header(hdr(UniValue("lots"), true)) == 0,
-          "base_fee: NON-NUMERIC basefee (string) -> 0 (getInt throws -> fail-safe)");
-    Check(base_fee_from_header(UniValue("nope")) == 0, "base_fee: non-object header -> 0");
-    Check(base_fee_from_header(UniValue(UniValue::VNULL)) == 0, "base_fee: null header -> 0");
+    auto refused = [](const UniValue& h) {
+      try {
+        (void)base_fee_from_header(h);
+        return false;
+      } catch (const std::exception&) {
+        return true;
+      }
+    };
+    constexpr auto max_fee = specie::consensus::BASE_FEE_MAX;
+    Check(base_fee_from_header(header(42)) == 42 && base_fee_from_header(header(0)) == 0 &&
+              base_fee_from_header(header(max_fee)) == max_fee,
+          "tip base fees include both zero and the consensus maximum");
+    Check(refused(UniValue(UniValue::VOBJ)) && refused(UniValue()) && refused(UniValue("no header")),
+          "missing fee or malformed header is refused");
+    Check(refused(header(-1)) && refused(header(max_fee + 1)) && refused(header("0")) &&
+              refused(header(UniValue(UniValue::VNUM, "1.5"))) && refused(header(UniValue())),
+          "a fee must be an in-range JSON integer");
   }
 
   {
@@ -644,6 +648,13 @@ int main() {
       autherr = true;
     }
     Check(autherr, "missing/bad cookie -> error");
+    bool fee_unavailable = false;
+    try {
+      (void)bad.get_base_fee();
+    } catch (const std::exception&) {
+      fee_unavailable = true;
+    }
+    Check(fee_unavailable, "a failed node RPC cannot supply a zero base fee");
   }
 
   specie::rpc::StopNodeRpcServer();

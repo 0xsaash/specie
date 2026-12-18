@@ -71,6 +71,17 @@ namespace specie::walletd {
 
 using namespace specie::wallet;
 
+static uint64_t required_base_fee(const WalletContext& w) {
+  if (!w.chain)
+    throw JSONRPCError(RPC_WALLET_ERROR, "BASE_FEE_UNAVAILABLE: no node connection");
+  try {
+    return w.chain->get_base_fee();
+  } catch (const std::exception& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       std::string("BASE_FEE_UNAVAILABLE: cannot read the tip base fee: ") + e.what());
+  }
+}
+
 void require_sign_freshness(WalletContext& w, uint64_t tip) {
   if (w.provenance_unknown)
     throw JSONRPCError(
@@ -2694,7 +2705,7 @@ Tx plan_tx(WalletContext& w,
   pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const Coin& c) { return coin_quarantined(w, c, tip); }),
              pool.end());
   pool = exclude_pending(pool, w);
-  const uint64_t base_fee = w.chain ? w.chain->get_base_fee() : 0;
+  const uint64_t base_fee = required_base_fee(w);
   try {
     std::vector<Coin> selected;
     if (!coinsP.isNull() && coinsP.isArray() && coinsP.size() > 0) {
@@ -3259,7 +3270,7 @@ RPCMethod bridgelock() {
         refresh_signing_replicas(w);
         const uint64_t tip = sync_logged(w);
         br.height = tip;
-        br.base_fee = w.chain ? w.chain->get_base_fee() : 0;
+        br.base_fee = required_base_fee(w);
         br.fee = fee_ceiling_for(1, 1, br.base_fee, 2);
         auto spend = unattended_pool(w, tip);
         std::sort(spend.begin(), spend.end(), [](const Coin& a, const Coin& b) {
@@ -3613,7 +3624,7 @@ UniValue consolidation_status(WalletContext& w) {
   ConsolidationPlanner planner(*w.salts);
   ConsolidationBudget budget;
   budget.height = tip;
-  budget.base_fee = w.chain ? w.chain->get_base_fee() : 0;
+  budget.base_fee = required_base_fee(w);
   const ConsolidationPlan plan = planner.plan(spend, w.km->active_root(), budget);
   UniValue r(UniValue::VOBJ);
   r.pushKV("coin_count", int64_t(spend.size()));
@@ -3679,7 +3690,7 @@ RPCMethod consolidate() {
         ConsolidationPlanner planner(*w.salts);
         ConsolidationBudget budget;
         budget.height = tip;
-        budget.base_fee = w.chain ? w.chain->get_base_fee() : 0;
+        budget.base_fee = required_base_fee(w);
         const ConsolidationPlan plan = planner.plan(spend, w.km->active_root(), budget);
         int sent = 0;
         for (const auto& ct : plan.txs) {
@@ -3841,7 +3852,7 @@ void sweep_ready_twins(WalletContext& w, uint64_t tip) {
       groups[coin.commitment].push_back(coin);
   if (groups.empty())
     return;
-  const auto base_fee = w.chain->get_base_fee();
+  const auto base_fee = required_base_fee(w);
   for (const auto& [commitment, group] : groups) {
     if (group.size() != w.tracker->live_count(commitment) || group.size() > size_t(MAX_INPUTS))
       continue;
@@ -3895,7 +3906,7 @@ RPCMethod sweepowner() {
         for (const auto& c : w.tracker->coins())
           if (c.owner == *owner && !c.spent && c.height <= tip && !coin_committed(w, c))
             at.push_back(c);
-        const uint64_t base_fee = w.chain ? w.chain->get_base_fee() : 0;
+        const uint64_t base_fee = required_base_fee(w);
         uint32_t outputs = 1;
         std::map<Hash, uint64_t> totals;
         for (const auto& coin : at) {

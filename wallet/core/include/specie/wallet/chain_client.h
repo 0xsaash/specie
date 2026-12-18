@@ -57,7 +57,8 @@ public:
   virtual uint64_t get_block_count() = 0;
   virtual Hash get_best_block_hash() = 0;
 
-  virtual uint64_t get_base_fee() { return 0; }
+  // Returns the tip header's base fee. A failed read must throw before the wallet prices a spend.
+  virtual uint64_t get_base_fee() = 0;
 
   // Pure virtual on purpose: a permissive default would let an implementation sign with no
   // network check, which risks reusing a one-time key.

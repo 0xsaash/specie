@@ -49,6 +49,7 @@ static void seal_seed(const std::string& path, const std::string& pass, const st
 }
 
 struct MempoolChain : public ChainClient {
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   std::vector<WTx> mem;

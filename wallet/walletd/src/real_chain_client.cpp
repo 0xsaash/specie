@@ -16,6 +16,7 @@
 #include <univalue.h>
 #include <chainstate/block.hpp>
 #include <consensus/xmss_w24.hpp>
+#include <consensus/consensus_constants.h>
 #include <consensus/bridge_release_gate.hpp>
 #include <ledger/payload_root.hpp>
 #include <streams.h>
@@ -353,26 +354,22 @@ Hash RealChainClient::get_best_block_hash() {
 }
 
 uint64_t base_fee_from_header(const UniValue& hdr) {
-  try {
-    if (!hdr.isObject() || !hdr.exists("basefee"))
-      return 0;
-    const int64_t bf = hdr["basefee"].getInt<int64_t>();
-    return bf < 0 ? 0 : static_cast<uint64_t>(bf);
-  } catch (...) {
-    return 0;
-  }
+  const auto fee = hdr["basefee"].getInt<uint64_t>();
+  if (fee > specie::consensus::BASE_FEE_MAX)
+    throw std::runtime_error("getblockheader: basefee exceeds the consensus maximum");
+  return fee;
 }
 
 uint64_t RealChainClient::get_base_fee() {
-  try {
-    const UniValue bh = rpc_call(host_, port_, cookie_path_, "getbestblockhash", "[]");
-    if (!bh.isStr() || !is_hex(bh.get_str()))
-      return 0;
-    const UniValue hdr = rpc_call(host_, port_, cookie_path_, "getblockheader", "[\"" + bh.get_str() + "\"]");
-    return base_fee_from_header(hdr);
-  } catch (...) {
-    return 0;
-  }
+  const UniValue best = rpc_call(host_, port_, cookie_path_, "getbestblockhash", "[]");
+  Hash tip{};
+  need_blockhash(best, tip, "best block hash");
+  const UniValue header = rpc_call(host_, port_, cookie_path_, "getblockheader", "[\"" + best.get_str() + "\"]");
+  Hash served{};
+  need_blockhash(header["hash"], served, "header hash");
+  if (served != tip)
+    throw std::runtime_error("getblockheader: base fee header does not match the requested tip");
+  return base_fee_from_header(header);
 }
 
 specie::wallet::NodeStatus node_status_from_info(const UniValue& info, const UniValue& conns) {

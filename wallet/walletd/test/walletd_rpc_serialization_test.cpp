@@ -121,6 +121,7 @@ public:
 struct HoldingChain : public ChainClient {
   std::atomic<int> hold_ms{0};
   std::atomic<bool> in_mine{false};
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }

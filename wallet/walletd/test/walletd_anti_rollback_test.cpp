@@ -120,6 +120,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
 }
 
 struct FakeChain : public ChainClient {
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }
@@ -160,6 +161,7 @@ int main() {
       uint64_t count_ = 100;
       bool synced_ = true;
       uint64_t prune_ = 0;
+      uint64_t get_base_fee() override { return 0; }
       bool node_network_synced() override { return synced_; }
       uint64_t node_prune_height() override { return prune_; }
       uint64_t get_block_count() override { return count_; }

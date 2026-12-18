@@ -123,6 +123,7 @@ struct GateChain : public ChainClient {
     h[0] = ++n_;
     return h;
   }
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return synced_; }
   uint64_t node_prune_height() override { return prune_; }
   NodeStatus node_status() override {

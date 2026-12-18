@@ -110,6 +110,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
 struct RecordingChain : public ChainClient {
   std::string chain_name = "regtest";
   NodeStatus node_status() override { return {true, false, 19, 19, 1, chain_name}; }
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }

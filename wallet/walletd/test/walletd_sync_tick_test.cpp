@@ -44,6 +44,7 @@ struct FakeChain : public ChainClient {
   bool down = false;
   NodeStatus posture{};
   NodeStatus node_status() override { return posture; }
+  uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override {
