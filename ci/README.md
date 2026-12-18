@@ -1,5 +1,8 @@
 # Checks
 
+For making a change, start with [`docs/changes.md`](../docs/changes.md): `ci/change.sh` for code,
+`ci/circuit.sh` for a circuit change and `ci/prelaunch.sh` once before a release.
+
 Every check is a script in this folder and runs from the repository root. The public GitHub-hosted
 workflow (`.github/workflows/public-checks.yml`) runs workflow linting (`actionlint`), C/C++
 formatting (`ci/check_format.sh`), and source, provenance and specification checks. Anything that
