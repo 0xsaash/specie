@@ -2,8 +2,8 @@
 # Copyright (c) 2026 The Specie developers
 # Distributed under the MIT software license.
 #
-# Runs all 13 isolated Verus verification suites under --no-cheating (including enforced
-# file SHA-256 pins, 27 verbatim whole-body checks, and 76 negative mutation controls).
+# Runs all 14 isolated Verus verification suites under --no-cheating (including enforced
+# file SHA-256 pins, 22+1 verbatim whole-body checks, and 84 negative mutation controls).
 # Pass --with-diff-tests to also run formal/verus/diff_tests against the production crates.
 
 set -euo pipefail
@@ -38,6 +38,7 @@ SUITES=(
   domain_and_order
   state_allocator_journal
   bridge_release
+  wallet_kdf
 )
 
 for suite in "${SUITES[@]}"; do

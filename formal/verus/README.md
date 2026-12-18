@@ -10,7 +10,7 @@ These suites fall into **three distinct assurance tiers**, labeled explicitly in
    `verify.sh` mechanically extracts the full function body from the unmodified production Rust source and requires it to match the Verus body **verbatim** (modulo common module-level indentation), plus enforces stored SHA-256 digests on every referenced source file. Killing a mutation on one of these functions directly tests the proof of the production Rust body.
 2. **Bound body over model helpers (1 function: `difficulty.rs::asert_target`):**
    `asert_target`'s own body is matched verbatim against `difficulty.rs`, and its `cubic_factor` callee is byte-exact, but it calls rewritten Verus models for the loop-bearing `U256`/`U512` helpers (`from_be_bytes`, `to_be_bytes`, `widen`, `narrow`, `mul_u32`, `shl`, `shr`, `gt`, `is_zero`). Its proven behavior therefore depends on those helper models, which are checked against production by enforced SHA-256 pins and `formal/verus/diff_tests/`.
-3. **Verified models (loop-bearing or external-crate-coupled logic across 12 suites):**
+3. **Verified models (loop-bearing or external-crate-coupled logic across 13 suites):**
    Functions that rely on `BTreeMap`/`BTreeSet`, `p3_koala_bear::KoalaBear`, `plonky2`, `Registry`/`Nullifier`, raw FFI pointers, or loops requiring in-body Verus `invariant` annotations cannot be ingested verbatim without restructuring production code. These suites prove properties of **verified models** checked against production by:
    - **Enforced file SHA-256 pins** in `verify.sh` (fails immediately on any edit to a pinned production source file),
    - **Source line anchors** in `verify.sh`, and
@@ -41,7 +41,8 @@ These suites fall into **three distinct assurance tiers**, labeled explicitly in
 | `xmss_wots/` | `digest_w24.rs`, `wots_w24.rs`, `xmss_w24.rs`, `sig.rs`, `xmss_sig.rs` | **Verified model** (pinned SHA-256 + diff test) | 60 | 6 / 6 |
 | `state_allocator_journal/` | `indexed_tree_w24.rs::Allocator`, `relayer/src/journal.rs::ingest_burn` | **Verified model** (pinned SHA-256 + diff test) | 29 | 6 / 6 |
 | `bridge_release/` | `prover/validity/src/bridge_release.rs::apply_releases_12` | **Verified model** (pinned SHA-256 + diff test) | 40 | 6 / 6 |
-| **Total** | **13 suites (22 distinct byte-exact fns + 1 bound body over model helpers + verified models)** | **0 trusted directives (`assume`/`admit`/`external`/`axiom`)** | **663 verified, 0 errors** | **78 / 78 killed** |
+| `wallet_kdf/` | `prover/validity/src/wallet_kdf.rs` (non-consensus Bech32m & HD path) | **Verified model** (pinned SHA-256 + diff test) | 92 | 6 / 6 |
+| **Total** | **14 suites (22 distinct byte-exact fns + 1 bound body over model helpers + verified models)** | **0 trusted directives (`assume`/`admit`/`external`/`axiom`)** | **755 verified, 0 errors** | **84 / 84 killed** |
 
 ## Running
 
