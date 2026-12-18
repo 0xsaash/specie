@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "specie/wallet/testutil/tx_sign_rawleaf.h"
 #include "test_util.h"
 #include "mock_chain_client.h"
 #include "specie/wallet/abi.h"
@@ -151,8 +152,8 @@ int main() {
   CHECK(known(A) && known(B) && known(C));
   Msg msg{};
   msg[0] = 9;
-  CHECK(!km.unsafe_sign_leaf0(A, msg).empty());
-  CHECK(!km.unsafe_sign_leaf0(C, msg).empty());
+  CHECK(!unsafe_sign_leaf0(km, A, msg).empty());
+  CHECK(!unsafe_sign_leaf0(km, C, msg).empty());
 
   fs::remove_all(dir);
   {

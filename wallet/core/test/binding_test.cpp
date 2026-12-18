@@ -27,6 +27,7 @@
 #include "specie/wallet/abi.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/binding.h"
+#include "specie/wallet/testutil/binding_trees.h"
 #include "specie/wallet/sha256.h"
 #include "specie/wallet/xmss_tree.h"
 #include "specie/wallet/wallet_mac.h"
@@ -219,7 +220,9 @@ int main() {
     XmssTree other_tree(seed_for_other(path));
     const auto owner = XmssTree::owner_root_for_seed(seed_for(path));
     auto expected = owner;
+    other_tree.skip_to(path.leaf);
     auto configure = [&](BindOnceSigner& signer) {
+      signer.set_freshness([] { return true; });
       signer.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return other_tree; },
                                [](uint32_t, uint32_t, const std::vector<uint8_t>&) {},
                                [&](uint32_t, uint32_t) { return expected; });
@@ -265,9 +268,59 @@ int main() {
     }
   }
 
+  {
+    BindOnceSigner unconfigured(seed_for, "");
+    bool refused = false;
+    try {
+      unconfigured.bind_and_sign(pA, dig1, rb);
+    } catch (const CursorUnavailable&) {
+      refused = true;
+    }
+    CHECK(refused && unconfigured.size() == 0);
+    unconfigured.adopt_bindings({{pA, Binding{dig1, rb}}});
+    refused = false;
+    try {
+      unconfigured.resign(pA);
+    } catch (const CursorUnavailable&) {
+      refused = true;
+    }
+    CHECK(refused);
+
+    test::SignerWithTrees signer(seed_for, "");
+    signer.set_device("local", [] { return std::vector<RangeRecord>{{"local", 0, {8, 12}}}; });
+    for (uint32_t leaf : {0u, 9u, 12u}) {
+      bool rejected = false;
+      try {
+        signer.bind_and_sign({0, 0, leaf}, dig1, rb);
+      } catch (const std::runtime_error&) {
+        rejected = true;
+      }
+      CHECK(rejected && signer.size() == 0 && signer.next_leaf_for(0, 0) == 8);
+    }
+    signer.set_freshness({});
+    refused = false;
+    try {
+      signer.bind_and_sign({0, 0, 8}, dig1, rb);
+    } catch (const StaleFreshness&) {
+      refused = true;
+    }
+    CHECK(refused && signer.size() == 0);
+    signer.set_freshness([] { return true; });
+    CHECK(!signer.bind_and_sign({0, 0, 8}, dig1, rb).empty());
+    const uint32_t reserve = LEAF_CAPACITY - LEAF_RESERVE_R;
+    signer.set_device("local", [reserve] { return std::vector<RangeRecord>{{"local", 0, {reserve, LEAF_CAPACITY}}}; });
+    refused = false;
+    try {
+      signer.bind_and_sign({0, 0, reserve}, dig2, rb);
+    } catch (const AddressSweepOnly&) {
+      refused = true;
+    }
+    CHECK(refused && signer.size() == 1);
+  }
+
   std::vector<uint8_t> sigA;
   {
-    BindOnceSigner s(seed_for, store);
+    test::SignerWithTrees s(seed_for, store);
     CHECK(!s.is_bound(pA).has_value());
 
     ReplayBlob malformed = rb;
@@ -333,7 +386,7 @@ int main() {
   }
 
   {
-    BindOnceSigner s(seed_for, store);
+    test::SignerWithTrees s(seed_for, store);
     CHECK_MSG(s.is_bound(pA).has_value() && *s.is_bound(pA) == dig1, "binding survived reopen");
     CHECK_MSG(s.replay_of(pA).has_value() && *s.replay_of(pA) == rb, "replay_blob survived reopen");
     CHECK_MSG(s.resign(pA) == sigA, "resign after reload == original sigma");
@@ -347,7 +400,7 @@ int main() {
   }
 
   {
-    BindOnceSigner s(seed_for, store);
+    test::SignerWithTrees s(seed_for, store);
     bool stale = true;
     s.set_freshness([&] { return !stale; });
 
@@ -408,7 +461,7 @@ int main() {
     const std::string fpstore = (dir / "bindings_fp.dat").string();
     {
       BindOnceSigner a(seed_for, fpstore);
-      (void)a.bind_and_sign(Path{0, 0, 3}, dig1, rb);
+      a.adopt_bindings({{Path{0, 0, 3}, Binding{dig1, rb}}});
     }
     {
       char magic[8] = {};
@@ -433,7 +486,7 @@ int main() {
     const std::string tstore = (dir / "bindings_tamper.dat").string();
     {
       BindOnceSigner a(seed_for, tstore);
-      (void)a.bind_and_sign(Path{0, 0, 7}, dig1, rb);
+      a.adopt_bindings({{Path{0, 0, 7}, Binding{dig1, rb}}});
     }
     auto slurp = [&] {
       std::ifstream f(tstore, std::ios::binary);
@@ -499,8 +552,8 @@ int main() {
 
   {
     const std::string jstore = (dir / "bindings_h8.dat").string();
-    BindOnceSigner s(seed_for, jstore);
-    const Path pJ{0, 0, 9};
+    test::SignerWithTrees s(seed_for, jstore);
+    const Path pJ{0, 0, 0};
     set_crash_hook([](const char* point) {
       if (std::string(point) == "pre_rename")
         throw std::runtime_error("injected persist failure");
@@ -513,19 +566,19 @@ int main() {
     }
     clear_crash_hook();
     CHECK_MSG(threw, "the injected persist failure propagates to the caller");
-    CHECK_MSG(!s.is_bound(pJ).has_value(),
-              "no phantom binding survives a failed persist (was: map_[p] lingered in memory)");
-    bool phantom_refused = false;
+    bool blocked = false;
     try {
-      (void)s.bind_and_sign(pJ, dig2, rb);
-    } catch (const AlreadyBoundToOther&) {
-      phantom_refused = true;
+      s.resign(pJ);
+    } catch (const std::runtime_error&) {
+      blocked = true;
     }
-    CHECK_MSG(!phantom_refused, "different-dig retry after a failed persist is NOT AlreadyBoundToOther");
-    CHECK_MSG(s.is_bound(pJ).has_value() && *s.is_bound(pJ) == dig2, "the retry binds + persists cleanly");
+    CHECK_MSG(blocked, "a failed store write blocks signature release until reopen");
+    test::SignerWithTrees retry(seed_for, jstore);
+    CHECK(!retry.is_bound(pJ));
+    CHECK(!retry.bind_and_sign(pJ, dig2, rb).empty());
     bool refused3 = false;
     try {
-      (void)s.bind_and_sign(pJ, mkdig(0x33), rb);
+      (void)retry.bind_and_sign(pJ, mkdig(0x33), rb);
     } catch (const AlreadyBoundToOther&) {
       refused3 = true;
     }
@@ -536,7 +589,7 @@ int main() {
     const std::string tstore = (dir / "tristate.dat").string();
     {
       BindOnceSigner s(seed_for, tstore);
-      s.bind_and_sign(Path{0, 0}, mkdig(0x55), mkreplay(1));
+      s.adopt_bindings({{Path{0, 0}, Binding{mkdig(0x55), mkreplay(1)}}});
     }
     CHECK_MSG(binding_store_seed_matches(tstore, seed_for) == SeedStoreMatch::Match,
               "MATCH: a store sealed under this seed");
@@ -596,6 +649,7 @@ int main() {
       std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
       auto tree_for = make_tree_for(trees);
       BindOnceSigner s(seed_for, bstore);
+      s.set_freshness([] { return true; });
       s.set_tree_provider(tree_for, persist_state);
 
       const uint64_t leaf0 = s.next_leaf_for(0, 0);
@@ -617,12 +671,15 @@ int main() {
       }
       clear_crash_hook();
       CHECK_MSG(threw, "the injected tree-persist crash propagates out of bind_and_sign");
+      CHECK(s.is_bound({0, 0, uint32_t(leaf1)}) == mkdig(0x72));
+      s.adopt_bindings({{Path{1, 0, 0}, Binding{dig1, rb}}});
     }
 
     {
       std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
       auto tree_for = make_tree_for(trees);
       BindOnceSigner s2(seed_for, bstore);
+      s2.set_freshness([] { return true; });
       s2.set_tree_provider(tree_for, persist_state);
 
       CHECK_MSG(tree_for(0, 0).cursor() == 1, "the tree cursor on disk is STALE at 1 (the crash lost the advance)");
@@ -675,6 +732,7 @@ int main() {
       std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
       auto tree_for = make_tree_for2(trees);
       BindOnceSigner s(seed_for, bstore2);
+      s.set_freshness([] { return true; });
       s.set_tree_provider(tree_for, persist_state2);
       (void)s.bind_and_sign(Path{0, 0, 0}, mkdig(0x71), mkreplay(10));
       CHECK_MSG(s.next_leaf_for(0, 0) == 1, "cursor 1 after a clean leaf-0 sign");
@@ -698,6 +756,7 @@ int main() {
       std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
       auto tree_for = make_tree_for2(trees);
       BindOnceSigner s2(seed_for, bstore2);
+      s2.set_freshness([] { return true; });
       s2.set_tree_provider(tree_for, persist_state2);
       CHECK_MSG(!s2.is_bound(Path{0, 0, 1}).has_value(), "NO binding for leaf 1 (the crash persisted nothing)");
       CHECK_MSG(tree_for(0, 0).cursor() == 1, "tree cursor still 1 (the RAM advance died with the process)");

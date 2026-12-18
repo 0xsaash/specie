@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "specie/wallet/testutil/tx_sign_rawleaf.h"
 #include "test_util.h"
 #include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
@@ -125,7 +126,7 @@ int main() {
 
       Msg msg{};
       msg[0] = 7;
-      auto sig = km.unsafe_sign_leaf0(committed, msg);
+      auto sig = unsafe_sign_leaf0(km, committed, msg);
       CHECK(!sig.empty());
     }
     {
@@ -133,7 +134,7 @@ int main() {
       CHECK(km.change_active_index() == 0);
       Msg msg{};
       msg[0] = 7;
-      auto sig = km.unsafe_sign_leaf0(committed, msg);
+      auto sig = unsafe_sign_leaf0(km, committed, msg);
       CHECK(!sig.empty());
     }
   }

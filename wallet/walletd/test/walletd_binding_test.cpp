@@ -1132,7 +1132,7 @@ int main() {
         Check(refused, "no leaf can be selected on an alarmed tree");
         refused = false;
         try {
-          wallet.signer->bind_and_sign(path, dig1, local.replay, true);
+          wallet.signer->bind_and_sign(path, dig1, local.replay);
         } catch (const std::runtime_error&) {
           refused = true;
         }
