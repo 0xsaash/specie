@@ -188,7 +188,12 @@ fn run() -> Result<(), String> {
             cli.config.network.as_rpc_str()
         ));
     }
-    specie_fold::config::set_fri_mode(cli.prove_fri);
+    specie_fold::config::set_fri_mode(cli.prove_fri).map_err(|existing| {
+        format!(
+            "--prove-fri={} conflicts with already-frozen FRI mode {}",
+            cli.prove_fri, existing
+        )
+    })?;
 
     if cli.print_mock_vk_commit {
         if cli.config.network == Network::Main {

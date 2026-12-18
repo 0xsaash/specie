@@ -79,5 +79,6 @@ node/test/util/time.h
 node/consensus/poseidon2_constants.hpp
 node/src/consensus/consensus_constants.h
 node/src/consensus/fold/fold_vk.gen.h
+node/src/consensus/fold/release_profile_pin.gen.h
 prover/fold/cbind/kat_fixture.h
 prover/fold/cbind/regtest/kat_fixture.h

@@ -46,7 +46,18 @@ fn the_floor_refuses_a_rate_drop_that_keeps_the_query_count() {
 
 #[test]
 fn production_mode_returns_the_production_triple() {
-    set_fri_mode(0);
+    assert_eq!(set_fri_mode(0), Ok(()), "first set_fri_mode(0) must succeed");
+    assert_eq!(set_fri_mode(0), Ok(()), "idempotent set_fri_mode(0) must succeed");
+    assert_eq!(
+        set_fri_mode(1),
+        Err(0),
+        "set_fri_mode must return Err(0) on a conflicting downgrade attempt",
+    );
+    assert_eq!(
+        specie_fold::active_fri_mode(),
+        0,
+        "set_fri_mode must be write-once; a subsequent call must not downgrade prod mode to dev",
+    );
     let (lb, q, pow) = fri_params();
     assert_eq!(
         (lb, q, pow),

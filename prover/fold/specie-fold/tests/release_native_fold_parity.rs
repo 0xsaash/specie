@@ -143,12 +143,17 @@ fn native_fold_verify_parity() {
     eprintln!("PARITY: batch accept Foldable + reject corpus + amount rules + both entries agree ✓");
 
     let fc = &common.config.fri_config;
-    let dev = specie_fold::config::fri_params();
-    specie_fold::config::set_fri_mode(0);
-    let prod = specie_fold::config::fri_params();
+    let active = specie_fold::config::fri_params();
+    let mode = specie_fold::config::active_fri_mode();
+    assert_eq!(
+        specie_fold::config::set_fri_mode(1 - mode),
+        Err(mode),
+        "set_fri_mode must return an error when switching modes after fri_params() freezes it",
+    );
     eprintln!(
         "FRI DIAGNOSTIC: outer wrap-common = {{ num_query_rounds: {}, pow_bits: {}, rate_bits: {}, cap_height: {} }} ; \
-         inner-verifier fri_params() dev={dev:?} forced-prod={prod:?}",
-        fc.num_query_rounds, fc.proof_of_work_bits, fc.rate_bits, fc.cap_height
+         inner-verifier fri_params() active={active:?} (mode={mode}) prod_const=({}, {}, {})",
+        fc.num_query_rounds, fc.proof_of_work_bits, fc.rate_bits, fc.cap_height,
+        specie_fold::PROD_LOG_BLOWUP, specie_fold::PROD_NUM_QUERIES, specie_fold::PROD_POW_BITS,
     );
 }

@@ -70,6 +70,10 @@ if [ "$CHECK" = 0 ]; then
     node/src/consensus/fold/fold_vk.gen.h conformance/regtest/fold_vk.bin conformance/regtest/fold_vk.json \
     >/dev/null
   note "node's embedded fold_vk.gen.h regenerated from both VK pins"
+  python3 cmake/gen_release_profile_pin.py docs/spec/verifier-profile.json \
+    docs/spec/verifier-profile/release-common.bin node/src/consensus/fold/release_profile_pin.gen.h \
+    >/dev/null
+  note "node's embedded release_profile_pin.gen.h regenerated from verifier-profile.json"
   bash ci/vendor_integrity.sh --regen >/dev/null
   note "ci/vendor_pin.manifest regenerated from the current artifacts"
 else
@@ -93,6 +97,12 @@ else
   cmp -s node/src/consensus/fold/fold_vk.gen.h "$VK_CHECK_TMP" \
     || { rm -f "$VK_CHECK_TMP"; echo "  !! STALE node/src/consensus/fold/fold_vk.gen.h"; exit 1; }
   rm -f "$VK_CHECK_TMP"
+  RPP_CHECK_TMP="${TMPDIR:-/tmp}/specie-bake-release-pin-check.$$.h"
+  python3 cmake/gen_release_profile_pin.py docs/spec/verifier-profile.json \
+    docs/spec/verifier-profile/release-common.bin "$RPP_CHECK_TMP" >/dev/null
+  cmp -s node/src/consensus/fold/release_profile_pin.gen.h "$RPP_CHECK_TMP" \
+    || { rm -f "$RPP_CHECK_TMP"; echo "  !! STALE node/src/consensus/fold/release_profile_pin.gen.h"; exit 1; }
+  rm -f "$RPP_CHECK_TMP"
   bash ci/vendor_integrity.sh >/dev/null \
     || { echo "  !! STALE ci/vendor_pin.manifest"; exit 1; }
 fi

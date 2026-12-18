@@ -6,6 +6,8 @@
 // installs it; a Rust-free build or plain regtest keeps NullReleaseVerifier.
 // The node must run in production FRI mode for verdicts to match the pinned production corpus.
 
+#include <array>
+
 #include "consensus/fold/release_verifier.hpp"
 
 #include "specie_fold.h"
@@ -53,14 +55,28 @@ std::unique_ptr<ReleaseVerifier> MakeFoldReleaseVerifier() {
 bool SelectAndAssertReleaseFriMode(uint32_t fri_mode, std::string& err) {
   // Set explicitly rather than via the environment, then read back: a production node on the dev
   // common would reject every valid production release (a produce/verify split).
-  specie_fold_set_fri_mode(fri_mode);
+  const int32_t rc = specie_fold_set_fri_mode(fri_mode);
   const uint32_t got = specie_fold_active_fri_mode();
-  if (got != fri_mode) {
+  if (rc != 0 || got != fri_mode) {
     err = "requested FRI mode " + std::to_string(fri_mode) + " but the fold reports " + std::to_string(got) +
-          " — the release accept screen would run on the wrong common (a prod/dev produce-verify split)";
+          " (rc=" + std::to_string(rc) +
+          ") — the release accept screen would run on the wrong common (a prod/dev produce-verify split)";
     return false;
   }
   return true;
+}
+
+// Queries the linked fold library for its derived release common-data SHA-256 and D_release and
+// checks both against the compiled-in pin generated from docs/spec/verifier-profile.json.
+bool CheckReleaseProfilePin(std::string& err) {
+  std::array<uint8_t, 32> got_sha{};
+  std::array<uint32_t, RELEASE_D_RELEASE.size()> got_d{};
+  const int32_t rc = specie_fold_release_profile_pin(got_sha.data(), got_d.data());
+  if (rc != 0) {
+    err = "specie_fold_release_profile_pin returned error code " + std::to_string(rc);
+    return false;
+  }
+  return CheckReleaseProfilePinValues(got_sha, got_d, err);
 }
 
 }

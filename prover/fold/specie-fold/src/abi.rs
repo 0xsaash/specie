@@ -733,16 +733,53 @@ pub unsafe extern "C" fn specie_accept_batch_release_stateless(
     }
 }
 
-/// Sets the process-wide fold FRI mode (0 production, 1 dev), overriding the environment.
+/// Sets the process-wide fold FRI mode once (0 production, 1 dev), overriding the environment.
+/// Returns 0 on success (newly set or already equal), or 1 if a conflicting mode was already frozen.
 #[unsafe(no_mangle)]
-pub extern "C" fn specie_fold_set_fri_mode(fri_mode: u32) {
-    crate::config::set_fri_mode(fri_mode);
+pub extern "C" fn specie_fold_set_fri_mode(fri_mode: u32) -> i32 {
+    match crate::config::set_fri_mode(fri_mode) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
 }
 
-/// Returns the FRI mode the release accept screen uses on its next call (0 production, 1 dev).
+/// Returns the FRI mode the release accept screen uses (0 production, 1 dev).
 #[unsafe(no_mangle)]
 pub extern "C" fn specie_fold_active_fri_mode() -> u32 {
     crate::config::active_fri_mode()
+}
+
+/// Computes the active release verifier profile pin from circuit-built batch-burn verifier data
+/// (never from release-common.bin via include_bytes! and without proving a dummy burn wrap):
+/// the 32-byte SHA-256 of the serialized common data and the 8 canonical u32 elements of D_release.
+/// Returns 0 on success, 1 on null output pointers, 2 on derivation or serialization error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn specie_fold_release_profile_pin(
+    out_common_sha256: *mut u8,
+    out_d_release_u32: *mut u32,
+) -> i32 {
+    if out_common_sha256.is_null() || out_d_release_u32.is_null() {
+        return 1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<([u8; 32], [u32; 8]), i32> {
+        use sha2::{Digest, Sha256};
+        let common = crate::pipeline::build_canonical_batch_burn_common();
+        let bytes = common.to_bytes(&SpecieGateSerializer).map_err(|_| 2)?;
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        let d_rel = crate::pipeline::batch_release_preproc_commitment().map(|x| x.as_canonical_u32());
+        Ok((digest, d_rel))
+    }));
+    match res {
+        Ok(Ok((digest, d_rel))) => {
+            unsafe {
+                core::ptr::copy_nonoverlapping(digest.as_ptr(), out_common_sha256, 32);
+                core::ptr::copy_nonoverlapping(d_rel.as_ptr(), out_d_release_u32, 8);
+            }
+            0
+        }
+        Ok(Err(rc)) => rc,
+        Err(_) => 2,
+    }
 }
 
 #[cfg(all(test, feature = "history"))]
