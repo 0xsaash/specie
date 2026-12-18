@@ -231,6 +231,11 @@ int main() {
   }
 
   if (!WireProve(node, owner)) {
+    const char* req = std::getenv("SPECIE_REQUIRE_PROVERD");
+    if (req && req[0] == '1') {
+      Log("FAILED: SPECIE_REQUIRE_PROVERD=1 set, but no specie-proverd is reachable");
+      return 1;
+    }
     Log("SKIP: no specie-proverd reachable (set SPECIE_PROVERD=/path/to/specie-proverd; set SPECIE_FOLD_CACHE_DIR "
         "for a baked fri=0/depth-3 regtest key so the bake is a load-hit). This E2E needs a real daemon.");
     return kSkip;

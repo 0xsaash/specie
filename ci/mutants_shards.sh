@@ -23,7 +23,7 @@ done
 
 # Runners run serially per checkout: the fold build compiles the prover crate, so a concurrent
 # mutation there would leak into the fold baseline.
-SHORT_RUNNERS=(block_tx24 requirements fold_bridge registry_index)
+SHORT_RUNNERS=(block_tx24 requirements fold_bridge fold_wrap registry_index)
 echo "== launching $N checkout scripts"
 for i in $(seq 1 "$N"); do
   d=${CHECKOUTS[$((i-1))]}

@@ -141,8 +141,14 @@ while IFS= read -r line; do
   kind=${line%% *}; arg=${line#* }
   case "$kind" in
     unit) step unit-suites ramdisk bash -c 'unit_suites "$1"' _ "$arg" ;;
-    ctest) step "ctest-${arg//[^A-Za-z0-9_]/}" ramdisk ctest --test-dir "$BUILD_DIR" -R "$arg" --no-tests=error --output-on-failure ;;
-    ctestdir) step "ctestdir-${arg//\//-}" ramdisk ctest --test-dir "$BUILD_DIR/$arg" --no-tests=error --output-on-failure ;;
+    # Tests labelled "release" run the real prover for hours; the release lane runs them.
+    ctest)
+      if ctest --test-dir "$BUILD_DIR" -N -R "$arg" -L release | grep -qE '^ +Test +#'; then
+        echo "skipped (release lane): $arg" | tee -a "$SUMMARY"
+      else
+        step "ctest-${arg//[^A-Za-z0-9_]/}" ramdisk ctest --test-dir "$BUILD_DIR" -R "$arg" --no-tests=error --output-on-failure
+      fi ;;
+    ctestdir) step "ctestdir-${arg//\//-}" ramdisk ctest --test-dir "$BUILD_DIR/$arg" -LE release --no-tests=error --output-on-failure ;;
     functional)
       # feature_bridge_in_relayer.py needs the relayer built from this checkout (as in node-gate.sh).
       if [[ " $arg " == *" feature_bridge_in_relayer.py "* ]]; then

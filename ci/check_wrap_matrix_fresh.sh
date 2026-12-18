@@ -5,9 +5,16 @@
 # does not describe the deployed verifier; re-run
 # `SPECIE_FOLD_PROD=1 python3 ci/mutants_fold_wrap.py` on the Linux canonical runner,
 # then refresh the pin.
-# Cheap (grep only, does not run the matrix). Exit 0: fresh. 1: stale. 2: pin or config unreadable.
+# Cheap (grep + git hash only, does not run the matrix). Exit 0: fresh. 1: stale. 2: unreadable.
+# Pass --strict to also fail when the pin's evidence_hash differs from HEAD's fold_wrap inputs.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
+STRICT=0
+case "${1:-}" in
+  "") ;;
+  --strict) STRICT=1 ;;
+  *) echo "usage: $0 [--strict]" >&2; exit 2 ;;
+esac
 PIN=ci/wrap_matrix_evidence.pin
 CFG=prover/fold/specie-fold/src/config.rs
 
@@ -26,6 +33,15 @@ for pair in "pin.blowup=$pb" "pin.queries=$pq" "pin.pow=$pp" \
 done
 
 if [ "$pb" = "$cb" ] && [ "$pq" = "$cq" ] && [ "$pp" = "$cp" ]; then
+  pin_eh="$(grep -oE '^evidence_hash=[0-9a-f]+' "$PIN" | head -1 | cut -d= -f2 || true)"
+  cur_eh="$(python3 -c 'import subprocess, sys; sys.path.insert(0, "ci"); import mutants_lib; h = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(); print(mutants_lib.evidence_hash("fold_wrap", h))' 2>/dev/null || true)"
+  if [ -n "$pin_eh" ] && [ -n "$cur_eh" ] && [ "$pin_eh" != "$cur_eh" ]; then
+    echo "  NOTE: wrap-verifier evidence_hash drifted (pin ${pin_eh:0:12} != HEAD ${cur_eh:0:12}); release record requires a fresh fold_wrap run."
+    if [ "$STRICT" -eq 1 ]; then
+      echo "==== STALE wrap-verifier matrix evidence (--strict: evidence_hash mismatch) ===="
+      exit 1
+    fi
+  fi
   echo "==== wrap-verifier matrix evidence is FRESH — audited profile (blowup $pb / $pq queries / pow $pp) == config.rs PROD triple ===="
   exit 0
 fi

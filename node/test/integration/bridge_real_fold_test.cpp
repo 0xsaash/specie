@@ -12,7 +12,7 @@
 // producer fault. A fresh peer then connects the same blocks and its aggregate gate
 // (rule:aggproof) must accept the release aggregate and refuse a copy with one flipped byte.
 // SPECIE_PROVERD selects the daemon and SPECIE_FOLD_CACHE_DIR persists its verifying-key bake.
-// The test exits 0 with a skip message if the daemon is unavailable.
+// Exits 77 (CTest SKIP_RETURN_CODE) if the daemon is unavailable, or 1 when SPECIE_REQUIRE_PROVERD=1.
 
 #include <chain.h>
 #include <sync.h>
@@ -190,9 +190,14 @@ int main() {
 
   auto client = specie::consensus::fold::MakeProverDaemonClient(node->SigningNetworkId(), kFri, node->RingDepth());
   if (!client || !client->ok()) {
+    const char* req = std::getenv("SPECIE_REQUIRE_PROVERD");
+    if (req && req[0] == '1') {
+      std::printf("FAILED: SPECIE_REQUIRE_PROVERD=1 set, but no specie-proverd is reachable\n");
+      return 1;
+    }
     std::printf("SKIP: no specie-proverd reachable (set SPECIE_PROVERD=/path/to/specie-proverd and, to "
                 "persist the VK bake, SPECIE_FOLD_CACHE_DIR). This wiring check needs a real daemon.\n");
-    return 0;
+    return 77;
   }
   node->SetOwnedAggregateVerifier(specie::consensus::fold::MakeVerifierClient(client));
   node->BuildProducerEnv();

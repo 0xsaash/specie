@@ -245,6 +245,8 @@ int main() {
   chk("non-derived coinbase salt -> CoinbaseBadSalt",
       validate_block({out(e, 999)}, {Tx{{coin}, {out(coin.amount - R11, 10)}}}, st, p, fx) ==
           BlockReject::CoinbaseBadSalt);
+  chk("direct validate: input amount > A_MAX -> AmountOverflow",
+      validate(Tx{{out(A_MAX + 1, 199)}, {out(1, 200)}}, st, p, fx, {}, {}) == Reject::AmountOverflow);
   auto many = [](size_t n) {
     std::vector<Output> v;
     for (size_t i = 0; i < n; i++)
@@ -744,6 +746,26 @@ int main() {
     chk("total_release_fees = sum of 32 release_fee values, coinbase one unit short -> CoinbaseWrongEmission",
         validate_block({cbf(S1 + rfees - 1)}, {one}, st, p, fx, nullptr, nullptr, rfees) ==
             BlockReject::CoinbaseWrongEmission);
+
+    // spec: rule:coinbase — coinbase output count bound (1 <= n_cb <= MAXCB = 2) with exact sum.
+    {
+      const uint64_t em = emission(height);
+      Output cb0{em / 2, w(501), {}};
+      Output cb1{em - em / 2, w(502), {}};
+      coinbase_salt_12(height, 0, cb0.salt.data());
+      coinbase_salt_12(height, 1, cb1.salt.data());
+      chk("coinbase with MAXCB (2) outputs summing to emission -> None",
+          validate_block({cb0, cb1}, {}, st, p, fx) == BlockReject::None);
+
+      Output t0{em / 3, w(501), {}};
+      Output t1{em / 3, w(502), {}};
+      Output t2{em - 2 * (em / 3), w(503), {}};
+      coinbase_salt_12(height, 0, t0.salt.data());
+      coinbase_salt_12(height, 1, t1.salt.data());
+      coinbase_salt_12(height, 2, t2.salt.data());
+      chk("coinbase with MAXCB+1 (3) outputs summing to exact emission -> CoinbaseWrongEmission",
+          validate_block({t0, t1, t2}, {}, st, p, fx) == BlockReject::CoinbaseWrongEmission);
+    }
   }
 
   // spec: rule:releaseheight

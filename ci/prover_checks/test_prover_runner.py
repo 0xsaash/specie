@@ -88,7 +88,7 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored;' '''
     def test_combined_output_is_not_truncated(self):
         with tempfile.TemporaryDirectory() as td:
             log = Path(td) / 'combined.log'
-            tee = re.search(r'(tee .+?) \| grep -E "test result"', SOURCE).group(1)
+            tee = re.search(r'(tee [^|\n]+?) \| grep', SOURCE).group(1)
             with log.open('w') as f:
                 result = subprocess.run(['bash', '-c',
                     "set -euo pipefail; echo before; printf 'detail\\nsummary\\n' | " +

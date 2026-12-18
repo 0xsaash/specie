@@ -79,10 +79,15 @@ int main() {
       return 1;
     }
     if (!WireProve(*node, owner, kFri)) {
+      const char* req = std::getenv("SPECIE_REQUIRE_PROVERD");
+      if (req && req[0] == '1') {
+        std::printf("FAILED: SPECIE_REQUIRE_PROVERD=1 set, but no specie-proverd is reachable\n");
+        return 1;
+      }
       std::printf("SKIP: no specie-proverd reachable (set SPECIE_PROVERD=/path/to/specie-proverd and, to make "
                   "the restart bake a fast load-hit, SPECIE_FOLD_CACHE_DIR). This restart check needs a real "
                   "daemon.\n");
-      return 0;
+      return 77;
     }
     std::printf("  real specie-proverd up (fri=%u, ring_depth=%u)\n", kFri, node->RingDepth());
     Check(node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 3), "phase-1: mine PAST the AGG_LAG ramp");
@@ -96,8 +101,8 @@ int main() {
   Check(node->Startup(), "restart: startup on the same datadir");
   Check(node->Height() == h1, "restart: reloaded the chain to the same tip (past the ramp)");
   if (!WireProve(*node, owner, kFri)) {
-    std::printf("SKIP: daemon gone on restart\n");
-    return 0;
+    std::printf("FAILED: daemon gone on restart\n");
+    return 1;
   }
 
   Check(node->MineTo(h1 + 1), "restart PAST the ramp: mine one more block (producer bootstrapped, no deadlock)");
