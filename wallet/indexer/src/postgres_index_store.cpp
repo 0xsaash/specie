@@ -122,6 +122,28 @@ void PostgresIndexStore::recompute_tip() {
   PQclear(r);
 }
 
+void PostgresIndexStore::begin_tx() {
+  cmd(conn_, "BEGIN");
+  in_tx_ = true;
+  pre_tx_tip_ = tip_;
+}
+
+void PostgresIndexStore::commit_tx() {
+  cmd(conn_, "COMMIT");
+  in_tx_ = false;
+}
+
+void PostgresIndexStore::rollback_tx() {
+  if (!in_tx_)
+    return;
+  in_tx_ = false;
+  tip_ = pre_tx_tip_;
+  try {
+    cmd(conn_, "ROLLBACK");
+  } catch (...) {
+  }
+}
+
 void PostgresIndexStore::put_block(const BlockRow& b) {
   cmd(conn_,
       "INSERT INTO blocks(height,hash,tx_count,time) VALUES($1,$2,$3,$4) "
@@ -182,7 +204,9 @@ void PostgresIndexStore::rollback_above(int64_t keep) {
     cmd(conn_, "DELETE FROM blocks WHERE height>$1", {k});
     cmd(conn_, "DELETE FROM txs WHERE height>$1", {k});
     cmd(conn_, "DELETE FROM coins WHERE height>$1", {k});
-    cmd(conn_, "UPDATE coins SET spent=false, spent_txid='', spent_height=0 WHERE spent=true AND spent_height>$1", {k});
+    cmd(conn_,
+        "UPDATE coins SET spent=false, spent_txid='', spent_height=0, spent_vin=0 WHERE spent=true AND spent_height>$1",
+        {k});
     cmd(conn_, "COMMIT");
   } catch (...) {
     try {

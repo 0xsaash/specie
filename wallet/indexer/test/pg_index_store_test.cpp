@@ -158,5 +158,15 @@ int main() {
   auto a2 = pg.address(addrA);
   CHECK_MSG(a2 && a2->balance == 100'000'000, "pg: A's cb0 un-spent again (50e6 + 50e6)");
 
+  // Transaction rollback leaves zero partial rows in Postgres.
+  pg.begin_tx();
+  pg.put_coin(
+      specie::indexer::
+          CoinRow{commit(123'456, B, mksalt(0xEE)), 123'456, B, addrB, mkblockhash(0xFE), 0, 2, false, false, {}, 0});
+  pg.put_block(specie::indexer::BlockRow{2, mkblockhash(0xFE), 1, 1781000200});
+  pg.rollback_tx();
+  CHECK_MSG(pg.indexed_height() == 1 && !pg.block(2) && !pg.address(addrB),
+            "pg: rollback_tx discards uncommitted block and coin rows and restores tip");
+
   TU_DONE();
 }

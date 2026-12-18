@@ -18,6 +18,7 @@
 #include "specie/wallet/abi.h"
 #include "specie/wallet/consts.h"
 #include "specie/wallet/leaf_cursor.h"
+#include "specie/wallet/specie_wallet.h"
 #include "wallet_log.hpp"
 
 #include <atomic>
@@ -35,6 +36,7 @@ using specie::wallet::Hash;
 using specie::wallet::WBlock;
 using specie::wallet::WInput;
 using specie::wallet::WOutput;
+using specie::wallet::WRelease;
 using specie::wallet::WTx;
 
 namespace {
@@ -508,6 +510,34 @@ WBlock RealChainClient::get_block(uint64_t height) {
       ct.outputs.push_back(out);
     }
     blk.txs.push_back(std::move(ct));
+  }
+
+  if (b.exists("releases") && b["releases"].isArray()) {
+    const UniValue& rels = b["releases"];
+    for (size_t k = 0; k < rels.size(); ++k) {
+      const UniValue& e = rels[k];
+      WRelease rel;
+      rel.amount = parse_amount(e["amount"]);
+      need_word(e["owner"], rel.owner, "release owner");
+      need_word(e["salt"], rel.salt, "release salt");
+      if (e.exists("nf"))
+        need_word(e["nf"], rel.nf, "release nf");
+      if (e.exists("chain_id"))
+        need_word(e["chain_id"], rel.chain_id, "release chain_id");
+      if (e.exists("gross"))
+        rel.gross = parse_amount(e["gross"]);
+      if (e.exists("fee"))
+        rel.fee = parse_amount(e["fee"]);
+      if (e.exists("commitment")) {
+        Hash want{};
+        need_word(e["commitment"], want, "release commitment");
+        Hash got{};
+        ::specie_commit(rel.amount, rel.owner.data(), rel.salt.data(), got.data());
+        if (got != want)
+          throw std::runtime_error("RealChainClient: getblock release commitment mismatch");
+      }
+      blk.releases.push_back(rel);
+    }
   }
   return blk;
 }

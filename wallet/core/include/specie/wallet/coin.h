@@ -43,6 +43,20 @@ struct WTx {
   std::vector<WOutput> outputs;
 };
 
+// A bridge-in release coin minted by a block (post-ramp, height > AGG_LAG).
+// `amount` is the net minted coin amount (gross - release_fee); `salt` is the derived coin salt
+// (`bridge_derived_salt(nf)`), so `specie_commit(amount, owner, salt)` equals the consensus coin
+// commitment.
+struct WRelease {
+  uint64_t amount = 0;
+  OwnerRoot owner{};
+  Salt salt{};
+  Hash nf{};
+  Hash chain_id{};
+  uint64_t gross = 0;
+  uint64_t fee = 0;
+};
+
 struct WBlock {
   uint64_t height = 0;
   Hash hash{};
@@ -50,6 +64,7 @@ struct WBlock {
   int64_t time = 0;
   int64_t mediantime = 0;
   std::vector<WTx> txs;
+  std::vector<WRelease> releases;
 };
 
 // A coin owned by this wallet, discovered by scanning block bodies.
