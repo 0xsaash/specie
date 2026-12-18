@@ -185,4 +185,48 @@ BOOST_AUTO_TEST_CASE(out_of_range_anchor_height_does_not_truncate_or_trigger_con
   fs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(spv_headers_persist_across_node_restart) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "specie-btc-anchor-spv-persist";
+  fs::remove_all(dir);
+
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const BtcHeader cp = MineRoot(uint256::FromHex(std::string(64, '0')).value(), Val(1), 1000000, pl);
+  const BtcHeader h1 = MineRoot(cp.Hash(), Val(0xA1), 1000600, pl);
+  const BtcHeader h2 = MineRoot(h1.Hash(), Val(0xA2), 1001200, pl);
+  const BtcHeader h3 = MineRoot(h2.Hash(), Val(0xA3), 1001800, pl);
+
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    node->ConfigureBtcAnchorChain(cp, 0, SpvChainParams{pl, 2016});
+    BOOST_REQUIRE(node->Startup());
+    BOOST_REQUIRE_EQUAL(node->SubmitBtcHeaders({h1, h2, h3}), 3);
+    BOOST_CHECK_EQUAL(node->BtcAnchorTipHeight(), 3);
+    BOOST_CHECK(node->BtcAnchorTipHash() == h3.Hash());
+  }
+
+  // Reopen on the same datadir (init.cpp order: ConfigureBtcAnchorChain before Startup).
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    node->ConfigureBtcAnchorChain(cp, 0, SpvChainParams{pl, 2016});
+    BOOST_REQUIRE(node->Startup());
+    BOOST_CHECK_EQUAL(node->BtcAnchorTipHeight(), 3);
+    BOOST_CHECK(node->BtcAnchorTipHash() == h3.Hash());
+    BOOST_CHECK_EQUAL(node->BtcAnchorTipTime(), h3.time);
+    BOOST_CHECK_EQUAL(node->BtcAnchorDepth(h1.Hash()).value_or(-1), 3);
+  }
+
+  // Reopen with Startup before ConfigureBtcAnchorChain as well.
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_REQUIRE(node->Startup());
+    node->ConfigureBtcAnchorChain(cp, 0, SpvChainParams{pl, 2016});
+    BOOST_CHECK_EQUAL(node->BtcAnchorTipHeight(), 3);
+    BOOST_CHECK(node->BtcAnchorTipHash() == h3.Hash());
+    BOOST_CHECK_EQUAL(node->BtcAnchorDepth(h1.Hash()).value_or(-1), 3);
+  }
+
+  fs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

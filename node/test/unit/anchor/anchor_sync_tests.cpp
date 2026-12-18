@@ -400,15 +400,16 @@ BOOST_AUTO_TEST_CASE(submit_outcome_retry_classification) {
   BOOST_CHECK(IsAnchorSubmitTerminal("advanced", true));
   BOOST_CHECK(IsAnchorSubmitTerminal("already-final", false));
   BOOST_CHECK(IsAnchorSubmitTerminal("no-anchor", false));
-
-  BOOST_CHECK(!IsAnchorSubmitTerminal("conflict", false));
+  BOOST_CHECK(IsAnchorSubmitTerminal("conflict", false));
+  BOOST_CHECK(IsAnchorSubmitTerminal("bad-pow", false));
+  BOOST_CHECK(IsAnchorSubmitTerminal("not-included", false));
 
   BOOST_CHECK(!IsAnchorSubmitTerminal("advanced", false));
   BOOST_CHECK(!IsAnchorSubmitTerminal("reorg-raced", false));
+  BOOST_CHECK(!IsAnchorSubmitTerminal("awaiting-sync", false));
+  BOOST_CHECK(!IsAnchorSubmitTerminal("storage-error", false));
   BOOST_CHECK(!IsAnchorSubmitTerminal("not-yet-validated", false));
   BOOST_CHECK(!IsAnchorSubmitTerminal("not-deep-enough", false));
-  BOOST_CHECK(!IsAnchorSubmitTerminal("bad-pow", false));
-  BOOST_CHECK(!IsAnchorSubmitTerminal("not-included", false));
   BOOST_CHECK(!IsAnchorSubmitTerminal("", false));
 }
 
@@ -465,7 +466,7 @@ BOOST_AUTO_TEST_CASE(advanced_status_reflects_the_real_raise_outcome) {
   BOOST_CHECK(IsAnchorSubmitTerminal(AnchorAdvancedStatus(true, 0, 10), true));
 }
 
-BOOST_AUTO_TEST_CASE(submit_batch_bounds_and_keeps_highest_height_reporting_drops) {
+BOOST_AUTO_TEST_CASE(submit_batch_bounds_and_keeps_lowest_height_reporting_drops) {
   auto behind = [](const SurfacedAnchor&) { return SubmitOutcome{"not-yet-validated", false, false}; };
   SurfacedAnchor a{}, b{}, c{};
   a.verified.anchor.height = 1;
@@ -475,9 +476,9 @@ BOOST_AUTO_TEST_CASE(submit_batch_bounds_and_keeps_highest_height_reporting_drop
   auto retry = SubmitBatch({a, b, c}, 2, behind, &dropped);
   BOOST_REQUIRE_EQUAL(retry.size(), 2u);
   BOOST_REQUIRE_EQUAL(dropped.size(), 1u);
-  BOOST_CHECK_EQUAL(retry[0].verified.anchor.height, 2u);
-  BOOST_CHECK_EQUAL(retry[1].verified.anchor.height, 3u);
-  BOOST_CHECK_EQUAL(dropped[0].verified.anchor.height, 1u);
+  BOOST_CHECK_EQUAL(retry[0].verified.anchor.height, 1u);
+  BOOST_CHECK_EQUAL(retry[1].verified.anchor.height, 2u);
+  BOOST_CHECK_EQUAL(dropped[0].verified.anchor.height, 3u);
 
   dropped.assign(3, SurfacedAnchor{});
   auto all = SubmitBatch({a, b}, 8, behind, &dropped);
@@ -485,32 +486,19 @@ BOOST_AUTO_TEST_CASE(submit_batch_bounds_and_keeps_highest_height_reporting_drop
   BOOST_CHECK_EQUAL(dropped.size(), 0u);
 }
 
-BOOST_AUTO_TEST_CASE(conflict_is_retained_and_self_confirms_after_a_reorg) {
-  const uint64_t H = 10;
-  int64_t floor = 0;
-  bool reorged = false;
-
-  auto submit = [&](const SurfacedAnchor& s) -> SubmitOutcome {
-    if (!reorged)
-      return SubmitOutcome{"conflict", false, false};
-    floor = static_cast<int64_t>(s.verified.anchor.height);
-    return SubmitOutcome{"advanced", true, false};
+BOOST_AUTO_TEST_CASE(conflict_is_terminal_so_acknowledged_alerts_stay_cleared) {
+  int calls = 0;
+  auto submit = [&](const SurfacedAnchor&) -> SubmitOutcome {
+    ++calls;
+    return SubmitOutcome{"conflict", false, false};
   };
 
   SurfacedAnchor a{};
-  a.verified.anchor.height = H;
+  a.verified.anchor.height = 10;
 
   auto retry = SubmitBatch({a}, 256, submit);
-  BOOST_REQUIRE_MESSAGE(retry.size() == 1u, "a conflict above the floor must be retained for reconsideration");
-  BOOST_CHECK_EQUAL(floor, 0);
-
-  reorged = true;
-
-  retry = SubmitBatch(retry, 256, submit);
-  BOOST_CHECK_EQUAL(retry.size(), 0u);
-  BOOST_CHECK_MESSAGE(
-      floor == static_cast<int64_t>(H),
-      "the reorg made the conflicting anchor self-confirming — the floor advanced via retry, not a re-publish");
+  BOOST_CHECK_EQUAL(calls, 1);
+  BOOST_CHECK_MESSAGE(retry.empty(), "a latched conflict is terminal and must not be resubmitted every poll");
 }
 
 BOOST_AUTO_TEST_CASE(fabricated_anchor_flood_is_rejected_at_ingest_not_retained) {
@@ -905,6 +893,43 @@ BOOST_AUTO_TEST_CASE(reorged_out_recovery_target_is_resolved_not_retried_forever
       syncer.ReingestTargetsOutstanding() == 0u,
       "the target's block reorged off the tracked chain, so recovery is moot — resolve it rather than re-scan "
       "for a block that will never return");
+}
+
+BOOST_AUTO_TEST_CASE(high_water_tracks_chain_progress_and_deep_reorg_widens_window) {
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const BtcHeader cp = MineRoot(uint256::FromHex(std::string(64, '0')).value(), Val(1), 1000000, pl);
+  SpvHeaderChain chain(cp, 0, SpvChainParams{pl, 2016});
+  AnchorSyncer syncer(chain, 3);
+
+  MockSource src;
+  uint256 prev = cp.Hash();
+  for (int64_t hgt = 1; hgt <= 30; ++hgt) {
+    src.chain[hgt] = MakeBlock(prev, hgt, pl, false);
+    prev = src.chain[hgt].block_hash;
+  }
+  syncer.Poll(src);
+  BOOST_REQUIRE_EQUAL(chain.TipHeight(), 30);
+  BOOST_REQUIRE_EQUAL(syncer.HighWater(), 30);
+
+  // Lying source returns a duplicate header for heights 31..130: HighWater must stay at 30.
+  const SourceBlock dup = src.chain[30];
+  for (int64_t hgt = 31; hgt <= 130; ++hgt)
+    src.chain[hgt] = dup;
+  syncer.Poll(src);
+  BOOST_CHECK_EQUAL(syncer.HighWater(), 30);
+
+  // Replace with a heavier competing branch forking at height 1 (depth 30 > kReorgRescanWindow=24):
+  // rescan window widens automatically across polls and reaches the fork without stalling.
+  src.chain.clear();
+  prev = cp.Hash();
+  for (int64_t hgt = 1; hgt <= 35; ++hgt) {
+    src.chain[hgt] = MakeBlock(prev, hgt, pl, false, 0, AnchorId{}, 500 + hgt);
+    prev = src.chain[hgt].block_hash;
+  }
+  for (int poll = 0; poll < 4 && chain.TipHeight() < 35; ++poll)
+    syncer.Poll(src);
+  BOOST_CHECK_EQUAL(chain.TipHeight(), 35);
+  BOOST_CHECK(chain.Tip() == src.chain[35].block_hash);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

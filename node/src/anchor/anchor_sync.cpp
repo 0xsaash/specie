@@ -18,6 +18,7 @@ namespace specie::anchor {
 
 namespace {
 constexpr int64_t kReorgRescanWindow = 24;
+constexpr int64_t kMaxReingestWindow = 144;
 }
 
 void AnchorSyncer::NoteIngested(const AnchorKey& k, int64_t btc_height) {
@@ -31,14 +32,18 @@ void AnchorSyncer::UnnoteIngested(const AnchorKey& k) {
 // Advances the tracked chain and returns anchors that just became fully verified.
 std::vector<SurfacedAnchor> AnchorSyncer::Poll(BitcoinSource& src) {
   const int64_t tip = src.GetTipHeight();
-  const int64_t window_start = std::max(m_chain.CheckpointHeight() + 1, m_high_water - kReorgRescanWindow + 1);
-  const int64_t start = m_reingest_floor == kNoReingest
-                            ? window_start
-                            : std::max(m_chain.CheckpointHeight() + 1, std::min(window_start, m_reingest_floor));
+  const int64_t window_start = std::max(m_chain.CheckpointHeight() + 1, m_high_water - m_rescan_window + 1);
+  const int64_t min_reingest_start = std::max(m_chain.CheckpointHeight() + 1, m_high_water - kMaxReingestWindow + 1);
+  const int64_t bounded_reingest =
+      m_reingest_floor == kNoReingest ? kNoReingest : std::max(min_reingest_start, m_reingest_floor);
+  const int64_t start = bounded_reingest == kNoReingest ? window_start : std::min(window_start, bounded_reingest);
   for (auto it = m_ingested.begin(); it != m_ingested.end();)
     it = (it->second < start) ? m_ingested.erase(it) : std::next(it);
   const int64_t poll_start_high = m_high_water;
+  const int64_t poll_start_tip = m_chain.TipHeight();
   int new_fetched = 0;
+  bool saw_no_parent_at_start = false;
+  bool linked_any = false;
   m_last_poll_fetch_failures = 0;
   m_last_poll_fetch_reason.clear();
   m_last_poll_fetch_height = -1;
@@ -62,11 +67,18 @@ std::vector<SurfacedAnchor> AnchorSyncer::Poll(BitcoinSource& src) {
     }
     const auto acc = m_chain.AddHeader(blk->header);
     if (acc == spv::SpvHeaderChain::Accept::NoParent) {
+      if (h == start)
+        saw_no_parent_at_start = true;
       if (h > m_high_water)
         break;
       continue;
     }
     if (acc == spv::SpvHeaderChain::Accept::Accepted || acc == spv::SpvHeaderChain::Accept::Duplicate) {
+      if (acc == spv::SpvHeaderChain::Accept::Accepted) {
+        linked_any = true;
+        if (m_chain.TipHeight() > m_high_water)
+          m_high_water = m_chain.TipHeight();
+      }
       for (const auto& fa : blk->anchors) {
         const AnchorKey key{blk->block_hash, fa.txid};
         if (m_ingested.count(key) || m_pending_keys.count(key))
@@ -91,15 +103,21 @@ std::vector<SurfacedAnchor> AnchorSyncer::Poll(BitcoinSource& src) {
             Pending{fa.anchor, fa.txid, blk->block_hash, fa.merkle_branch, fa.merkle_position, fa.raw_tx, blk->header});
       }
     }
-    if (acc == spv::SpvHeaderChain::Accept::BadPoW || acc == spv::SpvHeaderChain::Accept::BadBits)
+    if (acc == spv::SpvHeaderChain::Accept::BadPoW || acc == spv::SpvHeaderChain::Accept::BadBits ||
+        acc == spv::SpvHeaderChain::Accept::BadTime || acc == spv::SpvHeaderChain::Accept::BadVersion) {
       m_last_bad_header_height = h;
-    if (h > poll_start_high && ++new_fetched >= m_max_new_per_poll && m_max_new_per_poll > 0) {
-      if (h > m_high_water)
-        m_high_water = h;
-      break;
     }
-    if (h > m_high_water)
-      m_high_water = h;
+    if (h > poll_start_high && ++new_fetched >= m_max_new_per_poll && m_max_new_per_poll > 0)
+      break;
+  }
+
+  // If the chain extended, snap the reorg window back to default; if the start of the window was
+  // unlinked (a deep reorg past the current window), widen exponentially until we hit the fork.
+  if (linked_any || m_chain.TipHeight() > poll_start_tip) {
+    m_rescan_window = kReorgRescanWindow;
+  } else if (saw_no_parent_at_start) {
+    const int64_t max_span = std::max(kReorgRescanWindow, m_high_water - m_chain.CheckpointHeight());
+    m_rescan_window = std::min(max_span, m_rescan_window * 2);
   }
 
   std::vector<SurfacedAnchor> emitted;
@@ -127,6 +145,7 @@ std::vector<SurfacedAnchor> AnchorSyncer::Poll(BitcoinSource& src) {
     m_pending_keys.insert(AnchorKey{p.block_hash, p.txid});
     m_pending_bytes += EntryBytes(p.raw_tx.size(), p.branch.size());
   }
+  const int64_t retire_below = std::max(m_chain.CheckpointHeight() + 1, m_high_water - kMaxReingestWindow + 1);
   int64_t next_floor = kNoReingest;
   for (auto it = m_reingest_targets.begin(); it != m_reingest_targets.end();) {
     const auto d = m_chain.Depth(it->first);
@@ -135,6 +154,10 @@ std::vector<SurfacedAnchor> AnchorSyncer::Poll(BitcoinSource& src) {
       continue;
     }
     const int64_t hh = m_chain.TipHeight() - *d + 1;
+    if (hh < retire_below) {
+      it = m_reingest_targets.erase(it);
+      continue;
+    }
     if (hh >= 1 && hh < next_floor)
       next_floor = hh;
     ++it;
@@ -143,13 +166,16 @@ std::vector<SurfacedAnchor> AnchorSyncer::Poll(BitcoinSource& src) {
   return emitted;
 }
 
-// True if the anchor needs no retry: the floor rose, or it is already final or not an anchor.
+// True if the anchor needs no retry: floor rose, already final, not an anchor, conflict latched,
+// or mathematically invalid proof/PoW that cannot succeed on retry.
 bool IsAnchorSubmitTerminal(const std::string& status, bool advanced) {
   // spec: rule:btcfinality
-  return advanced || status == "already-final" || status == "no-anchor";
+  return advanced || status == "already-final" || status == "no-anchor" || status == "conflict" ||
+         status == "bad-pow" || status == "not-included";
 }
 
-// Submits a batch and returns the non-terminal anchors to retry, keeping the highest heights.
+// Submits a batch and returns the non-terminal anchors to retry, keeping the lowest heights so
+// far-future spam heights cannot displace honest near-tip anchors.
 std::vector<SurfacedAnchor> SubmitBatch(const std::vector<SurfacedAnchor>& batch,
                                         size_t max_retry,
                                         const std::function<SubmitOutcome(const SurfacedAnchor&)>& submit,
@@ -168,7 +194,7 @@ std::vector<SurfacedAnchor> SubmitBatch(const std::vector<SurfacedAnchor>& batch
   std::vector<size_t> order(keep.size());
   std::iota(order.begin(), order.end(), size_t{0});
   std::partial_sort(order.begin(), order.begin() + max_retry, order.end(), [&](size_t a, size_t b) {
-    return keep[a].verified.anchor.height > keep[b].verified.anchor.height;
+    return keep[a].verified.anchor.height < keep[b].verified.anchor.height;
   });
   std::vector<char> survive(keep.size(), 0);
   for (size_t i = 0; i < max_retry; ++i)
@@ -184,12 +210,13 @@ std::vector<SurfacedAnchor> SubmitBatch(const std::vector<SurfacedAnchor>& batch
   return out;
 }
 
-// Asks the next Poll to re-scan and re-emit an already emitted anchor.
+// Asks the next Poll to re-scan and re-emit an already emitted anchor, bounded to the recent window.
 void AnchorSyncer::RequestReingest(const uint256& block_hash, const uint256& txid) {
   UnnoteIngested(AnchorKey{block_hash, txid});
   if (const auto d = m_chain.Depth(block_hash)) {
     const int64_t height = m_chain.TipHeight() - *d + 1;
-    if (height >= 1) {
+    const int64_t retire_below = std::max(m_chain.CheckpointHeight() + 1, m_high_water - kMaxReingestWindow + 1);
+    if (height >= retire_below) {
       m_reingest_targets.insert(AnchorKey{block_hash, txid});
       if (height < m_reingest_floor)
         m_reingest_floor = height;

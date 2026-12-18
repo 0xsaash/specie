@@ -665,19 +665,56 @@ bool NodeContext::Startup() {
   m_chainstate->UpdateIsInitialBlockDownload();
 
   {
-    uint64_t persisted_floor = 0;
-    if (!m_db->ReadFinalityFloor(persisted_floor) && m_db->HasFinalityFloorKey()) {
+    specie::storage::BlockDB::FinalityFloorRecord persisted_rec;
+    if (!m_db->ReadFinalityFloorRecord(persisted_rec) && m_db->HasFinalityFloorKey()) {
       LOG_ERROR("FATAL: the finality-floor record is present but unreadable/malformed — refusing to run "
                 "with a silently-lowered floor (would accept a below-floor reorg). Delete the derived stores "
                 "and resync: <datadir>/{{coinstate,blockdb,blocks,bridge,frontierstate}}.");
       return false;
     }
-    {
-      AnchorConflict c;
-      if (m_db->ReadAnchorConflict(c.height, c.our_id, c.anchored_id, c.btc_txid)) {
-        std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
-        m_anchor_conflict = c;
+    const uint64_t persisted_floor = persisted_rec.height;
+    if (persisted_floor > 0 && persisted_rec.has_identity) {
+      LOCK(::cs_main);
+      const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+      const int64_t tip_h = tip ? tip->nHeight : -1;
+      const ::CBlockIndex* floor_idx = (tip_h >= static_cast<int64_t>(persisted_floor))
+                                           ? m_chainstate->GetBlockAtHeight(static_cast<int>(persisted_floor))
+                                           : nullptr;
+      bool matches = false;
+      if (floor_idx) {
+        std::array<uint8_t, 32> actual{};
+        std::memcpy(actual.data(), floor_idx->GetBlockHash().data(), 32);
+        matches = (actual == persisted_rec.block_hash);
       }
+      if (!matches) {
+        LOG_ERROR("FATAL: persisted finality floor height {} does not match the recovered active chain "
+                  "(tip height {}) — refusing startup (local integrity fault).",
+                  persisted_floor,
+                  tip_h);
+        return false;
+      }
+    }
+    {
+      std::vector<specie::storage::BlockDB::AnchorConflictRecord> stored;
+      if (m_db->ReadAnchorConflicts(stored)) {
+        std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
+        m_anchor_conflicts.clear();
+        for (const auto& rec : stored) {
+          m_anchor_conflicts.push_back(AnchorConflict{rec.height, rec.our_id, rec.anchored_id, rec.btc_txid});
+        }
+      }
+    }
+    {
+      LOCK(::cs_main);
+      if (persisted_rec.has_btc_anchor) {
+        m_floor_has_btc_anchor = true;
+        m_floor_btc_block_height = persisted_rec.btc_block_height;
+        std::memcpy(m_floor_btc_block_hash.begin(), persisted_rec.btc_block_hash.data(), 32);
+        std::memcpy(m_floor_btc_txid.begin(), persisted_rec.btc_txid.data(), 32);
+        m_floor_btc_min_confs = IsRegtest() ? 1 : 6;
+      }
+      RestorePersistedBtcSpvLocked();
+      UpdateFloorBackingLocked();
     }
     const uint64_t ws_floor = m_params.GetConsensus().nAnchorFloorHeight;
     const std::array<uint8_t, 48>& ws_root = m_params.GetConsensus().anchorFloorRoot;
@@ -1185,6 +1222,42 @@ std::optional<std::string> NodeContext::AnchorIdHexAt(uint64_t height) const {
   return HexStr(*id);
 }
 
+std::optional<NodeContext::AnchorSnapshot> NodeContext::GetAnchorSnapshot(int confs, std::string* err_out) const {
+  if (!m_chainstate) {
+    if (err_out)
+      *err_out = "No chainstate";
+    return std::nullopt;
+  }
+  LOCK(::cs_main);
+  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+  if (!tip) {
+    if (err_out)
+      *err_out = "No chain tip";
+    return std::nullopt;
+  }
+  const int64_t H = static_cast<int64_t>(tip->nHeight) - confs;
+  if (H < 0) {
+    if (err_out)
+      *err_out =
+          "chain too short to anchor " + std::to_string(confs) + " deep (tip=" + std::to_string(tip->nHeight) + ")";
+    return std::nullopt;
+  }
+  const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(H));
+  if (!idx) {
+    if (err_out)
+      *err_out = "could not obtain the header id at H";
+    return std::nullopt;
+  }
+  specie::anchor::AnchorId id{};
+  std::memcpy(id.data(), idx->GetBlockHash().data(), 32);
+  AnchorSnapshot snap;
+  snap.tip = tip->nHeight;
+  snap.height = H;
+  snap.id_hex = HexStr(id);
+  snap.magic = AnchorMagic();
+  return snap;
+}
+
 uint64_t NodeContext::FinalityFloor() const {
   if (!m_chainstate)
     return 0;
@@ -1193,34 +1266,151 @@ uint64_t NodeContext::FinalityFloor() const {
   return f > 0 ? static_cast<uint64_t>(f) : 0;
 }
 
-bool NodeContext::RaiseFinalityFloor(uint64_t height, const specie::anchor::AnchorId& expected_id) {
+NodeContext::FloorRaiseResult NodeContext::RaiseFinalityFloorLocked(uint64_t height,
+                                                                    const specie::anchor::AnchorId& expected_id,
+                                                                    const std::optional<int64_t>& btc_block_height,
+                                                                    const std::optional<uint256>& btc_block_hash,
+                                                                    const std::optional<uint256>& btc_txid,
+                                                                    int min_confs) {
   if (!m_chainstate)
-    return false;
-  LOCK(::cs_main);
+    return FloorRaiseResult::RacedOrIneligible;
   const ::CBlockIndex* tip = m_chainstate->ActiveTip();
   if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
-    return false;
+    return FloorRaiseResult::RacedOrIneligible;
   const int64_t cur = m_chainstate->FinalityFloor();
   if (static_cast<int64_t>(height) <= cur)
-    return false;
+    return FloorRaiseResult::AlreadyFinal;
   // spec: def:btcanchor
   const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(height));
   if (!idx)
-    return false;
+    return FloorRaiseResult::RacedOrIneligible;
   specie::anchor::AnchorId cur_id{};
   std::memcpy(cur_id.data(), idx->GetBlockHash().data(), 32);
   if (cur_id != expected_id)
-    return false;
-  if (m_db && !m_db->WriteFinalityFloor(height))
-    return false;
+    return FloorRaiseResult::RacedOrIneligible;
+
+  specie::storage::BlockDB::FinalityFloorRecord rec;
+  rec.height = height;
+  rec.has_identity = true;
+  rec.block_hash = cur_id;
+  if (btc_block_hash) {
+    rec.has_btc_anchor = true;
+    rec.btc_block_height = btc_block_height.value_or(0);
+    std::memcpy(rec.btc_block_hash.data(), btc_block_hash->begin(), 32);
+    if (btc_txid)
+      std::memcpy(rec.btc_txid.data(), btc_txid->begin(), 32);
+  }
+  if (m_db && !m_db->WriteFinalityFloorRecord(rec)) {
+    LOG_ERROR("FATAL: failed to persist finality-floor raise to height {} — storage error; keeping floor at {}",
+              height,
+              cur);
+    return FloorRaiseResult::StorageError;
+  }
   m_chainstate->SetFinalityFloor(static_cast<int64_t>(height));
-  return true;
+  if (btc_block_hash) {
+    m_floor_has_btc_anchor = true;
+    m_floor_btc_block_height = btc_block_height.value_or(0);
+    m_floor_btc_block_hash = *btc_block_hash;
+    m_floor_btc_txid = btc_txid.value_or(uint256{});
+    m_floor_btc_min_confs = min_confs > 0 ? min_confs : (IsRegtest() ? 1 : 6);
+    m_floor_unbacked = false;
+  }
+  return FloorRaiseResult::Raised;
+}
+
+NodeContext::FloorRaiseResult NodeContext::RaiseFinalityFloorEx(uint64_t height,
+                                                                const specie::anchor::AnchorId& expected_id) {
+  if (!m_chainstate)
+    return FloorRaiseResult::RacedOrIneligible;
+  LOCK(::cs_main);
+  return RaiseFinalityFloorLocked(height, expected_id, std::nullopt, std::nullopt, std::nullopt, 6);
+}
+
+bool NodeContext::RaiseFinalityFloor(uint64_t height, const specie::anchor::AnchorId& expected_id) {
+  return RaiseFinalityFloorEx(height, expected_id) == FloorRaiseResult::Raised;
+}
+
+NodeContext::FloorRaiseResult NodeContext::RaiseFinalityFloorForBtcAnchorEx(uint64_t height,
+                                                                            const specie::anchor::AnchorId& expected_id,
+                                                                            const uint256& btc_block_hash,
+                                                                            const uint256& btc_txid,
+                                                                            int min_confs) {
+  if (!m_chainstate)
+    return FloorRaiseResult::RacedOrIneligible;
+  LOCK(::cs_main);
+  if (!m_btc_spv)
+    return FloorRaiseResult::RacedOrIneligible;
+  const auto depth = m_btc_spv->Depth(btc_block_hash);
+  if (!depth || *depth < static_cast<int64_t>(min_confs))
+    return FloorRaiseResult::RacedOrIneligible;
+
+  // spec: rule:btcfinality
+  // Settled-chain and successor-work gates: refuse to raise the irreversible finality floor
+  // while a heavier known header branch forks below H or while successor work is insufficient.
+  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+  const int64_t tip_h = tip ? tip->nHeight : -1;
+  if (!tip || tip_h < 0 || height > static_cast<uint64_t>(tip_h) ||
+      static_cast<uint64_t>(tip_h) - height < static_cast<uint64_t>(specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH))
+    return FloorRaiseResult::RacedOrIneligible;
+
+  const ::CBlockIndex* best_hdr = m_chainstate->GetBestHeader();
+  if (best_hdr && best_hdr != tip && best_hdr->nChainWork > tip->nChainWork) {
+    const ::CBlockIndex* fork = ::LastCommonAncestor(tip, best_hdr);
+    if (!fork || static_cast<uint64_t>(fork->nHeight) < height)
+      return FloorRaiseResult::AwaitingSync;
+  }
+
+  const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(height));
+  if (!idx)
+    return FloorRaiseResult::RacedOrIneligible;
+  // Require the successors above H to carry at least half of k full-difficulty blocks of work so
+  // ASERT-decayed cheap successors on a stale/eclipsed fork cannot satisfy the depth gate.
+  const arith_uint256 block_h_work =
+      idx->pprev ? arith_uint256(idx->nChainWork - idx->pprev->nChainWork) : idx->nChainWork;
+  const arith_uint256 succ_work(tip->nChainWork - idx->nChainWork);
+  if (succ_work < block_h_work * (specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH / 2))
+    return FloorRaiseResult::AwaitingSync;
+
+  const auto btc_h = m_btc_spv->HeightOf(btc_block_hash);
+  return RaiseFinalityFloorLocked(height, expected_id, btc_h, btc_block_hash, btc_txid, min_confs);
 }
 
 bool NodeContext::RaiseFinalityFloorForBtcAnchor(uint64_t height,
                                                  const specie::anchor::AnchorId& expected_id,
                                                  const uint256& btc_block_hash,
                                                  int min_confs) {
+  return RaiseFinalityFloorForBtcAnchorEx(height, expected_id, btc_block_hash, uint256{}, min_confs) ==
+         FloorRaiseResult::Raised;
+}
+
+void NodeContext::RecordAnchorConflict(const AnchorConflict& c) {
+  static constexpr size_t kMaxConflicts = 256;
+  std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
+  for (const auto& existing : m_anchor_conflicts) {
+    if (existing.height == c.height && existing.anchored_id == c.anchored_id && existing.btc_txid == c.btc_txid)
+      return;
+  }
+  if (m_anchor_conflicts.size() >= kMaxConflicts)
+    return;
+  m_anchor_conflicts.push_back(c);
+  if (m_db) {
+    std::vector<specie::storage::BlockDB::AnchorConflictRecord> to_write;
+    to_write.reserve(m_anchor_conflicts.size());
+    for (const auto& e : m_anchor_conflicts)
+      to_write.push_back({e.height, e.our_id, e.anchored_id, e.btc_txid});
+    if (!m_db->WriteAnchorConflicts(to_write)) {
+      LOG_ERROR("ANCHOR CONFLICT at Specie height {}: durable persist FAILED — the alert is retained in "
+                "memory for this session but would be LOST on restart; investigate storage.",
+                c.height);
+    }
+  }
+}
+
+bool NodeContext::RecordAnchorConflictIfStillConflicting(uint64_t height,
+                                                         const specie::anchor::AnchorId& anchored_id,
+                                                         const uint256& btc_txid,
+                                                         const uint256& btc_block_hash,
+                                                         int min_confs) {
   if (!m_chainstate)
     return false;
   LOCK(::cs_main);
@@ -1229,43 +1419,113 @@ bool NodeContext::RaiseFinalityFloorForBtcAnchor(uint64_t height,
   const auto depth = m_btc_spv->Depth(btc_block_hash);
   if (!depth || *depth < static_cast<int64_t>(min_confs))
     return false;
-
-  // spec: rule:btcfinality
   const ::CBlockIndex* tip = m_chainstate->ActiveTip();
-  const int64_t tip_h = tip ? tip->nHeight : -1;
-  if (tip_h < 0 || height > static_cast<uint64_t>(tip_h) ||
-      static_cast<uint64_t>(tip_h) - height < static_cast<uint64_t>(specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH))
+  if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
+    return false;
+  const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(height));
+  if (!idx)
+    return false;
+  specie::anchor::AnchorId cur_id{};
+  std::memcpy(cur_id.data(), idx->GetBlockHash().data(), 32);
+  if (cur_id == anchored_id)
     return false;
 
-  return RaiseFinalityFloor(height, expected_id);
-}
-
-void NodeContext::RecordAnchorConflict(const AnchorConflict& c) {
-  std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
-  m_anchor_conflict = c;
-  if (m_db && !m_db->WriteAnchorConflict(c.height, c.our_id, c.anchored_id, c.btc_txid)) {
-    LOG_ERROR("ANCHOR CONFLICT at Specie height {}: durable persist FAILED — the alert is retained in "
-              "memory for this session but would be LOST on restart; investigate storage.",
-              c.height);
-  }
+  AnchorConflict c;
+  c.height = height;
+  c.our_id = cur_id;
+  c.anchored_id = anchored_id;
+  std::memcpy(c.btc_txid.data(), btc_txid.begin(), 32);
+  RecordAnchorConflict(c);
+  return true;
 }
 
 std::optional<NodeContext::AnchorConflict> NodeContext::GetAnchorConflict() const {
   std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
-  return m_anchor_conflict;
+  if (m_anchor_conflicts.empty())
+    return std::nullopt;
+  return m_anchor_conflicts.front();
+}
+
+std::vector<NodeContext::AnchorConflict> NodeContext::GetAnchorConflicts() const {
+  std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
+  return m_anchor_conflicts;
 }
 
 NodeContext::ClearOutcome NodeContext::ClearAnchorConflict(std::optional<uint64_t> only_if_height) {
   std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
-  if (!m_anchor_conflict)
-    return {false, false, 0, false};
-  const uint64_t h = m_anchor_conflict->height;
-  if (only_if_height && *only_if_height != h)
-    return {false, true, h, false};
-  if (m_db && !m_db->EraseAnchorConflict())
-    return {false, true, h, true};
-  m_anchor_conflict.reset();
-  return {true, true, h, false};
+  if (m_anchor_conflicts.empty())
+    return {false, false, 0, false, 0};
+  const uint64_t first_h = m_anchor_conflicts.front().height;
+  std::vector<AnchorConflict> remaining;
+  bool removed_any = false;
+  for (const auto& c : m_anchor_conflicts) {
+    if (!only_if_height || c.height == *only_if_height) {
+      removed_any = true;
+    } else {
+      remaining.push_back(c);
+    }
+  }
+  if (!removed_any)
+    return {false, true, first_h, false, m_anchor_conflicts.size()};
+
+  if (m_db) {
+    std::vector<specie::storage::BlockDB::AnchorConflictRecord> to_write;
+    to_write.reserve(remaining.size());
+    for (const auto& e : remaining)
+      to_write.push_back({e.height, e.our_id, e.anchored_id, e.btc_txid});
+    if (!m_db->WriteAnchorConflicts(to_write))
+      return {false, true, first_h, true, m_anchor_conflicts.size()};
+  }
+  m_anchor_conflicts = std::move(remaining);
+  return {true, true, only_if_height.value_or(first_h), false, m_anchor_conflicts.size()};
+}
+
+void NodeContext::UpdateFloorBackingLocked() {
+  if (!m_floor_has_btc_anchor) {
+    m_floor_unbacked = false;
+    return;
+  }
+  if (!m_btc_spv)
+    return;
+  const int need = IsRegtest() ? std::max(1, m_floor_btc_min_confs) : std::max(6, m_floor_btc_min_confs);
+  if (m_btc_spv->TipHeight() < m_floor_btc_block_height + need - 1)
+    return;
+  const auto d = m_btc_spv->Depth(m_floor_btc_block_hash);
+  if (!d || *d < need) {
+    if (!m_floor_unbacked) {
+      LOG_ERROR("FINALITY FLOOR UNBACKED: justifying Bitcoin anchor block {} (height {}) is no longer buried {} deep "
+                "on the tracked Bitcoin chain — floor is NOT lowered; investigate.",
+                m_floor_btc_block_hash.GetHex(),
+                m_floor_btc_block_height,
+                need);
+    }
+    m_floor_unbacked = true;
+  } else {
+    m_floor_unbacked = false;
+  }
+}
+
+void NodeContext::RestorePersistedBtcSpvLocked() {
+  if (!m_btc_spv || !m_db)
+    return;
+  std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> persisted;
+  m_db->ReadBtcSpvHeaders(persisted);
+  if (persisted.empty())
+    return;
+  const int64_t now = GetTime<std::chrono::seconds>().count();
+  size_t replayed = 0;
+  for (const auto& rec : persisted) {
+    if (rec.height <= m_btc_spv->CheckpointHeight())
+      continue;
+    const auto hdr = specie::spv::BtcHeaderFromBytes(rec.header);
+    if (!hdr)
+      continue;
+    if (m_btc_spv->AddHeader(*hdr, now) == specie::spv::SpvHeaderChain::Accept::Accepted)
+      ++replayed;
+  }
+  if (replayed > 0) {
+    LOG_INFO("Bitcoin-anchoring: restored {} persisted SPV header(s); tip height {}", replayed, m_btc_spv->TipHeight());
+  }
 }
 
 void NodeContext::ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoint,
@@ -1274,6 +1534,20 @@ void NodeContext::ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoi
   LOCK(::cs_main);
   m_btc_spv = std::make_unique<specie::spv::SpvHeaderChain>(checkpoint, checkpoint_height, params);
   m_btc_anchor_powlimit = params.pow_limit;
+  RestorePersistedBtcSpvLocked();
+  UpdateFloorBackingLocked();
+}
+
+specie::anchor::AnchorMagic NodeContext::AnchorMagic() const {
+  switch (m_params.GetChainType()) {
+  case specie::chainstate::ChainType::MAIN:
+    return specie::anchor::ANCHOR_MAGIC_MAINNET;
+  case specie::chainstate::ChainType::TESTNET:
+    return specie::anchor::ANCHOR_MAGIC_TESTNET;
+  case specie::chainstate::ChainType::REGTEST:
+    return specie::anchor::ANCHOR_MAGIC_REGTEST;
+  }
+  std::abort();
 }
 
 uint256 NodeContext::BtcAnchorPowLimit() const {
@@ -1285,15 +1559,38 @@ int64_t NodeContext::SubmitBtcHeaders(const std::vector<specie::spv::BtcHeader>&
   LOCK(::cs_main);
   if (!m_btc_spv)
     return -1;
+  const int64_t now = GetTime<std::chrono::seconds>().count();
   int64_t accepted = 0;
+  std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> to_persist;
   for (const auto& h : headers) {
-    const auto acc = m_btc_spv->AddHeader(h);
-    if (acc == specie::spv::SpvHeaderChain::Accept::Accepted || acc == specie::spv::SpvHeaderChain::Accept::Duplicate) {
+    const auto acc = m_btc_spv->AddHeader(h, now);
+    if (acc == specie::spv::SpvHeaderChain::Accept::Accepted) {
+      ++accepted;
+      if (m_db) {
+        const uint256 hh = h.Hash();
+        if (const auto height = m_btc_spv->HeightOf(hh)) {
+          specie::storage::BlockDB::BtcSpvHeaderRecord rec;
+          rec.height = *height;
+          std::memcpy(rec.hash.data(), hh.begin(), 32);
+          const auto bytes = specie::spv::BtcHeaderToBytes(h);
+          if (bytes.size() == 80) {
+            std::memcpy(rec.header.data(), bytes.data(), 80);
+            to_persist.push_back(rec);
+          }
+        }
+      }
+      continue;
+    }
+    if (acc == specie::spv::SpvHeaderChain::Accept::Duplicate) {
       ++accepted;
       continue;
     }
     break;
   }
+  if (m_db && !to_persist.empty() && !m_db->WriteBtcSpvHeaders(to_persist)) {
+    LOG_ERROR("Bitcoin-anchoring: failed to persist {} SPV header(s) to BlockDB", to_persist.size());
+  }
+  UpdateFloorBackingLocked();
   return accepted;
 }
 
@@ -1309,9 +1606,61 @@ int64_t NodeContext::BtcAnchorTipHeight() const {
   return m_btc_spv ? m_btc_spv->TipHeight() : -1;
 }
 
+uint32_t NodeContext::BtcAnchorTipTime() const {
+  LOCK(::cs_main);
+  return m_btc_spv ? m_btc_spv->TipTime() : 0;
+}
+
 uint256 NodeContext::BtcAnchorTipHash() const {
   LOCK(::cs_main);
   return m_btc_spv ? m_btc_spv->Tip() : uint256();
+}
+
+int64_t NodeContext::BtcAnchorCheckpointHeight() const {
+  LOCK(::cs_main);
+  return m_btc_spv ? m_btc_spv->CheckpointHeight() : -1;
+}
+
+uint256 NodeContext::BtcAnchorCheckpointHash() const {
+  LOCK(::cs_main);
+  return m_btc_spv ? m_btc_spv->CheckpointHash() : uint256();
+}
+
+bool NodeContext::BtcAnchorCaughtUp() const {
+  LOCK(::cs_main);
+  if (!m_btc_spv)
+    return false;
+  const int64_t now = GetTime<std::chrono::seconds>().count();
+  const int64_t tip_time = static_cast<int64_t>(m_btc_spv->TipTime());
+  static constexpr int64_t kCaughtUpWindowSeconds = 6 * 60 * 60;
+  return tip_time > 0 && now - tip_time <= kCaughtUpWindowSeconds;
+}
+
+std::string NodeContext::BtcFloorBackingStatus() const {
+  LOCK(::cs_main);
+  if (!m_floor_has_btc_anchor)
+    return "none";
+  if (!m_btc_spv)
+    return "unconfigured";
+  const int need = IsRegtest() ? std::max(1, m_floor_btc_min_confs) : std::max(6, m_floor_btc_min_confs);
+  if (m_btc_spv->TipHeight() < m_floor_btc_block_height + need - 1)
+    return "awaiting-spv-catchup";
+  return m_floor_unbacked ? "unbacked" : "backed";
+}
+
+bool NodeContext::IsFloorUnbacked() const {
+  LOCK(::cs_main);
+  return m_floor_unbacked;
+}
+
+std::optional<NodeContext::FloorRefusedInfo> NodeContext::GetFloorRefusedBranch() const {
+  if (!m_chainstate)
+    return std::nullopt;
+  LOCK(::cs_main);
+  const auto br = m_chainstate->GetFloorRefusedBranch();
+  if (!br)
+    return std::nullopt;
+  return FloorRefusedInfo{br->tip_hash.GetHex(), br->tip_height, br->fork_height};
 }
 
 int NodeContext::BestHeaderHeight() const {

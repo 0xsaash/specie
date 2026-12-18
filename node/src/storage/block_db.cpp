@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <span>
 
@@ -40,6 +41,13 @@ std::string FinalityFloorKey() {
 }
 std::string AnchorConflictKey() {
   return std::string("AC");
+}
+std::string BtcSpvHeaderKey(uint64_t height, std::span<const uint8_t> hash32) {
+  std::string k(1, 'S');
+  for (int i = 7; i >= 0; --i)
+    k.push_back(static_cast<char>((height >> (8 * i)) & 0xff));
+  k.append(reinterpret_cast<const char*>(hash32.data()), hash32.size());
+  return k;
 }
 
 std::string IndexKey(std::span<const uint8_t> h) {
@@ -368,10 +376,32 @@ void BlockDB::ClearPendingConnect() {
   m_impl->db.Erase(PendingKey(), true);
 }
 
-bool BlockDB::WriteFinalityFloor(uint64_t height) {
-  Bytes v(8);
+namespace {
+constexpr uint64_t kMaxValidFloorHeight = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+constexpr size_t kRichFloorBytes = 8 + 32 + 8 + 32 + 32;   // 112 bytes
+constexpr size_t kSingleConflictBytes = 8 + 32 + 32 + 32;  // 104 bytes
+constexpr size_t kMaxPersistedConflicts = 256;
+
+bool IsAllZero32(const std::array<uint8_t, 32>& a) {
+  return std::all_of(a.begin(), a.end(), [](uint8_t b) { return b == 0; });
+}
+}
+
+bool BlockDB::WriteFinalityFloorRecord(const FinalityFloorRecord& rec) {
+  if (rec.height > kMaxValidFloorHeight)
+    return false;
+  Bytes v(kRichFloorBytes, 0);
   for (int i = 0; i < 8; ++i)
-    v[i] = (height >> (8 * i)) & 0xff;
+    v[i] = (rec.height >> (8 * i)) & 0xff;
+  if (rec.has_identity)
+    std::memcpy(v.data() + 8, rec.block_hash.data(), 32);
+  if (rec.has_btc_anchor) {
+    const uint64_t bh = rec.btc_block_height >= 0 ? static_cast<uint64_t>(rec.btc_block_height) : 0;
+    for (int i = 0; i < 8; ++i)
+      v[40 + i] = (bh >> (8 * i)) & 0xff;
+    std::memcpy(v.data() + 48, rec.btc_block_hash.data(), 32);
+    std::memcpy(v.data() + 80, rec.btc_txid.data(), 32);
+  }
   try {
     if (m_test_fail_writes)
       throw dbwrapper_error("BlockDB: injected finality-floor write failure (test)");
@@ -382,13 +412,40 @@ bool BlockDB::WriteFinalityFloor(uint64_t height) {
   return true;
 }
 
-bool BlockDB::ReadFinalityFloor(uint64_t& height) const {
+bool BlockDB::ReadFinalityFloorRecord(FinalityFloorRecord& out) const {
+  out = FinalityFloorRecord{};
   Bytes v;
-  if (!m_impl->db.Read(FinalityFloorKey(), v) || v.size() != 8)
+  if (!m_impl->db.Read(FinalityFloorKey(), v) || v.size() != kRichFloorBytes)
     return false;
-  height = 0;
+  uint64_t h = 0;
   for (int i = 0; i < 8; ++i)
-    height |= uint64_t(v[i]) << (8 * i);
+    h |= uint64_t(v[i]) << (8 * i);
+  if (h > kMaxValidFloorHeight)
+    return false;
+  out.height = h;
+  std::memcpy(out.block_hash.data(), v.data() + 8, 32);
+  out.has_identity = !IsAllZero32(out.block_hash);
+  uint64_t bh = 0;
+  for (int i = 0; i < 8; ++i)
+    bh |= uint64_t(v[40 + i]) << (8 * i);
+  out.btc_block_height = bh <= kMaxValidFloorHeight ? static_cast<int64_t>(bh) : 0;
+  std::memcpy(out.btc_block_hash.data(), v.data() + 48, 32);
+  std::memcpy(out.btc_txid.data(), v.data() + 80, 32);
+  out.has_btc_anchor = !IsAllZero32(out.btc_block_hash);
+  return true;
+}
+
+bool BlockDB::WriteFinalityFloor(uint64_t height) {
+  FinalityFloorRecord rec;
+  rec.height = height;
+  return WriteFinalityFloorRecord(rec);
+}
+
+bool BlockDB::ReadFinalityFloor(uint64_t& height) const {
+  FinalityFloorRecord rec;
+  if (!ReadFinalityFloorRecord(rec))
+    return false;
+  height = rec.height;
   return true;
 }
 
@@ -396,18 +453,23 @@ bool BlockDB::HasFinalityFloorKey() const {
   return m_impl->db.Exists(FinalityFloorKey());
 }
 
-bool BlockDB::WriteAnchorConflict(uint64_t height,
-                                  std::span<const uint8_t> our_id32,
-                                  std::span<const uint8_t> anchored_id32,
-                                  std::span<const uint8_t> btc_txid32) {
-  if (our_id32.size() != 32 || anchored_id32.size() != 32 || btc_txid32.size() != 32)
-    return false;
-  Bytes v(8);
-  for (int i = 0; i < 8; ++i)
-    v[i] = (height >> (8 * i)) & 0xff;
-  v.insert(v.end(), our_id32.begin(), our_id32.end());
-  v.insert(v.end(), anchored_id32.begin(), anchored_id32.end());
-  v.insert(v.end(), btc_txid32.begin(), btc_txid32.end());
+bool BlockDB::WriteAnchorConflicts(const std::vector<AnchorConflictRecord>& list) {
+  if (list.empty())
+    return EraseAnchorConflict();
+  const size_t n = std::min(list.size(), kMaxPersistedConflicts);
+  Bytes v;
+  v.reserve(4 + n * kSingleConflictBytes);
+  const uint32_t count = static_cast<uint32_t>(n);
+  for (int i = 0; i < 4; ++i)
+    v.push_back(static_cast<unsigned char>((count >> (8 * i)) & 0xff));
+  for (size_t idx = 0; idx < n; ++idx) {
+    const auto& c = list[idx];
+    for (int i = 0; i < 8; ++i)
+      v.push_back(static_cast<unsigned char>((c.height >> (8 * i)) & 0xff));
+    v.insert(v.end(), c.our_id.begin(), c.our_id.end());
+    v.insert(v.end(), c.anchored_id.begin(), c.anchored_id.end());
+    v.insert(v.end(), c.btc_txid.begin(), c.btc_txid.end());
+  }
   try {
     if (m_test_fail_writes)
       throw dbwrapper_error("BlockDB: injected anchor-conflict write failure (test)");
@@ -420,19 +482,59 @@ bool BlockDB::WriteAnchorConflict(uint64_t height,
   return true;
 }
 
+bool BlockDB::ReadAnchorConflicts(std::vector<AnchorConflictRecord>& out) const {
+  out.clear();
+  Bytes v;
+  if (!m_impl->db.Read(AnchorConflictKey(), v))
+    return false;
+  auto read_one = [&](size_t off) -> AnchorConflictRecord {
+    AnchorConflictRecord rec;
+    rec.height = 0;
+    for (int i = 0; i < 8; ++i)
+      rec.height |= uint64_t(v[off + i]) << (8 * i);
+    std::copy_n(v.begin() + static_cast<std::ptrdiff_t>(off + 8), 32, rec.our_id.begin());
+    std::copy_n(v.begin() + static_cast<std::ptrdiff_t>(off + 40), 32, rec.anchored_id.begin());
+    std::copy_n(v.begin() + static_cast<std::ptrdiff_t>(off + 72), 32, rec.btc_txid.begin());
+    return rec;
+  };
+  if (v.size() < 4)
+    return false;
+  uint32_t count = 0;
+  for (int i = 0; i < 4; ++i)
+    count |= uint32_t(v[i]) << (8 * i);
+  if (count == 0 || count > kMaxPersistedConflicts || v.size() != 4 + size_t(count) * kSingleConflictBytes)
+    return false;
+  out.reserve(count);
+  for (uint32_t idx = 0; idx < count; ++idx)
+    out.push_back(read_one(4 + size_t(idx) * kSingleConflictBytes));
+  return true;
+}
+
+bool BlockDB::WriteAnchorConflict(uint64_t height,
+                                  std::span<const uint8_t> our_id32,
+                                  std::span<const uint8_t> anchored_id32,
+                                  std::span<const uint8_t> btc_txid32) {
+  if (our_id32.size() != 32 || anchored_id32.size() != 32 || btc_txid32.size() != 32)
+    return false;
+  AnchorConflictRecord rec;
+  rec.height = height;
+  std::memcpy(rec.our_id.data(), our_id32.data(), 32);
+  std::memcpy(rec.anchored_id.data(), anchored_id32.data(), 32);
+  std::memcpy(rec.btc_txid.data(), btc_txid32.data(), 32);
+  return WriteAnchorConflicts({rec});
+}
+
 bool BlockDB::ReadAnchorConflict(uint64_t& height,
                                  std::array<uint8_t, 32>& our_id,
                                  std::array<uint8_t, 32>& anchored_id,
                                  std::array<uint8_t, 32>& btc_txid) const {
-  Bytes v;
-  if (!m_impl->db.Read(AnchorConflictKey(), v) || v.size() != 104)
+  std::vector<AnchorConflictRecord> list;
+  if (!ReadAnchorConflicts(list) || list.empty())
     return false;
-  height = 0;
-  for (int i = 0; i < 8; ++i)
-    height |= uint64_t(v[i]) << (8 * i);
-  std::copy_n(v.begin() + 8, 32, our_id.begin());
-  std::copy_n(v.begin() + 40, 32, anchored_id.begin());
-  std::copy_n(v.begin() + 72, 32, btc_txid.begin());
+  height = list.front().height;
+  our_id = list.front().our_id;
+  anchored_id = list.front().anchored_id;
+  btc_txid = list.front().btc_txid;
   return true;
 }
 
@@ -445,6 +547,51 @@ bool BlockDB::EraseAnchorConflict() {
     return false;
   }
   return true;
+}
+
+bool BlockDB::WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers) {
+  if (headers.empty())
+    return true;
+  try {
+    if (m_test_fail_writes)
+      throw dbwrapper_error("BlockDB: injected SPV header write failure (test)");
+    CDBBatch batch(m_impl->db);
+    for (const auto& rec : headers) {
+      if (rec.height < 0)
+        continue;
+      batch.Write(BtcSpvHeaderKey(static_cast<uint64_t>(rec.height), rec.hash), ToBytes(rec.header));
+    }
+    m_impl->db.WriteBatch(batch, true);
+  } catch (const dbwrapper_error&) {
+    return false;
+  }
+  return true;
+}
+
+void BlockDB::ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const {
+  out.clear();
+  std::unique_ptr<CDBIterator> it(m_impl->db.NewIterator());
+  std::string start(1, 'S');
+  start.append(8 + 32, '\0');
+  it->Seek(start);
+  for (; it->Valid(); it->Next()) {
+    std::string k;
+    if (!it->GetKey(k))
+      continue;
+    if (k.size() != 1 + 8 + 32 || k[0] != 'S')
+      break;
+    Bytes v;
+    if (!it->GetValue(v) || v.size() != 80)
+      continue;
+    BtcSpvHeaderRecord rec;
+    uint64_t h = 0;
+    for (int i = 0; i < 8; ++i)
+      h = (h << 8) | static_cast<uint8_t>(k[1 + i]);
+    rec.height = static_cast<int64_t>(h);
+    std::memcpy(rec.hash.data(), k.data() + 9, 32);
+    std::memcpy(rec.header.data(), v.data(), 80);
+    out.push_back(rec);
+  }
 }
 
 void BlockDB::MarkFailedAtomic(std::span<const uint8_t> block_hash32, std::span<const uint8_t> index_entry) {

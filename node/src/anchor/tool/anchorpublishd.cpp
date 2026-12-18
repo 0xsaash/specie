@@ -99,7 +99,12 @@ int main(int argc, char** argv) {
           throw std::runtime_error("getanchor returned a malformed id: " + id_hex);
         specie::anchor::AnchorId id{};
         std::copy(id_bytes.begin(), id_bytes.end(), id.begin());
-        const std::string txid = btc_rpc.PublishAnchor(static_cast<uint64_t>(H), id);
+        specie::anchor::AnchorMagic magic = specie::anchor::ANCHOR_MAGIC_MAINNET;
+        if (a.exists("magic") && a["magic"].isStr() && a["magic"].get_str().size() == 4) {
+          const std::string m = a["magic"].get_str();
+          std::copy(m.begin(), m.end(), magic.begin());
+        }
+        const std::string txid = btc_rpc.PublishAnchor(static_cast<uint64_t>(H), id, magic);
         std::printf("published specie_height=%lld id=%s -> btc_txid=%s\n", (long long)H, id_hex.c_str(), txid.c_str());
         last_published = H;
       }

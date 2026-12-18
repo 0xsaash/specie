@@ -90,7 +90,21 @@ public:
   // Reads the failed-block set; complete=false means the scan skipped entries.
   void ReadFailedMarks(std::vector<std::array<uint8_t, 32>>& out, bool* complete = nullptr) const;
 
-  // Persists the monotonic Bitcoin-final height; returns false on a database error.
+  // Persists the monotonic Bitcoin-final height together with its Specie block hash and optional
+  // justifying Bitcoin anchor (height, block hash, txid); rejects heights >= 2^63.
+  struct FinalityFloorRecord {
+    uint64_t height{0};
+    bool has_identity{false};
+    std::array<uint8_t, 32> block_hash{};
+    bool has_btc_anchor{false};
+    int64_t btc_block_height{0};
+    std::array<uint8_t, 32> btc_block_hash{};
+    std::array<uint8_t, 32> btc_txid{};
+  };
+  [[nodiscard]] bool WriteFinalityFloorRecord(const FinalityFloorRecord& rec);
+  bool ReadFinalityFloorRecord(FinalityFloorRecord& out) const;
+
+  // Persists the monotonic Bitcoin-final height (legacy bare-height form); false on DB error.
   [[nodiscard]] bool WriteFinalityFloor(uint64_t height);
 
   bool ReadFinalityFloor(uint64_t& height) const;
@@ -98,7 +112,15 @@ public:
   bool HasFinalityFloorKey() const;
 
   // spec: rule:btcfinality
-  // Durably latches a Bitcoin-anchor conflict until an operator clears it; false on error.
+  // Durably latches Bitcoin-anchor conflicts as a bounded list until an operator clears by height.
+  struct AnchorConflictRecord {
+    uint64_t height{0};
+    std::array<uint8_t, 32> our_id{};
+    std::array<uint8_t, 32> anchored_id{};
+    std::array<uint8_t, 32> btc_txid{};
+  };
+  [[nodiscard]] bool WriteAnchorConflicts(const std::vector<AnchorConflictRecord>& list);
+  bool ReadAnchorConflicts(std::vector<AnchorConflictRecord>& out) const;
   [[nodiscard]] bool WriteAnchorConflict(uint64_t height,
                                          std::span<const uint8_t> our_id32,
                                          std::span<const uint8_t> anchored_id32,
@@ -108,6 +130,15 @@ public:
                           std::array<uint8_t, 32>& anchored_id,
                           std::array<uint8_t, 32>& btc_txid) const;
   [[nodiscard]] bool EraseAnchorConflict();
+
+  // Durably persists verified Bitcoin SPV headers so restarts resume from the prior best-work tip.
+  struct BtcSpvHeaderRecord {
+    int64_t height{0};
+    std::array<uint8_t, 32> hash{};
+    std::array<uint8_t, 80> header{};
+  };
+  [[nodiscard]] bool WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers);
+  void ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const;
 
   // Encodes the journal key for a height and block hash.
   static std::string JournalKey(uint64_t height, std::span<const uint8_t> hash32);

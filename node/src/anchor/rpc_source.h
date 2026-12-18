@@ -23,17 +23,20 @@ namespace specie::anchor {
 // Parses a getblock verbosity-2 result and raw header into a SourceBlock; nullopt if header is bad.
 std::optional<SourceBlock> ParseGetBlockResult(const UniValue& block,
                                                const std::vector<uint8_t>& header_bytes,
-                                               int64_t height);
+                                               int64_t height,
+                                               const AnchorMagic& expected_magic = ANCHOR_MAGIC_MAINNET);
 
 // Fetches blocks from a live Bitcoin RPC node; trusted for delivery only.
 class RpcBitcoinSource : public BitcoinSource {
 public:
-  explicit RpcBitcoinSource(BitcoinRpc& rpc) : m_rpc(rpc) {}
+  explicit RpcBitcoinSource(BitcoinRpc& rpc, AnchorMagic expected_magic = ANCHOR_MAGIC_MAINNET)
+      : m_rpc(rpc), m_expected_magic(expected_magic) {}
   int64_t GetTipHeight() override;
   std::optional<SourceBlock> GetBlock(int64_t height) override;
 
 private:
   BitcoinRpc& m_rpc;
+  AnchorMagic m_expected_magic;
 };
 
 }

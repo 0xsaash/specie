@@ -2186,15 +2186,123 @@ BOOST_AUTO_TEST_CASE(anchor_conflict_ack_height_guard_atomic) {
   node.RecordAnchorConflict(c4);
   node.RecordAnchorConflict(c6);
 
-  const auto miss = node.ClearAnchorConflict(4);
-  BOOST_CHECK_MESSAGE(!miss.cleared, "acking the stale height must NOT clear");
-  BOOST_CHECK(miss.had_conflict && miss.latched_height == 6u);
+  // Multi-conflict list: recording c6 does NOT overwrite c4; clearing by height removes only the
+  // specified height while preserving other latched conflicts.
+  const auto miss = node.ClearAnchorConflict(99);
+  BOOST_CHECK_MESSAGE(!miss.cleared, "acking an absent height must NOT clear");
+  BOOST_CHECK(miss.had_conflict && miss.latched_height == 4u && miss.remaining == 2u);
+  BOOST_REQUIRE_EQUAL(node.GetAnchorConflicts().size(), 2u);
+
+  const auto hit4 = node.ClearAnchorConflict(4);
+  BOOST_CHECK(hit4.cleared && hit4.remaining == 1u);
   BOOST_REQUIRE(node.GetAnchorConflict().has_value());
   BOOST_CHECK_EQUAL(node.GetAnchorConflict()->height, 6u);
 
-  const auto hit = node.ClearAnchorConflict(6);
-  BOOST_CHECK(hit.cleared);
+  const auto hit6 = node.ClearAnchorConflict(6);
+  BOOST_CHECK(hit6.cleared && hit6.remaining == 0u);
   BOOST_CHECK(!node.GetAnchorConflict().has_value());
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(finality_floor_rejects_overflow_reconciles_identity_and_tracks_unbacked) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-floor-durability-a2";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 1;
+
+  // 1. On-disk floor >= 2^63 is rejected as malformed.
+  {
+    specie::storage::BlockDB db(dir / "db_overflow");
+    BOOST_CHECK(!db.WriteFinalityFloor(uint64_t{1} << 63));
+    specie::storage::BlockDB::FinalityFloorRecord bad;
+    bad.height = uint64_t{1} << 63;
+    BOOST_CHECK(!db.WriteFinalityFloorRecord(bad));
+  }
+
+  // 2. Storage write failure during RaiseFinalityFloorEx reports StorageError (not RacedOrIneligible).
+  {
+    specie::node::NodeContext node(*params, dir / "storage_err");
+    BOOST_REQUIRE(node.Startup());
+    for (int hh = 1; hh <= 3; ++hh)
+      BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(static_cast<uint64_t>(hh)), owner}}));
+    const auto id3 = node.HeaderIdAtHeight(3);
+    BOOST_REQUIRE(id3.has_value());
+    node.Db().TestSetFailWrites(true);
+    const auto res = node.RaiseFinalityFloorEx(3, *id3);
+    node.Db().TestSetFailWrites(false);
+    BOOST_CHECK(res == specie::node::NodeContext::FloorRaiseResult::StorageError);
+    BOOST_CHECK_EQUAL(node.FinalityFloor(), 0u);
+  }
+
+  // 3. Startup reconciliation refuses a persisted floor whose recorded block hash disagrees with
+  //    the recovered active chain.
+  {
+    const sfs::path rdir = dir / "reconcile_mismatch";
+    {
+      specie::node::NodeContext node(*params, rdir);
+      BOOST_REQUIRE(node.Startup());
+      for (int hh = 1; hh <= 3; ++hh)
+        BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(static_cast<uint64_t>(hh)), owner}}));
+      specie::storage::BlockDB::FinalityFloorRecord rec;
+      rec.height = 3;
+      rec.has_identity = true;
+      rec.block_hash.fill(0xab);  // wrong hash for height 3
+      BOOST_REQUIRE(node.Db().WriteFinalityFloorRecord(rec));
+    }
+    {
+      specie::node::NodeContext node(*params, rdir);
+      BOOST_CHECK_MESSAGE(!node.Startup(), "startup must refuse when persisted floor hash mismatches recovered chain");
+    }
+  }
+
+  // 4. Justifying Bitcoin anchor leaving the tracked Bitcoin chain latches floor_unbacked=true.
+  {
+    const sfs::path udir = dir / "unbacked";
+    specie::node::NodeContext node(*params, udir);
+    BOOST_REQUIRE(node.Startup());
+    for (int hh = 1; hh <= 8; ++hh)
+      BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(static_cast<uint64_t>(hh)), owner}}));
+    const auto id2 = node.HeaderIdAtHeight(2);
+    BOOST_REQUIRE(id2.has_value());
+
+    const uint32_t kEasyBits = 0x2000ffff;
+    arith_uint256 t;
+    t.SetCompact(kEasyBits);
+    const uint256 pl = ArithToUint256(t);
+    auto mine_btc = [&](const uint256& prev, uint32_t tm, uint64_t salt) {
+      specie::spv::BtcHeader h;
+      h.version = 0x20000000;
+      h.hashPrev = prev;
+      h.merkleRoot = ArithToUint256(arith_uint256{salt});
+      h.time = tm;
+      h.bits = kEasyBits;
+      while (!specie::spv::CheckHeaderPoW(h, pl))
+        ++h.nonce;
+      return h;
+    };
+    const auto cp = mine_btc(uint256{}, 1000000, 1);
+    const auto a1 = mine_btc(cp.Hash(), 1000600, 2);
+    const auto a2 = mine_btc(a1.Hash(), 1001200, 3);
+    node.ConfigureBtcAnchorChain(cp, 0, specie::spv::SpvChainParams{pl, 2016});
+    BOOST_REQUIRE_EQUAL(node.SubmitBtcHeaders({a1, a2}), 2);
+
+    const auto fr = node.RaiseFinalityFloorForBtcAnchorEx(2, *id2, a1.Hash(), ArithToUint256(arith_uint256{77}), 2);
+    BOOST_REQUIRE(fr == specie::node::NodeContext::FloorRaiseResult::Raised);
+    BOOST_CHECK_EQUAL(node.FinalityFloor(), 2u);
+    BOOST_CHECK(!node.IsFloorUnbacked());
+    BOOST_CHECK_EQUAL(node.BtcFloorBackingStatus(), "backed");
+
+    // Heavier competing Bitcoin branch drops a1 off the tracked chain -> floor_unbacked latches.
+    const auto b1 = mine_btc(cp.Hash(), 1000601, 10);
+    const auto b2 = mine_btc(b1.Hash(), 1001201, 11);
+    const auto b3 = mine_btc(b2.Hash(), 1001801, 12);
+    BOOST_REQUIRE_EQUAL(node.SubmitBtcHeaders({b1, b2, b3}), 3);
+    BOOST_CHECK(node.IsFloorUnbacked());
+    BOOST_CHECK_EQUAL(node.BtcFloorBackingStatus(), "unbacked");
+    BOOST_CHECK_EQUAL(node.FinalityFloor(), 2u);
+  }
+
   sfs::remove_all(dir);
 }
 

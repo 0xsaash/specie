@@ -86,6 +86,7 @@ void EsploraSource::ScanAnchors(const std::string& block_hash, SourceBlock& sb) 
       const UniValue& vout = tx["vout"];
       if (!vout.isArray())
         continue;
+      std::vector<Anchor> matched;
       for (size_t j = 0; j < vout.size(); ++j) {
         if (!vout[j].isObject())
           continue;
@@ -94,27 +95,34 @@ void EsploraSource::ScanAnchors(const std::string& block_hash, SourceBlock& sb) 
           continue;
         const auto sbytes = ParseHex(spk.get_str());
         const CScript script(sbytes.begin(), sbytes.end());
-        const auto a = DecodeAnchorFromScript(script);
-        if (!a)
-          continue;
-        const std::string txid = tx["txid"].get_str();
-        // Attacker-chosen string that is interpolated into request URLs; validate before use.
-        if (!IsHex64Lower(txid))
-          break;
-        UniValue proof;
-        if (!proof.read(m_fetch("/tx/" + txid + "/merkle-proof")) || !proof.isObject())
-          break;
+        if (const auto a = DecodeAnchorFromScript(script, m_expected_magic))
+          matched.push_back(*a);
+      }
+      if (matched.empty())
+        continue;
+      const std::string txid = tx["txid"].get_str();
+      // Attacker-chosen string that is interpolated into request URLs; validate before use.
+      if (!IsHex64Lower(txid))
+        continue;
+      UniValue proof;
+      if (!proof.read(m_fetch("/tx/" + txid + "/merkle-proof")) || !proof.isObject())
+        continue;
+      const uint256 txid_u = FromDisplayHex(txid);
+      const uint32_t pos = proof.exists("pos") ? static_cast<uint32_t>(proof["pos"].getInt<int64_t>()) : 0;
+      std::vector<uint256> merkle_branch;
+      const UniValue& br = proof["merkle"];
+      if (br.isArray())
+        for (size_t m = 0; m < br.size(); ++m)
+          merkle_branch.push_back(FromDisplayHex(br[m].get_str()));
+      const std::vector<uint8_t> raw_tx = StripWitness(ParseHex(Trim(m_fetch("/tx/" + txid + "/hex"))));
+      for (const auto& a : matched) {
         SourceBlock::FoundAnchor fa;
-        fa.anchor = *a;
-        fa.txid = FromDisplayHex(txid);
-        fa.merkle_position = proof.exists("pos") ? static_cast<uint32_t>(proof["pos"].getInt<int64_t>()) : 0;
-        const UniValue& br = proof["merkle"];
-        if (br.isArray())
-          for (size_t m = 0; m < br.size(); ++m)
-            fa.merkle_branch.push_back(FromDisplayHex(br[m].get_str()));
-        fa.raw_tx = StripWitness(ParseHex(Trim(m_fetch("/tx/" + txid + "/hex"))));
+        fa.anchor = a;
+        fa.txid = txid_u;
+        fa.merkle_position = pos;
+        fa.merkle_branch = merkle_branch;
+        fa.raw_tx = raw_tx;
         sb.anchors.push_back(std::move(fa));
-        break;
       }
     }
     scanned += static_cast<int64_t>(page.size());

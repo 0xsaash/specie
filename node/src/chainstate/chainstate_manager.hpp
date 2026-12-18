@@ -227,6 +227,17 @@ public:
     return m_preindex_rejects.size();
   }
 
+  // Heaviest valid branch refused solely by the finality floor, exposed to RPC/warnings.
+  struct FloorRefusedBranch {
+    uint256 tip_hash{};
+    int tip_height{0};
+    int fork_height{0};
+    arith_uint256 work{};
+  };
+  std::optional<FloorRefusedBranch> GetFloorRefusedBranch() const EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+    return m_floor_refused_branch;
+  }
+
   // Runs the version and proof-of-work header checks that need no block index.
   bool CheckHeaderContextFree(const ::CBlockHeader& header, specie::validation::ValidationState& state) const {
     return CheckBlockHeaderWrapper(header, state);
@@ -294,6 +305,7 @@ private:
   ::CBlockIndex* m_best_header GUARDED_BY(::cs_main){nullptr};
   ::CBlockIndex* m_best_invalid GUARDED_BY(::cs_main){nullptr};
   int64_t m_finality_floor GUARDED_BY(::cs_main){0};
+  std::optional<FloorRefusedBranch> m_floor_refused_branch GUARDED_BY(::cs_main);
   std::atomic<uint64_t> m_reconsider_coverage_calls{0};
   IStateCommitSink* m_commit_sink{nullptr};
   std::optional<bool> m_check_block_index_override;

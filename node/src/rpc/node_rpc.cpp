@@ -2598,45 +2598,91 @@ RPCMethod submitanchor() {
         const int tip_h = node.Height();
         const uint64_t active_tip = tip_h > 0 ? static_cast<uint64_t>(tip_h) : 0;
 
-        const auto res = specie::anchor::NodeVerifyAnchor(*hdr,
-                                                          tx_bytes,
-                                                          branch,
-                                                          position,
-                                                          effective_depth,
-                                                          pow_limit,
-                                                          node.FinalityFloor(),
-                                                          active_tip,
-                                                          min_confs,
-                                                          id_at);
+        const auto results = specie::anchor::NodeVerifyAnchors(*hdr,
+                                                               tx_bytes,
+                                                               branch,
+                                                               position,
+                                                               effective_depth,
+                                                               pow_limit,
+                                                               node.FinalityFloor(),
+                                                               active_tip,
+                                                               min_confs,
+                                                               id_at,
+                                                               node.AnchorMagic());
+        const uint256 txid = specie::anchor::BtcTxid(tx_bytes);
 
-        if (res.status == specie::anchor::IntakeStatus::Conflict) {
-          const uint256 conflict_txid = specie::anchor::BtcTxid(tx_bytes);
-          LOG_ERROR_RL("ANCHOR CONFLICT at Specie height {}: a Bitcoin-confirmed anchor commits id {} "
-                       "which does NOT match our validated block id at that height (btc_txid={}). Not "
-                       "auto-reorging. Investigate: competing/attacker chain, or this node is on a "
-                       "minority fork.",
-                       static_cast<uint64_t>(res.anchor.height),
-                       HexStr(res.anchor.id),
-                       conflict_txid.GetHex());
-          specie::node::NodeContext::AnchorConflict c;
-          c.height = res.anchor.height;
-          if (const auto our = node.HeaderIdAtHeight(res.anchor.height))
-            c.our_id = *our;
-          c.anchored_id = res.anchor.id;
-          std::memcpy(c.btc_txid.data(), conflict_txid.begin(), 32);
-          node.RecordAnchorConflict(c);
+        const specie::anchor::IntakeResult* primary = &results.front();
+        const specie::anchor::IntakeResult* first_conflict = nullptr;
+        const specie::anchor::IntakeResult* best_advanced = nullptr;
+        bool any_advanced = false;
+        bool any_awaiting_sync = false;
+        bool any_storage_error = false;
+        for (const auto& r : results) {
+          if (r.status == specie::anchor::IntakeStatus::Conflict) {
+            if (node.RecordAnchorConflictIfStillConflicting(r.anchor.height,
+                                                            r.anchor.id,
+                                                            txid,
+                                                            hdr->Hash(),
+                                                            min_confs)) {
+              if (!first_conflict)
+                first_conflict = &r;
+              LOG_ERROR_RL("ANCHOR CONFLICT at Specie height {}: a Bitcoin-confirmed anchor commits id {} "
+                           "which does NOT match our validated block id at that height (btc_txid={}). Not "
+                           "auto-reorging. Investigate: competing/attacker chain, or this node is on a "
+                           "minority fork.",
+                           static_cast<uint64_t>(r.anchor.height),
+                           HexStr(r.anchor.id),
+                           txid.GetHex());
+            }
+          } else if (r.status == specie::anchor::IntakeStatus::Advanced) {
+            using FR = specie::node::NodeContext::FloorRaiseResult;
+            const FR fr =
+                node.RaiseFinalityFloorForBtcAnchorEx(r.anchor.height, r.anchor.id, hdr->Hash(), txid, min_confs);
+            if (fr == FR::Raised) {
+              any_advanced = true;
+            } else if (fr == FR::AwaitingSync) {
+              any_awaiting_sync = true;
+            } else if (fr == FR::StorageError) {
+              any_storage_error = true;
+            }
+            if (!best_advanced || r.anchor.height > best_advanced->anchor.height)
+              best_advanced = &r;
+          }
         }
-
-        bool advanced = false;
-        if (res.status == specie::anchor::IntakeStatus::Advanced) {
-          advanced = node.RaiseFinalityFloorForBtcAnchor(res.anchor.height, res.anchor.id, hdr->Hash(), min_confs);
+        if (first_conflict) {
+          primary = first_conflict;
+        } else if (best_advanced) {
+          primary = best_advanced;
+        } else {
+          for (const auto wanted : {specie::anchor::IntakeStatus::AwaitingSpecieDepth,
+                                    specie::anchor::IntakeStatus::NotYetValidated,
+                                    specie::anchor::IntakeStatus::NotDeepEnough,
+                                    specie::anchor::IntakeStatus::AlreadyFinal}) {
+            bool found = false;
+            for (const auto& r : results) {
+              if (r.status == wanted) {
+                primary = &r;
+                found = true;
+                break;
+              }
+            }
+            if (found)
+              break;
+          }
         }
+        const auto& res = *primary;
+        const bool advanced = any_advanced;
 
         using S = specie::anchor::IntakeStatus;
         const char* status = "no-anchor";
         switch (res.status) {
         case S::Advanced:
-          status = specie::anchor::AnchorAdvancedStatus(advanced, node.FinalityFloor(), res.anchor.height);
+          if (any_storage_error && !advanced)
+            status = "storage-error";
+          else if (any_awaiting_sync && !advanced)
+            status = "awaiting-sync";
+          else
+            status = specie::anchor::AnchorAdvancedStatus(advanced, node.FinalityFloor(), res.anchor.height);
           break;
         case S::AlreadyFinal:
           status = "already-final";
@@ -2648,7 +2694,7 @@ RPCMethod submitanchor() {
           status = "not-yet-validated";
           break;
         case S::Conflict:
-          status = "conflict";
+          status = first_conflict ? "conflict" : "reorg-raced";
           break;
         case S::AwaitingSpecieDepth:
           status = "awaiting-specie-depth";
@@ -2668,7 +2714,7 @@ RPCMethod submitanchor() {
         o.pushKV("status", status);
         o.pushKV("finality_floor", node.FinalityFloor());
         o.pushKV("anchor_height", static_cast<uint64_t>(res.anchor.height));
-        o.pushKV("btc_txid", specie::anchor::BtcTxid(tx_bytes).GetHex());
+        o.pushKV("btc_txid", txid.GetHex());
         o.pushKV("advanced", advanced);
         return o;
       }};
@@ -2753,29 +2799,29 @@ RPCMethod getanchor() {
                "id_H — publish this as the anchor's 32-byte header identifier (64 hex chars; hashPow of the block at H)"},
               {RPCResult::Type::NUM, "tip", "the current chain tip height"},
               {RPCResult::Type::NUM, "confirmations", "the Specie-side depth used (tip - height)"},
+              {RPCResult::Type::STR,
+               "magic",
+               "the 4-byte ASCII anchor magic for this Specie network (SPCA mainnet, SPCT testnet, SPCR regtest)"},
           }},
       RPCExamples{HelpExampleCli("getanchor", "6") + HelpExampleRpc("getanchor", "6")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         auto& node = EnsureNodeContext(req.context);
-        const int tip = node.Height();
-        if (tip < 0)
-          throw JSONRPCError(RPC_INTERNAL_ERROR, "No chain tip");
         const int confs = req.params[0].isNull() ? 6 : req.params[0].getInt<int>();
         if (confs < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "confirmations must be >= 0");
-        const int64_t H = static_cast<int64_t>(tip) - confs;
-        if (H < 0)
-          throw JSONRPCError(RPC_INVALID_PARAMETER,
-                             "chain too short to anchor " + std::to_string(confs) +
-                                 " deep (tip=" + std::to_string(tip) + ")");
-        const auto id = node.AnchorIdHexAt(static_cast<uint64_t>(H));
-        if (!id)
-          throw JSONRPCError(RPC_INTERNAL_ERROR, "could not obtain the header id at H");
+        std::string err;
+        const auto snap = node.GetAnchorSnapshot(confs, &err);
+        if (!snap) {
+          const auto code =
+              (err.find("chain too short") != std::string::npos) ? RPC_INVALID_PARAMETER : RPC_INTERNAL_ERROR;
+          throw JSONRPCError(code, err.empty() ? "could not obtain anchor snapshot" : err);
+        }
         UniValue o(UniValue::VOBJ);
-        o.pushKV("height", H);
-        o.pushKV("id", *id);
-        o.pushKV("tip", tip);
+        o.pushKV("height", snap->height);
+        o.pushKV("id", snap->id_hex);
+        o.pushKV("tip", snap->tip);
         o.pushKV("confirmations", confs);
+        o.pushKV("magic", std::string(reinterpret_cast<const char*>(snap->magic.data()), snap->magic.size()));
         return o;
       }};
 }
@@ -2911,12 +2957,58 @@ RPCMethod getfinalityinfo() {
               {RPCResult::Type::OBJ,
                "anchor_conflict",
                true,
-               "the latched conflict (present only when finality_contested)",
+               "the oldest latched conflict (present only when finality_contested)",
                {
                    {RPCResult::Type::NUM, "height", "the Specie height H the conflicting anchor commits to"},
                    {RPCResult::Type::STR_HEX, "our_id", "our validated block's id (hashPow) at H"},
                    {RPCResult::Type::STR_HEX, "anchored_id", "the id the Bitcoin-confirmed anchor committed at H"},
                    {RPCResult::Type::STR_HEX, "btc_txid", "the Bitcoin tx that carried the conflicting anchor"},
+               }},
+              {RPCResult::Type::ARR,
+               "anchor_conflicts",
+               "all latched unacknowledged anchor conflicts (clear individually by height with clearanchoralert)",
+               {
+                   {RPCResult::Type::OBJ,
+                    "",
+                    "",
+                    {
+                        {RPCResult::Type::NUM, "height", "the Specie height H"},
+                        {RPCResult::Type::STR_HEX, "our_id", "our validated block's id at H"},
+                        {RPCResult::Type::STR_HEX, "anchored_id", "the anchored id at H"},
+                        {RPCResult::Type::STR_HEX, "btc_txid", "the Bitcoin txid carrying the conflict"},
+                    }},
+               }},
+              {RPCResult::Type::BOOL, "btc_anchoring_configured", "true iff the node tracks a Bitcoin SPV chain"},
+              {RPCResult::Type::NUM, "btc_spv_tip_height", "tracked Bitcoin SPV tip height (-1 if unconfigured)"},
+              {RPCResult::Type::NUM,
+               "btc_spv_tip_time",
+               "tracked Bitcoin SPV tip header timestamp (0 if unconfigured)"},
+              {RPCResult::Type::NUM,
+               "btc_spv_checkpoint_height",
+               "configured Bitcoin SPV checkpoint height (-1 if unconfigured)"},
+              {RPCResult::Type::STR_HEX,
+               "btc_spv_checkpoint_hash",
+               "configured Bitcoin SPV checkpoint block hash (empty if unconfigured)"},
+              {RPCResult::Type::BOOL,
+               "btc_spv_caught_up",
+               "true iff the tracked Bitcoin SPV tip is within 6 hours of local time"},
+              {RPCResult::Type::STR,
+               "floor_backing_status",
+               "none | backed | awaiting-spv-catchup | unbacked | unconfigured"},
+              {RPCResult::Type::BOOL,
+               "floor_unbacked",
+               "true iff the justifying Bitcoin anchor is no longer confirmed on the tracked Bitcoin chain"},
+              {RPCResult::Type::BOOL,
+               "floor_stranded",
+               "true iff a heavier valid Specie branch forking below the finality floor is being refused"},
+              {RPCResult::Type::OBJ,
+               "floor_refused_branch",
+               true,
+               "heaviest valid Specie branch refused by the finality floor (present only when floor_stranded)",
+               {
+                   {RPCResult::Type::STR_HEX, "tip", "tip block hash of the refused heavier branch"},
+                   {RPCResult::Type::NUM, "tip_height", "height of the refused heavier branch"},
+                   {RPCResult::Type::NUM, "fork_height", "common ancestor height below the finality floor"},
                }},
           }},
       RPCExamples{HelpExampleCli("getfinalityinfo", "") + HelpExampleRpc("getfinalityinfo", "")},
@@ -2925,17 +3017,42 @@ RPCMethod getfinalityinfo() {
         UniValue o(UniValue::VOBJ);
         o.pushKV("finality_floor", node.FinalityFloor());
         o.pushKV("height", node.Height());
-        const auto conflict = node.GetAnchorConflict();
-        o.pushKV("finality_contested", conflict.has_value());
-        if (conflict) {
+        const auto conflicts = node.GetAnchorConflicts();
+        o.pushKV("finality_contested", !conflicts.empty());
+        auto make_conflict_obj = [](const specie::node::NodeContext::AnchorConflict& item) -> UniValue {
           UniValue c(UniValue::VOBJ);
-          c.pushKV("height", conflict->height);
-          c.pushKV("our_id", HexStr(conflict->our_id));
-          c.pushKV("anchored_id", HexStr(conflict->anchored_id));
+          c.pushKV("height", item.height);
+          c.pushKV("our_id", HexStr(item.our_id));
+          c.pushKV("anchored_id", HexStr(item.anchored_id));
           uint256 txid;
-          std::memcpy(txid.begin(), conflict->btc_txid.data(), 32);
+          std::memcpy(txid.begin(), item.btc_txid.data(), 32);
           c.pushKV("btc_txid", txid.GetHex());
-          o.pushKV("anchor_conflict", c);
+          return c;
+        };
+        if (!conflicts.empty())
+          o.pushKV("anchor_conflict", make_conflict_obj(conflicts.front()));
+        UniValue carr(UniValue::VARR);
+        for (const auto& item : conflicts)
+          carr.push_back(make_conflict_obj(item));
+        o.pushKV("anchor_conflicts", carr);
+
+        const bool cfg = node.BtcAnchorChainConfigured();
+        o.pushKV("btc_anchoring_configured", cfg);
+        o.pushKV("btc_spv_tip_height", node.BtcAnchorTipHeight());
+        o.pushKV("btc_spv_tip_time", static_cast<int64_t>(node.BtcAnchorTipTime()));
+        o.pushKV("btc_spv_checkpoint_height", node.BtcAnchorCheckpointHeight());
+        o.pushKV("btc_spv_checkpoint_hash", cfg ? node.BtcAnchorCheckpointHash().GetHex() : "");
+        o.pushKV("btc_spv_caught_up", node.BtcAnchorCaughtUp());
+        o.pushKV("floor_backing_status", node.BtcFloorBackingStatus());
+        o.pushKV("floor_unbacked", node.IsFloorUnbacked());
+        const auto refused = node.GetFloorRefusedBranch();
+        o.pushKV("floor_stranded", refused.has_value());
+        if (refused) {
+          UniValue rb(UniValue::VOBJ);
+          rb.pushKV("tip", refused->tip_hex);
+          rb.pushKV("tip_height", refused->tip_height);
+          rb.pushKV("fork_height", refused->fork_height);
+          o.pushKV("floor_refused_branch", rb);
         }
         return o;
       }};
@@ -2947,26 +3064,35 @@ RPCMethod clearanchoralert() {
       "Acknowledge and clear a latched Bitcoin-anchor CONFLICT alert after investigating it (see the\n"
       "anchor-conflict runbook). The conflict is a security signal with no automatic recovery, so it clears\n"
       "ONLY via this explicit operator ack. This does NOT change fork choice or the finality floor — it only\n"
-      "dismisses the alert. Optionally pass the conflict's height to guard against acking a newer one.\n",
+      "dismisses the alert. Pass the conflict's height to clear conflicts at that height (required when\n"
+      "more than one conflict is latched so an unrelated conflict is never cleared blindly).\n",
       {
           {"height",
            RPCArg::Type::NUM,
            RPCArg::Optional::OMITTED,
-           "if given, only clear when the latched conflict is at this Specie height"},
+           "Specie height to clear (required if multiple conflicts are latched)"},
       },
-      RPCResult{
-          RPCResult::Type::OBJ,
-          "",
-          "",
-          {
-              {RPCResult::Type::BOOL, "cleared", "true iff a latched conflict was present and has now been cleared"},
-          }},
+      RPCResult{RPCResult::Type::OBJ,
+                "",
+                "",
+                {
+                    {RPCResult::Type::BOOL, "cleared", "true iff a latched conflict was cleared"},
+                    {RPCResult::Type::NUM, "remaining", "number of latched conflicts still remaining"},
+                }},
       RPCExamples{HelpExampleCli("clearanchoralert", "") + HelpExampleRpc("clearanchoralert", "")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         auto& node = EnsureNodeContext(req.context);
         std::optional<uint64_t> only_h;
-        if (!req.params[0].isNull())
-          only_h = static_cast<uint64_t>(req.params[0].getInt<int64_t>());
+        if (!req.params[0].isNull()) {
+          const int64_t raw_h = req.params[0].getInt<int64_t>();
+          if (raw_h < 0)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "height must be >= 0");
+          only_h = static_cast<uint64_t>(raw_h);
+        } else if (node.GetAnchorConflicts().size() > 1) {
+          throw JSONRPCError(
+              RPC_INVALID_PARAMETER,
+              "multiple anchor conflicts are latched; pass height to clear one without dismissing others");
+        }
         const auto oc = node.ClearAnchorConflict(only_h);
         if (oc.storage_error) {
           throw JSONRPCError(RPC_DATABASE_ERROR,
@@ -2975,11 +3101,12 @@ RPCMethod clearanchoralert() {
         }
         if (!oc.cleared && oc.had_conflict && only_h) {
           throw JSONRPCError(RPC_INVALID_PARAMETER,
-                             "the latched conflict is at height " + std::to_string(oc.latched_height) +
-                                 "; pass that height (or omit it) to clear");
+                             "no latched conflict at height " + std::to_string(*only_h) +
+                                 " (oldest latched conflict is at height " + std::to_string(oc.latched_height) + ")");
         }
         UniValue o(UniValue::VOBJ);
         o.pushKV("cleared", oc.cleared);
+        o.pushKV("remaining", static_cast<uint64_t>(oc.remaining));
         return o;
       }};
 }
@@ -3434,6 +3561,18 @@ UniValue BuildWarnings(specie::node::NodeContext* unode, const ::node::Warnings*
                     ": a Bitcoin-confirmed anchor disagrees with this node's validated block - finality is "
                     "CONTESTED. The node is NOT auto-reorging; investigate (see the anchor-conflict runbook) and "
                     "clear with clearanchoralert once resolved.");
+    }
+    if (unode->IsFloorUnbacked()) {
+      all.push_back("FINALITY FLOOR UNBACKED: the Bitcoin anchor justifying finality_floor=" +
+                    std::to_string(unode->FinalityFloor()) +
+                    " is no longer confirmed on the tracked Bitcoin chain. The floor is NOT lowered; investigate "
+                    "(see getfinalityinfo).");
+    }
+    if (const auto rb = unode->GetFloorRefusedBranch()) {
+      all.push_back("FLOOR STRANDED: a heavier valid Specie branch (tip " + rb->tip_hex + " at height " +
+                    std::to_string(rb->tip_height) + ", forking at height " + std::to_string(rb->fork_height) +
+                    ") is being refused by finality_floor=" + std::to_string(unode->FinalityFloor()) +
+                    ". See getfinalityinfo and the anchor-conflict runbook.");
     }
     const auto ap = unode->GetAggproofStatus();
     if (ap.halted) {

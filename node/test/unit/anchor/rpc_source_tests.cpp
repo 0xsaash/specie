@@ -194,7 +194,7 @@ BOOST_AUTO_TEST_CASE(malformed_entries_keep_merkle_positions) {
     txs.push_back(no_txid);
   }
   {
-    // Two anchor outputs in one tx: reported once, from its first anchor output.
+    // Two anchor outputs in one tx: both are reported with the same txid and Merkle proof.
     UniValue tx = TxObj(txid_a.GetHex(), HexStr(legacy_a), HexStr(EncodeAnchorScript(42, AId(0xA))));
     UniValue vout = tx["vout"];
     UniValue spk(UniValue::VOBJ);
@@ -234,7 +234,7 @@ BOOST_AUTO_TEST_CASE(malformed_entries_keep_merkle_positions) {
 
   const auto sb = ParseGetBlockResult(block, BtcHeaderToBytes(hdr), 9);
   BOOST_REQUIRE(sb.has_value());
-  BOOST_REQUIRE_EQUAL(sb->anchors.size(), 2u);
+  BOOST_REQUIRE_EQUAL(sb->anchors.size(), 3u);
 
   const auto& a = sb->anchors[0];
   BOOST_CHECK_EQUAL(a.anchor.height, 42u);
@@ -243,11 +243,22 @@ BOOST_AUTO_TEST_CASE(malformed_entries_keep_merkle_positions) {
   BOOST_CHECK(a.raw_tx == legacy_a);
   BOOST_CHECK(VerifyTxInclusion(a.txid, a.merkle_branch, a.merkle_position, hdr.merkleRoot));
 
-  const auto& b = sb->anchors[1];
+  const auto& a2 = sb->anchors[1];
+  BOOST_CHECK_EQUAL(a2.anchor.height, 99u);
+  BOOST_CHECK(a2.txid == txid_a);
+  BOOST_CHECK_EQUAL(a2.merkle_position, 3u);
+  BOOST_CHECK(a2.raw_tx == legacy_a);
+
+  const auto& b = sb->anchors[2];
   BOOST_CHECK_EQUAL(b.anchor.height, 43u);
   BOOST_CHECK(b.txid == txid_b);
   BOOST_CHECK_EQUAL(b.merkle_position, 4u);
   BOOST_CHECK_MESSAGE(b.raw_tx.empty(), "a tx with no hex field carries no raw bytes");
+
+  // Filtering by testnet magic ignores all mainnet SPCA anchors.
+  const auto sb_test = ParseGetBlockResult(block, BtcHeaderToBytes(hdr), 9, ANCHOR_MAGIC_TESTNET);
+  BOOST_REQUIRE(sb_test.has_value());
+  BOOST_CHECK(sb_test->anchors.empty());
   BOOST_CHECK(VerifyTxInclusion(b.txid, b.merkle_branch, b.merkle_position, hdr.merkleRoot));
 }
 

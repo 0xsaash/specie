@@ -70,8 +70,8 @@ UniValue BitcoinRpc::GetBlock(const std::string& block_hash, int verbosity) {
   return Call("getblock", p);
 }
 
-std::string BitcoinRpc::PublishAnchor(uint64_t specie_height, const AnchorId& id) {
-  const std::string data_hex = HexStr(specie::anchor::EncodeAnchorPayload(specie_height, id));
+std::string BitcoinRpc::PublishAnchor(uint64_t specie_height, const AnchorId& id, const AnchorMagic& magic) {
+  const std::string data_hex = HexStr(specie::anchor::EncodeAnchorPayload(specie_height, id, magic));
 
   UniValue outs(UniValue::VARR), o(UniValue::VOBJ);
   o.pushKV("data", data_hex);

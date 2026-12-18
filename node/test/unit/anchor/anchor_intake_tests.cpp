@@ -198,4 +198,70 @@ BOOST_AUTO_TEST_CASE(strip_witness_recovers_legacy_txid) {
   BOOST_CHECK(BtcTxid(stripped) == txid);
 }
 
+BOOST_AUTO_TEST_CASE(multi_anchor_tx_detects_later_conflict_and_ignores_other_network_magic) {
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const AnchorId ok_id = AId(0x1111);
+  const AnchorId bad_id = AId(0x2222);
+
+  // Build a legacy tx carrying two mainnet anchor outputs: output 0 matches height 100, output 1
+  // conflicts at height 101.
+  const auto p0 = EncodeAnchorPayload(100, ok_id, ANCHOR_MAGIC_MAINNET);
+  const auto p1 = EncodeAnchorPayload(101, bad_id, ANCHOR_MAGIC_MAINNET);
+  std::vector<uint8_t> tx = {0x02, 0x00, 0x00, 0x00, 0x01};
+  tx.insert(tx.end(), 36, 0x01);
+  tx.push_back(0x00);
+  tx.insert(tx.end(), {0xff, 0xff, 0xff, 0xff});
+  tx.push_back(0x02);  // two outputs
+  for (const auto* p : {&p0, &p1}) {
+    tx.insert(tx.end(), 8, 0x00);
+    tx.push_back(static_cast<uint8_t>(2 + p->size()));
+    tx.push_back(0x6a);
+    tx.push_back(static_cast<uint8_t>(p->size()));
+    tx.insert(tx.end(), p->begin(), p->end());
+  }
+  tx.insert(tx.end(), 4, 0x00);
+
+  const auto decoded = DecodeAnchorsFromBtcTx(tx, ANCHOR_MAGIC_MAINNET);
+  BOOST_REQUIRE_EQUAL(decoded.size(), 2u);
+  BOOST_CHECK_EQUAL(decoded[0].height, 100u);
+  BOOST_CHECK_EQUAL(decoded[1].height, 101u);
+
+  const BtcHeader hdr = MineSingleTx(BtcTxid(tx), pl);
+  auto oracle = [&](uint64_t h) -> std::optional<AnchorId> {
+    if (h == 100 || h == 101)
+      return ok_id;
+    return std::nullopt;
+  };
+  const auto results = NodeVerifyAnchors(hdr, tx, {}, 0, 6, pl, 0, 200, 6, oracle, ANCHOR_MAGIC_MAINNET);
+  BOOST_REQUIRE_EQUAL(results.size(), 2u);
+  BOOST_CHECK(results[0].status == IntakeStatus::Advanced);
+  BOOST_CHECK(results[1].status == IntakeStatus::Conflict);
+
+  const auto summary = NodeVerifyAnchor(hdr, tx, {}, 0, 6, pl, 0, 200, 6, oracle, ANCHOR_MAGIC_MAINNET);
+  BOOST_CHECK(summary.status == IntakeStatus::Conflict);
+  BOOST_CHECK_EQUAL(summary.anchor.height, 101u);
+
+  // Under testnet magic, mainnet outputs are ignored (NoAnchor, never Conflict).
+  const auto foreign = NodeVerifyAnchor(hdr, tx, {}, 0, 6, pl, 0, 200, 6, oracle, ANCHOR_MAGIC_TESTNET);
+  BOOST_CHECK(foreign.status == IntakeStatus::NoAnchor);
+}
+
+BOOST_AUTO_TEST_CASE(rejects_inputless_and_64_byte_pseudo_txs) {
+  const auto payload = EncodeAnchorPayload(50, AId(0x4242), ANCHOR_MAGIC_MAINNET);
+  // Input-less (vin_count == 0) pseudo-tx whose exact length is 64 bytes (4 + 1 + 1 + 8 + 1 + 47 + 2 != 64;
+  // check both a 66-byte vin_count=0 tx with locktime and a 64-byte truncated pseudo-tx).
+  std::vector<uint8_t> no_inputs = {0x01, 0x00, 0x00, 0x00, 0x00, 0x01};
+  no_inputs.insert(no_inputs.end(), 8, 0x00);
+  no_inputs.push_back(static_cast<uint8_t>(2 + payload.size()));
+  no_inputs.push_back(0x6a);
+  no_inputs.push_back(static_cast<uint8_t>(payload.size()));
+  no_inputs.insert(no_inputs.end(), payload.begin(), payload.end());
+  no_inputs.insert(no_inputs.end(), 4, 0x00);
+  BOOST_CHECK(DecodeAnchorsFromBtcTx(no_inputs, ANCHOR_MAGIC_MAINNET).empty());
+
+  std::vector<uint8_t> pseudo64(no_inputs.begin(), no_inputs.begin() + 64);
+  BOOST_REQUIRE_EQUAL(pseudo64.size(), 64u);
+  BOOST_CHECK(DecodeAnchorsFromBtcTx(pseudo64, ANCHOR_MAGIC_MAINNET).empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

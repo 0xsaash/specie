@@ -131,12 +131,15 @@ std::vector<uint8_t> StripWitness(const std::vector<uint8_t>& tx) {
   return legacy;
 }
 
-std::optional<Anchor> DecodeAnchorFromBtcTx(const std::vector<uint8_t>& raw) {
+std::vector<Anchor> DecodeAnchorsFromBtcTx(const std::vector<uint8_t>& raw, const AnchorMagic& expected_magic) {
+  std::vector<Anchor> out;
   if (raw.size() < 10)
-    return std::nullopt;
-  size_t pos = 4;
-  if (raw[4] == 0x00 && raw[5] == 0x01)
-    pos = 6;
+    return out;
+  const bool segwit = (raw[4] == 0x00 && raw[5] == 0x01);
+  // Reject 64-byte legacy/stripped preimages (Bitcoin Merkle interior-node ambiguity).
+  if ((!segwit && raw.size() == 64) || (segwit && StripWitness(raw).size() == 64))
+    return out;
+  size_t pos = segwit ? 6 : 4;
   auto advance = [&](uint64_t n) -> bool {
     if (pos > raw.size() || n > raw.size() - pos)
       return false;
@@ -144,34 +147,105 @@ std::optional<Anchor> DecodeAnchorFromBtcTx(const std::vector<uint8_t>& raw) {
     return true;
   };
   uint64_t vin_count = 0;
-  if (!ReadCompact(raw, pos, vin_count))
-    return std::nullopt;
+  if (!ReadCompact(raw, pos, vin_count) || vin_count == 0)
+    return {};
   for (uint64_t i = 0; i < vin_count; ++i) {
     if (!advance(36))
-      return std::nullopt;
+      return {};
     uint64_t slen = 0;
     if (!ReadCompact(raw, pos, slen))
-      return std::nullopt;
+      return {};
     if (!advance(slen) || !advance(4))
-      return std::nullopt;
+      return {};
   }
   uint64_t vout_count = 0;
-  if (!ReadCompact(raw, pos, vout_count))
-    return std::nullopt;
+  if (!ReadCompact(raw, pos, vout_count) || vout_count == 0)
+    return {};
   for (uint64_t i = 0; i < vout_count; ++i) {
     if (!advance(8))
-      return std::nullopt;
+      return {};
     uint64_t slen = 0;
     if (!ReadCompact(raw, pos, slen))
-      return std::nullopt;
+      return {};
     if (pos > raw.size() || slen > raw.size() - pos)
-      return std::nullopt;
+      return {};
     const CScript spk(raw.begin() + pos, raw.begin() + pos + static_cast<size_t>(slen));
     pos += static_cast<size_t>(slen);
-    if (auto a = DecodeAnchorFromScript(spk))
-      return a;
+    if (auto a = DecodeAnchorFromScript(spk, expected_magic))
+      out.push_back(*a);
   }
-  return std::nullopt;
+  if (!segwit) {
+    if (!advance(4) || pos != raw.size())
+      return {};
+  } else if (raw.size() - pos < 4) {
+    return {};
+  }
+  return out;
+}
+
+std::optional<Anchor> DecodeAnchorFromBtcTx(const std::vector<uint8_t>& raw, const AnchorMagic& expected_magic) {
+  auto all = DecodeAnchorsFromBtcTx(raw, expected_magic);
+  if (all.empty())
+    return std::nullopt;
+  return all.front();
+}
+
+std::vector<IntakeResult> NodeVerifyAnchors(const spv::BtcHeader& header,
+                                            const std::vector<uint8_t>& btc_tx,
+                                            const std::vector<uint256>& merkle_branch,
+                                            uint32_t merkle_position,
+                                            int64_t btc_depth,
+                                            const uint256& btc_pow_limit,
+                                            uint64_t current_floor,
+                                            uint64_t active_tip_height,
+                                            int min_confirmations,
+                                            const AnchorState::IdAtFn& id_at,
+                                            const AnchorMagic& expected_magic) {
+  if (!spv::CheckHeaderPoW(header, btc_pow_limit))
+    return {{IntakeStatus::BadPoW, {}}};
+
+  const uint256 txid = BtcTxid(btc_tx);
+  if (!spv::VerifyTxInclusion(txid, merkle_branch, merkle_position, header.merkleRoot)) {
+    return {{IntakeStatus::NotIncluded, {}}};
+  }
+
+  const auto anchors = DecodeAnchorsFromBtcTx(btc_tx, expected_magic);
+  if (anchors.empty())
+    return {{IntakeStatus::NoAnchor, {}}};
+
+  std::vector<IntakeResult> results;
+  results.reserve(anchors.size());
+  for (const auto& anchor : anchors) {
+    ObservedAnchor obs;
+    obs.anchor = anchor;
+    obs.btc_txid = txid;
+    obs.btc_height = 0;
+    obs.confirmations = btc_depth;
+    AnchorState st{current_floor, min_confirmations};
+    IntakeStatus s = IntakeStatus::NoAnchor;
+    switch (st.Observe(obs, id_at, active_tip_height)) {
+    case Ingest::Advanced:
+      s = IntakeStatus::Advanced;
+      break;
+    case Ingest::AlreadyFinal:
+      s = IntakeStatus::AlreadyFinal;
+      break;
+    case Ingest::NotDeepEnough:
+      s = IntakeStatus::NotDeepEnough;
+      break;
+    case Ingest::NotYetValidated:
+      s = IntakeStatus::NotYetValidated;
+      break;
+    case Ingest::Conflict:
+      s = IntakeStatus::Conflict;
+      break;
+    case Ingest::AwaitingSpecieDepth:
+      s = IntakeStatus::AwaitingSpecieDepth;
+      break;
+    }
+    results.push_back({s, anchor});
+  }
+  return results;
 }
 
 IntakeResult NodeVerifyAnchor(const spv::BtcHeader& header,
@@ -183,40 +257,42 @@ IntakeResult NodeVerifyAnchor(const spv::BtcHeader& header,
                               uint64_t current_floor,
                               uint64_t active_tip_height,
                               int min_confirmations,
-                              const AnchorState::IdAtFn& id_at) {
-  if (!spv::CheckHeaderPoW(header, btc_pow_limit))
-    return {IntakeStatus::BadPoW, {}};
-
-  const uint256 txid = BtcTxid(btc_tx);
-  if (!spv::VerifyTxInclusion(txid, merkle_branch, merkle_position, header.merkleRoot)) {
-    return {IntakeStatus::NotIncluded, {}};
-  }
-
-  const auto anchor = DecodeAnchorFromBtcTx(btc_tx);
-  if (!anchor)
+                              const AnchorState::IdAtFn& id_at,
+                              const AnchorMagic& expected_magic) {
+  const auto results = NodeVerifyAnchors(header,
+                                         btc_tx,
+                                         merkle_branch,
+                                         merkle_position,
+                                         btc_depth,
+                                         btc_pow_limit,
+                                         current_floor,
+                                         active_tip_height,
+                                         min_confirmations,
+                                         id_at,
+                                         expected_magic);
+  if (results.empty())
     return {IntakeStatus::NoAnchor, {}};
-
-  ObservedAnchor obs;
-  obs.anchor = *anchor;
-  obs.btc_txid = txid;
-  obs.btc_height = 0;
-  obs.confirmations = btc_depth;
-  AnchorState st{current_floor, min_confirmations};
-  switch (st.Observe(obs, id_at, active_tip_height)) {
-  case Ingest::Advanced:
-    return {IntakeStatus::Advanced, *anchor};
-  case Ingest::AlreadyFinal:
-    return {IntakeStatus::AlreadyFinal, *anchor};
-  case Ingest::NotDeepEnough:
-    return {IntakeStatus::NotDeepEnough, *anchor};
-  case Ingest::NotYetValidated:
-    return {IntakeStatus::NotYetValidated, *anchor};
-  case Ingest::Conflict:
-    return {IntakeStatus::Conflict, *anchor};
-  case Ingest::AwaitingSpecieDepth:
-    return {IntakeStatus::AwaitingSpecieDepth, *anchor};
+  for (const auto& r : results) {
+    if (r.status == IntakeStatus::Conflict)
+      return r;
   }
-  return {IntakeStatus::NoAnchor, {}};
+  const IntakeResult* best_adv = nullptr;
+  for (const auto& r : results) {
+    if (r.status == IntakeStatus::Advanced && (!best_adv || r.anchor.height > best_adv->anchor.height))
+      best_adv = &r;
+  }
+  if (best_adv)
+    return *best_adv;
+  for (const auto wanted : {IntakeStatus::AwaitingSpecieDepth,
+                            IntakeStatus::NotYetValidated,
+                            IntakeStatus::NotDeepEnough,
+                            IntakeStatus::AlreadyFinal}) {
+    for (const auto& r : results) {
+      if (r.status == wanted)
+        return r;
+    }
+  }
+  return results.front();
 }
 
 }

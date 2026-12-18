@@ -29,7 +29,8 @@ uint256 FromDisplayHex(const std::string& h) {
 
 std::optional<SourceBlock> ParseGetBlockResult(const UniValue& block,
                                                const std::vector<uint8_t>& header_bytes,
-                                               int64_t height) {
+                                               int64_t height,
+                                               const AnchorMagic& expected_magic) {
   const auto hdr = spv::BtcHeaderFromBytes(std::span<const uint8_t>(header_bytes.data(), header_bytes.size()));
   if (!hdr)
     return std::nullopt;
@@ -60,6 +61,8 @@ std::optional<SourceBlock> ParseGetBlockResult(const UniValue& block,
     const UniValue& vout = tx["vout"];
     if (!vout.isArray())
       continue;
+    std::optional<std::vector<uint256>> branch;
+    std::optional<std::vector<uint8_t>> raw_tx;
     for (size_t j = 0; j < vout.size(); ++j) {
       if (!vout[j].isObject())
         continue;
@@ -68,18 +71,21 @@ std::optional<SourceBlock> ParseGetBlockResult(const UniValue& block,
         continue;
       const auto sbytes = ParseHex(spk["hex"].get_str());
       const CScript script(sbytes.begin(), sbytes.end());
-      const auto a = DecodeAnchorFromScript(script);
+      const auto a = DecodeAnchorFromScript(script, expected_magic);
       if (!a)
         continue;
+      if (!branch)
+        branch = spv::ComputeMerkleBranch(txids, static_cast<uint32_t>(i));
+      if (!raw_tx && tx.exists("hex") && tx["hex"].isStr())
+        raw_tx = StripWitness(ParseHex(tx["hex"].get_str()));
       SourceBlock::FoundAnchor fa;
       fa.anchor = *a;
       fa.txid = txids[i];
       fa.merkle_position = static_cast<uint32_t>(i);
-      fa.merkle_branch = spv::ComputeMerkleBranch(txids, static_cast<uint32_t>(i));
-      if (tx.exists("hex") && tx["hex"].isStr())
-        fa.raw_tx = StripWitness(ParseHex(tx["hex"].get_str()));
+      fa.merkle_branch = *branch;
+      if (raw_tx)
+        fa.raw_tx = *raw_tx;
       sb.anchors.push_back(std::move(fa));
-      break;
     }
   }
   return sb;
@@ -96,7 +102,7 @@ std::optional<SourceBlock> RpcBitcoinSource::GetBlock(int64_t height) {
   hp.push_back(false);
   const std::string hdr_hex = m_rpc.Call("getblockheader", hp).get_str();
   const UniValue block = m_rpc.GetBlock(hash, 2);
-  return ParseGetBlockResult(block, ParseHex(hdr_hex), height);
+  return ParseGetBlockResult(block, ParseHex(hdr_hex), height, m_expected_magic);
 }
 
 }
