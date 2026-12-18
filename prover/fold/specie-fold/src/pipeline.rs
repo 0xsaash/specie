@@ -1054,7 +1054,7 @@ pub fn dummy_bridge_block_uniform_proof() -> &'static plonky2::plonk::proof::Pro
 }
 
 /// Builds the canonical batch-burn wrapper CommonCircuitData directly from the verifier circuit
-/// without proving a dummy wrap proof.
+/// without proving a dummy wrap proof. Used by export_verifier_profile and non-production FRI modes.
 pub fn build_canonical_batch_burn_common() -> plonky2::plonk::circuit_data::CommonCircuitData<KoalaBear, D, NHO> {
     use specie_prover::bridge_verify::BatchBurnWitness;
     use specie_prover::poseidon2_w24::ZERO12;
@@ -1075,7 +1075,26 @@ pub fn build_canonical_batch_burn_common() -> plonky2::plonk::circuit_data::Comm
 }
 
 pub fn canonical_batch_burn_common() -> plonky2::plonk::circuit_data::CommonCircuitData<KoalaBear, D, NHO> {
-    dummy_batch_burn_wrap().0.common.clone()
+    if crate::config::active_fri_mode() == 0 {
+        static PROD_COMMON: std::sync::OnceLock<
+            plonky2::plonk::circuit_data::CommonCircuitData<KoalaBear, D, NHO>,
+        > = std::sync::OnceLock::new();
+        return PROD_COMMON
+            .get_or_init(|| {
+                const BYTES: &[u8] =
+                    include_bytes!("../../../../docs/spec/verifier-profile/release-common.bin");
+                plonky2::plonk::circuit_data::CommonCircuitData::<KoalaBear, D, NHO>::from_bytes(
+                    BYTES.to_vec(),
+                    &crate::gate_serializer::SpecieGateSerializer,
+                )
+                .expect("pinned production release-common.bin must deserialize")
+            })
+            .clone();
+    }
+    static DEV_COMMON: std::sync::OnceLock<
+        plonky2::plonk::circuit_data::CommonCircuitData<KoalaBear, D, NHO>,
+    > = std::sync::OnceLock::new();
+    DEV_COMMON.get_or_init(build_canonical_batch_burn_common).clone()
 }
 
 /// Builds a ring24 proof for one coinbase-ring slot transition as a bundle.
