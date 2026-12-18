@@ -161,15 +161,16 @@ int main(int argc, char** argv) {
     BitcoinRpc spc_rpc(spc);
 
     AnchorMagic expected_magic = ANCHOR_MAGIC_MAINNET;
+    std::string specie_chain;
     try {
       const UniValue bci = spc_rpc.Call("getblockchaininfo");
       if (bci.isObject() && bci["chain"].isStr()) {
-        const std::string chain_name = bci["chain"].get_str();
-        const auto m = AnchorMagicForNetwork(chain_name);
+        specie_chain = bci["chain"].get_str();
+        const auto m = AnchorMagicForNetwork(specie_chain);
         if (!m) {
           std::fprintf(stderr,
                        "specie-anchord: unrecognized Specie chain '%s' from getblockchaininfo\n",
-                       chain_name.c_str());
+                       specie_chain.c_str());
           return 1;
         }
         expected_magic = *m;
@@ -178,6 +179,35 @@ int main(int argc, char** argv) {
       std::fprintf(stderr,
                    "specie-anchord: warning: getblockchaininfo failed (%s); defaulting to SPCA magic\n",
                    e.what());
+    }
+    if (specie_chain != "regtest" && confs < 6) {
+      std::fprintf(stderr,
+                   "FATAL: confs=%d is below the minimum 6 confirmations required on %s\n",
+                   confs,
+                   specie_chain.empty() ? "non-regtest" : specie_chain.c_str());
+      return 2;
+    }
+    try {
+      const UniValue fi = spc_rpc.Call("getfinalityinfo");
+      if (fi.isObject() && fi["btc_anchoring_configured"].isTrue()) {
+        const int64_t node_cp_h =
+            fi["btc_spv_checkpoint_height"].isNum() ? fi["btc_spv_checkpoint_height"].getInt<int64_t>() : -1;
+        const std::string node_cp_hash =
+            fi["btc_spv_checkpoint_hash"].isStr() ? fi["btc_spv_checkpoint_hash"].get_str() : "";
+        const std::string our_cp_hash = cp->Hash().GetHex();
+        if (node_cp_h != cp_height || (!node_cp_hash.empty() && node_cp_hash != our_cp_hash)) {
+          std::fprintf(stderr,
+                       "FATAL: Bitcoin checkpoint mismatch with specied (sidecar height=%lld hash=%s vs node "
+                       "height=%lld hash=%s)\n",
+                       (long long)cp_height,
+                       our_cp_hash.c_str(),
+                       (long long)node_cp_h,
+                       node_cp_hash.c_str());
+          return 2;
+        }
+      }
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "specie-anchord: warning: checkpoint check via getfinalityinfo skipped (%s)\n", e.what());
     }
 
     std::unique_ptr<BitcoinRpc> btc_rpc;

@@ -442,6 +442,9 @@ bool ChainstateManager::ActivateBestChain(::CBlockIndex* pindexMostWork, const :
   if (IsNetworkExpired()) return false;
 
   const ::CBlockIndex* const pindexNewTip = block_manager_.GetTip();
+  if (m_floor_refused_branch && pindexNewTip && pindexNewTip->nChainWork >= m_floor_refused_branch->work) {
+    m_floor_refused_branch.reset();
+  }
   const ::CBlockIndex* const pindexBeforeTip = old_tip_override ? old_tip_override : pindexEntryTip;
   if (pindexNewTip && pindexNewTip != pindexBeforeTip) {
     const ::CBlockIndex* const fork = pindexBeforeTip ? ::LastCommonAncestor(pindexBeforeTip, pindexNewTip) : nullptr;
@@ -468,6 +471,15 @@ std::optional<ChainstateManager::ActivateResult> ChainstateManager::ValidateReor
   // spec: rule:btcfinality
   if (m_finality_floor > 0 && fork && fork->nHeight < m_finality_floor
       && oldTip && oldTip->nHeight >= m_finality_floor) {
+    if (newTip && newTip->nChainWork > oldTip->nChainWork &&
+        (!m_floor_refused_branch || newTip->nChainWork > m_floor_refused_branch->work)) {
+      m_floor_refused_branch = FloorRefusedBranch{
+          newTip->GetBlockHash(),
+          newTip->nHeight,
+          fork->nHeight,
+          newTip->nChainWork,
+      };
+    }
     LOG_CHAIN_ERROR("Refusing reorg below the Bitcoin-final floor: fork @ {} < floor {} — keeping tip {} over "
                     "candidate {}", fork->nHeight, m_finality_floor, LogBlock(oldTip), LogBlock(newTip));
     return ActivateResult::FLOOR_REFUSED;

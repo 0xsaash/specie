@@ -129,10 +129,11 @@ private:
   std::map<AnchorKey, int64_t> m_ingested;
   static constexpr int64_t kNoReingest = INT64_MAX;
   int64_t m_reingest_floor{kNoReingest};
+  int64_t m_rescan_window{24};
   std::set<AnchorKey> m_reingest_targets;
 };
 
-// True if the anchor needs no retry: the floor rose, or it is already final or not an anchor.
+// True if the anchor needs no retry: floor rose, already final, not an anchor, or conflict latched.
 bool IsAnchorSubmitTerminal(const std::string& status, bool advanced);
 
 // Result of one submitanchor attempt; threw marks an RPC exception, always retryable.
@@ -142,7 +143,7 @@ struct SubmitOutcome {
   bool threw{false};
 };
 
-// Submits a batch; returns anchors to retry (highest heights kept), dropped ones via dropped_out.
+// Submits a batch; returns anchors to retry (lowest heights kept), dropped ones via dropped_out.
 std::vector<SurfacedAnchor> SubmitBatch(const std::vector<SurfacedAnchor>& batch,
                                         size_t max_retry,
                                         const std::function<SubmitOutcome(const SurfacedAnchor&)>& submit,

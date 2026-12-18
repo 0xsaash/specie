@@ -60,16 +60,14 @@ std::vector<ObservedAnchor> ExtractAnchorsFromBlock(const UniValue& block, const
 
 Ingest AnchorState::Observe(const ObservedAnchor& o, const IdAtFn& id_at, uint64_t active_tip_height) {
   const uint64_t H = o.anchor.height;
-  if (H <= m_floor) {
-    if (o.confirmations >= m_min_confs) {
-      const std::optional<AnchorId> mine_f = id_at(H);
-      if (mine_f.has_value() && *mine_f != o.anchor.id)
-        return Ingest::Conflict;
-    }
-    return Ingest::AlreadyFinal;
-  }
   if (o.confirmations < m_min_confs)
     return Ingest::NotDeepEnough;
+  if (H <= m_floor) {
+    const std::optional<AnchorId> mine_f = id_at(H);
+    if (mine_f.has_value() && *mine_f != o.anchor.id)
+      return Ingest::Conflict;
+    return Ingest::AlreadyFinal;
+  }
 
   const std::optional<AnchorId> mine = id_at(H);
   if (!mine.has_value())

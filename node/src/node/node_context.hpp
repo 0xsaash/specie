@@ -700,9 +700,30 @@ public:
   // spec: def:btcanchor, def:hdrid
   std::optional<specie::anchor::AnchorId> HeaderIdAtHeight(uint64_t height) const;
   std::optional<std::string> AnchorIdHexAt(uint64_t height) const;
+  struct AnchorSnapshot {
+    int tip{0};
+    int64_t height{0};
+    std::string id_hex;
+    specie::anchor::AnchorMagic magic{};
+  };
+  std::optional<AnchorSnapshot> GetAnchorSnapshot(int confs, std::string* err_out = nullptr) const;
   uint64_t FinalityFloor() const;
+
+  enum class FloorRaiseResult {
+    Raised,
+    AlreadyFinal,
+    RacedOrIneligible,
+    AwaitingSync,
+    StorageError,
+  };
+  FloorRaiseResult RaiseFinalityFloorEx(uint64_t height, const specie::anchor::AnchorId& expected_id);
   bool RaiseFinalityFloor(uint64_t height, const specie::anchor::AnchorId& expected_id);
 
+  FloorRaiseResult RaiseFinalityFloorForBtcAnchorEx(uint64_t height,
+                                                    const specie::anchor::AnchorId& expected_id,
+                                                    const uint256& btc_block_hash,
+                                                    const uint256& btc_txid,
+                                                    int min_confs);
   bool RaiseFinalityFloorForBtcAnchor(uint64_t height,
                                       const specie::anchor::AnchorId& expected_id,
                                       const uint256& btc_block_hash,
@@ -719,9 +740,16 @@ public:
     bool had_conflict;
     uint64_t latched_height;
     bool storage_error;
+    size_t remaining{0};
   };
   void RecordAnchorConflict(const AnchorConflict& c);
+  bool RecordAnchorConflictIfStillConflicting(uint64_t height,
+                                              const specie::anchor::AnchorId& anchored_id,
+                                              const uint256& btc_txid,
+                                              const uint256& btc_block_hash,
+                                              int min_confs);
   std::optional<AnchorConflict> GetAnchorConflict() const;
+  std::vector<AnchorConflict> GetAnchorConflicts() const;
   ClearOutcome ClearAnchorConflict(std::optional<uint64_t> only_if_height = std::nullopt);
 
   void ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoint,
@@ -733,8 +761,19 @@ public:
   int64_t BtcAnchorTipHeight() const;
   uint32_t BtcAnchorTipTime() const;
   uint256 BtcAnchorTipHash() const;
+  int64_t BtcAnchorCheckpointHeight() const;
+  uint256 BtcAnchorCheckpointHash() const;
+  bool BtcAnchorCaughtUp() const;
   uint256 BtcAnchorPowLimit() const;
   specie::anchor::AnchorMagic AnchorMagic() const;
+  std::string BtcFloorBackingStatus() const;
+  bool IsFloorUnbacked() const;
+  struct FloorRefusedInfo {
+    std::string tip_hex;
+    int tip_height{0};
+    int fork_height{0};
+  };
+  std::optional<FloorRefusedInfo> GetFloorRefusedBranch() const;
 
   void SetMockTime(int64_t t);
 
@@ -743,6 +782,13 @@ private:
 
   uint64_t BaseFeeTarget() const;
   void RestorePersistedBtcSpvLocked();
+  void UpdateFloorBackingLocked();
+  FloorRaiseResult RaiseFinalityFloorLocked(uint64_t height,
+                                            const specie::anchor::AnchorId& expected_id,
+                                            const std::optional<int64_t>& btc_block_height,
+                                            const std::optional<uint256>& btc_block_hash,
+                                            const std::optional<uint256>& btc_txid,
+                                            int min_confs);
 
   std::unique_ptr<specie::chainstate::ChainParams> m_owned_params;
   const specie::chainstate::ChainParams& m_params;
@@ -856,7 +902,13 @@ private:
   std::function<bool()> m_shutdown_requested;
   std::unique_ptr<specie::storage::BlockDB> m_db;
   mutable std::mutex m_anchor_conflict_mu;
-  std::optional<AnchorConflict> m_anchor_conflict;
+  std::vector<AnchorConflict> m_anchor_conflicts;
+  bool m_floor_has_btc_anchor{false};
+  int64_t m_floor_btc_block_height{0};
+  uint256 m_floor_btc_block_hash{};
+  uint256 m_floor_btc_txid{};
+  int m_floor_btc_min_confs{6};
+  bool m_floor_unbacked{false};
   std::unique_ptr<specie::ledger::ICoinState> m_state;
   std::unique_ptr<specie::chainstate::BlockCommit> m_commit;
   std::unique_ptr<specie::chainstate::CoinStateCommitSink> m_sink;

@@ -1613,10 +1613,15 @@ Accepting a Bitcoin anchor $(H,\mathit{id}_H)$ sets $F:=\max(F,H)$ once every ch
 Def.~\ref{def:btcanchor} succeeds, including the $\valBTCFinalizationDepth$-successor Specie
 depth. Those checks---Bitcoin inclusion and confirmation depth, the active-chain identifier at
 $H$, and the Specie successor depth---are rechecked atomically with respect to chain changes
-before the new floor is persisted. The eligibility is a block-depth rule, not a wall-clock
-observation interval: a catching-up node satisfies it immediately on buried history, a freshly
-mined tip only after the depth accrues, and an anchor still short of the depth remains eligible
-for later reconsideration. The confirmation count starts at one
+before the new floor is persisted. To prevent an eclipsed or stale node from
+pinning its floor onto a low-work ASERT-decayed fork, a node MUST NOT raise $F$
+while the greatest-work known header has strictly greater cumulative work than the active tip
+and its branch forks below $H$, or while
+the cumulative work of the successors above $H$ is less than
+$\lfloor\valBTCFinalizationDepth/2\rfloor$ times the work of the block at $H$. Once those
+settled-chain and work preconditions hold, eligibility is a block-depth rule rather than a
+wall-clock observation interval, and an anchor awaiting sync or depth remains eligible for later
+reconsideration. The confirmation count starts at one
 for the Bitcoin block containing the anchor.
 A node MUST NOT activate a branch whose fork with its active chain is below $F$; equivalently,
 it MUST NOT disconnect a block at height at most $F$, regardless of the candidate branch's work.

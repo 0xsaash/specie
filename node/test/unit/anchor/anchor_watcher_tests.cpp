@@ -265,9 +265,11 @@ BOOST_AUTO_TEST_CASE(conflict_at_a_finalized_height_still_alerts) {
   BOOST_CHECK(st.Observe(at100(Id(0x99), 10), id_at, 1000) == Ingest::Conflict);
   BOOST_CHECK_EQUAL(st.FinalityFloor(), 100u);
   BOOST_CHECK(st.Observe(at100(ours, 10), id_at, 1000) == Ingest::AlreadyFinal);
-  BOOST_CHECK(st.Observe(at100(Id(0x99), 3), id_at, 1000) == Ingest::AlreadyFinal);
+  // Below-floor anchors whose confirmation depth is not yet visible return NotDeepEnough (retryable)
+  // rather than AlreadyFinal so the sidecar does not retire a conflicting anchor prematurely.
+  BOOST_CHECK(st.Observe(at100(Id(0x99), 3), id_at, 1000) == Ingest::NotDeepEnough);
   BOOST_CHECK(st.Observe(at100(Id(0x99), 6), id_at, 1000) == Ingest::Conflict);
-  BOOST_CHECK(st.Observe(at100(Id(0x99), 5), id_at, 1000) == Ingest::AlreadyFinal);
+  BOOST_CHECK(st.Observe(at100(Id(0x99), 5), id_at, 1000) == Ingest::NotDeepEnough);
   BOOST_CHECK(st.Observe(ObservedAnchor{Anchor{50, Id(0x99)}, uint256{}, 0, 10}, id_at, 1000) == Ingest::AlreadyFinal);
   BOOST_CHECK_EQUAL(st.FinalityFloor(), 100u);
 }
