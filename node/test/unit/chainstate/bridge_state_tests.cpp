@@ -1627,4 +1627,102 @@ BOOST_AUTO_TEST_CASE(decode_rejects_noncanonical_word_in_bridge_dat) {
   sfs::remove_all(dir);
 }
 
+#ifdef SPECIE_TEST_SEAMS
+BOOST_AUTO_TEST_CASE(root_and_snapshot_caches_skip_work_on_non_bridge_blocks_and_match_fresh_roots) {
+  auto fresh_word = [](const specie_core::W12& w) {
+    specie::tx::Word out{};
+    specie::ledger::WordToBytes(w.data(), out.data());
+    return out;
+  };
+  auto assert_roots_exact = [&](const BridgeState& s, const char* step) {
+    BOOST_CHECK_MESSAGE(s.RegistryRoot() == fresh_word(s.Registry().root()),
+                        step << ": cached RegistryRoot must match uncached tree root");
+    BOOST_CHECK_MESSAGE(s.NullifierRoot() == fresh_word(s.Nullifier().root()),
+                        step << ": cached NullifierRoot must match uncached tree root");
+  };
+
+  BridgeState b;
+  const specie::tx::Word zero_digest{};
+  // First read warms both root caches.
+  (void)b.BridgeRoot(zero_digest);
+  BOOST_CHECK_EQUAL(b.RegRootComputeCountForTest(), 1u);
+  BOOST_CHECK_EQUAL(b.NullRootComputeCountForTest(), 1u);
+  assert_roots_exact(b, "genesis");
+
+  // Consecutive non-bridge blocks: zero root recomputes, one shared Encode(),
+  // and zero Decode() on rewind.
+  specie::tx::BlockBody empty_bb;
+  for (uint8_t i = 1; i <= 10; ++i) {
+    BOOST_REQUIRE(b.SnapshotFor(W(i)));
+    BOOST_REQUIRE(b.ApplyBlock(empty_bb, ExactFee, kPostRamp + i) == BridgeState::ApplyError::Ok);
+    (void)b.BridgeRoot(zero_digest);
+    (void)b.BridgeStateRoot();
+  }
+  BOOST_CHECK_EQUAL(b.RegRootComputeCountForTest(), 1u);
+  BOOST_CHECK_EQUAL(b.NullRootComputeCountForTest(), 1u);
+  BOOST_CHECK_EQUAL(b.EncodeCountForTest(), 1u);
+  for (uint8_t i = 10; i >= 2; --i) {
+    BOOST_REQUIRE(b.RestoreTo(W(i)));
+  }
+  BOOST_CHECK_EQUAL(b.DecodeCountForTest(), 0u);
+  assert_roots_exact(b, "after non-bridge rewind");
+
+  // Register-only mutation (no lock) invalidates registry root only, not nullifier root.
+  const uint64_t reg_before_reg = b.RegRootComputeCountForTest();
+  const uint64_t null_before_reg = b.NullRootComputeCountForTest();
+  BOOST_REQUIRE(b.RegisterChain(W(0x79), W(0x12)));
+  (void)b.BridgeRoot(zero_digest);
+  BOOST_CHECK_EQUAL(b.RegRootComputeCountForTest(), reg_before_reg + 1);
+  BOOST_CHECK_EQUAL(b.NullRootComputeCountForTest(), null_before_reg);
+  assert_roots_exact(b, "after register only");
+
+  // Bridge mutation (register + lock) invalidates registry root only, not nullifier root.
+  const specie::tx::Word cid = FundedChain(b, 0x7A, 500'000);
+  BOOST_REQUIRE(b.SnapshotFor(W(0x20)));
+  const uint64_t enc_after_lock = b.EncodeCountForTest();
+  const uint64_t reg_before = b.RegRootComputeCountForTest();
+  const uint64_t null_before = b.NullRootComputeCountForTest();
+  (void)b.BridgeRoot(zero_digest);
+  BOOST_CHECK_EQUAL(b.RegRootComputeCountForTest(), reg_before + 1);
+  BOOST_CHECK_EQUAL(b.NullRootComputeCountForTest(), null_before);
+  assert_roots_exact(b, "after lock");
+
+  // Release invalidates both roots and produces a new snapshot generation; rewind decodes it once.
+  specie::tx::BlockBody rel_bb;
+  AddRel(rel_bb, cid, 100'000, 0x31);
+  BOOST_REQUIRE(b.ApplyBlock(rel_bb, ExactFee, kPostRamp + 20) == BridgeState::ApplyError::Ok);
+  const uint64_t reg_pre_rel = b.RegRootComputeCountForTest();
+  const uint64_t null_pre_rel = b.NullRootComputeCountForTest();
+  (void)b.BridgeRoot(zero_digest);
+  BOOST_CHECK_EQUAL(b.RegRootComputeCountForTest(), reg_pre_rel + 1);
+  BOOST_CHECK_EQUAL(b.NullRootComputeCountForTest(), null_pre_rel + 1);
+  assert_roots_exact(b, "after release");
+
+  // Snapshot after release re-encodes once; subsequent non-bridge block reuses it.
+  BOOST_REQUIRE(b.SnapshotFor(W(0x21)));
+  BOOST_CHECK_EQUAL(b.EncodeCountForTest(), enc_after_lock + 1);
+  BOOST_REQUIRE(b.SnapshotFor(W(0x22)));
+  BOOST_CHECK_EQUAL(b.EncodeCountForTest(), enc_after_lock + 1);
+
+  // Rewind across non-bridge W(0x22) -> 0 decodes; rewind across release W(0x20) -> 1 decode.
+  const uint64_t dec_before = b.DecodeCountForTest();
+  BOOST_REQUIRE(b.RestoreTo(W(0x22)));
+  BOOST_CHECK_EQUAL(b.DecodeCountForTest(), dec_before);
+  BOOST_REQUIRE(b.RestoreTo(W(0x20)));
+  BOOST_CHECK_EQUAL(b.DecodeCountForTest(), dec_before + 1);
+  BOOST_CHECK_EQUAL(b.Balance(cid), 500'000u);
+  assert_roots_exact(b, "after rewind across release");
+
+  // Mutating on a new fork after restoring an older snapshot must not collide
+  // with the prior generation.
+  specie::tx::BlockBody alt_lock;
+  alt_lock.txs.push_back(LockTx(cid, 50'000));
+  BOOST_REQUIRE(b.ApplyBlock(alt_lock, ExactFee, kPostRamp + 21) == BridgeState::ApplyError::Ok);
+  assert_roots_exact(b, "after alt fork lock");
+  BOOST_REQUIRE(b.RestoreTo(W(0x20)));
+  BOOST_CHECK_EQUAL(b.Balance(cid), 500'000u);
+  assert_roots_exact(b, "after rewind of alt fork");
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()

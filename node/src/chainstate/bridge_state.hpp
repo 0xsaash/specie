@@ -25,6 +25,7 @@
 #include <functional>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <unordered_set>
 #include <span>
@@ -76,14 +77,20 @@ public:
     p.release_vk_commit = vk_commit;
     p.burn_contract = burn_contract;
     m_reg_words[chain_id] = p;
+    InvalidateRegWords();
   }
   // Test only: registers a chain with full params and returns its derived chain id.
   Word SeedRegParamsForTest(const RegParams& p) {
     const Word cid = specie::tx::RegParamsChainId(p);
     RegisterChain(cid, p.anchor_genesis);
     m_reg_words[cid] = p;
+    InvalidateRegWords();
     return cid;
   }
+  [[nodiscard]] uint64_t RegRootComputeCountForTest() const { return m_reg_root_computes; }
+  [[nodiscard]] uint64_t NullRootComputeCountForTest() const { return m_null_root_computes; }
+  [[nodiscard]] uint64_t EncodeCountForTest() const { return m_encode_calls; }
+  [[nodiscard]] uint64_t DecodeCountForTest() const { return m_decode_calls; }
 #endif
 
   // Read-only view of the registry as of the prior block during connect.
@@ -177,7 +184,7 @@ public:
   [[nodiscard]] bool HasSnapshot(const specie::tx::Word& block_hash) const;
 
   // Returns the encoded current state as a snapshot blob suitable for LoadSnapshotBlob.
-  [[nodiscard]] std::vector<uint8_t> EncodeSnapshotBlob() const { return Encode(); }
+  [[nodiscard]] std::vector<uint8_t> EncodeSnapshotBlob() const { return *EncodedCurrent(); }
 
   // Returns the encoded pre-block snapshot for block_hash without mutating state, or nullopt.
   [[nodiscard]] std::optional<std::vector<uint8_t>> SnapshotBlobFor(const specie::tx::Word& block_hash) const;
@@ -214,12 +221,49 @@ public:
   [[nodiscard]] bool IsDurable() const { return m_dir.has_value(); }
 
 private:
+  struct SnapshotEntry {
+    specie::tx::Word block_hash{};
+    // Non-zero generation matching m_state_gen; 0 for externally replaced blobs (always decode).
+    uint64_t state_gen{0};
+    std::shared_ptr<const std::vector<uint8_t>> blob;
+  };
+
+  const specie_core::W12& CachedRegistryRoot() const;
+  const specie_core::W12& CachedNullifierRoot() const;
+  std::shared_ptr<const std::vector<uint8_t>> EncodedCurrent() const;
+  void InvalidateRegistry() {
+    m_reg_root_cache.reset();
+    m_state_gen = ++m_gen_counter;
+  }
+  void InvalidateNullifier() {
+    m_null_root_cache.reset();
+    m_state_gen = ++m_gen_counter;
+  }
+  void InvalidateRegWords() { m_state_gen = ++m_gen_counter; }
+  void InvalidateAll() {
+    m_reg_root_cache.reset();
+    m_null_root_cache.reset();
+    m_state_gen = ++m_gen_counter;
+  }
+
   std::vector<uint8_t> Encode() const;
   bool Decode(std::span<const uint8_t> blob);
 
   Binding m_binding{};
 
-  std::deque<std::pair<specie::tx::Word, std::vector<uint8_t>>> m_snapshots;
+  std::deque<SnapshotEntry> m_snapshots;
+  mutable std::optional<specie_core::W12> m_reg_root_cache;
+  mutable std::optional<specie_core::W12> m_null_root_cache;
+  uint64_t m_gen_counter{1};
+  uint64_t m_state_gen{1};
+  mutable uint64_t m_encoded_gen{0};
+  mutable std::shared_ptr<const std::vector<uint8_t>> m_encoded_cache;
+#ifdef SPECIE_TEST_SEAMS
+  mutable uint64_t m_reg_root_computes{0};
+  mutable uint64_t m_null_root_computes{0};
+  mutable uint64_t m_encode_calls{0};
+  mutable uint64_t m_decode_calls{0};
+#endif
 
   struct WordHash {
     size_t operator()(const Word& w) const noexcept {
