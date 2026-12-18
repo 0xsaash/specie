@@ -92,7 +92,7 @@ int main() {
       CHECK(km.active_index() == 0);
       OwnerRoot nxt = km.pregenerate_next();
       CHECK(km.next_ready());
-      km.rotate();
+      CHECK(km.active_receive_address([] {}, true) == nxt);
       CHECK(km.active_index() == 1);
       CHECK(km.active_root() == nxt);
     }
@@ -189,7 +189,9 @@ int main() {
     CHECK(km.apply_leaf_fence(0, 0, LEAF_CAPACITY - LEAF_RESERVE_R));
     CHECK_MSG(km.leaves_remaining_at(0, 0) == LEAF_RESERVE_R, "address 0 is now at its reserve boundary");
 
-    const OwnerRoot a1 = km.active_receive_address();
+    bool checked_receipt = false;
+    const OwnerRoot a1 = km.active_receive_address([&] { checked_receipt = true; });
+    CHECK_MSG(checked_receipt, "reserve retirement checks receipt evidence before advancing");
     CHECK_MSG(km.active_index() == 1, "at the reserve boundary the active index ADVANCES (retire)");
     CHECK_MSG(a1 != a0, "the retired address is replaced by a DIFFERENT (fresh) address");
     CHECK_MSG(km.active_receive_address() == a1 && km.active_index() == 1,

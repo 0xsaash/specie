@@ -1976,13 +1976,38 @@ RPCMethod enroldevice() {
       }};
 }
 
+// Seed-only recovery stops at the first receive index without an on-chain output (wr:gap).
+OwnerRoot receive_address(WalletContext& w, bool request_rotation = false) {
+  auto require_receipt = [&] {
+    if (!w.chain || !w.tracker || !w.chain->node_network_synced())
+      throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: connect to a synced node before rotating the address.");
+    const auto status = w.chain->node_status();
+    if (status.known && status.chain != node_chain_name(w.net))
+      throw JSONRPCError(RPC_WALLET_ERROR, "NODE_CHAIN_MISMATCH: connect to the wallet's network before rotating.");
+    const auto owner = w.km->active_root();
+    w.tracker->sync(*w.chain, SYNC_CHUNK_BLOCKS, std::chrono::steady_clock::now() + SYNC_WALL_BUDGET);
+    const auto count = w.tracker->last_node_count();
+    if (w.tracker->has_chain_receipt(owner, *w.chain))
+      return;
+    if (count && w.tracker->last_scanned() < int64_t(count - 1))
+      throw JSONRPCError(RPC_WALLET_ERROR, "WALLET_SYNCING: retry address rotation after the wallet scan catches up.");
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "ADDRESS_NOT_RECEIVED: wait for a payment to the current address to appear on chain "
+                       "before requesting a new address.");
+  };
+  const auto owner = w.km->active_receive_address(require_receipt, request_rotation);
+  if (w.tracker)
+    w.tracker->watch_owner(owner);
+  return owner;
+}
+
 RPCMethod getnewaddress() {
   return RPCMethod{
       "getnewaddress",
       "Return this wallet's active receiving address. Under XMSS the address is a TREE (2^16 one-time\n"
       "leaves), so it is STATIC and safe to reuse: every spend consumes a fresh leaf, and the same\n"
       "address may receive any number of payments. When an address has spent down into its terminal\n"
-      "reserve it is RETIRED and a fresh tree takes over automatically (wr:exhaust). Returns instantly.\n",
+      "reserve it is RETIRED after an on-chain receipt and a fresh tree takes over (wr:exhaust, wr:gap).\n",
       {},
       RPCResult{RPCResult::Type::OBJ,
                 "",
@@ -1996,9 +2021,7 @@ RPCMethod getnewaddress() {
         RpcTrace _rpct{req};
         auto& w = EnsureWalletContext(req.context);
         require_keys(w);
-        const OwnerRoot owner = w.km->active_receive_address();
-        if (w.tracker)
-          w.tracker->watch_owner(owner);
+        const OwnerRoot owner = receive_address(w);
         UniValue r(UniValue::VOBJ);
         r.pushKV("address", encode_address(w.net, owner));
         r.pushKV("address_index", int64_t(w.km->active_index()));
@@ -2009,55 +2032,49 @@ RPCMethod getnewaddress() {
 }
 
 RPCMethod rotateaddress() {
-  return RPCMethod{
-      "rotateaddress",
-      "Advance to a FRESH receiving address (a new XMSS-root index) and return it. getnewaddress hands out\n"
-      "the STATIC reusable active address; this forces rotation to a new, unlinkable address — folding its\n"
-      "tree first if not already pre-generated (~5 s the first time). The index prefix stays dense (0..k),\n"
-      "so seed-only recovery still rediscovers every rotated address. Useful for per-payment unlinkability\n"
-      "or to build a set of distinct own addresses (e.g. a traffic harness that recycles among them).\n",
-      {},
-      RPCResult{RPCResult::Type::OBJ,
-                "",
-                "",
-                {
-                    {RPCResult::Type::STR, "address", "the new bech32m receiving address"},
-                    {RPCResult::Type::NUM, "address_index", "the new active address index"},
-                    {RPCResult::Type::STR, "owner_root_hex", "the new owner root (96 hex, width-24)"},
-                }},
-      RPCExamples{HelpExampleCli("rotateaddress", "")},
-      [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
-        RpcTrace _rpct{req};
-        auto& w = EnsureWalletContext(req.context);
-        require_keys(w);
-        if (!w.km->next_ready())
-          w.km->pregenerate_next();
-        w.km->rotate();
-        const OwnerRoot owner = w.km->active_receive_address();
-        if (w.tracker)
-          w.tracker->watch_owner(owner);
-        UniValue r(UniValue::VOBJ);
-        r.pushKV("address", encode_address(w.net, owner));
-        r.pushKV("address_index", int64_t(w.km->active_index()));
-        r.pushKV("owner_root_hex", hexa(owner));
-        return r;
-      }};
+  return RPCMethod{"rotateaddress",
+                   "Return a new receiving address once the current address has received a payment on chain.\n"
+                   "A spent payment counts. Until then, keep using the current address so recovery from the\n"
+                   "mnemonic can discover each successive receiving address.\n",
+                   {},
+                   RPCResult{RPCResult::Type::OBJ,
+                             "",
+                             "",
+                             {
+                                 {RPCResult::Type::STR, "address", "the new bech32m receiving address"},
+                                 {RPCResult::Type::NUM, "address_index", "the new active address index"},
+                                 {RPCResult::Type::STR, "owner_root_hex", "the new owner root (96 hex, width-24)"},
+                             }},
+                   RPCExamples{HelpExampleCli("rotateaddress", "")},
+                   [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
+                     RpcTrace _rpct{req};
+                     auto& w = EnsureWalletContext(req.context);
+                     require_keys(w);
+                     const OwnerRoot owner = receive_address(w, true);
+                     UniValue r(UniValue::VOBJ);
+                     r.pushKV("address", encode_address(w.net, owner));
+                     r.pushKV("address_index", int64_t(w.km->active_index()));
+                     r.pushKV("owner_root_hex", hexa(owner));
+                     return r;
+                   }};
 }
 
 RPCMethod getaddress() {
   return RPCMethod{
       "getaddress",
-      "The current receiving address (the active XMSS-root address). It is REUSABLE — safe for many\n"
-      "incoming payments (65,536 spends per address); getnewaddress rotates to a new address index if you\n"
-      "want per-payment unlinkability, and the wallet auto-retires an address near exhaustion.\n",
+      "Display the active receiving address and its local signing-key reserve status.\n"
+      "This lookup works offline and leaves the active address index unchanged.\n",
       {},
-      RPCResult{RPCResult::Type::OBJ,
-                "",
-                "",
-                {
-                    {RPCResult::Type::STR, "address", "bech32m address"},
-                    {RPCResult::Type::NUM, "address_index", "the active root's index"},
-                }},
+      RPCResult{
+          RPCResult::Type::OBJ,
+          "",
+          "",
+          {
+              {RPCResult::Type::STR, "address", "bech32m address"},
+              {RPCResult::Type::NUM, "address_index", "the active root's index"},
+              {RPCResult::Type::STR, "owner_root_hex", "the active owner root in hex"},
+              {RPCResult::Type::BOOL, "at_reserve", "true when the local tree has reached its signing-key reserve"},
+          }},
       RPCExamples{HelpExampleCli("getaddress", "")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         RpcTrace _rpct{req};
@@ -2065,13 +2082,12 @@ RPCMethod getaddress() {
         require_unlocked(w);
         if (!w.km->has_root(w.km->active_index()))
           throw JSONRPCError(RPC_INVALID_REQUEST, "no active address; run keygen");
-        OwnerRoot owner = w.km->active_receive_address();
-        if (w.tracker)
-          w.tracker->watch_owner(owner);
+        const OwnerRoot owner = w.km->active_root();
         UniValue r(UniValue::VOBJ);
         r.pushKV("address", encode_address(w.net, owner));
         r.pushKV("address_index", int64_t(w.km->active_index()));
         r.pushKV("owner_root_hex", hexa(owner));
+        r.pushKV("at_reserve", w.km->active_receive_at_reserve());
         return r;
       }};
 }
@@ -2965,7 +2981,7 @@ RPCMethod createinvoice() {
                      if (amount < FLOOR_UNITS)
                        throw JSONRPCError(RPC_INVALID_PARAMETER, "amount below FLOOR");
                      const Salt salt = w.salts->next();
-                     OwnerRoot owner = w.km->active_receive_address();
+                     const OwnerRoot owner = receive_address(w);
                      Hash c{};
                      if (specie_commit(uint64_t(amount), owner.data(), salt.data(), c.data()) != SPECIE_SIG_VALID)
                        throw JSONRPCError(RPC_MISC_ERROR, "commit failed");

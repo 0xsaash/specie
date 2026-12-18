@@ -98,10 +98,14 @@ std::string KeyManager::tree_path(uint32_t change, uint32_t index) const {
 }
 
 XmssTree& KeyManager::tree_for(uint32_t change, uint32_t index) {
+  return *load_tree(change, index, true);
+}
+
+XmssTree* KeyManager::load_tree(uint32_t change, uint32_t index, bool create_if_missing) {
   const auto akey = std::make_pair(change, index);
   auto it = trees_.find(akey);
   if (it != trees_.end())
-    return *it->second;
+    return it->second.get();
   const std::string path = tree_path(change, index);
   std::vector<uint8_t> st;
   // Only an absent file is first use; an unreadable or empty one must fail closed, not rebuild
@@ -146,12 +150,14 @@ XmssTree& KeyManager::tree_for(uint32_t change, uint32_t index) {
                                ") is unreadable — refusing to "
                                "rebuild at leaf 0 (that would re-offer consumed leaves)");
     auto [ins, ok] = trees_.emplace(akey, std::make_unique<XmssTree>(std::move(*loaded)));
-    return *ins->second;
+    return ins->second.get();
   }
+  if (!create_if_missing)
+    return nullptr;
   auto fresh = std::make_unique<XmssTree>(seed_for(change, index));
   persist_tree_state(change, index, fresh->save());
   auto [ins, ok] = trees_.emplace(akey, std::move(fresh));
-  return *ins->second;
+  return ins->second.get();
 }
 
 void KeyManager::persist_tree_state(uint32_t change, uint32_t index, const std::vector<uint8_t>& state) {
@@ -194,17 +200,29 @@ uint64_t KeyManager::leaves_remaining_at(uint32_t change, uint32_t index) {
   return cur >= LEAF_CAPACITY ? 0 : LEAF_CAPACITY - cur;
 }
 
-OwnerRoot KeyManager::active_receive_address() {
-  bool advanced = false;
-  if (leaves_remaining_at(0, active_) <= LEAF_RESERVE_R) {
-    active_ += 1;
-    advanced = true;
+bool KeyManager::active_receive_at_reserve() {
+  const auto* tree = load_tree(0, active_, false);
+  return tree && tree->cursor() >= LEAF_CAPACITY - LEAF_RESERVE_R;
+}
+
+OwnerRoot KeyManager::active_receive_address(const std::function<void()>& require_receipt, bool request_rotation) {
+  while (request_rotation || leaves_remaining_at(0, active_) <= LEAF_RESERVE_R) {
+    if (!require_receipt)
+      throw std::runtime_error("receive address retirement requires an on-chain receipt");
+    require_receipt();
+    pregenerate_next();
+    ++active_;
+    try {
+      persist();
+    } catch (...) {
+      --active_;
+      throw;
+    }
+    request_rotation = false;
   }
   if (!has_root(active_))
     generate(active_);
-  else if (advanced)
-    persist();
-  return root(active_);
+  return active_root();
 }
 
 void KeyManager::persist() {
@@ -392,13 +410,6 @@ OwnerRoot KeyManager::pregenerate_next() {
   if (has_root(n))
     return root(n);
   return generate(n);
-}
-
-void KeyManager::rotate() {
-  if (!next_ready())
-    throw std::runtime_error("KeyManager: next root not pre-generated; call pregenerate_next()");
-  active_ += 1;
-  persist();
 }
 
 std::vector<OwnerRoot> KeyManager::all_roots() const {

@@ -69,6 +69,8 @@ public:
 
   // All known coins, including spent and immature ones.
   std::vector<Coin> coins() const;
+  // A spent or immature output counts if its creating block is still on the active chain.
+  bool has_chain_receipt(const OwnerRoot& owner, ChainClient& chain) const;
   size_t live_count(const Hash& commitment) const;
   uint32_t duplicate_sightings(const Hash& commitment) const;
   size_t duplicate_commitments() const;

@@ -63,6 +63,7 @@ struct Coin {
   Hash txid{};
   uint32_t vout = 0;
   uint64_t height = 0;
+  Hash block_hash{};
   bool coinbase = false;
   bool spent = false;
   uint64_t spent_height = 0;

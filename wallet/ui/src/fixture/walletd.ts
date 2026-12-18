@@ -180,7 +180,7 @@ export function fixtureCall(method: string, params: Record<string, unknown>): un
                        trust: "Confirmations are reported by your node; this wallet verifies no proof-of-work. Treat a received payment as final only if the node is your own, fully synced and peered, or you have verified it independently (an explorer, or the reserve-verification page)." } };
 
     case "getaddress":
-      return { address: devAddr, address_index: devAddrIndex, owner_root_hex: OWNER_ROOT };
+      return { address: devAddr, address_index: devAddrIndex, owner_root_hex: OWNER_ROOT, at_reserve: false };
 
     case "getnewaddress":
       return { address: devAddr, address_index: devAddrIndex, owner_root_hex: OWNER_ROOT };

@@ -67,6 +67,12 @@ if(BUILD_TESTING)
   add_test(NAME walletd_sign_gate_test COMMAND walletd_sign_gate_test)
   set_tests_properties(walletd_sign_gate_test PROPERTIES LABELS "slow")
 
+  add_executable(walletd_receive_gap_test test/walletd_receive_gap_test.cpp)
+  target_link_libraries(walletd_receive_gap_test PRIVATE specie_walletd)
+  target_compile_definitions(walletd_receive_gap_test PRIVATE
+    SPECIE_SWEEP_TREE_FIXTURE="${CMAKE_SOURCE_DIR}/wallet/walletd/test/fixtures/sweepowner_tree0_near_reserve.bin")
+  add_test(NAME walletd_receive_gap_test COMMAND walletd_receive_gap_test)
+
   add_executable(walletd_rescan_rpc_test test/walletd_rescan_rpc_test.cpp)
   target_link_libraries(walletd_rescan_rpc_test PRIVATE specie_walletd)
   target_compile_options(walletd_rescan_rpc_test PRIVATE -w -UNDEBUG)

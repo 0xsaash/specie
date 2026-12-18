@@ -26,7 +26,12 @@ int main() {
   sfs::remove_all(base);
   std::array<uint8_t, 64> seed{};
   seed.fill(0x6A);
-  FakeChain chain;
+  struct FundingChain : FakeChain {
+    WBlock receipt;
+    WBlock get_block(uint64_t h) override {
+      return !receipt.txs.empty() && h == receipt.height ? receipt : FakeChain::get_block(h);
+    }
+  } chain;
   Rpc rpc;
   Device A, B;
   A.setup("A", base / "A", seed, chain, rpc, "deviceA");
@@ -183,6 +188,10 @@ int main() {
   Check(C.whole_tree_claim(), "C claims the whole tree (overlaps A's [0,256) and B's [256,2^H) on both branches)");
   {
     std::string e;
+    chain.receipt.height = chain.count++;
+    WTx receipt;
+    receipt.outputs = {{FLOOR_UNITS, R, mksalt(0x90)}};
+    chain.receipt.txs = {receipt};
     (void)rpc.call(C.ctx, "rotateaddress", UniValue(UniValue::VARR), e);
     Check(e.empty(), "C: rotateaddress (index 1)");
   }

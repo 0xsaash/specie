@@ -134,6 +134,7 @@ void CoinTracker::process_block(const WBlock& b) {
         coin.txid = tx.txid;
         coin.vout = vout;
         coin.height = b.height;
+        coin.block_hash = b.hash;
         coin.coinbase = tx.coinbase;
         coin.slot = o.slot;
         coin.tx_position = pos;
@@ -289,6 +290,13 @@ std::vector<Coin> CoinTracker::spendable(uint64_t tip) const {
     first = end;
   }
   return out;
+}
+
+bool CoinTracker::has_chain_receipt(const OwnerRoot& owner, ChainClient& chain) const {
+  for (const auto& [commitment, coin] : coins_)
+    if (coin.owner == owner && coin.height < last_node_count_ && chain.get_block_hash(coin.height) == coin.block_hash)
+      return true;
+  return false;
 }
 
 size_t CoinTracker::live_count(const Hash& commitment) const {

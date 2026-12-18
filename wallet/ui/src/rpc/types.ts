@@ -6,6 +6,7 @@ export interface AddressResult {
   address: string;
   address_index: number;
   owner_root_hex: string;
+  at_reserve?: boolean; // Reported by getaddress.
 }
 
 export interface BalanceResult {
