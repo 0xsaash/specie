@@ -591,7 +591,7 @@ def render_md(rec):
     if rec["failed"]: L.append(f"- FAILED: {', '.join(rec['failed'])}")
     if rec["missing"]: L.append(f"- MISSING: {', '.join(rec['missing'])}")
     L.append("")
-    L.append("A regenerate is artifact generation plus selected checks; this record is the release verdict. COMPLETE only when every required lane PASSED at this commit and the consuming node's EXECUTED evidence validated.")
+    L.append("A rebake is artifact generation plus selected checks; this record is the release verdict. COMPLETE only when every required lane PASSED at this commit and the consuming node's EXECUTED evidence validated.")
     return "\n".join(L) + "\n"
 
 
@@ -728,7 +728,7 @@ def selftest(_args):
     src["release_scope"] = list(RELEASE_TREES)
     src["release_trees_hash"] = release_trees_hash(src["head"])
     art = artifacts_at(src["head"])
-    good = {"layout": "monorepo", "node_repo": "Specie monorepo", "node_commit": src["head"], "node_commit_date": "", "produced_utc": "2026-09-14T00:00:00Z",
+    good = {"layout": "monorepo", "node_repo": "Specie monorepo", "node_commit": src["head"], "node_commit_date": "2026-09-14", "produced_utc": "2026-09-14T00:00:00Z",
             "specie_commit": src["head"],
             "vendored": {"export_version": build["export_version"], "spec_version": build["spec_version"],
                          "fold_vk_sha256_mainnet": vk["mainnet"]["fold_vk_sha256"], "fold_vk_sha256_regtest": vk["regtest"]["fold_vk_sha256"]},

@@ -153,13 +153,13 @@ struct LedgerAllocator {
   void free_at(uint64_t i, AllocJournal* j = nullptr) {
     SPECIE_ENSURE(i < h, "free_at: index >= high-water (not a handed-out slot)");
     bool inserted = free.insert(i).second;
-    SPECIE_ENSURE(inserted, "free_at: slot already free (double-free, weld 9 hard error)");
+    SPECIE_ENSURE(inserted, "free_at: slot already free (double-free is a hard error)");
     emit(j, AllocPrim::FreeIns, i);
   }
   // Queues a spent slot to become allocatable only at the next block boundary.
   void defer_free(uint64_t i, AllocJournal* j = nullptr) {
     SPECIE_ENSURE(i < h, "defer_free: index >= high-water (not a handed-out slot)");
-    SPECIE_ENSURE(free.find(i) == free.end(), "defer_free: slot already committed-free (double-free, weld 9)");
+    SPECIE_ENSURE(free.find(i) == free.end(), "defer_free: slot already committed-free (double-free)");
     bool queued = pending.insert(i).second;
     SPECIE_ENSURE(queued, "defer_free: slot already pending (double-free within a block, weld 9 hard error)");
     emit(j, AllocPrim::PendIns, i);
@@ -471,7 +471,7 @@ inline LedgerReject ledger_apply_block(LedgerState& st, const LedgerBlock& b, st
     }
   for (uint64_t i : freed) {
     bool inserted = st.alloc.free.insert(i).second;
-    SPECIE_ENSURE(inserted, "commit_frees: slot already free (double-free, weld 9 hard error)");
+    SPECIE_ENSURE(inserted, "commit_frees: slot already free (double-free is a hard error)");
   }
   return LedgerReject::Ok;
 }

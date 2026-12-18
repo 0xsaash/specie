@@ -17,7 +17,7 @@ open Specie.RefChainChainFixture Specie.RefChainPrim Specie.RefChainNative
 open Specie.Machines.BaseDigits Specie.Machines.DigitExtraction
 open Specie.RefChainCompleteTip
 
-/-- the ring entering height 130, ring slot by slot, IS exported one (the tip's own coinbase is not in it) -/
+/-- the ring entering height 130, ring slot by slot, IS the exported tip ring (the tip's own coinbase is not in it) -/
 instance : Decidable (∀ k, k < 128 → Specie.RefChainUniform.ringAt 130 k = Specie.RefChainTipRegister.tipRing k) :=
   Nat.decidableBallLT 128 _
 

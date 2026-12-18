@@ -172,7 +172,7 @@ fn bridged_release_refuses_a_forged_preprocessed_table() {
     common::assert_unprovable!(
         outcome.is_ok(),
         "a release whose inner proof authenticates a preprocessed table other than the DESIGNATED one MUST \
-         NOT compose — is the only gate that can refuse it"
+         NOT compose — the designated-table check is the only gate that can refuse it"
     );
     let msg = common::panic_msg(outcome.unwrap_err());
     assert!(

@@ -111,7 +111,7 @@ fn fork_limbs_forged_away_from_the_selected_pair_are_rejected() {
     let msg = rejection(&air, &t, &pis);
     assert!(
         rejected_with(&msg, forged, 0),
-        "fork limbs forged to {forged} (range bits rebuilt) MUST be rejected by with residual \
+        "fork limbs forged to {forged} (range bits rebuilt) MUST be rejected with residual \
          {forged} — production carries fork 0, so the difference IS the forged value. Got: {msg}"
     );
 }

@@ -968,7 +968,7 @@ BOOST_AUTO_TEST_CASE(restart_restores_agg_active_from_disk) {
 
 BOOST_AUTO_TEST_CASE(three_branches_pull_pair_is_matched_and_episode_tracks_it) {
   const auto dirA = std::filesystem::temp_directory_path() / "specie-3branch-A";
-  const auto dirB2 = std::filesystem::temp_directory_path() / "specie-3branch-weld 2";
+  const auto dirB2 = std::filesystem::temp_directory_path() / "specie-3branch-B2";
   const auto dirB3 = std::filesystem::temp_directory_path() / "specie-3branch-B3";
   std::filesystem::remove_all(dirA);
   auto params = specie::chainstate::ChainParams::CreateRegTest();

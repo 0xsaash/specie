@@ -57,7 +57,7 @@ fn tx_root_sees_boundaries_that_exec_root_cannot() {
     assert_ne!(
         tx_root_merged, tx_root_two_tx,
         "txRoot is boundary-aware: the merged tx and the two-tx wire produce DIFFERENT roots — a node \
-         recomputing txRoot from the wire diverges from a merged-grouping proof, closing "
+         recomputing txRoot from the wire diverges from a merged-grouping proof"
     );
 
     assert_eq!(exec_root_merged, exec_root_two_tx, "old: same");
