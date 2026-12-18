@@ -134,6 +134,7 @@ struct SimNodeState {
     next_send_error: Option<RpcError>,
     flip_tip_on_chunk_2: bool,
     elig_chunk_counter: usize,
+    block_hashes: HashMap<i64, String>,
 }
 
 #[derive(Clone)]
@@ -204,6 +205,22 @@ impl NodeRpc for SimRpc {
     fn verify_release_batch(&self, _raw_bytes: &[u8]) -> Result<Value, RpcError> {
         Ok(json!({"valid": true}))
     }
+
+    fn get_block_hash(&self, height: i64) -> Result<String, RpcError> {
+        let st = self.0.borrow();
+        if height < 0 || height > st.tip_height {
+            return Err(RpcError::RpcFault {
+                code: -8,
+                message: "Block height out of range".to_string(),
+                data: None,
+            });
+        }
+        Ok(st
+            .block_hashes
+            .get(&height)
+            .cloned()
+            .unwrap_or_else(|| st.tip_hash.clone()))
+    }
 }
 
 fn make_sim_node(param_words: [Word12; 5], balance: u64) -> SimRpc {
@@ -223,6 +240,7 @@ fn make_sim_node(param_words: [Word12; 5], balance: u64) -> SimRpc {
         next_send_error: None,
         flip_tip_on_chunk_2: false,
         elig_chunk_counter: 0,
+        block_hashes: HashMap::new(),
     })))
 }
 
@@ -937,6 +955,99 @@ fn scenario_gc_respects_monotonic_clock_finality_floor_and_confirmation_depth() 
     );
     assert_eq!(engine.journal().burn_count(&cid_hex), 0);
     assert_eq!(engine.gc_count(), 2);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn scenario_gc_reanchors_spent_burn_when_reorg_replaces_first_seen_block() {
+    let dir = temp_dir("scen_gc_reorg");
+    let jpath = dir.join("journal.json");
+    let pw = [w(19), w(29), w(39), w(49), conformant_cfg_word(100)];
+    let cid = chain_id_12(&Consts24::frozen(), &pw);
+    let cid_hex = word_to_hex(&cid);
+    let prove_calls = Arc::new(AtomicUsize::new(0));
+    let node = make_sim_node(pw, 10_000_000);
+
+    let mut cfg = RelayerConfig::default();
+    cfg.network = Network::Regtest;
+    cfg.immediate = true;
+    cfg.retention_secs = 86_400;
+    cfg.retention_blocks = 144;
+    cfg.min_batch_fee = 0;
+
+    let journal = RelayerJournal::load_or_create(&jpath).unwrap();
+    let mut engine = RelayerEngine::new(cfg, node.clone(), journal);
+    engine
+        .register_backend(Box::new(CountingMockBackend::new(pw, prove_calls)))
+        .unwrap();
+
+    let burn = make_valid_burn(&pw, &cid, 7, 100_000);
+    let nf = word_to_hex(&burn.derived_nf());
+    engine.ingest_burn(&burn, 1_000).unwrap();
+
+    // 1. Burn is first observed spent at height 100 on fork A (hash 11..11).
+    let fork_a_100 = "11".repeat(32);
+    let fork_b_100 = "22".repeat(32);
+    let fork_b_120 = "33".repeat(32);
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 100;
+        st.tip_hash = fork_a_100.clone();
+        st.block_hashes.insert(100, fork_a_100.clone());
+        st.spent_nfs.insert(nf.clone());
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, 1_000, 10, false).unwrap(),
+        TickOutcome::Idle
+    );
+    let burns0 = engine.journal().burns_for_chain(&cid_hex);
+    assert_eq!(burns0.len(), 1);
+    assert_eq!(burns0[0].1.first_seen_spent_height, Some(100));
+    assert_eq!(
+        burns0[0].1.first_seen_spent_tip_hash.as_deref(),
+        Some(fork_a_100.as_str())
+    );
+
+    // 2. A reorg switches to fork B where the spend is re-mined at height 120, while the
+    //    relayer never saw spent == false. Bitcoin anchors height 105 (above orphaned 100,
+    //    below real spend 120) and retention_secs has elapsed.
+    let t_later = 1_000 + 86_400;
+    let m_later = 10 + 86_400;
+    {
+        let mut st = node.0.borrow_mut();
+        st.tip_height = 120;
+        st.tip_hash = fork_b_120.clone();
+        st.block_hashes.insert(100, fork_b_100.clone());
+        st.block_hashes.insert(120, fork_b_120.clone());
+        st.finality_floor = 105;
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, t_later, m_later, false).unwrap(),
+        TickOutcome::Idle
+    );
+    // Must NOT GC as anchored-final; instead re-anchors to (120, fork_b_120).
+    assert_eq!(engine.gc_count(), 0);
+    assert_eq!(engine.journal().burn_count(&cid_hex), 1);
+    let burns1 = engine.journal().burns_for_chain(&cid_hex);
+    assert_eq!(burns1[0].1.first_seen_spent_height, Some(120));
+    assert_eq!(
+        burns1[0].1.first_seen_spent_tip_hash.as_deref(),
+        Some(fork_b_120.as_str())
+    );
+
+    // 3. Once finality_floor actually reaches 120 with fork_b_120 still on the active chain,
+    //    GC proceeds cleanly.
+    {
+        let mut st = node.0.borrow_mut();
+        st.finality_floor = 120;
+    }
+    assert_eq!(
+        engine.tick_chain_at(&cid, t_later + 5, m_later + 5, false).unwrap(),
+        TickOutcome::Idle
+    );
+    assert_eq!(engine.gc_count(), 1);
+    assert_eq!(engine.journal().burn_count(&cid_hex), 0);
 
     let _ = std::fs::remove_dir_all(dir);
 }

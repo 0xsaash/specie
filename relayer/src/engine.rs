@@ -250,19 +250,22 @@ impl<R: NodeRpc> RelayerEngine<R> {
         let mut journal_dirty = clock_shifted;
         let mut unspent: Vec<UnspentItem> = Vec::new();
         let mut unspent_map: HashMap<String, BurnRecord> = HashMap::new();
+        let mut block_hashes: HashMap<i64, Option<String>> = HashMap::new();
 
         for ((nf_hex, jb), &spent) in entries.iter().zip(elig.nullifiers_spent.iter()) {
             if spent {
-                let first_h = match jb.first_seen_spent_height {
-                    Some(h) => h,
-                    None => {
-                        if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
-                            slot.first_seen_spent_height = Some(elig.tip_height);
-                            journal_dirty = true;
+                let (mut first_h, mut first_hash) =
+                    match (jb.first_seen_spent_height, jb.first_seen_spent_tip_hash.as_ref()) {
+                        (Some(h), Some(hash)) if elig.tip_height >= h => (h, hash.clone()),
+                        _ => {
+                            if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
+                                slot.first_seen_spent_height = Some(elig.tip_height);
+                                slot.first_seen_spent_tip_hash = Some(elig.tip_hash.clone());
+                                journal_dirty = true;
+                            }
+                            (elig.tip_height, elig.tip_hash.clone())
                         }
-                        elig.tip_height
-                    }
-                };
+                    };
                 // Refuse to anchor retention on a pre-epoch (0) or future timestamp.
                 let first_t = match jb.first_seen_spent_unix {
                     Some(t) if t > 0 && (now_unix == 0 || t <= now_unix) => Some(t),
@@ -281,10 +284,34 @@ impl<R: NodeRpc> RelayerEngine<R> {
                 let time_ok = elapsed_secs
                     .map(|d| d >= self.config.retention_secs)
                     .unwrap_or(false);
-                let anchored_final = elig.finality_floor > 0 && first_h <= elig.finality_floor;
+                let anchored_candidate = elig.finality_floor > 0 && first_h <= elig.finality_floor;
                 let blocks_elapsed = elig.tip_height.saturating_sub(first_h).max(0) as u64;
-                let depth_ok = anchored_final || blocks_elapsed >= self.config.retention_blocks;
-                if time_ok && depth_ok {
+                let depth_candidate = anchored_candidate || blocks_elapsed >= self.config.retention_blocks;
+                let mut gc_allowed = false;
+                if time_ok && depth_candidate {
+                    let active_hash = block_hashes
+                        .entry(first_h)
+                        .or_insert_with(|| self.rpc.get_block_hash(first_h).ok());
+                    match active_hash {
+                        Some(h) if h.eq_ignore_ascii_case(&first_hash) => {
+                            gc_allowed = true;
+                        }
+                        Some(_) => {
+                            // A reorg replaced the block where this spend was first observed;
+                            // re-anchor retention at the current tip rather than trusting the
+                            // orphaned height.
+                            first_h = elig.tip_height;
+                            first_hash = elig.tip_hash.clone();
+                            if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
+                                slot.first_seen_spent_height = Some(first_h);
+                                slot.first_seen_spent_tip_hash = Some(first_hash);
+                                journal_dirty = true;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if gc_allowed {
                     if self.journal.remove_burn(cid_hex, nf_hex) {
                         self.gc_count = self.gc_count.saturating_add(1);
                         journal_dirty = true;
@@ -296,16 +323,20 @@ impl<R: NodeRpc> RelayerEngine<R> {
                             first_h,
                             elig.tip_height,
                             elig.finality_floor,
-                            anchored_final,
+                            anchored_candidate,
                             elapsed_secs.unwrap_or(0),
                         );
                     }
                 }
             } else {
-                if jb.first_seen_spent_unix.is_some() || jb.first_seen_spent_height.is_some() {
+                if jb.first_seen_spent_unix.is_some()
+                    || jb.first_seen_spent_height.is_some()
+                    || jb.first_seen_spent_tip_hash.is_some()
+                {
                     if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
                         slot.first_seen_spent_unix = None;
                         slot.first_seen_spent_height = None;
+                        slot.first_seen_spent_tip_hash = None;
                         journal_dirty = true;
                     }
                 }
