@@ -26,7 +26,12 @@ namespace {
 constexpr char PT_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'P', 'F'};
 constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '1'};
 constexpr char LOCAL_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'L', '1'};
-constexpr char BLOB_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
+constexpr char BLOB_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', '2'};
+constexpr char UNSCOPED_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
+using ScopeTag = std::array<uint8_t, 16>;
+constexpr size_t NONCE_SIZE = crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
+constexpr size_t TAG_OFFSET = sizeof(BLOB_MAGIC) + NONCE_SIZE;
+constexpr size_t HEADER_SIZE = TAG_OFFSET + ScopeTag{}.size();
 constexpr uint32_t KB_P = 0x7f000001u;
 
 void put_u32(std::vector<uint8_t>& v, uint32_t x) {
@@ -109,17 +114,16 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
   return v;
 }
 
-std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v) {
+std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool writer_snapshot) {
   if (v.size() < 8 + 4)
     return std::nullopt;
-  const bool stamped = std::memcmp(v.data(), WRITER_MAGIC, 8) == 0;
-  if (!stamped && std::memcmp(v.data(), PT_MAGIC, 8) != 0)
+  if (std::memcmp(v.data(), writer_snapshot ? WRITER_MAGIC : PT_MAGIC, 8) != 0)
     return std::nullopt;
   VaultContent c;
   const uint8_t* p = v.data() + 8;
   const uint8_t* end = v.data() + v.size();
   auto need = [&](size_t n) { return n <= size_t(end - p); };
-  if (stamped) {
+  if (writer_snapshot) {
     VaultWriter w;
     if (!read_sequence(p, end, w.device_id, w.sequence) || !need(8 + w.scanned_hash.size()))
       return std::nullopt;
@@ -212,6 +216,13 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v) {
 
 }
 
+std::array<uint8_t, 32> seed_fingerprint(const std::array<uint8_t, 64>& seed) {
+  std::vector<uint8_t> bytes{'S', 'P', 'C', 'S', 'E', 'E', 'D', 'F', 'P'};
+  bytes.insert(bytes.end(), seed.begin(), seed.end());
+  ScopeWipe wipe(bytes);
+  return sha256(bytes);
+}
+
 std::array<uint8_t, 48> derive_vault_key(const std::array<uint8_t, 64>& bip39) {
   std::array<uint8_t, 48> half{};
   ScopeWipe _half(half);
@@ -255,36 +266,68 @@ std::optional<std::vector<RangeRecord>> Vault::decode_ranges(const std::vector<u
   const uint8_t* p = bytes.data();
   const uint8_t* end = p + bytes.size();
   VaultSequences seen;
-  const bool stamped = std::memcmp(p, LOCAL_MAGIC, 8) == 0;
-  if (stamped) {
-    const auto count = get_u32(p + 8);
-    p += 12;
-    for (uint32_t i = 0; i < count; ++i) {
-      std::string id;
-      uint64_t seq;
-      if (!read_sequence(p, end, id, seq) || !seen.emplace(id, seq).second)
-        return std::nullopt;
-    }
+  if (std::memcmp(p, LOCAL_MAGIC, 8) != 0)
+    return std::nullopt;
+  const auto count = get_u32(p + 8);
+  p += 12;
+  for (uint32_t i = 0; i < count; ++i) {
+    std::string id;
+    uint64_t seq;
+    if (!read_sequence(p, end, id, seq) || !seen.emplace(id, seq).second)
+      return std::nullopt;
   }
-  auto content = parse_content(std::vector<uint8_t>(p, end));
-  if (!content || content->writer || (content->ranges.empty() && !stamped) || !content->bindings.empty() ||
-      !content->pending_allocs.empty())
+  auto content = parse_content(std::vector<uint8_t>(p, end), false);
+  if (!content || !content->bindings.empty() || !content->pending_allocs.empty())
     return std::nullopt;
   sequences = std::move(seen);
   return std::move(content->ranges);
 }
 
-std::vector<uint8_t> Vault::seal(const std::array<uint8_t, 48>& vault_key, const VaultContent& content) {
+// A fresh nonce also keeps the public selector from linking separate exports.
+static ScopeTag vault_scope_tag(const Seed& key, VaultScope scope, const uint8_t* nonce) {
+  std::vector<uint8_t> identity(BLOB_MAGIC, BLOB_MAGIC + sizeof(BLOB_MAGIC));
+  identity.insert(identity.end(), nonce, nonce + NONCE_SIZE);
+  identity.insert(identity.end(), scope.fingerprint.begin(), scope.fingerprint.end());
+  identity.push_back(static_cast<uint8_t>(scope.network));
+  put_u32(identity, scope.account);
+  ScopeTag tag;
+  if (sodium_init() < 0 ||
+      crypto_generichash(tag.data(), tag.size(), identity.data(), identity.size(), key.data(), key.size()) != 0)
+    throw std::runtime_error("could not compute the vault scope");
+  return tag;
+}
+
+VaultScopeMatch Vault::scope_match(const Seed& key, VaultScope scope, const std::vector<uint8_t>& blob) {
+  if (blob.size() < sizeof(BLOB_MAGIC))
+    return VaultScopeMatch::Unrelated;
+  if (std::memcmp(blob.data(), UNSCOPED_MAGIC, sizeof(UNSCOPED_MAGIC)) == 0)
+    return VaultScopeMatch::Indeterminate;
+  if (std::memcmp(blob.data(), BLOB_MAGIC, sizeof(BLOB_MAGIC)) != 0)
+    return VaultScopeMatch::Unrelated;
+  if (blob.size() < HEADER_SIZE)
+    return VaultScopeMatch::Indeterminate;
+  const auto tag = vault_scope_tag(key, scope, blob.data() + sizeof(BLOB_MAGIC));
+  return std::equal(tag.begin(), tag.end(), blob.begin() + TAG_OFFSET) ? VaultScopeMatch::Matching
+                                                                       : VaultScopeMatch::Unrelated;
+}
+
+std::vector<uint8_t> Vault::seal(const std::array<uint8_t, 48>& vault_key,
+                                 VaultScope scope,
+                                 const VaultContent& content) {
+  if (!content.writer)
+    throw std::invalid_argument("vault snapshot requires a writer checkpoint");
   if (sodium_init() < 0)
     throw std::runtime_error("Vault::seal: sodium_init failed");
   std::vector<uint8_t> vkbytes(vault_key.begin(), vault_key.end());
   ScopeWipe _vk(vkbytes);
   auto key = sha256(vkbytes);
   ScopeWipe _k(key);
-  std::vector<uint8_t> blob(BLOB_MAGIC, BLOB_MAGIC + 8);
-  uint8_t nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
+  std::vector<uint8_t> blob(BLOB_MAGIC, BLOB_MAGIC + sizeof(BLOB_MAGIC));
+  uint8_t nonce[NONCE_SIZE];
   randombytes_buf(nonce, sizeof nonce);
   blob.insert(blob.end(), nonce, nonce + sizeof nonce);
+  const auto tag = vault_scope_tag(vault_key, scope, nonce);
+  blob.insert(blob.end(), tag.begin(), tag.end());
   std::vector<uint8_t> pt = serialize_content(content);
   ScopeWipe _pt(pt);
   std::vector<uint8_t> ct(pt.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
@@ -303,19 +346,21 @@ std::vector<uint8_t> Vault::seal(const std::array<uint8_t, 48>& vault_key, const
   return blob;
 }
 
-std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key, const std::vector<uint8_t>& blob) {
+std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key,
+                                        VaultScope scope,
+                                        const std::vector<uint8_t>& blob) {
   if (sodium_init() < 0)
     return std::nullopt;
-  constexpr size_t HDR = 8 + crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
-  if (blob.size() < HDR + crypto_aead_xchacha20poly1305_ietf_ABYTES || std::memcmp(blob.data(), BLOB_MAGIC, 8) != 0)
+  if (blob.size() < HEADER_SIZE + crypto_aead_xchacha20poly1305_ietf_ABYTES ||
+      scope_match(vault_key, scope, blob) != VaultScopeMatch::Matching)
     return std::nullopt;
   std::vector<uint8_t> vkbytes(vault_key.begin(), vault_key.end());
   ScopeWipe _vk(vkbytes);
   auto key = sha256(vkbytes);
   ScopeWipe _k(key);
-  const uint8_t* nonce = blob.data() + 8;
-  const uint8_t* ct = blob.data() + HDR;
-  const size_t ctlen = blob.size() - HDR;
+  const uint8_t* nonce = blob.data() + sizeof(BLOB_MAGIC);
+  const uint8_t* ct = blob.data() + HEADER_SIZE;
+  const size_t ctlen = blob.size() - HEADER_SIZE;
   std::vector<uint8_t> pt(ctlen);
   ScopeWipe _pt(pt);
   unsigned long long ptlen = 0;
@@ -325,12 +370,12 @@ std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key
                                                  ct,
                                                  ctlen,
                                                  blob.data(),
-                                                 HDR,
+                                                 HEADER_SIZE,
                                                  nonce,
                                                  key.data()) != 0)
     return std::nullopt;
   pt.resize(ptlen);
-  return parse_content(pt);
+  return parse_content(pt, true);
 }
 
 std::vector<MergeConflict> Vault::merge(VaultContent& into,

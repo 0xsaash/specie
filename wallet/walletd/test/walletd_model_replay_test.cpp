@@ -261,6 +261,7 @@ int main(int argc, char** argv) {
       } else if (kind == "rewrite") {
         Install& ins = installs.at(a[1].get_str());
         VaultContent rw;
+        rw.writer = VaultWriter{"test-writer", 1};
         for (const auto& r : ins.dev->ctx.ranges)
           if (r.device_id == ins.dev->ctx.device_id && !(r.range.lo == 0 && r.range.hi == LEAF_CAPACITY))
             rw.ranges.push_back(RangeRecord{r.device_id, r.change, LeafRange{0, LEAF_CAPACITY}});
@@ -268,7 +269,7 @@ int main(int argc, char** argv) {
           got = "NO_RECORD";
         else {
           UniValue p(UniValue::VARR);
-          p.push_back(hex(Vault::seal(ins.dev->ctx.vault_key, rw)));
+          p.push_back(hex(Vault::seal(ins.dev->ctx.vault_key, ins.dev->ctx.vault_scope(), rw)));
           std::string e;
           const UniValue r = rpc.call(ins.dev->ctx, "vaultimport", std::move(p), e);
           got = !e.empty() ? "OTHER(" + e.substr(0, 60) + ")"

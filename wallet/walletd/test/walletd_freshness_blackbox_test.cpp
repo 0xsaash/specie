@@ -236,15 +236,16 @@ int main() {
 
   std::printf(
       "  -- autoload path (A, C): the reviewer's move — a replica carrying overlapping claims is read at unlock\n");
-  {
+  const auto shared_claims = base / "shared-claims";
+  sfs::create_directories(shared_claims);
+  for (auto* device : {&A, &C}) {
     UniValue p(UniValue::VARR);
-    p.push_back((base / "A").string());
+    p.push_back(shared_claims.string());
     p.push_back(PASS);
     std::string e;
-    (void)rpc.call(C.ctx, "vaultsetlocation", std::move(p), e);
+    (void)rpc.call(device->ctx, "vaultsetlocation", std::move(p), e);
     Check(e.empty(),
-          "C: vaultsetlocation into A's folder (the replica there is now the union, overlaps included)" +
-              (e.empty() ? std::string() : " — " + e));
+          device->name + " publishes its named replica in the shared folder" + (e.empty() ? std::string() : " — " + e));
   }
   {
     std::string e;
@@ -322,11 +323,12 @@ int main() {
   std::printf("\na rewrite of my own record freezes me — and the freeze survives a cold start\n");
   {
     VaultContent rw;
+    rw.writer = VaultWriter{"test-writer", 1};
     for (const auto& r : E.ctx.ranges)
       if (r.device_id == E.ctx.device_id)
         rw.ranges.push_back(RangeRecord{r.device_id, r.change, LeafRange{0, LEAF_CAPACITY}});
     UniValue p(UniValue::VARR);
-    p.push_back(hex(Vault::seal(E.ctx.vault_key, rw)));
+    p.push_back(hex(Vault::seal(E.ctx.vault_key, E.ctx.vault_scope(), rw)));
     std::string e;
     const UniValue r = rpc.call(E.ctx, "vaultimport", std::move(p), e);
     Check(e.empty() && r["range_conflicts"].getInt<int64_t>() >= 2,
@@ -467,8 +469,8 @@ int main() {
   // backup arrives by autoload and explicit import. Both exports are at a recent height.
   const auto older = current_export(D);
   const auto newer = current_export(D);
-  const auto old_content = Vault::open(D.ctx.vault_key, older);
-  const auto new_content = Vault::open(D.ctx.vault_key, newer);
+  const auto old_content = Vault::open(D.ctx.vault_key, D.ctx.vault_scope(), older);
+  const auto new_content = Vault::open(D.ctx.vault_key, D.ctx.vault_scope(), newer);
   Check(old_content && new_content && old_content->writer && new_content->writer &&
             old_content->writer->device_id == D.ctx.device_id &&
             new_content->writer->sequence > old_content->writer->sequence &&
@@ -478,10 +480,11 @@ int main() {
   Device receiver;
   const auto receiver_dir = base / "sequence-receiver";
   receiver.setup("receiver", receiver_dir, seed, chain, rpc, "reader");
-  VaultContent legacy;
-  legacy.ranges = D.ctx.ranges;
-  atomic_write(receiver.ctx.vault_path, Vault::seal(D.ctx.vault_key, legacy));
-  Check(receiver.unlock() && !receiver.ctx.vault_synced, "an unstamped backup supplies ranges only");
+  VaultContent unscanned;
+  unscanned.writer = VaultWriter{"unscanned", 1};
+  unscanned.ranges = D.ctx.ranges;
+  atomic_write(receiver.ctx.vault_path, Vault::seal(D.ctx.vault_key, D.ctx.vault_scope(), unscanned));
+  Check(receiver.unlock() && !receiver.ctx.vault_synced, "an unscanned writer supplies ranges only");
   atomic_write(receiver.ctx.vault_path, newer);
   UniValue folder(UniValue::VARR);
   folder.push_back(receiver_dir.string());
@@ -518,12 +521,13 @@ int main() {
   Check(import(next_export)["tier1_enabled"].get_bool() && cold.ctx.vault_synced,
         "a verified export can authorize recovery after the local replica is available again");
 
-  const auto before_restart = Vault::open(cold.ctx.vault_key, current_export(cold));
+  const auto before_restart = Vault::open(cold.ctx.vault_key, cold.ctx.vault_scope(), current_export(cold));
   cold.lock();
   Device restarted;
   restarted.reopen("restarted writer", receiver_dir, chain, rpc, "reader");
   Check(restarted.unlock(), "writer reopens its data directory");
-  const auto after_restart = Vault::open(restarted.ctx.vault_key, current_export(restarted));
+  const auto after_restart =
+      Vault::open(restarted.ctx.vault_key, restarted.ctx.vault_scope(), current_export(restarted));
   Check(before_restart && after_restart && before_restart->writer && after_restart->writer &&
             before_restart->writer->device_id == after_restart->writer->device_id &&
             before_restart->writer->sequence < after_restart->writer->sequence,

@@ -47,6 +47,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <any>
 #include <array>
@@ -278,10 +279,6 @@ std::optional<specie::wallet::Bip39Seed> seed_from_blob(const std::vector<uint8_
       return seed;
     }
   }
-  if (b.size() == 64) {
-    std::copy(b.begin(), b.end(), seed.begin());
-    return seed;
-  }
   return std::nullopt;
 }
 
@@ -461,18 +458,16 @@ void load_outbound(WalletContext& w) {
       i = j + 1;
     }
     p.push_back(line.substr(i));
-    if (p.size() < 5)
-      continue;
+    if (p.size() != 7)
+      throw std::runtime_error("invalid wallet history record");
     OutboundTx e;
     e.txid = p[0];
     e.amount = std::strtoull(p[1].c_str(), nullptr, 10);
     e.kind = p[2];
     e.counterparty = p[3];
     e.time = std::strtoll(p[4].c_str(), nullptr, 10);
-    if (p.size() > 6) {
-      e.pay_owner = p[5];
-      e.pay_salt = p[6];
-    }
+    e.pay_owner = p[5];
+    e.pay_salt = p[6];
     w.outbound.push_back(std::move(e));
   }
 }
@@ -835,7 +830,6 @@ static constexpr char FENC_MAGIC[8] = {'S', 'P', 'C', 'F', 'E', 'N', 'C', '1'};
 static constexpr char FRSH_MAGIC[8] = {'S', 'P', 'C', 'F', 'R', 'S', 'H', '1'};
 static constexpr char CRTD_MAGIC[8] = {'S', 'P', 'C', 'C', 'R', 'T', 'D', '1'};
 static constexpr char BKUP_MAGIC[8] = {'S', 'P', 'C', 'B', 'K', 'U', 'P', '1'};
-static constexpr char RNGE_MAGIC[8] = {'S', 'P', 'C', 'R', 'N', 'G', 'E', '1'};
 static constexpr char VFRS_MAGIC[8] = {'S', 'P', 'C', 'V', 'F', 'R', 'S', '1'};
 
 using MarkerSeedFor = std::function<specie::wallet::Seed(const specie::wallet::Path&)>;
@@ -928,32 +922,29 @@ static bool load_ranges(WalletContext& w) {
   if (status != ReadStatus::Ok)
     throw std::runtime_error("local signing-range record is unreadable");
   auto payload = marker_frame_read(raw, RANGE_LOCATION_MAGIC, marker_seed_for(w));
-  const bool has_location = payload.has_value();
-  if (payload) {
-    if (payload->size() < 3 || (*payload)[0] != uint8_t(w.net) || (*payload)[1] > 1)
-      throw std::runtime_error("invalid signing-range network or location");
-    const auto end = std::find(payload->begin() + 2, payload->end(), 0);
-    if (end == payload->end() || (!(*payload)[1] && end != payload->begin() + 2))
-      throw std::runtime_error("malformed signing-range location");
-    if ((*payload)[1])
-      w.vault_directory.emplace(payload->begin() + 2, end);
-    payload->erase(payload->begin(), end + 1);
-  } else {
-    payload = marker_frame_read(std::move(raw), RNGE_MAGIC, marker_seed_for(w));
-  }
-  auto ranges = payload ? Vault::decode_ranges(*payload, w.vault_sequences) : std::nullopt;
+  if (!payload || payload->size() < 3 || (*payload)[0] != uint8_t(w.net) || (*payload)[1] > 1)
+    throw std::runtime_error("invalid signing-range record or network");
+  const auto end = std::find(payload->begin() + 2, payload->end(), 0);
+  // An explicitly selected empty directory stores named replicas in the wallet directory.
+  if (end == payload->end() || (!(*payload)[1] && end != payload->begin() + 2))
+    throw std::runtime_error("malformed signing-range location");
+  if ((*payload)[1])
+    w.vault_directory.emplace(payload->begin() + 2, end);
+  payload->erase(payload->begin(), end + 1);
+  auto ranges = Vault::decode_ranges(*payload, w.vault_sequences);
   if (!ranges)
-    throw std::runtime_error("local signing-range record is malformed or unauthenticated");
+    throw std::runtime_error("local signing-range record is malformed");
   w.ranges = std::move(*ranges);
-  return has_location;
+  return true;
 }
 
-static std::string marker_cosmetic_payload(const std::vector<uint8_t>& raw, const char magic[8]) {
-  if (raw.size() >= 9 && std::memcmp(raw.data(), magic, 7) == 0 && raw[7] == '2')
-    return std::string(raw.begin() + 9, raw.end());
-  if (raw.size() >= 8 && std::memcmp(raw.data(), magic, 8) == 0)
-    return std::string(raw.begin() + 8, raw.end());
-  return std::string(raw.begin(), raw.end());
+static std::string marker_cosmetic_payload(const WalletContext& w,
+                                           const std::vector<uint8_t>& raw,
+                                           const char magic[8]) {
+  if (raw.size() <= 9 + WALLET_MAC_LEN || std::memcmp(raw.data(), magic, 7) != 0 || raw[7] != '2' ||
+      raw[8] != uint8_t(w.net))
+    return {};
+  return std::string(raw.begin() + 9, raw.end() - WALLET_MAC_LEN);
 }
 
 void persist_recovered(const WalletContext& w) {
@@ -1004,8 +995,7 @@ void maybe_mark_recovery_pending(WalletContext& w) {
 static void store_vault_checkpoint(WalletContext& w, int64_t height) {
   height = std::max(height, w.vault_sync_height);
   if (!w.vault_synced_path.empty() && w.km) {
-    // The historical payload "1" means authorized with an unknown height.
-    const std::string h = height < 0 ? "1" : "h" + std::to_string(height);
+    const std::string h = "h" + std::to_string(height);
     write_network_marker(w, w.vault_synced_path, VSYN_MAGIC, std::vector<uint8_t>(h.begin(), h.end()));
   }
   w.vault_sync_height = height;
@@ -1254,12 +1244,6 @@ int64_t current_tip(const WalletContext& w) {
   }
 }
 
-std::array<uint8_t, 32> seed_fingerprint(const Bip39Seed& seed) {
-  std::vector<uint8_t> bytes{'S', 'P', 'C', 'S', 'E', 'E', 'D', 'F', 'P'};
-  bytes.insert(bytes.end(), seed.begin(), seed.end());
-  ScopeWipe wipe(bytes);
-  return sha256(bytes);
-}
 std::string seed_fp_path(const WalletContext& w) {
   return w.keys_dir.empty() ? std::string{} : (sfs::path(w.keys_dir) / "seed.fp").string();
 }
@@ -1268,19 +1252,7 @@ bool seed_fp_matches(const WalletContext& w, const Bip39Seed& seed) {
   if (!read_file(seed_fp_path(w), stored))
     return false;
   const auto current = seed_fingerprint(seed);
-  if (stored.size() == current.size())
-    return std::equal(stored.begin(), stored.end(), current.begin());
-  if (stored.size() != 48)
-    return false;
-  // Older backends accepted different input domains. When the ABI cannot verify
-  // a legacy fingerprint, restore still checks authenticated ranges and bindings.
-  std::array<uint8_t, 48> a{}, b{}, legacy{};
-  ScopeWipe wipe_a(a), wipe_b(b);
-  std::copy_n(seed.begin(), 48, a.begin());
-  std::copy_n(seed.begin() + 48, 16, b.begin());
-  b[47] = 0x5D;
-  return specie_hash_h2(a.data(), b.data(), legacy.data()) == SPECIE_SIG_VALID &&
-         std::equal(stored.begin(), stored.end(), legacy.begin());
+  return std::equal(stored.begin(), stored.end(), current.begin(), current.end());
 }
 
 void record_vault_conflicts(WalletContext& w,
@@ -1315,8 +1287,6 @@ void remember_writer(WalletContext& w, const VaultContent& content) {
 }
 
 std::string vault_checkpoint_issue(const WalletContext& w, const VaultContent& content) {
-  if (!content.writer)
-    return "Legacy vault has no writer checkpoint.";
   const auto& writer = *content.writer;
   if (writer.device_id == w.device_id)
     return "This device wrote the vault.";
@@ -1353,7 +1323,7 @@ std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& conten
   content.writer = writer;
   // Reserve the sequence durably before any bytes can leave this device.
   remember_writer(w, content);
-  return Vault::seal(w.vault_key, content);
+  return Vault::seal(w.vault_key, w.vault_scope(), content);
 }
 
 // A shared folder can contain several seeds, wallet accounts and writers.
@@ -1376,29 +1346,41 @@ struct Replicas {
   bool own = false;
 };
 
-std::optional<VaultContent> read_vault_file(const sfs::path& file, const Seed& key, bool optional_foreign) {
+enum class VaultRead { RequiredReplica, SharedDefault, EnrolmentProbe };
+
+std::optional<VaultContent> read_vault_file(const sfs::path& file,
+                                            const Seed& key,
+                                            VaultScope scope,
+                                            VaultRead purpose) {
   const auto type = sfs::symlink_status(file).type();
   if (type == sfs::file_type::not_found)
     return std::nullopt;
   std::vector<uint8_t> bytes;
   if (type != sfs::file_type::regular || read_file_status(file.string(), bytes) != ReadStatus::Ok)
     throw std::runtime_error("signing-range vault is unreadable: " + file.string());
-  auto replica = Vault::open(key, bytes);
-  if (!replica && !optional_foreign)
+  if (purpose == VaultRead::SharedDefault) {
+    const auto match = Vault::scope_match(key, scope, bytes);
+    if (match == VaultScopeMatch::Indeterminate)
+      throw std::runtime_error("cannot determine account or network of vault: " + file.string());
+    if (match == VaultScopeMatch::Unrelated)
+      return std::nullopt;
+  }
+  auto replica = Vault::open(key, scope, bytes);
+  if (!replica && purpose != VaultRead::EnrolmentProbe)
     throw std::runtime_error("signing-range vault is unreadable or unauthenticated: " + file.string());
   return replica;
 }
 
-Replicas read_replicas(const WalletContext& w, const sfs::path& own, bool include_legacy = false) {
+Replicas read_replicas(const WalletContext& w, const sfs::path& own) {
   Replicas result;
-  auto read = [&](const sfs::path& file, bool optional_foreign) {
-    auto replica = read_vault_file(file, w.vault_key, optional_foreign);
+  auto read = [&](const sfs::path& file, VaultRead purpose) {
+    auto replica = read_vault_file(file, w.vault_key, w.vault_scope(), purpose);
     if (!replica)
       return false;
     result.contents.push_back(std::move(*replica));
     return true;
   };
-  result.own = read(own, false);
+  result.own = read(own, VaultRead::RequiredReplica);
   const auto dir = own.parent_path();
   const auto prefix = replica_prefix(w);
   std::vector<sfs::path> peers;
@@ -1410,9 +1392,9 @@ Replicas read_replicas(const WalletContext& w, const sfs::path& own, bool includ
   }
   std::sort(peers.begin(), peers.end());
   for (const auto& peer : peers)
-    read(peer, false);
-  if (include_legacy && own.filename() != "vault.bin")
-    read(dir / "vault.bin", true);
+    read(peer, VaultRead::RequiredReplica);
+  if (own.filename() != "vault.bin")
+    read(dir / "vault.bin", VaultRead::SharedDefault);
   return result;
 }
 
@@ -1463,7 +1445,7 @@ void refresh_signing_replicas(WalletContext& w) {
 }
 
 std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path, bool selecting = false) {
-  auto replicas = read_replicas(w, path, selecting);
+  auto replicas = read_replicas(w, path);
   if (selecting && path != w.vault_path && w.vault_replica_expected) {
     auto source = read_replicas(w, w.vault_path);
     if (!source.own)
@@ -4765,24 +4747,12 @@ RPCMethod vaultsetlocation() {
 
 }
 
-std::string vault_self_id_path(const WalletContext& w) {
-  return w.vault_path.empty() ? std::string{} : w.vault_path + ".self";
-}
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob) {
-  if (auto content = Vault::open(w.vault_key, blob); content && content->writer)
-    return content->writer->device_id == w.device_id;
-  const std::string p = vault_self_id_path(w);
-  std::vector<uint8_t> hist;
-  if (p.empty() || !specie::wallet::read_file(p, hist) || hist.size() < 32)
-    return false;
-  const auto h = specie::wallet::sha256(blob);
-  for (size_t off = 0; off + 32 <= hist.size(); off += 32)
-    if (std::equal(h.begin(), h.end(), hist.begin() + off))
-      return true;
-  return false;
+  const auto content = Vault::open(w.vault_key, w.vault_scope(), blob);
+  return content && content->writer->device_id == w.device_id;
 }
 bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob) {
-  const auto content = Vault::open(w.vault_key, blob);
+  const auto content = Vault::open(w.vault_key, w.vault_scope(), blob);
   return content && vault_checkpoint_issue(w, *content).empty();
 }
 
@@ -4857,7 +4827,7 @@ std::vector<specie::wallet::RangeGrant> enroll_device(WalletContext& w, const st
 }
 
 VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blob) {
-  auto incoming = Vault::open(w.vault_key, blob);
+  auto incoming = Vault::open(w.vault_key, w.vault_scope(), blob);
   if (!incoming)
     throw JSONRPCError(RPC_INVALID_PARAMETER, "vault open failed (wrong key / tampered / malformed)");
   VaultContent local;
@@ -4993,6 +4963,7 @@ bool restore_from_mnemonic(WalletContext& w,
   ScopeWipe wipe_payload(payload);
   specie::wallet::Bip39Seed master = specie::wallet::bip39_to_seed(mnemonic);
   specie::wallet::ScopeWipe wipe_master(master);
+  const VaultScope restore_scope{seed_fingerprint(master), w.net, w.account};
   const auto state = local_restore_state(w, master);
   const bool sealed_wallet = has_state_file(w.seed_path);
   const bool prior_wallet_exists = sealed_wallet || state.verified || state.failed || datadir_has_history(w);
@@ -5028,7 +4999,12 @@ bool restore_from_mnemonic(WalletContext& w,
     const auto path = sfs::path(w.keys_dir).parent_path() / "vault.bin";
     auto key = derive_vault_key(master);
     ScopeWipe wipe_key(key);
-    enrol_from_vault = read_vault_file(path, key, true).has_value();
+    try {
+      enrol_from_vault = read_vault_file(path, key, restore_scope, VaultRead::EnrolmentProbe).has_value();
+    } catch (const std::exception& e) {
+      err = e.what();
+      return false;
+    }
   }
   // A fingerprint alone can protect files from deletion, but grants no signing authority.
   const bool unmatched = !state.verified && sealed_match != true && !enrol_from_vault;
@@ -5093,7 +5069,7 @@ bool restore_from_mnemonic(WalletContext& w,
     w.vault_path = (sfs::path(w.keys_dir).parent_path() / "vault.bin").string();
     std::vector<uint8_t> existing_vault;
     if (read_file_status(w.vault_path, existing_vault) == ReadStatus::Ok &&
-        !Vault::open(derive_vault_key(master), existing_vault)) {
+        !Vault::open(derive_vault_key(master), restore_scope, existing_vault)) {
       MarkerSeedFor seed_for = [&](const Path& p) {
         Seed s{};
         if (specie_derive_seed(master.data(), w.account, p.change, p.index, s.data()) != 1)
@@ -5367,9 +5343,8 @@ static bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& e
       atomic_write(restore_pending_path(w), std::vector<uint8_t>{'1'});
     w.km_store =
         std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(w.keys_dir, seed, w.account));
-    w.vault_key = specie::wallet::derive_vault_key(seed);
-    w.vault_key_ready = true;
-    const auto fp = seed_fingerprint(seed);
+    w.set_vault_key(seed);
+    const auto fp = w.vault_seed_fingerprint;
     sodium_memzero(seed.data(), seed.size());
     w.km_store->mlock_seed();
     w.km = w.km_store.get();
@@ -5515,7 +5490,7 @@ void load_recovered(WalletContext& w) {
     return;
   }
   if (have_marker) {
-    const std::string s = marker_cosmetic_payload(raw, RCVR_MAGIC);
+    const std::string s = marker_cosmetic_payload(w, raw, RCVR_MAGIC);
     try {
       w.recovered_height = std::stoll(s);
     } catch (...) {
@@ -5530,10 +5505,13 @@ void load_vault_synced(WalletContext& w) {
   if (w.vault_synced_path.empty())
     return;
   std::vector<uint8_t> raw;
-  if (!specie::wallet::read_file(w.vault_synced_path, raw) || raw.empty())
+  const auto status = read_file_status(w.vault_synced_path, raw);
+  if (status == ReadStatus::Absent)
     return;
   std::string str;
   if (w.km) {
+    if (status != ReadStatus::Ok || raw.size() <= 9 + WALLET_MAC_LEN || raw[7] != '2')
+      throw std::runtime_error("invalid vault.synced record");
     auto payload = read_network_marker(w, raw, VSYN_MAGIC);
     if (!payload) {
       wlog(LogLevel::Info,
@@ -5543,10 +5521,20 @@ void load_vault_synced(WalletContext& w) {
     }
     str.assign(payload->begin(), payload->end());
   } else {
-    str = marker_cosmetic_payload(raw, VSYN_MAGIC);
+    str = marker_cosmetic_payload(w, raw, VSYN_MAGIC);
   }
-  w.vault_synced = true;
-  w.vault_sync_height = (str == "1") ? -1 : std::strtoll(str.c_str() + (str.starts_with("h") ? 1 : 0), nullptr, 10);
+  int64_t height = -1;
+  if (str.starts_with("h")) {
+    const auto end = str.data() + str.size();
+    const auto result = std::from_chars(str.data() + 1, end, height);
+    if (result.ec == std::errc{} && result.ptr == end && height >= -1) {
+      w.vault_sync_height = height;
+      w.vault_synced = true;
+      return;
+    }
+  }
+  if (w.km)
+    throw std::runtime_error("invalid vault.synced height");
 }
 
 void load_fence_applied(WalletContext& w) {
@@ -5565,24 +5553,6 @@ void load_fence_applied(WalletContext& w) {
     return;
   }
   w.restore_fence_applied = true;
-}
-
-// A legacy locator is usable for migration only with an authentic vault at that location.
-static std::optional<sfs::path> legacy_vault_directory(const WalletContext& w) {
-  if (w.vault_location_path.empty())
-    return {};
-  std::vector<uint8_t> raw;
-  const auto status = read_file_status(w.vault_location_path, raw);
-  if (status == ReadStatus::Absent)
-    return {};
-  if (status != ReadStatus::Ok || raw.empty())
-    throw std::runtime_error("configured vault location is unreadable");
-  std::string dir(raw.begin(), raw.end());
-  while (!dir.empty() && (dir.back() == '\n' || dir.back() == '\r'))
-    dir.pop_back();
-  if (dir.empty() || dir.find('\0') != std::string::npos)
-    throw std::runtime_error("configured vault location is invalid");
-  return sfs::canonical(dir);
 }
 
 static bool whole_tree_claim(const RangeRecord& r, const std::string& owner) {
@@ -5619,10 +5589,11 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   const std::string idp = w.keys_dir.empty() ? std::string() : w.keys_dir + "/device_id";
   if (has_state_file(idp) && !has_state_file(range_store_path(w)))
     throw std::runtime_error("local signing-range and vault writer record is missing");
-  const bool current_format = load_ranges(w);
+  if (has_state_file(w.vault_location_path))
+    throw std::runtime_error("unsupported vault.location file");
+  const bool have_range_record = load_ranges(w);
   const bool previously_enrolled = !w.ranges.empty() || !w.vault_sequences.empty() || has_state_file(idp) ||
-                                   w.signer->size() != 0 || has_state_file(w.vault_synced_path) ||
-                                   has_state_file(w.vault_location_path) || has_state_file(vault_self_id_path(w));
+                                   w.signer->size() != 0 || has_state_file(w.vault_synced_path);
   if (!w.signing_installation().empty() && !w.installation_device)
     throw std::runtime_error("wallet installation identity is unavailable");
   bool save_device_id = w.installation_device.has_value();
@@ -5641,27 +5612,11 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     }
   }
   const auto local_dir = sfs::path(w.keys_dir).parent_path();
-  const auto legacy_dir = current_format ? std::nullopt : legacy_vault_directory(w);
-  if (legacy_dir)
-    w.vault_directory = legacy_dir->string();
   const auto dir = w.vault_directory && !w.vault_directory->empty() ? sfs::path(*w.vault_directory) : local_dir;
   w.vault_path = (w.vault_directory ? writer_replica(w, dir) : dir / "vault.bin").string();
   if (!sfs::is_directory(dir))
     throw std::runtime_error("configured signing-range vault is missing: " + w.vault_path);
   auto replicas = read_replicas(w, w.vault_path);
-  if (legacy_dir) {
-    std::vector<uint8_t> old;
-    const auto src = *legacy_dir / "vault.bin";
-    auto prior = read_file_status(src.string(), old) == ReadStatus::Ok ? Vault::open(w.vault_key, old) : std::nullopt;
-    if (!prior)
-      throw std::runtime_error("restore the authentic legacy vault at " + src.string());
-    // Install a recoverable copy before any sequence or grant write upgrades the local record.
-    if (!replicas.own) {
-      atomic_write(w.vault_path, old);
-      replicas.own = true;
-    }
-    replicas.contents.push_back(std::move(*prior));
-  }
   w.vault_replica_expected = replicas.own;
   if (w.installation_device) {
     auto& identity = *w.installation_device;
@@ -5734,12 +5689,12 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
         return whole_tree_claim(r, w.device_id);
       }))
     throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded device grants require enrolment");
-  if (!w.vault_replica_expected || legacy_dir ||
+  if (!w.vault_replica_expected ||
       (!replicas.contents.empty() && (replicas.contents.front().bindings.size() < w.signer->size() ||
                                       replicas.contents.front().ranges.size() < w.ranges.size())))
     autosave_vault(w, false, true);
   if (save_device_id) {
-    if (!current_format)
+    if (!have_range_record)
       store_ranges(w);
     const std::vector<uint8_t> id(w.device_id.begin(), w.device_id.end());
     std::vector<uint8_t> old;
@@ -5819,6 +5774,7 @@ void wallet_lock(WalletContext& w) {
   w.signer.reset();
   w.installation_device.reset();
   sodium_memzero(w.vault_key.data(), w.vault_key.size());
+  w.vault_seed_fingerprint.fill(0);
   w.vault_key_ready = false;
 }
 

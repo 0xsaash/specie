@@ -14,7 +14,7 @@ current implementation, not a cross-wallet interchange format.
 | Installation seed record | `SPCINST1` | Network, bootstrap state, installation salt and primary ticket ID. A reclaimed record appends the range owner's ID so existing signing records remain usable. Reclaim rotates the salt. The seed-keyed MAC and filename use account zero. |
 | `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap eligibility, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
 | Vault plaintext | `SPCVLTW1` | Writer checkpoint followed by bindings, pending allocations and leaf-range records. |
-| Vault sealed container | `SPCVAULF` | XChaCha20-Poly1305 authenticated encryption of the plaintext. |
+| Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
 
 The first three files carry a 32-byte seed fingerprint as well as a keyed
 MAC. `keys/highwater` uses the keyed MAC without a separate fingerprint. The
@@ -24,8 +24,7 @@ specification defines the signing and restore obligations across rollback.
 
 The separate `keys/seed.fp` used during mnemonic import is SHA-256 of the nine ASCII
 bytes `SPCSEEDFP` followed by all 64 BIP39 seed bytes. Wallet unlock refreshes the
-file after authenticating the signing state. Import also recognizes legacy fingerprints
-supported by its backend and checks the authenticated range and binding stores.
+file after authenticating the signing state. Import also checks the authenticated range and binding stores.
 
 The vault writer checkpoint contains a length-prefixed device ID, a nonzero
 64-bit sequence, a 64-bit last scanned height and its 48-byte block hash.
@@ -34,16 +33,13 @@ unsigned height and an all-zero hash. The writer reserves its sequence in
 `keys/ranges.dat` before publishing a snapshot, so gaps are valid. The records
 that follow always include the range count, even when it is zero.
 
-The wallet also reads the earlier `SPCVLTPF` plaintext, which starts directly
-with the records. Import preserves its signing records and ranges. Recovery
-authorization requires a newer sequence from another writer and a verified
-scan checkpoint. The `SPCRNGE2` payload starts with the network byte and a directory-selection byte,
+Only writer-stamped, scoped vaults are accepted. Recovery authorization requires
+a newer sequence from another writer and a verified scan checkpoint. The
+`SPCRNGE2` payload starts with the network byte and a directory-selection byte,
 then a NUL-terminated directory. A zero selection uses the private default. A selected
 empty directory means a writer-specific file inside the data directory. After the directory,
-the range payload has the same layout as the earlier `SPCRNGE1` frame. It starts with
-`SPCVLTL1`, a count of writer entries and their ID/sequence pairs, followed by
-the range claims in the earlier record layout. Earlier range-only payloads
-supply claims with no observed sequences.
+the range payload starts with `SPCVLTL1`, a count of writer entries and their
+ID/sequence pairs, followed by the range claims.
 
 A receiver can recognize a superseded sequence after a restart if its local
 record survives. A new receiver has no history for its first observation of a
@@ -55,6 +51,12 @@ A selected directory holds `vault-<scope>-<writer>.bin` for each writer. The sco
 MAC derived from the wallet account and network. The writer suffix is the SHA-256 digest
 of its device identity. Each file uses the sealed vault format above. The wallet leaves
 other wallets’ replicas in place when selecting a folder or replacing the seed.
+A directory may also contain a live writer's default `vault.bin`. The wallet checks
+it on selection, save and reload. The container's scope tag is BLAKE2b-128 keyed
+with the vault key over the container magic, nonce, full seed fingerprint, network byte and
+little-endian account number. A matching tag selects a candidate whose ciphertext must authenticate
+before any records are merged. An older unscoped `SPCVAULF` default blocks the
+operation because its account and network cannot be established.
 
 Recovery height, applied fence, fresh origin and vault checkpoints use version-2 marker
 frames. The MAC covers the marker type, the network byte and the payload. On unlock,
