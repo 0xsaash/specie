@@ -18,6 +18,10 @@ formal audit.
 | Mutation | `bash ci/block_shape_mutation.sh [build-dir]` removes each block-composition rule in turn and requires `block_shape_matrix` to fail; it rebuilds the unit tests once per rule |
 | Wallet UI and Tauri | `npm ci`, `npm run test:unit`, `npm run build` in `wallet/ui`; `cargo test` in `wallet/ui/src-tauri` |
 | Formal proofs | `bash ci/formal_audit.sh` |
+| Verus suites | `VERUS=/path/to/verus bash formal/verus/verify_all.sh --with-diff-tests` |
+
+For the full release procedure, release records, and verification steps, see
+[RELEASING.md](../RELEASING.md).
 
 To run the prover and node gates together:
 

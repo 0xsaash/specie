@@ -211,7 +211,8 @@ real nodes:
 python3 node/test/functional/test_runner.py
 ```
 
-The checks, how to run them and the tools they need are described in [ci/README.md](ci/README.md).
+The checks, how to run them and the tools they need are described in [ci/README.md](ci/README.md);
+the release procedure and release verification steps are in [RELEASING.md](RELEASING.md).
 
 ## Running a node
 

@@ -3,15 +3,16 @@
 
 The record binds one clean source commit to the executed results of every required lane (full
 gate, prover suite, release acceptance, surface closure, binding coverage, mutation matrices),
-both fold VK digests, the build configuration, and the node's executed-evidence file. An optional
-formal-audit attachment is recorded separately and never changes the verdict. The verdict is
-COMPLETE only when every required step passes; anything skipped is MISSING and the record
-says INCOMPLETE.
+both fold VK digests, the build configuration, and the node's executed-evidence file. Optional
+formal-audit and Verus attachments are recorded separately and never change the verdict. The
+verdict is COMPLETE only when every required step passes; anything skipped is MISSING and the
+record says INCOMPLETE.
 
   assemble --tag T [--node-evidence F] [--quick] [--skip STEP ...] [--out DIR]
   validate --record F
   validate-node-evidence --file F [--source SHA]
   attach-formal --tag T --formal-evidence F
+  attach-verus --tag T --verus-evidence F
   attach --tag T --node-evidence F
   selftest
 """
@@ -66,6 +67,7 @@ REQUIRED_OUTPUT = {
                   "fold_heavy: PASS 2/2 serial acceptance binaries"),
     "release_acceptance": ("PASS  server_roundtrip::server_prove_block1_roundtrip_prod_fri",),
 }
+VERUS_RUNNER = "formal/verus/verify_all.sh --with-diff-tests"
 
 
 def sha256_file(p):
@@ -410,6 +412,91 @@ def attach_formal(args):
     return finish_record(rec, out_dir)
 
 
+def validate_verus_evidence(ev, rec, evidence_path):
+    """Bind an optional Verus verification run to this release's production and relayer trees."""
+    if not isinstance(ev, dict) or ev.get("schema") != 1:
+        return ["verus evidence must be a schema-1 object"]
+    if ev.get("release_scope") != list(RELEASE_TREES):
+        return ["verus release scope differs from the monorepo release scope"]
+    if rec["source"].get("release_scope") != list(RELEASE_TREES):
+        return ["release record's source scope differs from the verus scope"]
+    p = []
+    if ev.get("command") != VERUS_RUNNER or ev.get("with_diff_tests") is not True:
+        p.append(f"verus evidence must record {VERUS_RUNNER}")
+    commit = ev.get("verus_commit", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(commit)):
+        return ["verus commit is not a full commit id"]
+    try:
+        git("cat-file", "-e", f"{commit}^{{commit}}")
+        actual_verus = git("rev-parse", f"{commit}:formal/verus")
+        actual_relayer = git("rev-parse", f"{commit}:relayer")
+        wanted_relayer = git("rev-parse", f"{rec['source']['head']}:relayer")
+        actual_release = release_trees_hash(commit)
+        wanted_release = release_trees_hash(rec["source"]["head"])
+    except subprocess.CalledProcessError:
+        return ["verus commit or its required trees are unavailable locally"]
+    if ev.get("verus_tree") != actual_verus:
+        p.append("verus evidence's verus_tree does not match its commit")
+    if ev.get("release_trees_hash") != actual_release or actual_release != wanted_release:
+        p.append("verus evidence did not cover this release's production trees")
+    if ev.get("relayer_tree") != actual_relayer or actual_relayer != wanted_relayer:
+        p.append("verus evidence did not cover this release's relayer tree")
+    verdict = ev.get("verdict")
+    if verdict not in ("PASS", "FAIL"):
+        p.append("verus verdict must be PASS or FAIL")
+    suites = ev.get("suites")
+    if not isinstance(suites, list) or not suites or not all(isinstance(s, str) and s for s in suites):
+        p.append("verus evidence must list the executed suites")
+    log_name = ev.get("log_file", "")
+    if not isinstance(log_name, str) or not log_name or os.path.basename(log_name) != log_name:
+        p.append("verus log_file must be a basename beside the evidence file")
+    else:
+        log_path = os.path.join(os.path.dirname(os.path.abspath(evidence_path)), log_name)
+        if not os.path.isfile(log_path):
+            p.append("verus log file is missing")
+        elif ev.get("log_sha256") != sha256_file(log_path):
+            p.append("verus log digest does not match the log file")
+        elif verdict == "PASS":
+            text = open(log_path, errors="ignore").read()
+            if not re.search(r"^ALL [1-9][0-9]* VERUS SUITES PASSED$", text, re.M):
+                p.append("verus PASS log is missing the suite completion summary")
+            if ("DIFFERENTIAL TESTS: formal/verus/diff_tests" not in text
+                    or not re.search(r"^test result: ok\. [1-9][0-9]* passed; 0 failed;", text, re.M)):
+                p.append("verus PASS log is missing a passing diff_tests result")
+    return p
+
+
+def attach_verus(args):
+    out_dir = args.out or os.path.join(RELEASE_OUTPUT_ROOT, args.tag)
+    path = os.path.join(out_dir, "RELEASE-RECORD.json")
+    if not os.path.exists(path):
+        print(f"!! no record at {path} — run assemble first"); return 2
+    rec = json.load(open(path))
+    ev = json.load(open(args.verus_evidence))
+    probs = validate_verus_evidence(ev, rec, args.verus_evidence)
+    if probs:
+        for pr in probs: print("  !! " + pr)
+        return 2
+    os.makedirs(out_dir, exist_ok=True)
+    evidence_copy = os.path.join(out_dir, "verus-evidence.json")
+    log_copy = os.path.join(out_dir, "verus.log")
+    log_source = os.path.join(os.path.dirname(os.path.abspath(args.verus_evidence)), ev["log_file"])
+    if os.path.abspath(args.verus_evidence) != os.path.abspath(evidence_copy):
+        shutil.copyfile(args.verus_evidence, evidence_copy)
+    if os.path.abspath(log_source) != os.path.abspath(log_copy):
+        shutil.copyfile(log_source, log_copy)
+    rec["verus"] = {
+        "required": False, "status": ev["verdict"], "runner": VERUS_RUNNER,
+        "verus_commit": ev["verus_commit"], "verus_tree": ev["verus_tree"],
+        "relayer_tree": ev["relayer_tree"], "release_trees_hash": ev["release_trees_hash"],
+        "with_diff_tests": ev["with_diff_tests"], "suites": ev["suites"],
+        "file": os.path.basename(evidence_copy), "log_file": os.path.basename(log_copy),
+        "log_sha256": ev["log_sha256"], "evidence_sha256": sha256_file(evidence_copy),
+        "attached_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+    return finish_record(rec, out_dir)
+
+
 def assemble(args):
     src = source_info()
     if src["dirty_files"] and not args.allow_dirty:
@@ -419,7 +506,8 @@ def assemble(args):
     os.makedirs(out_dir, exist_ok=True)
     rec = {"tag": args.tag, "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
            "source": src, "vk": vk_info(), "build": build_info(), "steps": {}, "mutation_matrices": {}, "node_evidence": None,
-           "formal_audit": {"required": False, "status": "NOT_RUN", "runner": "ci/formal_audit.sh"}}
+           "formal_audit": {"required": False, "status": "NOT_RUN", "runner": "ci/formal_audit.sh"},
+           "verus": {"required": False, "status": "NOT_RUN", "runner": VERUS_RUNNER}}
     todo = QUICK_STEPS if args.quick else list(STEPS)
     for name in STEPS:
         if name not in todo or name in args.skip:
@@ -494,6 +582,9 @@ def render_md(rec):
     fa = rec.get("formal_audit", {"status": "NOT_RUN"})
     L.append(f"- formal audit: **{fa['status']}** (separate; not required for this release verdict)" +
              (f" — commit `{fa['audit_commit']}`, log sha256 `{fa['log_sha256']}`" if fa.get("audit_commit") else ""))
+    ve = rec.get("verus", {"status": "NOT_RUN"})
+    L.append(f"- verus: **{ve['status']}** (optional; not required for this release verdict)" +
+             (f" — commit `{ve['verus_commit']}`, log sha256 `{ve['log_sha256']}`" if ve.get("verus_commit") else ""))
     for pr in ne.get("problems", []):
         L.append(f"  - !! {pr}")
     if rec["failed"]: L.append(f"- FAILED: {', '.join(rec['failed'])}")
@@ -563,6 +654,24 @@ def validate(args):
             probs.append("attached formal audit log is missing or changed")
         else:
             probs.extend(validate_formal_evidence(json.load(open(evidence_path)), rec, evidence_path))
+    ve = rec.get("verus", {})
+    if ve.get("status") in ("PASS", "FAIL"):
+        base = os.path.dirname(os.path.abspath(args.record))
+        evidence_path = os.path.join(base, ve.get("file", ""))
+        log_path = os.path.join(base, ve.get("log_file", ""))
+        if not os.path.isfile(evidence_path) or sha256_file(evidence_path) != ve.get("evidence_sha256"):
+            probs.append("attached verus evidence file is missing or changed")
+        elif not os.path.isfile(log_path) or sha256_file(log_path) != ve.get("log_sha256"):
+            probs.append("attached verus log is missing or changed")
+        else:
+            ev_data = json.load(open(evidence_path))
+            if ev_data.get("verdict") != ve.get("status"):
+                probs.append("attached verus status does not match evidence verdict")
+            if ev_data.get("verus_commit") != ve.get("verus_commit"):
+                probs.append("attached verus commit does not match evidence commit")
+            probs.extend(validate_verus_evidence(ev_data, rec, evidence_path))
+    elif ve.get("status") not in (None, "NOT_RUN"):
+        probs.append(f"unexpected verus status: {ve.get('status')}")
     for pr in probs: print("  !! " + pr)
     print(f"==== record {rec['tag']}: {rec['verdict']}; bindings {'hold' if not probs else 'BROKEN'} ====")
     return 0 if not probs else 1
@@ -724,6 +833,82 @@ def selftest(_args):
         assert any("log digest" in x for x in validate_formal_evidence(fev, frec, evidence_path))
         assert validate(argparse.Namespace(record=os.path.join(td, "RELEASE-RECORD.json"))) == 1
         print("  formal evidence controls: matching commit/trees/log PASS; changed production, model or log rejected")
+    with tempfile.TemporaryDirectory(prefix="verus-evidence-selftest-") as td:
+        vlog_path = os.path.join(td, "verus.log")
+        vlog_good = (
+            "SUITE: formal/verus/base_fee\n"
+            "DIFFERENTIAL TESTS: formal/verus/diff_tests\n"
+            "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+            "ALL 13 VERUS SUITES PASSED\n"
+        )
+        with open(vlog_path, "w") as f:
+            f.write(vlog_good)
+        vev_path = os.path.join(td, "verus-evidence.json")
+        vev = {
+            "schema": 1, "command": VERUS_RUNNER, "with_diff_tests": True,
+            "release_scope": list(RELEASE_TREES), "verus_commit": src["head"],
+            "verus_tree": git("rev-parse", f"{src['head']}:formal/verus"),
+            "relayer_tree": git("rev-parse", f"{src['head']}:relayer"),
+            "release_trees_hash": release_trees_hash(src["head"]),
+            "suites": ["base_fee"], "verdict": "PASS",
+            "log_file": os.path.basename(vlog_path), "log_sha256": sha256_file(vlog_path),
+        }
+        vrec = {"source": {"head": src["head"], "release_scope": list(RELEASE_TREES)}}
+        assert validate_verus_evidence(vev, vrec, vev_path) == [], validate_verus_evidence(vev, vrec, vev_path)
+        assert any(VERUS_RUNNER in x for x in validate_verus_evidence(dict(vev, with_diff_tests=False), vrec, vev_path))
+        assert any("release scope" in x for x in validate_verus_evidence(
+            dict(vev, release_scope=[t for t in RELEASE_TREES if t != "node"]), vrec, vev_path))
+        assert any("production trees" in x for x in validate_verus_evidence(
+            dict(vev, release_trees_hash="0" * 64), vrec, vev_path))
+        assert any("verus_tree" in x for x in validate_verus_evidence(
+            dict(vev, verus_tree="0" * 40), vrec, vev_path))
+        assert any("relayer tree" in x for x in validate_verus_evidence(
+            dict(vev, relayer_tree="0" * 40), vrec, vev_path))
+        no_diff_log = os.path.join(td, "verus-nodiff.log")
+        with open(no_diff_log, "w") as f:
+            f.write("ALL 13 VERUS SUITES PASSED\n")
+        assert any("diff_tests" in x for x in validate_verus_evidence(
+            dict(vev, log_file=os.path.basename(no_diff_log), log_sha256=sha256_file(no_diff_log)),
+            vrec, vev_path))
+        node_path = os.path.join(td, "node-evidence.json")
+        with open(node_path, "w") as f:
+            json.dump(good, f)
+        release_rec = {
+            "tag": "verus-selftest", "created_utc": "2026-10-24T00:00:00Z", "source": src,
+            "vk": vk, "build": build, "steps": {}, "mutation_matrices": {},
+            "node_evidence": {"status": "PASS", "file": os.path.relpath(node_path, ROOT),
+                              "sha256": sha256_file(node_path)},
+            "formal_audit": {"required": False, "status": "NOT_RUN", "runner": "ci/formal_audit.sh"},
+            "verus": {"required": False, "status": "NOT_RUN", "runner": VERUS_RUNNER},
+        }
+        assert finish_record(release_rec, td) == 0
+        rec_path = os.path.join(td, "RELEASE-RECORD.json")
+        assert json.load(open(rec_path))["verus"]["status"] == "NOT_RUN"
+        assert "- verus: **NOT_RUN**" in open(os.path.join(td, "RELEASE-RECORD.md")).read()
+        assert validate(argparse.Namespace(record=rec_path)) == 0
+        with open(vev_path, "w") as f:
+            json.dump(vev, f)
+        assert attach_verus(argparse.Namespace(tag="verus-selftest", out=td, verus_evidence=vev_path)) == 0
+        attached = json.load(open(rec_path))
+        assert attached["verus"]["status"] == "PASS" and attached["verdict"] == "COMPLETE"
+        assert validate(argparse.Namespace(record=rec_path)) == 0
+        vfail = dict(vev, verdict="FAIL")
+        with open(vev_path, "w") as f:
+            json.dump(vfail, f)
+        assert attach_verus(argparse.Namespace(tag="verus-selftest", out=td, verus_evidence=vev_path)) == 0
+        attached = json.load(open(rec_path))
+        assert attached["verus"]["status"] == "FAIL" and attached["verdict"] == "COMPLETE"
+        assert validate(argparse.Namespace(record=rec_path)) == 0
+        attached["verus"]["status"] = "PASS"
+        json.dump(attached, open(rec_path, "w"))
+        assert validate(argparse.Namespace(record=rec_path)) == 1
+        attached["verus"]["status"] = "FAIL"
+        json.dump(attached, open(rec_path, "w"))
+        with open(vlog_path, "a") as f:
+            f.write("tampered\n")
+        assert any("log digest" in x for x in validate_verus_evidence(vev, vrec, vev_path))
+        assert validate(argparse.Namespace(record=rec_path)) == 1
+        print("  verus evidence controls: NOT_RUN/PASS/FAIL attach without changing verdict; drift and tampering rejected")
     def mutated(f):
         e = copy.deepcopy(good); f(e); return validate_node_evidence(e, src["head"], art)
     cases = {
@@ -852,6 +1037,7 @@ def main():
     n = sub.add_parser("validate-node-evidence"); n.add_argument("--file", required=True); n.add_argument("--source", help="the release's source commit (default: HEAD)")
     t = sub.add_parser("attach"); t.add_argument("--tag", required=True); t.add_argument("--node-evidence", required=True); t.add_argument("--out")
     f = sub.add_parser("attach-formal"); f.add_argument("--tag", required=True); f.add_argument("--formal-evidence", required=True); f.add_argument("--out")
+    vr = sub.add_parser("attach-verus"); vr.add_argument("--tag", required=True); vr.add_argument("--verus-evidence", required=True); vr.add_argument("--out")
     sub.add_parser("selftest")
     args = ap.parse_args()
     if args.cmd == "assemble": return assemble(args)
@@ -859,6 +1045,7 @@ def main():
     if args.cmd == "selftest": return selftest(args)
     if args.cmd == "attach": return attach(args)
     if args.cmd == "attach-formal": return attach_formal(args)
+    if args.cmd == "attach-verus": return attach_verus(args)
     ev = json.load(open(args.file)); src, vk, build = source_info(), vk_info(), build_info()
     head = git("rev-parse", args.source) if args.source else src["head"]
     probs = validate_node_evidence(ev, head, artifacts_at(head))
