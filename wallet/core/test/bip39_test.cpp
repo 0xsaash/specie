@@ -11,6 +11,7 @@
 
 #include "test_util.h"
 #include "specie/wallet/bip39.h"
+#include "specie/wallet/sha256.h"
 
 using namespace specie::wallet;
 
@@ -41,6 +42,9 @@ const Vec VECTORS[] = {
     {"00000000000000000000000000000000",
      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
      "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04"},
+    {"41400000000000000000000000000000",
+     "donor abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon accuse",
+     "1b3b1837b848e6e6a766f09a568dd22aab1b7dfe018834778066fbc2ea7f5c176d60c19da41c7757d499edd2300cc74fe808ae83f20b209389929c593be32fbf"},
     {"7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
      "legal winner thank year wave sausage worth useful legal winner thank yellow",
      "2e8905819b8723fe2c1d161860e5ee1830318dbf49a83bd451cfb8440c28bd6fa457fe1296106559a3c80937a1c1069be3a3a5bd381ee6260e8d9739fce1f607"},
@@ -54,6 +58,20 @@ const Vec VECTORS[] = {
 }
 
 int main() {
+  // Hash the compiled table in the upstream bip-0039/english.txt format, including its final LF.
+  std::string english;
+  for (const char* word : BIP39_WORDLIST) {
+    CHECK(word && *word);
+    if (!word || !*word)
+      continue;
+    const std::string entry(word);
+    CHECK(entry.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos);
+    english += entry + '\n';
+  }
+  const auto list_hash = sha256(reinterpret_cast<const uint8_t*>(english.data()), english.size());
+  CHECK(tohex(list_hash.data(), list_hash.size()) ==
+        "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda");
+
   for (const auto& v : VECTORS) {
     const auto entropy = unhex(v.entropy);
     CHECK_MSG(bip39_from_entropy(entropy) == v.mnemonic, v.mnemonic);
