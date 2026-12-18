@@ -3028,4 +3028,75 @@ BOOST_AUTO_TEST_CASE(consensus_invalid_block_stays_rejected_after_reconsider_and
   sfs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(submit_block_write_body_failure_returns_system_error_without_bodyless_count) {
+  using Outcome = specie::chainstate::BlockSubmitOutcome;
+  const sfs::path dir = sfs::temp_directory_path() / "specie-submit-writebody-fail";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+  {
+    LOCK(::cs_main);
+    node.Chainstate().TestSetSkipPoWChecks(true);
+  }
+  specie::tx::Word owner{};
+  owner[0] = 0x33;
+  BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(1), owner}}));
+  BOOST_REQUIRE_EQUAL(node.Height(), 1);
+
+  const auto tmpl = node.AssembleTemplateBlockBytes(owner);
+  BOOST_REQUIRE(tmpl.has_value());
+  CBlockHeader h;
+  BOOST_REQUIRE(h.Deserialize(tmpl->data(), CBlockHeader::HEADER_SIZE));
+  const uint256 b2_hash = h.GetHash();
+
+  node.Bodies().TestSetFailWrites(true);
+  const Outcome out = node.SubmitBlock(*tmpl);
+  node.Bodies().TestSetFailWrites(false);
+
+  BOOST_CHECK_MESSAGE(out == Outcome::SYSTEM_ERROR, "WriteBody failure must return SYSTEM_ERROR");
+  BOOST_CHECK_MESSAGE(node.HadFatalError(), "WriteBody failure must latch a fatal error");
+  BOOST_CHECK_EQUAL(node.Height(), 1);
+  BOOST_CHECK_MESSAGE(node.SubmitBlock(*tmpl) == Outcome::SYSTEM_ERROR,
+                      "subsequent SubmitBlock after WriteBody fatal error must be refused");
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* idx = node.Chainstate().LookupBlockIndex(b2_hash);
+    BOOST_REQUIRE(idx != nullptr);
+    BOOST_CHECK_MESSAGE(!(idx->nStatus & BLOCK_HAVE_DATA), "failed WriteBody must not set BLOCK_HAVE_DATA");
+    BOOST_CHECK_MESSAGE(!idx->HaveNumChainTxs(), "failed WriteBody must not count bodyless block transactions");
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(failed_tip_rollback_refuses_to_disconnect_at_or_below_finality_floor) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-failed-tip-below-floor";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+  specie::tx::Word owner{};
+  owner[0] = 0x44;
+  for (int hh = 1; hh <= 3; ++hh)
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(static_cast<uint64_t>(hh)), owner}}));
+  BOOST_REQUIRE_EQUAL(node.Height(), 3);
+
+  const auto id3 = node.HeaderIdAtHeight(3);
+  BOOST_REQUIRE(id3.has_value());
+  BOOST_REQUIRE(node.RaiseFinalityFloor(3, *id3));
+  BOOST_REQUIRE_EQUAL(node.FinalityFloor(), 3u);
+
+  const uint256 h3 = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+  BOOST_REQUIRE(WITH_LOCK(::cs_main, return node.Chainstate().TestPersistFailedNoDisconnect(h3)));
+
+  {
+    LOCK(::cs_main);
+    BOOST_CHECK_MESSAGE(!node.Chainstate().ActivateBestChain(nullptr),
+                        "ActivateBestChain must refuse rolling back a FAILED tip at/below finality floor");
+    BOOST_CHECK_MESSAGE(node.Chainstate().HadFatalError(), "refusal must latch fatal error");
+    BOOST_CHECK_EQUAL(node.Chainstate().GetChainHeight(), 3);
+  }
+  sfs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

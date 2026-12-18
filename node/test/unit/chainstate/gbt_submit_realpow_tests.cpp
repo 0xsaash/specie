@@ -602,8 +602,8 @@ BOOST_AUTO_TEST_CASE(a_counted_bodyless_block_is_dropped_by_selection_never_cond
                         "a counted-bodyless block must NEVER be connected as an empty body and durably condemned");
   }
 
-  // A disk-write failure during SubmitBlock leaves the block counted-bodyless without condemning
-  // it, latches a fatal error, and refuses subsequent submissions on the halted node.
+  // A disk-write failure during SubmitBlock leaves the block uncounted and bodyless without
+  // condemning it, latches a fatal error, and refuses subsequent submissions on the halted node.
   const sfs::path io_dir = sfs::temp_directory_path() / "specie-bodyless-tripwire-iofail";
   sfs::remove_all(io_dir);
   specie::node::NodeContext io_node(*params, io_dir);
@@ -623,7 +623,7 @@ BOOST_AUTO_TEST_CASE(a_counted_bodyless_block_is_dropped_by_selection_never_cond
     LOCK(::cs_main);
     const ::CBlockIndex* pi = io_node.Chainstate().LookupBlockIndex(self);
     BOOST_REQUIRE(pi != nullptr);
-    BOOST_CHECK(pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA));
+    BOOST_CHECK(!pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA));
     BOOST_CHECK(!(pi->nStatus & BLOCK_FAILED_VALID));
   }
 

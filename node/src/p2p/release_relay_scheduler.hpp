@@ -4,8 +4,10 @@
 // for MSG_RELEASE_BATCH. Clock-injectable (timestamps in milliseconds) so the
 // peer manager and tests drive the same logic. Caps announced batches, advertisers
 // per batch, in-flight pulls and P2P verify slots; each GETDATA spends one FRI
-// token from a per-peer bucket. A timed-out pull refunds its token and enters a
-// 60 s late-reply grace; a matching late RELBATCH is dropped without penalty.
+// token from a per-peer bucket. A timed-out pull keeps its token spent, enters a
+// 60 s late-reply grace, and deprioritizes the silent peer behind responsive ones;
+// a matching late RELBATCH is dropped without penalty. An explicit NOTFOUND refunds
+// its token so backup advertisers can be tried immediately.
 // A solicited delivery keeps the token spent and transfers the P2P slot; the
 // caller MUST release that slot via OnPhaseARejected or OnP2pVerifyFinished.
 
@@ -117,6 +119,7 @@ private:
   std::list<AnnouncedEntry> m_announced_order;
   std::map<uint256, std::list<AnnouncedEntry>::iterator> m_announced_map;
   std::unordered_map<int64_t, std::size_t> m_peer_announced_count;
+  std::unordered_map<int64_t, uint32_t> m_peer_timeout_count;
 
   std::map<uint256, InFlightEntry> m_inflight;
   std::unordered_map<int64_t, std::size_t> m_peer_inflight_count;

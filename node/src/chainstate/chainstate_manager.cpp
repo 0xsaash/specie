@@ -397,6 +397,14 @@ bool ChainstateManager::ActivateBestChain(::CBlockIndex* pindexMostWork, const :
 
   while (block_manager_.GetTip() && IdxFailed(block_manager_.GetTip()) && block_manager_.GetTip()->pprev) {
     ::CBlockIndex* failed_tip = block_manager_.GetTip();
+    if (m_finality_floor > 0 && failed_tip->nHeight <= m_finality_floor) {
+      LOG_CHAIN_ERROR("CRITICAL: refusing to roll back FAILED tip {} at height {} <= finality floor {}",
+                      failed_tip->GetBlockHash().ToString().substr(0, 16), failed_tip->nHeight, m_finality_floor);
+      EmitFatalError(fmt::format("ActivateBestChain: FAILED tip at height {} is at/below finality floor {}",
+                                 failed_tip->nHeight, m_finality_floor),
+                     "Cannot disconnect a block at or below the Bitcoin-final floor. Node must shut down.");
+      return false;
+    }
     LOG_CHAIN_INFO("ActivateBestChain: rolling back a FAILED committed tip {} at height {} (completing an "
                    "interrupted invalidate across restart)",
                    failed_tip->GetBlockHash().ToString().substr(0, 16), failed_tip->nHeight);
