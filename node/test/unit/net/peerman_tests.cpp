@@ -5,7 +5,9 @@
 #include <chain.h>
 #include <chainparams.h>
 #include <chainstate/aggregate_relay.h>
+#include <chainstate/block.hpp>
 #include <chainstate/release_batch_relay.h>
+#include <consensus/consensus_constants.h>
 #include <consensus/fold/aggregate_verifier.hpp>
 #include <consensus/params.h>
 #include <crypto/sha256.h>
@@ -17,6 +19,7 @@
 #include <sync.h>
 #include <test/util/net.h>
 #include <test/util/setup_common.h>
+#include <test/util/specie_net_testing_setup.h>
 #include <tx/release_batch.hpp>
 #include <util/check.h>
 #include <util/time.h>
@@ -376,17 +379,152 @@ BOOST_AUTO_TEST_CASE(aggproof_unsolicited_flood_and_solicited_verdicts)
         BOOST_CHECK_MESSAGE(p.fDisconnect, "an invalid solicited aggregate must disconnect");
     }
 
-    // Already held and unknown-ancestor replies are not punished once.
-    for (const int32_t rc : {specie::chainstate::AGG_ALREADY_HELD, int32_t{-1}}) {
+    // Already held, local verifier/storage faults, and one unknown-ancestor reply do not ban.
+    for (const int32_t rc : {specie::chainstate::AGG_ALREADY_HELD,
+                             specie::consensus::fold::VERIFIER_UNAVAILABLE,
+                             specie::chainstate::AGG_STORAGE_ERROR,
+                             specie::chainstate::AGG_UNKNOWN_ANCESTOR}) {
         CNode& p = add_peer();
         stub.verify_rc = rc;
         const int before = stub.verify_calls;
         push_agg(p, 64);
         BOOST_CHECK_EQUAL(stub.verify_calls, before + 1);
-        BOOST_CHECK_MESSAGE(!p.fDisconnect, "rc " << rc << " must not disconnect");
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "rc " << rc << " must not disconnect once");
+    }
+
+    const uint256 genesis_hash = WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Tip()->GetBlockHash());
+    auto solicit_agg = [&](CNode& n) {
+        BOOST_REQUIRE(connman->ReceiveMsgFrom(
+            n, NetMsg::Make(NetMsgType::INV, std::vector<CInv>{CInv(MSG_AGGPROOF, genesis_hash)})));
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        connman->ProcessMessagesOnce(n);
+        peerman->SendMessages(n);
+        connman->FlushSendBuffer(n);
+    };
+
+    // Repeated local verifier outages must never ban an honest peer.
+    {
+        CNode& p = add_peer();
+        stub.verify_rc = specie::consensus::fold::VERIFIER_UNAVAILABLE;
+        const int before = stub.verify_calls;
+        for (int i = 0; i < 10; ++i) {
+            if (i > 0) solicit_agg(p);
+            push_agg(p, 64);
+        }
+        BOOST_CHECK_EQUAL(stub.verify_calls, before + 10);
+        BOOST_CHECK_MESSAGE(!p.fDisconnect, "repeated VERIFIER_UNAVAILABLE must not punish peer");
+    }
+
+    // Repeated unknown-ancestor replies still disconnect after MAX_USELESS_AGGPROOF (8).
+    {
+        CNode& p = add_peer();
+        stub.verify_rc = specie::chainstate::AGG_UNKNOWN_ANCESTOR;
+        const int before = stub.verify_calls;
+        for (int i = 0; i < 8; ++i) {
+            if (i > 0) solicit_agg(p);
+            push_agg(p, 64);
+        }
+        BOOST_CHECK_EQUAL(stub.verify_calls, before + 8);
+        BOOST_CHECK_MESSAGE(p.fDisconnect, "repeated AGG_UNKNOWN_ANCESTOR must disconnect");
     }
 
     connman->ClearTestNodes();
+}
+
+// Regression test: peer GETDATA (and direct shim ActivateBestChain) must route through
+// NodeContext::ActivateBestChain so UpdateForReorg runs whenever the tip moves.
+BOOST_AUTO_TEST_CASE(getdata_and_shim_activation_run_reorg_effects)
+{
+    struct AcceptingVerifier final : specie::consensus::fold::AggregateVerifier {
+        int32_t Verify(uint32_t, std::span<const uint8_t>, uint64_t,
+                       std::span<const uint8_t>, std::span<const uint8_t>,
+                       std::span<const uint8_t>, std::span<const uint8_t>) override { return 0; }
+    };
+    struct CleanupGuard {
+        specie::node::NodeContext& node;
+        ConnmanTestMsg& connman;
+        ~CleanupGuard() {
+            connman.ClearTestNodes();
+            node.SetAggregateVerifier(nullptr);
+        }
+    };
+
+    AcceptingVerifier verifier;
+    auto& node = *m_specie->node;
+    CleanupGuard guard{node, *m_specie->connman};
+    WITH_LOCK(::cs_main, node.Chainstate().TestSetSkipPoWChecks(true));
+    node.SetAggregateVerifier(&verifier);
+    node.SetAggproofEnforce(true);
+
+    const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+    BOOST_REQUIRE(node.MineTo(LAG));
+    BOOST_REQUIRE_EQUAL(node.Height(), LAG);
+
+    specie::tx::Word owner{};
+    owner[0] = 0x22;
+    const std::vector<uint8_t> dummy_agg{0xAA};
+
+    CAddress addr{LookupNumeric("127.0.0.1", 10042), NODE_NONE};
+    CNode* peer = new CNode(0, nullptr, addr, 0, 0, CAddress{}, "", ConnectionType::INBOUND, false, 0);
+    m_specie->connman->AddTestNode(*peer);
+    {
+        LOCK(NetEventsInterface::g_msgproc_mutex);
+        m_specie->connman->Handshake(*peer, true, ServiceFlags(NODE_NETWORK), ServiceFlags(NODE_NETWORK), PROTOCOL_VERSION, true);
+        m_specie->connman->FlushSendBuffer(*peer);
+    }
+
+    auto commit_agg_and_reconsider = [&](int h) {
+        const uint256 id = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetAncestor(h)->GetBlockHash());
+        BOOST_REQUIRE(node.CommitAggregate(id, dummy_agg));
+        WITH_LOCK(::cs_main, node.Chainstate().ReconsiderCoverage());
+    };
+
+    // Case 1: peer GETDATA triggers ActivateBestChain for a coverage-withheld block (LAG + 1).
+    {
+        auto b1 = node.AssembleTemplateBlockBytes(owner);
+        BOOST_REQUIRE(b1.has_value());
+        CBlockHeader h1;
+        BOOST_REQUIRE(h1.Deserialize(b1->data(), CBlockHeader::HEADER_SIZE));
+        BOOST_REQUIRE(node.SubmitBlock(*b1) == specie::chainstate::BlockSubmitOutcome::AGG_PENDING);
+        BOOST_REQUIRE_EQUAL(node.Height(), LAG);
+
+        const std::size_t indexed_before = node.IndexedBlockCount();
+        commit_agg_and_reconsider(1);
+        BOOST_REQUIRE_EQUAL(node.Height(), LAG);
+
+        BOOST_REQUIRE(m_specie->connman->ReceiveMsgFrom(
+            *peer, NetMsg::Make(NetMsgType::GETDATA, std::vector<CInv>{CInv(MSG_BLOCK, h1.GetHash())})));
+        {
+            LOCK(NetEventsInterface::g_msgproc_mutex);
+            m_specie->connman->ProcessMessagesOnce(*peer);
+            m_specie->peerman->SendMessages(*peer);
+        }
+
+        BOOST_CHECK_EQUAL(node.Height(), LAG + 1);
+        BOOST_CHECK_MESSAGE(node.IndexedBlockCount() == indexed_before + 1,
+                            "GETDATA-driven activation must run UpdateForReorg (session index "
+                                << indexed_before << " -> " << node.IndexedBlockCount() << ")");
+    }
+
+    // Case 2: direct shim Chainstate::ActivateBestChain triggers UpdateForReorg (LAG + 2).
+    {
+        auto b2 = node.AssembleTemplateBlockBytes(owner);
+        BOOST_REQUIRE(b2.has_value());
+        BOOST_REQUIRE(node.SubmitBlock(*b2) == specie::chainstate::BlockSubmitOutcome::AGG_PENDING);
+        BOOST_REQUIRE_EQUAL(node.Height(), LAG + 1);
+
+        const std::size_t indexed_before = node.IndexedBlockCount();
+        commit_agg_and_reconsider(2);
+        BOOST_REQUIRE_EQUAL(node.Height(), LAG + 1);
+
+        BlockValidationState state;
+        BOOST_CHECK(m_specie->chainman->ActiveChainstate().ActivateBestChain(state));
+
+        BOOST_CHECK_EQUAL(node.Height(), LAG + 2);
+        BOOST_CHECK_MESSAGE(node.IndexedBlockCount() == indexed_before + 1,
+                            "shim ActivateBestChain must run UpdateForReorg (session index "
+                                << indexed_before << " -> " << node.IndexedBlockCount() << ")");
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

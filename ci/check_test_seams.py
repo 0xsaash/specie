@@ -279,6 +279,111 @@ def main(argv: list[str]) -> int:
         print("  production build consults no hook at all.")
         return 1
     print(f"  ok       all {len(seams)} seam(s) behind a test-only cfg, and no production code activates one")
+    return check_cpp_seams()
+
+
+CPP_SEAM_NAMES = (
+    "SeedBridgeForTest",
+    "SeedBridgeParamsForTest",
+    "SeedRegWordsForTest",
+    "SeedRegParamsForTest",
+    "ReplaceBridgeSnapshotForTest",
+    "ReplaceSnapshotForTest",
+)
+CPP_DIRS = ("node/src", "node/consensus")
+CPP_EXTS = (".h", ".hpp", ".cpp", ".cc")
+
+
+def _strip_cpp_comments(text: str) -> list[str]:
+    out: list[str] = []
+    in_block = False
+    for line in text.splitlines():
+        res = []
+        i = 0
+        n = len(line)
+        while i < n:
+            if in_block:
+                end = line.find("*/", i)
+                if end < 0:
+                    break
+                in_block = False
+                i = end + 2
+                continue
+            if line.startswith("//", i):
+                break
+            if line.startswith("/*", i):
+                in_block = True
+                i += 2
+                continue
+            res.append(line[i])
+            i += 1
+        out.append("".join(res))
+    return out
+
+
+def check_cpp_seams() -> int:
+    """Verifies C++ bridge/registry test seams are gated by SPECIE_TEST_SEAMS in node/src and node/consensus."""
+    seam_re = re.compile(r"\b(" + "|".join(CPP_SEAM_NAMES) + r")\b")
+    advance_re = re.compile(r"\bErr\s+advance\s*\(|\.\s*advance\s*\(|->\s*advance\s*\(")
+    if_re = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b(.*)$")
+    elif_re = re.compile(r"^\s*#\s*elif\b(.*)$")
+    else_re = re.compile(r"^\s*#\s*else\b")
+    endif_re = re.compile(r"^\s*#\s*endif\b")
+
+    ungated: list[str] = []
+    matched = 0
+    for d in CPP_DIRS:
+        base = ROOT / d
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix not in CPP_EXTS:
+                continue
+            r = rel(p)
+            if any(x in "/" + r for x in EXCLUDE):
+                continue
+            lines = _strip_cpp_comments(p.read_text(errors="replace"))
+            stack: list[bool] = []
+            for lineno, line in enumerate(lines, 1):
+                m_if = if_re.match(line)
+                if m_if:
+                    kind, expr = m_if.group(1), m_if.group(2)
+                    gated = (
+                        (kind == "ifdef" and expr.strip() == "SPECIE_TEST_SEAMS")
+                        or (kind == "if" and "defined(SPECIE_TEST_SEAMS)" in expr and "!" not in expr)
+                    )
+                    stack.append(gated)
+                    continue
+                if elif_re.match(line) and stack:
+                    expr = elif_re.match(line).group(1)
+                    stack[-1] = "defined(SPECIE_TEST_SEAMS)" in expr and "!" not in expr
+                    continue
+                if else_re.match(line) and stack:
+                    stack[-1] = False
+                    continue
+                if endif_re.match(line) and stack:
+                    stack.pop()
+                    continue
+                in_guard = any(stack)
+                for sm in seam_re.finditer(line):
+                    matched += 1
+                    if not in_guard:
+                        ungated.append(f"{r}:{lineno}: {sm.group(1)}")
+                if r == "node/consensus/registry_tree.hpp" or r.startswith("node/src/"):
+                    if advance_re.search(line) and (r == "node/consensus/registry_tree.hpp" or "registry" in line.lower()):
+                        matched += 1
+                        if not in_guard:
+                            ungated.append(f"{r}:{lineno}: RegistryTree::advance")
+
+    if matched < len(CPP_SEAM_NAMES) + 1:
+        print(f"  !! C++ seam scan matched only {matched} occurrence(s) (floor {len(CPP_SEAM_NAMES) + 1})")
+        return 2
+    if ungated:
+        print(f"\n  !! {len(ungated)} C++ seam reference(s) NOT gated by SPECIE_TEST_SEAMS:")
+        for item in ungated:
+            print(f"     {item}")
+        return 1
+    print(f"  ok       all {matched} C++ bridge/registry seam occurrence(s) gated by SPECIE_TEST_SEAMS")
     return 0
 
 

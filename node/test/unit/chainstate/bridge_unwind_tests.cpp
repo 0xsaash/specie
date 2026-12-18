@@ -460,4 +460,118 @@ BOOST_AUTO_TEST_CASE(a_reused_projection_scratch_answers_like_a_fresh_copy) {
                       "projection must not advance the live bridge state");
 }
 
+BOOST_AUTO_TEST_CASE(unset_bridge_fails_closed_on_release_or_expected_bridge_root) {
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-bridge-unset-failclosed";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  // Deliberately omit commit.SetBridge(...) to exercise the fail-closed guard.
+
+  const auto root_before = eng.Root();
+  const auto make_entry = [](const FlatFilePos&) { return std::vector<uint8_t>{0x00}; };
+  std::array<uint8_t, 32> block_hash{};
+  block_hash.fill(0x3C);
+
+  // Release block with unset m_bridge must return RELEASE_VERIFY_UNAVAILABLE and mint nothing.
+  {
+    specie::tx::BlockBody bb;
+    bb.coinbase.push_back({specie::tx::Emission(kPostRamp) + specie_release_fee(kPostRamp, 40000), Pat(0x20)});
+    specie::tx::BlockRelease rel{};
+    rel.chain_id = Pat(0x70);
+    rel.gross = 40000;
+    rel.dest = Pat(0x30);
+    rel.nf = Pat(0x40);
+    bb.releases.push_back(rel);
+    bb.witnesses.push_back(specie::tx::ReleaseWitness{});
+
+    const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(bb);
+    const std::vector<uint8_t> effects = EffectsOf(bb);
+    const specie::chainstate::CommitResult r = commit.Connect(kPostRamp,
+                                                              specie::consensus::BASE_FEE_GENESIS,
+                                                              block_hash,
+                                                              std::span<const uint8_t>(root_before.data(), 48),
+                                                              {},
+                                                              {},
+                                                              make_entry,
+                                                              body,
+                                                              effects,
+                                                              {});
+    BOOST_CHECK_MESSAGE(r == specie::chainstate::CommitResult::RELEASE_VERIFY_UNAVAILABLE,
+                        "unset m_bridge on a release block must fail closed, got " << static_cast<int>(r));
+    BOOST_CHECK(eng.Root() == root_before);
+  }
+
+  // Coinbase block with non-zero expected_bridge_root48 and unset m_bridge must fail closed.
+  {
+    specie::tx::BlockBody bb;
+    bb.coinbase.push_back({specie::tx::Emission(1), Pat(0x21)});
+    const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(bb);
+    std::vector<specie::chainstate::TransitionOp> ops;
+    BOOST_REQUIRE(specie::chainstate::BuildBlockOps({}, bb, 1, ops));
+    std::vector<uint8_t> effects;
+    specie::chainstate::SerializeEffects(ops, effects);
+    std::array<uint8_t, 48> expected_br{};
+    expected_br.fill(0x11);
+
+    const specie::chainstate::CommitResult r = commit.Connect(1,
+                                                              specie::consensus::BASE_FEE_GENESIS,
+                                                              block_hash,
+                                                              std::span<const uint8_t>(root_before.data(), 48),
+                                                              expected_br,
+                                                              {},
+                                                              make_entry,
+                                                              body,
+                                                              effects,
+                                                              {});
+    BOOST_CHECK_MESSAGE(r == specie::chainstate::CommitResult::RELEASE_VERIFY_UNAVAILABLE,
+                        "unset m_bridge with expected_bridge_root must fail closed, got " << static_cast<int>(r));
+    BOOST_CHECK(eng.Root() == root_before);
+  }
+
+  sfs::remove_all(tmp);
+}
+
+BOOST_AUTO_TEST_CASE(connect_fails_closed_on_empty_expected_bridge_root) {
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-empty-bridge-root";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+
+  specie::chainstate::BridgeState bridge;
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  specie::ledger::CoinState eng(tmp / "coinstate");
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  commit.SetBridge(&bridge);
+
+  specie::tx::BlockBody bb;
+  bb.coinbase.push_back({specie::tx::Emission(1), Pat(0x20)});
+  const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(bb);
+  const std::vector<uint8_t> effects(4, 0x00);
+  const auto rgen = eng.Root();
+  std::array<uint8_t, 32> hash{};
+  hash.fill(0x33);
+  const auto make_entry = [](const FlatFilePos&) { return std::vector<uint8_t>{0x01}; };
+
+  const auto r = commit.Connect(1,
+                                specie::consensus::BASE_FEE_GENESIS,
+                                hash,
+                                std::span<const uint8_t>(rgen.data(), rgen.size()),
+                                {},
+                                {},
+                                make_entry,
+                                body,
+                                effects,
+                                {});
+  BOOST_CHECK_MESSAGE(
+      r == specie::chainstate::CommitResult::BRIDGE_MISMATCH,
+      "Connect with a bridge set and empty expected_bridge_root48 must fail closed (BRIDGE_MISMATCH); got "
+          << static_cast<int>(r));
+
+  sfs::remove_all(tmp);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

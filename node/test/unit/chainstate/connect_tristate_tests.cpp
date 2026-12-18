@@ -70,6 +70,21 @@ struct DisconnectFailSink : specie::chainstate::IStateCommitSink {
   Result OnDisconnect(const ::CBlockIndex&) override { return Result::ENGINE_POISONED; }
 };
 
+struct LatchOnTargetSink : specie::chainstate::IStateCommitSink {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  specie::chainstate::ChainstateManager* csm{nullptr};
+  uint256 latch_on;
+  int connects_after_latch{0};
+  Result OnConnect(::CBlockIndex& idx) override {
+    if (csm && csm->HadFatalError())
+      ++connects_after_latch;
+    if (csm && idx.GetBlockHash() == latch_on)
+      csm->LatchFatalError();
+    return Result::COMMITTED;
+  }
+  Result OnDisconnect(const ::CBlockIndex&) override { return Result::COMMITTED; }
+};
+
 struct FatalRec : kernel::Notifications {
   bool fired{false};
   std::string message;
@@ -193,6 +208,67 @@ BOOST_AUTO_TEST_CASE(disconnect_failure_is_fatal) {
   BOOST_CHECK_MESSAGE(
       f.csm->GetTip() && f.csm->GetTip()->GetBlockHash() == f.main3,
       "tip unchanged at the original main height-3: the failed disconnect aborted the switch (no partial reorg)");
+}
+
+BOOST_AUTO_TEST_CASE(fatal_error_latches_and_refuses_subsequent_chain_transitions) {
+  LOCK(::cs_main);
+  Fixture f;
+  FatalRec fatal;
+  f.csm->SetNotifications(&fatal);
+  OneResultSink sink;
+  f.csm->SetCommitSink(&sink);
+  f.init_and_build();
+  sink.target = f.c4;
+  sink.target_result = OneResultSink::Result::ENGINE_POISONED;
+
+  f.feed_competing();
+  BOOST_REQUIRE(fatal.fired);
+  BOOST_REQUIRE(f.csm->HadFatalError());
+  const uint256 tip_hash = f.csm->GetTip()->GetBlockHash();
+
+  sink.target_result = OneResultSink::Result::COMMITTED;
+  specie::validation::ValidationState st;
+  CBlockHeader next = Hdr(tip_hash, 1700000000u + 600u * 10, 50);
+  BOOST_CHECK_MESSAGE(!f.csm->ProcessNewBlockHeader(next, st),
+                      "ProcessNewBlockHeader must refuse once a fatal error is latched");
+  BOOST_CHECK_MESSAGE(!f.csm->ActivateBestChain(nullptr),
+                      "ActivateBestChain must refuse once a fatal error is latched");
+  BOOST_CHECK_MESSAGE(!f.csm->InvalidateBlock(tip_hash), "InvalidateBlock must refuse once a fatal error is latched");
+  BOOST_CHECK_MESSAGE(!f.csm->ReconsiderBlock(tip_hash), "ReconsiderBlock must refuse once a fatal error is latched");
+  BOOST_CHECK_MESSAGE(!f.csm->MarkHeaderFailedOnStructuralReject(tip_hash),
+                      "MarkHeaderFailedOnStructuralReject must refuse once a fatal error is latched");
+  BOOST_CHECK(f.csm->GetTip() && f.csm->GetTip()->GetBlockHash() == tip_hash);
+  const ::CBlockIndex* ti = f.csm->LookupBlockIndex(tip_hash);
+  BOOST_REQUIRE(ti != nullptr);
+  BOOST_CHECK(!(ti->nStatus & (BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD)));
+}
+
+BOOST_AUTO_TEST_CASE(connect_tip_refuses_next_block_when_fatal_latches_mid_batch) {
+  LOCK(::cs_main);
+  Fixture f;
+  FatalRec fatal;
+  f.csm->SetNotifications(&fatal);
+  LatchOnTargetSink sink;
+  sink.csm = f.csm.get();
+  f.csm->SetCommitSink(&sink);
+  f.init_and_build();
+
+  // Latch fatal during the first block of a 4-block reorg batch so ConnectFromFork reaches
+  // ConnectTip for the second block without re-entering ActivateBestChain.
+  sink.latch_on = f.competing[0].GetHash();
+  for (const auto& h : f.competing) {
+    specie::validation::ValidationState st;
+    ::CBlockIndex* pi = f.csm->AcceptBlockHeader(h, st);
+    BOOST_REQUIRE(pi != nullptr);
+    f.csm->TryAddBlockIndexCandidate(pi);
+  }
+  BOOST_CHECK_MESSAGE(!f.csm->ActivateBestChain(nullptr),
+                      "ActivateBestChain must abort when ConnectTip sees a mid-batch fatal latch");
+  BOOST_CHECK(fatal.fired);
+  BOOST_CHECK(f.csm->HadFatalError());
+  BOOST_CHECK_EQUAL(sink.connects_after_latch, 0);
+  BOOST_CHECK_MESSAGE(f.csm->GetTip() && f.csm->GetTip()->GetBlockHash() == f.competing[0].GetHash(),
+                      "ConnectTip must refuse the second block once fatal latched on the first");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

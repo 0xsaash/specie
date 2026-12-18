@@ -1,16 +1,19 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Mempool implementation: the accept pipeline, eviction, and template selection.
-// Accept runs cheap checks before expensive ones: structure, conservation/floor/fee bounds, membership
-// in the confirmed coin state, then signatures last. Each admission rule mirrors the block gate, never
-// stricter and never looser, so a pooled tx is always minable, provided its inputs can cover the
-// minimum fee: dust spends below it are rejected rather than pooled unminable. Conflicts are
-// first-seen-wins; the pool is byte-capped and evicts lowest sec_fee per tx_load.
+// Accept runs cheap checks before expensive ones: structure, conservation/floor/fee bounds,
+// membership in the confirmed coin state, then signatures last. Admission mirrors the block gate,
+// plus a minimum expiry headroom (MIN_ADMISSION_EXPIRY_BLOCKS) so short-lived txs cannot churn the
+// pool every block, and a minimum-fee floor so dust spends are not pooled unminable. Equal input
+// commitments are admitted when the confirmed state holds at least that many live instances
+// (def:placement P2). Conflicts are first-seen-wins; the pool is byte-capped and evicts lowest
+// sec_fee per tx_load.
 
 #include <mempool/mempool.hpp>
 
 #include <consensus/consensus_constants.h>
 #include <consensus/bridge_register_gate.hpp>
+#include <consensus/signing_domain.hpp>
 #include <ledger/ledger_abi.h>
 
 #include <util/time.h>
@@ -19,6 +22,7 @@
 #include <crypto/sha256.h>
 #include <cstring>
 #include <chrono>
+#include <map>
 #include <set>
 
 namespace specie::mempool {
@@ -56,7 +60,8 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   // spec: def:txexpiry
   if (m_tip_height) {
     const int64_t tip = m_tip_height();
-    if (t.expiry_height == 0 || (tip >= 0 && static_cast<int64_t>(t.expiry_height) <= tip))
+    if (t.expiry_height == 0 ||
+        (tip >= 0 && t.expiry_height < static_cast<uint64_t>(tip) + MIN_ADMISSION_EXPIRY_BLOCKS))
       return AcceptResult::REJECT_EXPIRED;
   }
 
@@ -96,7 +101,8 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
     return AcceptResult::REJECT_CONSERVATION;
   if (fee < static_cast<uint64_t>(specie::consensus::F_FEE_UNITS))
     return AcceptResult::REJECT_FEE;
-  const uint64_t cand_h = m_tip_height ? static_cast<uint64_t>(m_tip_height()) + 1 : 0;
+  const int64_t tip_now = m_tip_height ? m_tip_height() : -1;
+  const uint64_t cand_h = tip_now >= 0 ? static_cast<uint64_t>(tip_now) + 1 : 0;
   const uint64_t sec_fee = static_cast<uint64_t>(specie_sec_fee(cand_h, sin));
   const uint64_t tx_load = TxLoad(t);
   {
@@ -121,8 +127,6 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   const bool is_bridge = (t.version == specie::consensus::TX_VERSION_BRIDGE_LOCK ||
                           t.version == specie::consensus::TX_VERSION_BRIDGE_REGISTER);
   if (t.outputs.size() >= 2 || (is_bridge && t.outputs.size() <= 1)) {
-    const int64_t h_now = m_tip_height ? m_tip_height() : 0;
-    const uint64_t sec_min = specie_sec_fee(h_now > 0 ? static_cast<uint64_t>(h_now) : 0, sin);
     const uint64_t realized_min = specie_realized_fee(static_cast<uint64_t>(specie::consensus::F_FEE_UNITS),
                                                       t.version,
                                                       static_cast<uint32_t>(t.inputs.size()),
@@ -135,7 +139,7 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
                                : (t.version == specie::consensus::TX_VERSION_BRIDGE_REGISTER)
                                    ? static_cast<uint64_t>(specie::consensus::REGISTRATION_FEE_UNITS)
                                    : 0;
-    const uint64_t leaves = realized_min + sec_min + extra_out + fixed;
+    const uint64_t leaves = realized_min + sec_fee + extra_out + fixed;
     const bool floor_applies = (t.outputs.size() >= 2) || (t.version == specie::consensus::TX_VERSION_BRIDGE_LOCK);
     if (sin < leaves || (floor_applies && (sin - leaves) < static_cast<uint64_t>(specie::consensus::FLOOR_UNITS)))
       return AcceptResult::REJECT_CHANGE_FLOOR;
@@ -146,12 +150,6 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
     if (!tx::Commitment(t.inputs[i].amount, t.inputs[i].owner, t.inputs[i].salt, commits[i]))
       return AcceptResult::REJECT_STRUCTURE;
 
-  {
-    std::set<Word> seen_in;
-    for (const auto& c : commits)
-      if (!seen_in.insert(c).second)
-        return AcceptResult::REJECT_STRUCTURE;
-  }
   for (const auto& o : t.outputs) {
     Word oc{};
     if (!tx::Commitment(o.amount, o.owner, o.salt, oc))
@@ -161,8 +159,13 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   const std::chrono::seconds now_s = GetTime<std::chrono::seconds>();
   const std::chrono::seconds ttl_cutoff = now_s - m_expiry;
 
+  const uint64_t next_h = NextBlockHeight();
+  const uint32_t fork_id = ForkIdAt(next_h);
+  uint32_t domain[4];
+  specie_core::domain_limbs_for(m_network_id, fork_id, domain);
+
   Word txid{};
-  if (!tx::Txid(t, m_network_id, static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0), txid))
+  if (!tx::TxidWithDomain(t, domain, txid))
     return AcceptResult::REJECT_STRUCTURE;
   if (!test_only) {
     auto it = m_entries.find(txid);
@@ -185,12 +188,17 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
     if (m_spends.find(c) != m_spends.end())
       return AcceptResult::REJECT_CONFLICT;
 
-  for (const auto& c : commits) {
-    const int live = m_is_live(c.data());
-    if (live < 0)
-      return AcceptResult::COINSTATE_UNAVAILABLE;
-    if (live != 1)
-      return AcceptResult::REJECT_MEMBERSHIP;
+  {
+    std::map<Word, int> need;
+    for (const auto& c : commits)
+      ++need[c];
+    for (const auto& [c, n] : need) {
+      const int live = m_is_live(c.data());
+      if (live < 0)
+        return AcceptResult::COINSTATE_UNAVAILABLE;
+      if (live < n)
+        return AcceptResult::REJECT_MEMBERSHIP;
+    }
   }
 
   const size_t new_bytes = tx::Serialize(t).size();
@@ -205,9 +213,7 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
 
   const std::string vkey = VerifiedKey(txid, t);
   if (!m_verified.count(vkey)) {
-    if (!(m_verify
-              ? m_verify(t)
-              : tx::VerifyTxSignatures(t, m_network_id, static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0))))
+    if (!(m_verify ? m_verify(t) : tx::VerifyTxSignaturesWithDomain(t, domain)))
       return AcceptResult::REJECT_SIGNATURE;
     if (m_verified.insert(vkey).second) {
       m_verified_fifo.push_back(vkey);
@@ -231,6 +237,7 @@ AcceptResult Mempool::Accept(const tx::SpecieTransaction& t, bool test_only) {
   e.bytes = new_bytes;
   e.input_commitments = commits;
   e.entry_time = GetTime<std::chrono::seconds>();
+  e.admitted_fork_id = fork_id;
   Insert(std::move(e));
 
   EvictLowestFeeWhileOver();
@@ -315,15 +322,26 @@ int Mempool::EvictNonLive() {
     return 0;
   std::vector<Word> stale;
   for (const auto& [id, e] : m_entries) {
-    for (const auto& c : e.input_commitments) {
+    std::map<Word, int> need;
+    for (const auto& c : e.input_commitments)
+      ++need[c];
+    bool drop = false;
+    bool oracle_error = false;
+    for (const auto& [c, n] : need) {
       const int live = m_is_live(c.data());
-      if (live == 0) {
-        stale.push_back(id);
+      if (live < 0) {
+        oracle_error = true;
         break;
       }
-      if (live < 0)
+      if (live < n) {
+        drop = true;
         break;
+      }
     }
+    if (oracle_error)
+      continue;
+    if (drop)
+      stale.push_back(id);
   }
   for (const auto& id : stale)
     Erase(id);
@@ -384,13 +402,72 @@ std::vector<Word> Mempool::Txids() const {
   return ids;
 }
 
+uint32_t Mempool::ForkIdAt(uint64_t height) const {
+  return m_fork_id_fn ? m_fork_id_fn(height) : specie_core::fork_id_at(m_network_id, height);
+}
+
+int Mempool::RevalidateForForkChange() {
+  AssertLockHeld(::cs_main);
+  if (m_entries.empty())
+    return 0;
+  const uint32_t cur_fork = ForkIdAt(NextBlockHeight());
+  bool any_stale = false;
+  for (const auto& [_, e] : m_entries) {
+    if (e.admitted_fork_id != cur_fork) {
+      any_stale = true;
+      break;
+    }
+  }
+  if (!any_stale)
+    return 0;
+
+  uint32_t domain[4];
+  specie_core::domain_limbs_for(m_network_id, cur_fork, domain);
+
+  std::vector<MempoolEntry> existing;
+  existing.reserve(m_entries.size());
+  for (auto& [_, e] : m_entries)
+    existing.push_back(std::move(e));
+  std::sort(existing.begin(), existing.end(), [](const MempoolEntry& a, const MempoolEntry& b) {
+    return a.seq < b.seq;
+  });
+
+  m_entries.clear();
+  m_spends.clear();
+  m_by_prefix.clear();
+  m_verified.clear();
+  m_verified_fifo.clear();
+  m_bytes = 0;
+
+  int evicted = 0;
+  for (auto& e : existing) {
+    Word new_id{};
+    if (!tx::TxidWithDomain(e.tx, domain, new_id)) {
+      ++evicted;
+      continue;
+    }
+    const bool sig_ok = m_verify ? m_verify(e.tx) : tx::VerifyTxSignaturesWithDomain(e.tx, domain);
+    if (!sig_ok) {
+      ++evicted;
+      continue;
+    }
+    e.txid = new_id;
+    e.admitted_fork_id = cur_fork;
+    Insert(std::move(e));
+  }
+  return evicted;
+}
+
 void Mempool::RemoveForBlock(const std::vector<tx::SpecieTransaction>& block_txs) {
   AssertLockHeld(::cs_main);
   std::set<Word> spent;
   std::set<Word> block_txids;
+  const uint64_t next_h = NextBlockHeight();
+  uint32_t domain[4];
+  specie_core::domain_limbs_for(m_network_id, ForkIdAt(next_h), domain);
   for (const auto& bt : block_txs) {
     Word id{};
-    if (tx::Txid(bt, m_network_id, static_cast<uint64_t>(m_tip_height ? m_tip_height() + 1 : 0), id))
+    if (tx::TxidWithDomain(bt, domain, id))
       block_txids.insert(id);
     for (const auto& in : bt.inputs) {
       Word c{};
@@ -413,14 +490,19 @@ void Mempool::RemoveForBlock(const std::vector<tx::SpecieTransaction>& block_txs
   for (const auto& id : to_remove)
     Erase(id);
   EvictExpired();
+  RevalidateForForkChange();
 }
 
 std::vector<const MempoolEntry*> Mempool::RankedSelection(size_t max_bytes) const {
   AssertLockHeld(::cs_main);
+  const uint32_t cur_fork = ForkIdAt(NextBlockHeight());
   std::vector<const MempoolEntry*> ranked;
   ranked.reserve(m_entries.size());
-  for (const auto& [id, e] : m_entries)
+  for (const auto& [id, e] : m_entries) {
+    if (e.admitted_fork_id != cur_fork)
+      continue;
     ranked.push_back(&e);
+  }
   std::sort(ranked.begin(), ranked.end(), [](const MempoolEntry* a, const MempoolEntry* b) {
     if (FeerateLess(a->sec_fee, a->tx_load, b->sec_fee, b->tx_load))
       return false;

@@ -68,10 +68,10 @@ public:
   void ReadAllIndexEntries(std::vector<std::pair<std::array<uint8_t, 32>, std::vector<uint8_t>>>& out,
                            bool* complete = nullptr) const;
 
-  // Records the containing block for each txid in one unsynced batch.
+  // Records each txid's first inclusion. Disconnect only erases records owned by that block.
   void WriteTxLocations(const std::vector<std::array<uint8_t, 48>>& txids, std::span<const uint8_t> block_hash32);
   bool ReadTxLocation(std::span<const uint8_t> txid48, std::array<uint8_t, 32>& block_hash_out) const;
-  void EraseTxLocations(const std::vector<std::array<uint8_t, 48>>& txids);
+  void EraseTxLocations(const std::vector<std::array<uint8_t, 48>>& txids, std::span<const uint8_t> block_hash32);
 
   // Writes a block's FAILED index entry and its failed-set mark in one synced batch.
   void MarkFailedAtomic(std::span<const uint8_t> block_hash32, std::span<const uint8_t> index_entry);

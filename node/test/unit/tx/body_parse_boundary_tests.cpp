@@ -6,11 +6,12 @@
 // unrelated cause.
 // Covered: a mandatory coinbase, coinbase output count limits, coinbase amount above A_MAX,
 // a non-canonical coinbase owner, and the Txid guards on input/output counts, fee_max,
-// expiry_height, a_lock and the network id, a fully backed coinbase over MAX_OUTPUTS, and the
+// expiry_height, a_lock and the network id, a fully backed coinbase over MAXCB, and the
 // transaction count cap with every record present.
 
 #include <tx/transaction.hpp>
 #include <consensus/consensus_constants.h>
+#include <consensus/ledger.hpp>
 
 #include <boost/test/unit_test.hpp>
 
@@ -72,11 +73,11 @@ BOOST_AUTO_TEST_CASE(coinbase_is_mandatory_and_leads_the_body) {
 BOOST_AUTO_TEST_CASE(coinbase_output_count_bounds) {
   {
     BlockBody bb;
-    for (int i = 0; i < specie::consensus::MAX_OUTPUTS; ++i)
+    for (size_t i = 0; i < specie_core::MAXCB; ++i)
       bb.coinbase.push_back({1000, Wc(static_cast<uint8_t>(0x11 + i))});
     BlockBody rt;
-    BOOST_CHECK_MESSAGE(DeserializeBlockBody(SerializeBlockBody(bb), rt), "cbn == MAX_OUTPUTS parses");
-    BOOST_CHECK_EQUAL(rt.coinbase.size(), static_cast<size_t>(specie::consensus::MAX_OUTPUTS));
+    BOOST_CHECK_MESSAGE(DeserializeBlockBody(SerializeBlockBody(bb), rt), "cbn == MAXCB parses");
+    BOOST_CHECK_EQUAL(rt.coinbase.size(), specie_core::MAXCB);
   }
   {
     auto bytes = SerializeBlockBody(OneCoinbase(5000, Wc(0x11)));
@@ -86,20 +87,20 @@ BOOST_AUTO_TEST_CASE(coinbase_output_count_bounds) {
   }
   {
     auto bytes = SerializeBlockBody(OneCoinbase(5000, Wc(0x11)));
-    bytes[0] = static_cast<uint8_t>(specie::consensus::MAX_OUTPUTS + 1);
+    bytes[0] = static_cast<uint8_t>(specie_core::MAXCB + 1);
     BlockBody rt;
-    BOOST_CHECK_MESSAGE(!DeserializeBlockBody(bytes, rt), "cbn > MAX_OUTPUTS is refused at the count check");
+    BOOST_CHECK_MESSAGE(!DeserializeBlockBody(bytes, rt), "cbn > MAXCB is refused at the count check");
   }
   {
-    // The patched count above also runs out of bytes. A fully backed MAX_OUTPUTS+1 coinbase is
+    // The patched count above also runs out of bytes. A fully backed MAXCB+1 coinbase is
     // otherwise well formed, so only the count cap can reject it.
     BlockBody bb;
-    for (int i = 0; i <= specie::consensus::MAX_OUTPUTS; ++i)
+    for (size_t i = 0; i <= specie_core::MAXCB; ++i)
       bb.coinbase.push_back({1000, Wc(static_cast<uint8_t>(0x11 + i))});
     const auto bytes = SerializeBlockBody(bb);
-    BOOST_REQUIRE_EQUAL(bytes[0], static_cast<uint8_t>(specie::consensus::MAX_OUTPUTS + 1));
+    BOOST_REQUIRE_EQUAL(bytes[0], static_cast<uint8_t>(specie_core::MAXCB + 1));
     BlockBody rt;
-    BOOST_CHECK_MESSAGE(!DeserializeBlockBody(bytes, rt), "a fully backed coinbase of MAX_OUTPUTS+1 is refused");
+    BOOST_CHECK_MESSAGE(!DeserializeBlockBody(bytes, rt), "a fully backed coinbase of MAXCB+1 is refused");
   }
 }
 

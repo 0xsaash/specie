@@ -446,17 +446,87 @@ fn ring_weld_links_are_each_detected_when_removed() {
     }
 }
 
-/// Production never calls the field-only height binding that is kept for mutation tests.
+/// Production never calls the field-only height binding or carries an inline modulo-p copy.
 #[test]
 fn production_does_not_call_the_field_only_height_twin() {
-    for f in ["src/canonicity.rs", "src/fold_core.rs", "src/prove.rs", "src/vk.rs", "src/pipeline.rs"] {
+    fn has_inline_weak_height_binding(src: &str) -> bool {
+        let code: String = src
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if code.contains("c_bind_height_limbs_field_only_for_test(") {
+            return true;
+        }
+        let lines: Vec<&str> = code.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("PI_HEIGHT") {
+                continue;
+            }
+            let start = i.saturating_sub(3);
+            let end = (i + 6).min(lines.len());
+            let window = lines[start..end].join("\n");
+            let has_shift = window.contains("1 << 16") || window.contains("two16");
+            let has_recon = window.contains("mul_add(") && window.contains("two16");
+            if has_shift && has_recon {
+                return true;
+            }
+        }
+        false
+    }
+
+    let canon = read_src("src/canonicity.rs");
+    let classed = classed_body(&canon);
+    assert!(
+        !has_inline_weak_height_binding(classed),
+        "build_cyclic_ivc_canonicity_classed uses a field-only height binding (named or inline)"
+    );
+    for f in ["src/fold_core.rs", "src/prove.rs", "src/vk.rs", "src/pipeline.rs"] {
         let src = read_src(f);
         assert!(
-            !src.contains("c_bind_height_limbs_field_only_for_test("),
-            "{f} calls the TEST-ONLY field-only height twin — that is the binding, which pins the \
-             limb pair only modulo p"
+            !has_inline_weak_height_binding(&src),
+            "{f} uses a field-only height binding (named or inline)"
         );
     }
+    // The three legacy unclassed builders in canonicity.rs (and vk::derive_fold_fixed_point,
+    // which wraps the direct demo builder) retain inline field-only copies; ensure no production
+    // fold module or the production classed builder invokes them.
+    for f in ["src/fold_core.rs", "src/prove.rs", "src/pipeline.rs", "src/abi.rs"] {
+        let src = read_src(f);
+        for legacy in [
+            "build_cyclic_ivc_transition_bridge_n12",
+            "build_cyclic_ivc_transition_n12",
+            "build_cyclic_ivc_canonicity_direct",
+            "derive_fold_fixed_point",
+        ] {
+            for line in src.lines() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains(&format!("{legacy}(")) && !code.contains(&format!("fn {legacy}")) {
+                    panic!("{f} calls legacy non-production builder {legacy}");
+                }
+            }
+        }
+    }
+    for legacy in [
+        "build_cyclic_ivc_transition_bridge_n12",
+        "build_cyclic_ivc_transition_n12",
+        "build_cyclic_ivc_canonicity_direct",
+        "derive_fold_fixed_point",
+    ] {
+        assert!(
+            !classed.contains(&format!("{legacy}(")),
+            "build_cyclic_ivc_canonicity_classed calls legacy non-production builder {legacy}"
+        );
+    }
+    // Negative control: an inline copy of the weak reconstruction must trigger the detector.
+    let inline_mutant = "let two16 = builder.constant(KoalaBear::from_canonical_u32(1 << 16));\n\
+                         let ph = specie_prover::air::block_tx24::PI_HEIGHT;\n\
+                         let recon = builder.mul_add(block.public_inputs[ph + 1], two16, block.public_inputs[ph]);\n\
+                         builder.connect(recon, new_height);\n";
+    assert!(
+        has_inline_weak_height_binding(inline_mutant),
+        "negative control failed: detector did not catch an inline modulo-p PI_HEIGHT reconstruction"
+    );
 }
 
 /// The height-forging test seam sits entirely behind the `test-fixtures` feature.

@@ -31,8 +31,17 @@ public:
   Indexer(specie::wallet::ChainClient& c, IndexStore& s, specie::wallet::Network net)
       : chain_(c), store_(s), net_(net) {}
 
-  void index_block(uint64_t h) {
+  // Indexes block h if it links to the stored parent hash; returns false on a parent-link mismatch
+  // (mid-pass reorg), leaving the store untouched so sync_once can roll back and reconcile.
+  bool index_block(uint64_t h) {
     specie::wallet::WBlock b = chain_.get_block(h);
+    if (b.height != h)
+      return false;
+    if (h > 0) {
+      const auto prev_stored = store_.hash_at(h - 1);
+      if (!prev_stored || b.prev_hash != *prev_stored)
+        return false;
+    }
     for (const auto& tx : b.txs)
       for (uint32_t v = 0; v < tx.outputs.size(); ++v) {
         const auto& o = tx.outputs[v];
@@ -62,45 +71,67 @@ public:
     }
     const int64_t btime = b.mediantime > 0 ? b.mediantime : b.time;
     store_.put_block(BlockRow{h, b.hash, uint32_t(b.txs.size()), btime});
+    return true;
   }
 
   void sync_mempool() { store_.set_mempool(chain_.get_mempool()); }
 
-  void handle_reorg() {
+  void handle_reorg(int64_t node_tip) {
+    if (node_tip < store_.indexed_height())
+      store_.rollback_above(node_tip);
     int64_t h = store_.indexed_height();
     while (h >= 0) {
       auto stored = store_.hash_at(uint64_t(h));
       if (!stored)
         break;
-      specie::wallet::WBlock b = chain_.get_block(uint64_t(h));
-      if (*stored == b.hash)
+      const Hash chain_hash = chain_.get_block_hash(uint64_t(h));
+      if (*stored == chain_hash)
         break;
       store_.rollback_above(h - 1);
       --h;
     }
   }
 
-  // Handles any reorg, indexes new blocks, and returns the indexed tip height.
-  uint64_t sync_once() {
-    handle_reorg();
+  void handle_reorg() {
     const uint64_t count = chain_.get_block_count();
-    const uint64_t tip = count ? count - 1 : 0;
-    for (int64_t h = store_.indexed_height() + 1; h <= int64_t(tip); ++h) {
-      try {
-        index_block(uint64_t(h));
-      } catch (const std::exception& e) {
-        if (h == 0) {
-          std::fprintf(stderr, "[indexer] skip genesis (height 0): %s\n", e.what());
-          continue;
+    handle_reorg(count ? int64_t(count - 1) : -1);
+  }
+
+  // Handles any reorg, indexes new blocks with parent-hash verification, and returns the tip height.
+  uint64_t sync_once() {
+    static constexpr int kMaxReorgRetries = 8;
+    for (int attempt = 0; attempt < kMaxReorgRetries; ++attempt) {
+      const uint64_t count = chain_.get_block_count();
+      const int64_t tip = count ? int64_t(count - 1) : -1;
+      handle_reorg(tip);
+      if (tip < 0)
+        return 0;
+      bool reorg_mid_pass = false;
+      for (int64_t h = store_.indexed_height() + 1; h <= tip; ++h) {
+        try {
+          if (!index_block(uint64_t(h))) {
+            std::fprintf(stderr,
+                         "[indexer] parent-hash mismatch at height %lld — rolling back and retrying\n",
+                         (long long)h);
+            reorg_mid_pass = true;
+            break;
+          }
+        } catch (const std::exception& e) {
+          if (h == 0) {
+            std::fprintf(stderr, "[indexer] skip genesis (height 0): %s\n", e.what());
+            continue;
+          }
+          // A failed block stops the pass instead of being skipped, so the index never has a gap.
+          std::fprintf(stderr,
+                       "[indexer] HALT at height %lld — refusing to advance past a failed block; "
+                       "retrying next poll: %s\n",
+                       (long long)h,
+                       e.what());
+          break;
         }
-        // A failed block stops the pass instead of being skipped, so the index never has a gap.
-        std::fprintf(stderr,
-                     "[indexer] HALT at height %lld — refusing to advance past a failed block; "
-                     "retrying next poll: %s\n",
-                     (long long)h,
-                     e.what());
-        break;
       }
+      if (!reorg_mid_pass)
+        break;
     }
     return store_.indexed_height() < 0 ? 0 : uint64_t(store_.indexed_height());
   }

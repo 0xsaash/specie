@@ -108,7 +108,8 @@ public:
                        std::span<const uint8_t> sig_material,
                        const FlatFilePos* prewritten_body_pos = nullptr);
 
-  // Sets the live bridge state; unset means an empty registry, so locks are rejected.
+  // Sets the live bridge state; once set, Connect requires a 48-byte expected bridge root and
+  // always applies and verifies bridge state.
   void SetBridge(BridgeState* bridge) { m_bridge = bridge; }
   // Installs the verifier used to check bridge releases at connect.
   void SetReleaseVerifier(specie::consensus::fold::ReleaseVerifier* v) { m_release_verifier = v; }

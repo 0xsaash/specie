@@ -117,6 +117,19 @@ specie::tx::Word WordFromHexParam(const UniValue& v, const char* name) {
   return w;
 }
 
+void RequireCanonicalWord(const specie::tx::Word& w, const char* name) {
+  if (!specie::tx::IsCanonicalWord(w))
+    throw JSONRPCError(RPC_INVALID_PARAMETER,
+                       std::string(name) +
+                           " is not a canonical Word (each 4-byte little-endian limb must be below the field modulus)");
+}
+
+specie::tx::Word CanonicalWordFromHexParam(const UniValue& v, const char* name) {
+  const specie::tx::Word w = WordFromHexParam(v, name);
+  RequireCanonicalWord(w, name);
+  return w;
+}
+
 const char* AcceptReason(specie::mempool::AcceptResult r) {
   using A = specie::mempool::AcceptResult;
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
@@ -151,6 +164,9 @@ const char* AcceptReason(specie::mempool::AcceptResult r) {
   return "rejected";
 }
 
+// True if forward chain progress cannot admit these bytes. A wallet that rebuilds MUST sign under
+// a fresh XMSS leaf (never re-sign the bound leaf), and after tx-expired MUST wait until
+// expiry_height + 128 before reusing the coin because a reorg can un-expire the transaction.
 bool AcceptRejectIsTerminal(specie::mempool::AcceptResult r) {
   using A = specie::mempool::AcceptResult;
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
@@ -548,8 +564,10 @@ RPCMethod sendrawtransaction() {
       "The same reject also carries a machine-readable error.data:\n"
       "  reject   the token above, so a caller never has to parse the human message\n"
       "  terminal true if NO forward chain progress can ever admit these bytes (structure, conservation,\n"
-      "           fee, floor, signature, expiry) -> abandon and rebuild. false if the verdict depends on\n"
-      "           state that can change (membership, conflict, duplicate, pool-full) -> keep and retry.\n",
+      "           fee, floor, signature, expiry) -> abandon and rebuild under a FRESH leaf (never re-sign\n"
+      "           the bound leaf); after tx-expired wait until expiry_height + 128 before reusing the coin\n"
+      "           (a reorg can un-expire it). false if the verdict depends on state that can change\n"
+      "           (membership, conflict, duplicate, pool-full) -> keep and retry.\n",
       {{"hexstring", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The hex-encoded transaction"},
        {"maxfeerate",
         RPCArg::Type::NUM,
@@ -803,10 +821,11 @@ RPCMethod getblocktemplate() {
   return RPCMethod{
       "getblocktemplate",
       "Returns a block template built from the current tip + mempool (external mining, 12-limb words).\n"
-      "The coinbase (body leaf 0) pays `owner` 'coinbasevalue' = emission(height) + Σsec_fee and is\n"
-      "already baked into 'body' + 'stateroot' (the node owns R' because the coinbase salt is\n"
-      "consensus-derived). NOTE it is not emission + all fees: the REALIZED (congestion) fee is\n"
-      "BURNED and reaches no output, while the SECURITY fee is what the coinbase absorbs.\n"
+      "The coinbase (body leaf 0) pays `owner` 'coinbasevalue' = emission(height) + Σsec_fee +\n"
+      "Σrelease_fee and is already baked into 'body' + 'stateroot' (the node owns R' because the\n"
+      "coinbase salt is consensus-derived). NOTE it is not emission + all fees: the REALIZED\n"
+      "(congestion) fee is BURNED and reaches no output, while security and release fees go to the\n"
+      "coinbase.\n"
       "\n"
       "The miner MUST commit ALL FIVE roots into the header — 'stateroot', 'payloadroot',\n"
       "'ringroot', 'executionroot' and 'bridgeroot' — plus 'basefee'. Committing only\n"
@@ -1088,19 +1107,15 @@ RPCMethod submitreleaseblock() {
         auto& node = EnsureNodeContext(req.context);
         if (!node.IsRegtest() && !node.IsTestnet())
           throw JSONRPCError(RPC_METHOD_NOT_FOUND, "submitreleaseblock is refused on mainnet (test/relayer path)");
-        const specie::tx::Word owner = WordFromHexParam(req.params[0], "owner");
-        if (!specie::tx::IsCanonicalWord(owner))
-          throw JSONRPCError(
-              RPC_INVALID_PARAMETER,
-              "owner is not a canonical Word (each 4-byte little-endian limb must be below the field modulus)");
+        const specie::tx::Word owner = CanonicalWordFromHexParam(req.params[0], "owner");
         specie::tx::BlockRelease r;
-        r.chain_id = WordFromHexParam(req.params[1], "chain_id");
+        r.chain_id = CanonicalWordFromHexParam(req.params[1], "chain_id");
         const int64_t gross = req.params[2].getInt<int64_t>();
         if (gross < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be >= 0");
         r.gross = static_cast<uint64_t>(gross);
-        r.dest = WordFromHexParam(req.params[3], "dest");
-        r.nf = WordFromHexParam(req.params[4], "nf");
+        r.dest = CanonicalWordFromHexParam(req.params[3], "dest");
+        r.nf = CanonicalWordFromHexParam(req.params[4], "nf");
         r.index = req.params[8].isNull() ? 0u : static_cast<uint32_t>(req.params[8].getInt<int64_t>());
         std::vector<specie::tx::BlockRelease> releases{r};
         if (!req.params[9].isNull()) {
@@ -1111,8 +1126,8 @@ RPCMethod submitreleaseblock() {
             if (g < 0)
               throw JSONRPCError(RPC_INVALID_PARAMETER, "extra: gross must be >= 0");
             x.gross = static_cast<uint64_t>(g);
-            x.dest = WordFromHexParam(e.find_value("dest"), "dest");
-            x.nf = WordFromHexParam(e.find_value("nf"), "nf");
+            x.dest = CanonicalWordFromHexParam(e.find_value("dest"), "extra.dest");
+            x.nf = CanonicalWordFromHexParam(e.find_value("nf"), "extra.nf");
             releases.push_back(x);
           }
         }
@@ -1141,8 +1156,10 @@ RPCMethod submitreleaseblock() {
           const std::vector<unsigned char> pw = ParseHexV(req.params[7], "param_words");
           if (pw.size() != specie::tx::pw::COUNT * 48)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "param_words must be 5x48 = 240 bytes (480 hex)");
-          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i) {
             std::copy(pw.begin() + i * 48, pw.begin() + (i + 1) * 48, w.params[i].begin());
+            RequireCanonicalWord(w.params[i], "param_words");
+          }
         }
         std::vector<specie::tx::ReleaseWitness> witnesses;
         for (const uint32_t n : b_cnts) {
@@ -1212,19 +1229,15 @@ RPCMethod stagerelease() {
         auto& node = EnsureNodeContext(req.context);
         if (!node.IsRegtest() && !node.IsTestnet())
           throw JSONRPCError(RPC_METHOD_NOT_FOUND, "stagerelease is refused on mainnet (test/relayer path)");
-        const specie::tx::Word owner = WordFromHexParam(req.params[0], "owner");
-        if (!specie::tx::IsCanonicalWord(owner))
-          throw JSONRPCError(
-              RPC_INVALID_PARAMETER,
-              "owner is not a canonical Word (each 4-byte little-endian limb must be below the field modulus)");
+        const specie::tx::Word owner = CanonicalWordFromHexParam(req.params[0], "owner");
         specie::tx::BlockRelease r;
-        r.chain_id = WordFromHexParam(req.params[1], "chain_id");
+        r.chain_id = CanonicalWordFromHexParam(req.params[1], "chain_id");
         const int64_t gross = req.params[2].getInt<int64_t>();
         if (gross < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be >= 0");
         r.gross = static_cast<uint64_t>(gross);
-        r.dest = WordFromHexParam(req.params[3], "dest");
-        r.nf = WordFromHexParam(req.params[4], "nf");
+        r.dest = CanonicalWordFromHexParam(req.params[3], "dest");
+        r.nf = CanonicalWordFromHexParam(req.params[4], "nf");
         r.index = req.params[8].isNull() ? 0u : static_cast<uint32_t>(req.params[8].getInt<int64_t>());
         specie::tx::ReleaseWitness w;
         w.b_cnt = 1;
@@ -1240,8 +1253,10 @@ RPCMethod stagerelease() {
           const std::vector<unsigned char> pw = ParseHexV(req.params[7], "param_words");
           if (pw.size() != specie::tx::pw::COUNT * 48)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "param_words must be 5x48 = 240 bytes (480 hex)");
-          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i) {
             std::copy(pw.begin() + i * 48, pw.begin() + (i + 1) * 48, w.params[i].begin());
+            RequireCanonicalWord(w.params[i], "param_words");
+          }
         }
         if (!node.StageRelease(owner, {r}, {w}))
           throw JSONRPCError(
@@ -1329,13 +1344,13 @@ RPCMethod verifyrelease() {
         if (!node.IsRegtest() && !node.IsTestnet())
           throw JSONRPCError(RPC_METHOD_NOT_FOUND, "verifyrelease is refused on mainnet (test/relayer path)");
         specie::tx::BlockRelease r;
-        r.chain_id = WordFromHexParam(req.params[0], "chain_id");
+        r.chain_id = CanonicalWordFromHexParam(req.params[0], "chain_id");
         const int64_t gross = req.params[1].getInt<int64_t>();
         if (gross < 0)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be >= 0");
         r.gross = static_cast<uint64_t>(gross);
-        r.dest = WordFromHexParam(req.params[2], "dest");
-        r.nf = WordFromHexParam(req.params[3], "nf");
+        r.dest = CanonicalWordFromHexParam(req.params[2], "dest");
+        r.nf = CanonicalWordFromHexParam(req.params[3], "nf");
         specie::tx::ReleaseWitness w;
         w.b_cnt = 1;
         {
@@ -1350,8 +1365,10 @@ RPCMethod verifyrelease() {
           const std::vector<unsigned char> pw = ParseHexV(req.params[6], "param_words");
           if (pw.size() != specie::tx::pw::COUNT * 48)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "param_words must be 5x48 = 240 bytes (480 hex)");
-          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i)
+          for (size_t i = 0; i < specie::tx::pw::COUNT; ++i) {
             std::copy(pw.begin() + i * 48, pw.begin() + (i + 1) * 48, w.params[i].begin());
+            RequireCanonicalWord(w.params[i], "param_words");
+          }
         }
         std::string reason;
         const int32_t code = node.VerifyReleaseBundle(r, w, reason);
@@ -1419,6 +1436,7 @@ RPCMethod getbridgeeligibility() {
               {RPCResult::Type::STR, "chain", "current network name (main, test, regtest)"},
               {RPCResult::Type::STR_HEX, "tip_hash", "the active tip block hash"},
               {RPCResult::Type::NUM, "tip_height", "the active tip height"},
+              {RPCResult::Type::NUM, "finality_floor", "Bitcoin-anchored finality floor height (0 when unanchored)"},
               {RPCResult::Type::NUM, "next_height", "next candidate block height (tip_height + 1)"},
               {RPCResult::Type::BOOL, "release_height_eligible", "true iff next_height > AGG_LAG"},
               {RPCResult::Type::BOOL, "registered", "true iff chain_id is registered with reg_words and anchor"},
@@ -1455,6 +1473,7 @@ RPCMethod getbridgeeligibility() {
         o.pushKV("chain", e.chain);
         o.pushKV("tip_hash", e.tip_hash);
         o.pushKV("tip_height", e.tip_height);
+        o.pushKV("finality_floor", e.finality_floor);
         o.pushKV("next_height", e.next_height);
         o.pushKV("release_height_eligible", e.release_height_eligible);
         o.pushKV("registered", e.registered);
@@ -2708,11 +2727,17 @@ RPCMethod getbridgemembership() {
   return RPCMethod{
       "getbridgemembership",
       "Everything a DESTINATION chain needs to open set-membership of a bridge-out lock leaf against this\n"
-      "block's header. Verification order on the destination side: its chain-aggregate proof, header-MMR\n"
-      "inclusion of this header, then bridge_root == h2(bridge_state_root, bridge_op_digest), then fold the\n"
-      "revealed leaves to reproduce the digest and find your own `pair` among them. Each leaf is rebuilt as\n"
-      "h2(op_word, pair) with op_word = [op_type, tx_index, index&0xffff, index>>16, 0^8] — a RELEASE (op-4)\n"
-      "folds its placement `index`, so a reconstructor MUST use the published `index` and never assume 0.\n"
+      "block's header. Verification order on the destination side:\n"
+      "  1. Verify the chain-aggregate proof for finalized tip H.\n"
+      "  2. Verify a gethistoryproof receipt for `hash` at `height` against that aggregate to obtain\n"
+      "     the authenticated header `header_h`.\n"
+      "  3. Read `bridgeRoot` FROM THE RECEIPT-AUTHENTICATED HEADER `header_h` (the `bridge_root` field\n"
+      "     here is informational only and MUST equal `header_h.bridgeRoot`).\n"
+      "  4. Verify `header_h.bridgeRoot == h2(bridge_state_root, bridge_op_digest)`, then fold the\n"
+      "     revealed `leaves` to reproduce `bridge_op_digest` and locate your lock `pair` among them.\n"
+      "Each leaf is rebuilt as h2(op_word, pair) with op_word = [op_type, tx_index, index&0xffff,\n"
+      "index>>16, gross&0xffff, (gross>>16)&0xffff, 0^6] — a RELEASE (op-4) folds its placement `index`\n"
+      "and `gross`, so reconstructors MUST read both and never assume 0.\n"
       "\n"
       "The node REFUSES to answer unless it can reproduce the header's committed bridgeRoot from the block's\n"
       "own body and the replayed bridge state — a membership triple that does not verify is never served.\n",
@@ -2722,8 +2747,15 @@ RPCMethod getbridgemembership() {
           "",
           "",
           {
+              {RPCResult::Type::STR_HEX, "hash", "the block hash this membership opening describes"},
+              {RPCResult::Type::STR_HEX,
+               "header",
+               "the block's serialized 292-byte header (584 hex); authenticate via gethistoryproof"},
+              {RPCResult::Type::BOOL, "on_active_chain", "whether this block is currently on the active chain"},
               {RPCResult::Type::NUM, "height", "the block's height"},
-              {RPCResult::Type::STR_HEX, "bridge_root", "the header's committed bridgeRoot"},
+              {RPCResult::Type::STR_HEX,
+               "bridge_root",
+               "informational copy of the header's committed bridgeRoot (compare against receipt-authenticated header_h)"},
               {RPCResult::Type::STR_HEX, "bridge_state_root", "the state half (registry+nullifier fold)"},
               {RPCResult::Type::STR_HEX,
                "bridge_op_digest",
@@ -2770,6 +2802,9 @@ RPCMethod getbridgemembership() {
         if (!m.serveable)
           throw JSONRPCError(RPC_INTERNAL_ERROR, "cannot serve bridge membership: " + m.reason);
         UniValue o(UniValue::VOBJ);
+        o.pushKV("hash", m.hash);
+        o.pushKV("header", m.header);
+        o.pushKV("on_active_chain", m.on_active_chain);
         o.pushKV("height", m.height);
         o.pushKV("bridge_root", m.bridge_root);
         o.pushKV("bridge_state_root", m.bridge_state_root);
@@ -3055,7 +3090,8 @@ UniValue SubmitBlockReply(specie::chainstate::BlockSubmitOutcome outcome) {
 
 UniValue BuildMembershipResponse(specie::node::FrontierFollower::ProofOutcome outcome,
                                  const specie::ledger::MembershipProof& p,
-                                 int64_t height) {
+                                 int64_t height,
+                                 const std::string& blockhash) {
   using PO = specie::node::FrontierFollower::ProofOutcome;
   if (outcome == PO::Stalled)
     throw JSONRPCError(RPC_MISC_ERROR,
@@ -3070,6 +3106,8 @@ UniValue BuildMembershipResponse(specie::node::FrontierFollower::ProofOutcome ou
   UniValue o(UniValue::VOBJ);
   o.pushKV("present", p.present);
   o.pushKV("height", height);
+  if (!blockhash.empty())
+    o.pushKV("blockhash", blockhash);
   if (p.present) {
     o.pushKV("index", (uint64_t)p.index);
     o.pushKV("leaf", ToHex(p.leaf.data(), 48));
@@ -3178,6 +3216,23 @@ RPCMethod gethistoryproof() {
         const auto hi = node.GetBlockHeaderInfo(*anc);
         if (!hi.found)
           throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "claimed block header not found");
+        const bool agg_avail = node.AggregateSizeForBlockHex(tip_hex).has_value();
+        if (agg_avail && node.GetHistoryReceiptVerifier() != nullptr) {
+          const auto claim_hdr = TryParseHex<uint8_t>(hi.header_hex);
+          if (!claim_hdr || claim_hdr->size() != specie::consensus::HEADER_BYTES)
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "claimed block header has unexpected size");
+          uint8_t verified_id[32]{};
+          const int32_t vrc = node.VerifyHistoryReceiptForTip(*node.GetHistoryReceiptVerifier(),
+                                                              tip_hex,
+                                                              p->height,
+                                                              *claim_hdr,
+                                                              p->path,
+                                                              verified_id);
+          if (vrc != 0)
+            throw JSONRPCError(
+                RPC_INTERNAL_ERROR,
+                "served history receipt failed aggregate frontier verification (rc=" + std::to_string(vrc) + ")");
+        }
         UniValue o(UniValue::VOBJ);
         o.pushKV("tip_id", tip_hex);
         o.pushKV("count", static_cast<int64_t>(p->count));
@@ -3188,7 +3243,7 @@ RPCMethod gethistoryproof() {
         for (const auto& w : p->path)
           path.push_back(HistWordToHex(w));
         o.pushKV("path", path);
-        o.pushKV("agg_available", node.AggregateSizeForBlockHex(tip_hex).has_value());
+        o.pushKV("agg_available", agg_avail);
         return o;
       }};
 }
@@ -3196,10 +3251,13 @@ RPCMethod gethistoryproof() {
 RPCMethod getmembershipproof() {
   return RPCMethod{
       "getmembershipproof",
-      "Inclusion proof for a commitment against the aggregate-proven frontier (-servemembership).\n"
-      "Returns the coin's index, leaf value, and the leaf->root sibling path; a light client folds it to the\n"
-      "frontier state root. present=false => the commitment has no live index (the node's word, not a proof;\n"
-      "this index-keyed tree cannot prove absence).\n"
+      "Inclusion proof for a commitment from the trailing membership follower at max(0, tip - AGG_LAG)\n"
+      "(-servemembership). Returns the coin's index, leaf value, leaf->root sibling path, height, and\n"
+      "blockhash. A light client MUST fetch and verify the chain aggregate for `blockhash` (or verify a\n"
+      "newer aggregate plus a gethistoryproof receipt authenticating `blockhash`) and fold the proof to\n"
+      "that aggregate's attested state-root public input — NEVER to an unauthenticated header stateRoot\n"
+      "or a node-reported root. present=false => the commitment has no live index (the node's word, not\n"
+      "a proof; this index-keyed tree cannot prove absence).\n"
       "WORD ENCODING: commitment (input), leaf, and every siblings[] entry are 96-hex Words encoded per-limb\n"
       "LITTLE-endian (12 limbs, each u32 LSB-first = the raw canonical Word bytes). This is NOT the gethistoryproof\n"
       "convention: hist_root and that method's path[] are per-limb BIG-endian. The RPC Word hex encoding is per\n"
@@ -3208,33 +3266,40 @@ RPCMethod getmembershipproof() {
         RPCArg::Type::STR_HEX,
         RPCArg::Optional::NO,
         "the 48-byte commitment, hex (96 chars, per-limb little-endian)"}},
-      RPCResult{RPCResult::Type::OBJ,
-                "",
-                "",
-                {
-                    {RPCResult::Type::BOOL, "present", "whether the commitment is live at the frontier"},
-                    {RPCResult::Type::NUM, "height", "the frontier height the proof is against"},
-                    {RPCResult::Type::NUM, "index", true, "the coin's allocator index (present only)"},
-                    {RPCResult::Type::STR_HEX,
-                     "leaf",
-                     true,
-                     "the leaf value = the commitment, 96 hex (per-limb little-endian; present only)"},
-                    {RPCResult::Type::ARR,
-                     "siblings",
-                     true,
-                     "the leaf->root sibling path, 96-hex per-limb-LE Words (present only)",
-                     {{RPCResult::Type::STR_HEX, "", "a sibling subtree root (per-limb little-endian)"}}},
-                }},
+      RPCResult{
+          RPCResult::Type::OBJ,
+          "",
+          "",
+          {
+              {RPCResult::Type::BOOL, "present", "whether the commitment is live at the frontier"},
+              {RPCResult::Type::NUM, "height", "the frontier height the proof is against"},
+              {RPCResult::Type::STR_HEX,
+               "blockhash",
+               true,
+               "the active-chain block hash at `height`; verify the aggregate for this block before trusting the proof"},
+              {RPCResult::Type::NUM, "index", true, "the coin's allocator index (present only)"},
+              {RPCResult::Type::STR_HEX,
+               "leaf",
+               true,
+               "the leaf value = the commitment, 96 hex (per-limb little-endian; present only)"},
+              {RPCResult::Type::ARR,
+               "siblings",
+               true,
+               "the leaf->root sibling path, 96-hex per-limb-LE Words (present only)",
+               {{RPCResult::Type::STR_HEX, "", "a sibling subtree root (per-limb little-endian)"}}},
+          }},
       RPCExamples{HelpExampleCli("getmembershipproof", "\"<commitment-hex>\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
-        auto* f = EnsureNodeContext(req.context).Frontier();
+        auto& node = EnsureNodeContext(req.context);
+        auto* f = node.Frontier();
         if (!f)
           throw JSONRPCError(RPC_MISC_ERROR, "membership follower not enabled (-servemembership)");
         const specie::tx::Word c = WordFromHexParam(req.params[0], "commitment");
         specie::ledger::MembershipProof p;
         int64_t height = 0;
         const auto outcome = f->ServeMembership(c.data(), p, height);
-        return BuildMembershipResponse(outcome, p, height);
+        const auto bh = node.BlockHashAtHeightHex(static_cast<int>(height));
+        return BuildMembershipResponse(outcome, p, height, bh.value_or(std::string{}));
       }};
 }
 

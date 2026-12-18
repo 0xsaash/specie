@@ -33,6 +33,18 @@ pub enum HeaderCanonSub {
     BridgeRoot,
 }
 
+/// Which duplicated consensus rule rejected a block during body/screen parsing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleScreenSub {
+    LoadClassInvalid,
+    MaturedCountMismatch,
+    TxDigestFailed,
+    SignatureInvalid,
+    CapacityClassExceeded,
+    CoinbaseCountOutOfRange,
+    BridgeOpCeilingExceeded,
+}
+
 /// How a retry must be re-issued: with different bytes, or as the identical request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryKind {
@@ -53,6 +65,7 @@ pub enum FoldFailReason {
     ProveFailedDeterministic,
     BlockTraceUnsatisfiable { row: u32 },
     BlockWrapOodMismatch,
+    RuleScreenDisagreement(RuleScreenSub),
     ProveFailedTransient,
 }
 
@@ -70,7 +83,8 @@ impl FoldFailReason {
             | FoldFailReason::BindingFailed
             | FoldFailReason::ProveFailedDeterministic
             | FoldFailReason::BlockTraceUnsatisfiable { .. }
-            | FoldFailReason::BlockWrapOodMismatch => FoldDisposition::Halt,
+            | FoldFailReason::BlockWrapOodMismatch
+            | FoldFailReason::RuleScreenDisagreement(_) => FoldDisposition::Halt,
         }
     }
 
@@ -88,6 +102,7 @@ impl FoldFailReason {
             FoldFailReason::HeaderCanonUnmet(_) => 16,
             FoldFailReason::BlockTraceUnsatisfiable { .. } => 17,
             FoldFailReason::BlockWrapOodMismatch => 18,
+            FoldFailReason::RuleScreenDisagreement(_) => 19,
         }
     }
 }
@@ -179,6 +194,13 @@ mod tests {
             FoldFailReason::ProveFailedDeterministic,
             FoldFailReason::BlockTraceUnsatisfiable { row: 49 },
             FoldFailReason::BlockWrapOodMismatch,
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::SignatureInvalid),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::LoadClassInvalid),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::MaturedCountMismatch),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::TxDigestFailed),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::CapacityClassExceeded),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::CoinbaseCountOutOfRange),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::BridgeOpCeilingExceeded),
         ];
         for r in halts {
             assert_eq!(r.disposition(), FoldDisposition::Halt, "{r:?} must halt");
@@ -200,6 +222,7 @@ mod tests {
             FoldFailReason::HeaderCanonUnmet(HeaderCanonSub::Pow),
             FoldFailReason::BlockTraceUnsatisfiable { row: 0 },
             FoldFailReason::BlockWrapOodMismatch,
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::SignatureInvalid),
         ];
         let mut codes: Vec<i32> = all.iter().map(|r| r.signed_rc()).collect();
         let n = codes.len();
@@ -257,10 +280,33 @@ mod tests {
             FoldFailReason::HeaderCanonUnmet(HeaderCanonSub::Pow),
             FoldFailReason::BlockTraceUnsatisfiable { row: 0 },
             FoldFailReason::BlockWrapOodMismatch,
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::SignatureInvalid),
         ];
         for r in signed {
             assert!(!live.contains(&r.signed_rc().abs()), "{r:?} signed rc collides with a live opcode code");
         }
+    }
+
+    #[test]
+    fn rule_screen_carries_its_triage_subreason() {
+        let subs = [
+            RuleScreenSub::LoadClassInvalid,
+            RuleScreenSub::MaturedCountMismatch,
+            RuleScreenSub::TxDigestFailed,
+            RuleScreenSub::SignatureInvalid,
+            RuleScreenSub::CapacityClassExceeded,
+            RuleScreenSub::CoinbaseCountOutOfRange,
+            RuleScreenSub::BridgeOpCeilingExceeded,
+        ];
+        for s in subs {
+            let r = FoldFailReason::RuleScreenDisagreement(s);
+            assert_eq!(r.disposition(), FoldDisposition::Halt);
+            assert_eq!(r.signed_rc(), 19);
+        }
+        assert_ne!(
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::SignatureInvalid),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::CapacityClassExceeded)
+        );
     }
 
     #[test]

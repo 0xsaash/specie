@@ -130,13 +130,18 @@ BOOST_AUTO_TEST_CASE(checkpoint_and_revert_restore_the_root_exactly) {
 
 BOOST_AUTO_TEST_CASE(snapshot_round_trips_through_a_reopen) {
   const sfs::path dir = FreshDir("specie-bridge-state-roundtrip");
-  const Word cid_a = W(0x51), cid_b = W(0x61);
+  BridgeState::RegParams pa{}, pb{};
+  pa.burn_contract = W(0x51);
+  pa.release_vk_commit = W(0x52);
+  pb.burn_contract = W(0x61);
+  pb.release_vk_commit = W(0x62);
+  Word cid_a{}, cid_b{};
   Word expected{};
   {
     BridgeState bs(dir);
     BOOST_CHECK(bs.IsDurable());
-    BOOST_REQUIRE(bs.RegisterChain(cid_a, Word{}));
-    BOOST_REQUIRE(bs.RegisterChain(cid_b, Word{}));
+    cid_a = bs.SeedRegParamsForTest(pa);
+    cid_b = bs.SeedRegParamsForTest(pb);
     BOOST_REQUIRE(bs.CreditReserve(cid_a, 300000));
     BOOST_REQUIRE(bs.CreditReserve(cid_b, 250000));
     expected = bs.BridgeStateRoot();
@@ -172,8 +177,11 @@ BOOST_AUTO_TEST_CASE(truncated_snapshot_does_not_half_load) {
   const sfs::path dir = FreshDir("specie-bridge-state-torn");
   {
     BridgeState bs(dir);
-    BOOST_REQUIRE(bs.RegisterChain(W(0x81), Word{}));
-    BOOST_REQUIRE(bs.CreditReserve(W(0x81), 300000));
+    BridgeState::RegParams p{};
+    p.burn_contract = W(0x81);
+    p.release_vk_commit = W(0x82);
+    const Word cid = bs.SeedRegParamsForTest(p);
+    BOOST_REQUIRE(bs.CreditReserve(cid, 300000));
     BOOST_REQUIRE(bs.Persist(3, kBlockHash));
   }
   const sfs::path snap = dir / "bridge.dat";
@@ -451,6 +459,25 @@ BOOST_AUTO_TEST_CASE(reg_words_count_or_trailing_corruption_is_refused_on_reopen
     BridgeState reopened(dir);
     BOOST_CHECK_MESSAGE(!reopened.BindingOnDisk().present,
                         "trailing bytes after the reg-Words section must be REFUSED");
+  }
+
+  // Drop the reg-Words entry and set nrw = 0 while leaving the registry tree and binding root intact.
+  persist_one();
+  {
+    std::vector<uint8_t> raw = read_raw();
+    BOOST_REQUIRE(raw.size() > kEntryBytes + 8);
+    const size_t cpos = raw.size() - kEntryBytes - 8;
+    for (int i = 0; i < 8; ++i)
+      raw[cpos + i] = 0;
+    raw.resize(cpos + 8);
+    write_raw(raw);
+  }
+  {
+    BridgeState reopened(dir);
+    BOOST_CHECK_MESSAGE(!reopened.BindingOnDisk().present,
+                        "a bridge.dat missing reg-Words for a registered chain must be REFUSED so startup rebuilds");
+    BOOST_CHECK_MESSAGE(!reopened.IsRegistered(cid) && !reopened.RegWordsFor(cid).has_value(),
+                        "refusing a bridge.dat with missing reg-Words must reset the live state to empty");
   }
   sfs::remove_all(dir);
 }
@@ -1434,6 +1461,170 @@ BOOST_AUTO_TEST_CASE(zero_chain_id_lock_and_release_are_rejected_as_not_register
     BOOST_CHECK(b.ApplyBlock(bb, ExactFee, kPostRamp, nullptr, false) == BridgeState::ApplyError::NotRegistered);
     BOOST_CHECK(b.BridgeStateRoot() == root0);
   }
+}
+
+BOOST_AUTO_TEST_CASE(decode_rejects_corrupt_append_counters_and_slot_gaps) {
+  auto put_u64 = [](std::vector<uint8_t>& buf, size_t off, uint64_t v) {
+    for (size_t i = 0; i < 8; ++i)
+      buf[off + i] = static_cast<uint8_t>((v >> (8 * i)) & 0xffu);
+  };
+
+  BridgeState src;
+  const Word cid = FundedChain(src, 0x95, 500'000);
+  {
+    specie::tx::BlockBody bb;
+    AddRel(bb, cid, 100'000, 0x61);
+    BOOST_REQUIRE(src.ApplyBlock(bb, ExactFee, kPostRamp) == BridgeState::ApplyError::Ok);
+  }
+  const std::vector<uint8_t> good = src.EncodeSnapshotBlob();
+
+  // Blob layout: magic(4) + ver(4) + reg.H(8) + reg.n(8) + 2*reg_entry(172) + nul.H(8) + nul.n(8)
+  // + 2*nul_leaf(112) + ...
+  constexpr size_t kRegH = 8;
+  constexpr size_t kRegEntry0 = 24;
+  constexpr size_t kRegEntrySize = 8 + 48 + 48 + 4 + 8 + 8 + 48;
+  constexpr size_t kRegEntry1 = kRegEntry0 + kRegEntrySize;
+  constexpr size_t kNulH = kRegEntry0 + 2 * kRegEntrySize;
+  constexpr size_t kNulLeaf0 = kNulH + 16;
+  constexpr size_t kNulLeafSize = 8 + 48 + 8 + 48;
+  constexpr size_t kNulLeaf1 = kNulLeaf0 + kNulLeafSize;
+  BOOST_REQUIRE(good.size() > kNulLeaf1 + kNulLeafSize);
+
+  {
+    BridgeState dst;
+    BOOST_REQUIRE(dst.LoadSnapshotBlob(good));
+    BOOST_CHECK(dst.BridgeStateRoot() == src.BridgeStateRoot());
+    BOOST_CHECK_EQUAL(dst.Balance(cid), 400'000ULL);
+    BOOST_CHECK(dst.IsNullifierSpent(cid, W(0x61)));
+  }
+
+  for (uint64_t bad_h : {0ULL, 1ULL, 3ULL, (1ULL << 30) + 1ULL}) {
+    auto blob = good;
+    put_u64(blob, kRegH, bad_h);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "corrupt reg.H=" << bad_h << " must fail Decode");
+  }
+  for (uint64_t bad_h : {0ULL, 1ULL, 3ULL, (1ULL << 30) + 1ULL}) {
+    auto blob = good;
+    put_u64(blob, kNulH, bad_h);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "corrupt nul.H=" << bad_h << " must fail Decode");
+  }
+  {
+    auto blob = good;
+    put_u64(blob, kRegEntry1, 2ULL);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "out-of-range registry slot index must fail Decode");
+  }
+  {
+    auto blob = good;
+    blob[kRegEntry0 + 8] ^= 0x01;
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "non-zero registry sentinel key must fail Decode");
+  }
+  {
+    auto blob = good;
+    put_u64(blob, kNulLeaf1, 2ULL);
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "out-of-range nullifier slot index must fail Decode");
+  }
+  {
+    auto blob = good;
+    blob[kNulLeaf0 + 8] ^= 0x01;
+    BridgeState dst;
+    BOOST_CHECK_MESSAGE(!dst.LoadSnapshotBlob(blob), "non-zero nullifier sentinel key must fail Decode");
+  }
+
+  // Corrupting reg.H on disk in bridge.dat must cause LoadBound to fail so startup rebuilds.
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-decode-corrupt-h";
+  sfs::remove_all(dir);
+  {
+    BridgeState disk(dir);
+    BOOST_REQUIRE(disk.LoadSnapshotBlob(good));
+    std::array<uint8_t, 32> bh{};
+    bh.fill(0x5A);
+    BOOST_REQUIRE(disk.Persist(7, bh));
+  }
+  const sfs::path f = dir / "bridge.dat";
+  std::vector<uint8_t> raw;
+  {
+    std::ifstream in(f, std::ios::binary);
+    raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  // File header: magic(4) + ver(4) + height(8) + hash(32) + root(48) = 96 bytes before blob.
+  constexpr size_t kFileHdr = 96;
+  BOOST_REQUIRE(raw.size() > kFileHdr + kRegH + 8);
+  put_u64(raw, kFileHdr + kRegH, 1ULL);
+  {
+    std::ofstream out(f, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+  }
+  {
+    BridgeState reloaded(dir);
+    BridgeState::Binding b{};
+    BOOST_CHECK_MESSAGE(!reloaded.LoadBound(b), "corrupt reg.H in bridge.dat must fail LoadBound");
+    BOOST_CHECK(!b.present);
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(has_complete_reg_words_detects_missing_registration_params) {
+  BridgeState bs;
+  BOOST_CHECK_MESSAGE(bs.HasCompleteRegWords(), "genesis sentinel-only registry has complete reg_words");
+
+  BridgeState::RegParams p{};
+  p.burn_contract = W(0x21);
+  p.anchor_genesis = W(0x22);
+  p.recovery_rule = W(0x23);
+  p.release_vk_commit = W(0x24);
+  p.envelope_version = 1;
+  p.staleness_window = 100;
+  (void)bs.SeedRegParamsForTest(p);
+  BOOST_CHECK_MESSAGE(bs.HasCompleteRegWords(), "registered chain with reg_words is complete");
+
+  BOOST_REQUIRE(bs.RegisterChain(W(0x99), W(0x11)));
+  BOOST_CHECK_MESSAGE(!bs.HasCompleteRegWords(),
+                      "registered chain lacking reg_words must fail completeness so startup rebuilds");
+}
+
+BOOST_AUTO_TEST_CASE(decode_rejects_noncanonical_word_in_bridge_dat) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-decode-noncanon-limb";
+  sfs::remove_all(dir);
+  {
+    BridgeState disk(dir);
+    (void)FundedChain(disk, 0x97, 500'000);
+    std::array<uint8_t, 32> bh{};
+    bh.fill(0x5B);
+    BOOST_REQUIRE(disk.Persist(9, bh));
+  }
+  const sfs::path f = dir / "bridge.dat";
+  std::vector<uint8_t> raw;
+  {
+    std::ifstream in(f, std::ios::binary);
+    raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  // File header (96 B) + blob header (magic 4 + ver 4 + reg.H 8 + reg.n 8 = 24 B) +
+  // sentinel entry 0 (172 B) + entry 1 idx (8 B) + entry 1 chain_id (48 B) -> entry 1 anchor_state limb 0.
+  constexpr size_t kFileHdr = 96;
+  constexpr size_t kRegEntry0 = 24;
+  constexpr size_t kRegEntrySize = 8 + 48 + 48 + 4 + 8 + 8 + 48;
+  constexpr size_t kAnchorLimb0 = kFileHdr + kRegEntry0 + kRegEntrySize + 8 + 48;
+  BOOST_REQUIRE(raw.size() > kAnchorLimb0 + 4);
+  constexpr uint32_t kP = specie_core::KB::P;
+  for (size_t i = 0; i < 4; ++i)
+    raw[kAnchorLimb0 + i] = static_cast<uint8_t>((kP >> (8 * i)) & 0xffu);
+  {
+    std::ofstream out(f, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+  }
+  {
+    BridgeState reloaded(dir);
+    BridgeState::Binding b{};
+    BOOST_CHECK_MESSAGE(!reloaded.LoadBound(b),
+                        "non-canonical word limb (== P) in bridge.dat must fail LoadBound so startup rebuilds");
+    BOOST_CHECK(!b.present);
+  }
+  sfs::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

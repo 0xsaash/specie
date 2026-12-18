@@ -441,8 +441,8 @@ inline Reject validate_bridge_lock(const std::vector<Output>& inputs,
   // spec: def:bridgelock
   if (outputs.size() != 1)
     return Reject::BridgeLockInvalidOutputs;
-  if (mint_selector >= KB::P)
-    return Reject::BridgeLockMalformedCommitment;
+  // mint_selector >= KB::P is rejected at wire decode and ABI ingest; ordinal 22 stays reserved.
+  (void)mint_selector;
   if (a_lock < MIN_LOCK_AMOUNT || a_lock > A_MAX)
     return Reject::BridgeLockAmountOutOfRange;
   // spec: def:bridgelock

@@ -119,7 +119,7 @@ specie::tx::ReleaseWitness RelWitness() {
     w.params[i] = Wd(static_cast<uint8_t>(0x51 + i));
   return w;
 }
-inline constexpr uint64_t kExpSmallExpiry = 14;
+inline constexpr uint64_t kExpSmallExpiry = 18;
 struct BridgeTxs {
   SpecieTransaction reg, lock, spend3, spend_exp;
   specie::tx::Word chain_id{}, owner{}, coin3{}, coin4{};
@@ -267,11 +267,13 @@ bool LoadOrBuildBridgeTxs(BridgeTxs& out) {
           o += len;
         }
         if (ok && specie::tx::Deserialize(parts[0], out.reg) && specie::tx::Deserialize(parts[1], out.lock) &&
-            specie::tx::Deserialize(parts[2], out.spend3) && specie::tx::Deserialize(parts[3], out.spend_exp))
+            specie::tx::Deserialize(parts[2], out.spend3) && specie::tx::Deserialize(parts[3], out.spend_exp) &&
+            out.spend_exp.expiry_height == kExpSmallExpiry)
           return derive();
       }
     }
   }
+  out = BridgeTxs{};
   if (!BuildBridgeTxs(out))
     return false;
   auto put32 = [](std::vector<uint8_t>& v, uint32_t x) {
@@ -1118,9 +1120,9 @@ BOOST_AUTO_TEST_CASE(a_reorg_past_expiry_strands_the_tx_while_a_non_expiring_sib
   BOOST_REQUIRE_EQUAL(sim.test.height(), 13);
   BOOST_REQUIRE_MESSAGE(sim.test.coin_live(bt.coin3) == 0 && sim.test.coin_live(bt.coin4) == 0, "A: both coins spent");
 
-  const Chain B = sim.build_branch(trunk, 5, 0xB0);
+  const Chain B = sim.build_branch(trunk, 7, 0xB0);
   sim.submit_chain(B);
-  BOOST_REQUIRE_EQUAL(sim.test.height(), 17);
+  BOOST_REQUIRE_EQUAL(sim.test.height(), 19);
 
   BOOST_CHECK_MESSAGE(sim.test.coin_live(bt.coin3) == 1 && sim.test.coin_live(bt.coin4) == 1,
                       "B: both coins live again (disconnected)");
@@ -1128,10 +1130,10 @@ BOOST_AUTO_TEST_CASE(a_reorg_past_expiry_strands_the_tx_while_a_non_expiring_sib
   auto& mp = sim.test.node->Mempool();
   BOOST_CHECK_MESSAGE(
       mp.Exists(s3_id),
-      "the NON-expiring spend3 RESURRECTS into the mempool — still mineable at the new tip (expiry 1M > 17)");
+      "the NON-expiring spend3 RESURRECTS into the mempool — still mineable at the new tip (expiry 1M > 19)");
   BOOST_CHECK_MESSAGE(
       !mp.Exists(exp_id),
-      "spend_exp is STRANDED — the reorg carried it past its expiry (14 <= tip 17), so the re-add refuses it "
+      "spend_exp is STRANDED — the reorg carried it past its expiry (18 <= tip 19), so the re-add refuses it "
       "and it can never be re-mined; the only difference from spend3 is the expiry_height");
   BOOST_CHECK_MESSAGE(sim.test.engine_tracks_tip(), "engine root tracks the reorged tip");
 }
@@ -1391,7 +1393,7 @@ BOOST_AUTO_TEST_CASE(a_wrong_execroot_body_under_a_header_only_parent_parks_not_
   BOOST_CHECK_MESSAGE(sim.test.engine_tracks_tip(), "engine root tracks the connected tip P");
 }
 
-BOOST_AUTO_TEST_CASE(swapped_parent_body_condemns_an_honest_child_KNOWN_RESIDUAL) {
+BOOST_AUTO_TEST_CASE(swapped_parent_body_is_system_error_not_condemn_child) {
   ReorgSim sim(sfs::temp_directory_path() / "specie-swap-parent");
   const Chain trunk = sim.build_trunk(3, 0x01);
   const Chain P = sim.build_branch(trunk, 1, 0x50);
@@ -1422,13 +1424,11 @@ BOOST_AUTO_TEST_CASE(swapped_parent_body_condemns_an_honest_child_KNOWN_RESIDUAL
 
   const auto co = sim.submit(C.back());
   BOOST_CHECK_MESSAGE(
-      co == BlockSubmitOutcome::INVALID,
-      "KNOWN RESIDUAL (CSM 4 ⚠): the receipt path condemns an HONEST child (rejects it consensus-INVALID and "
-      "bans the relaying peer) on a hash-valid-but-wrong PARENT body — a self-eclipse on a torn LOCAL ancestor "
-      "copy. Got outcome "
-          << (int)co
-          << ". INVERT when the receipt condemn gains the per-input payloadRoot "
-             "intactness check: P's torn body must then read as OUR fault (SYSTEM_ERROR), never a verdict on honest C.");
+      co == BlockSubmitOutcome::SYSTEM_ERROR,
+      "P's torn body fails the parent payloadRoot check and must read as OUR fault (SYSTEM_ERROR), never a "
+      "consensus-INVALID verdict on honest C. Got outcome "
+          << (int)co);
+  BOOST_CHECK_MESSAGE(!sim.test.is_failed(c_hash), "honest child C must NOT be marked FAILED on a torn local parent");
   BOOST_CHECK_MESSAGE(sim.test.height() == 4, "the honest child did not connect — tip stranded at P");
 }
 

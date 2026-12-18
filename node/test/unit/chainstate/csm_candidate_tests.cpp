@@ -390,8 +390,19 @@ BOOST_AUTO_TEST_CASE(automatic_invalidation_under_failed_mark_write_stops_activa
   BOOST_CHECK_MESSAGE(sig.disconnected.empty(), "no subsequent disconnect either");
 
   h.commit_sink.fail_invalid_persist = false;
-  h.Activate();
-  BOOST_CHECK_MESSAGE(h.Tip()->GetBlockHash() == c1_hash,
+  BOOST_CHECK(h.csm->HadFatalError());
+  BOOST_CHECK_MESSAGE(!h.csm->ActivateBestChain(),
+                      "once a failed FAILED-mark write latches fatal, subsequent activation stays refused");
+  BOOST_CHECK_MESSAGE(h.Tip()->GetBlockHash() == h.genesis_hash, "tip stays at genesis after the fatal latch");
+
+  CsmHarness h_ok;
+  auto* ob1 = h_ok.Accept(CsmHeader(h_ok.genesis_hash, h_ok.base_time + 600, 21, h_ok.powbits));
+  auto* ob2 = h_ok.Accept(CsmHeader(ob1->GetBlockHash(), h_ok.base_time + 1200, 22, h_ok.powbits));
+  auto* oc1 = h_ok.Accept(CsmHeader(h_ok.genesis_hash, h_ok.base_time + 660, 31, h_ok.powbits));
+  BOOST_REQUIRE(ob1 && ob2 && oc1);
+  h_ok.commit_sink.reject_at_connect.insert(ob1->GetBlockHash());
+  BOOST_CHECK(h_ok.csm->ActivateBestChain());
+  BOOST_CHECK_MESSAGE(h_ok.Tip()->GetBlockHash() == oc1->GetBlockHash(),
                       "with a healthy persist the automatic path retries and connects the next-best C1");
 }
 

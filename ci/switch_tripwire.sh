@@ -26,9 +26,10 @@ for e in db:
     by_file.setdefault(e['file'], shlex.split(cmd))
 
 guarded = [l.strip() for l in os.environ.get('SPECIE_GUARDED', '').splitlines() if l.strip()]
-if len(guarded) < 3:
-    print(f"FAIL: only {len(guarded)} EXHAUSTIVE-annotated source(s) found; expected at least 3 "
-          f"(node/peer_stack.cpp, rpc/node_rpc.cpp, chainstate/coin_state_commit_sink_graft.cpp). "
+if len(guarded) < 5:
+    print(f"FAIL: only {len(guarded)} EXHAUSTIVE-annotated source(s) found; expected at least 5 "
+          f"(node/peer_stack.cpp, rpc/node_rpc.cpp, chainstate/coin_state_commit_sink_graft.cpp, "
+          f"chainstate/chainstate_manager.cpp, chainstate/block_commit.cpp). "
           f"The file list is not being produced.")
     sys.exit(1)
 fail = 0
@@ -40,20 +41,29 @@ for rel in guarded:
         continue
     for f in hits:
         argv = by_file[f]
-        # -w is absolute on Clang: nothing after it re-enables a warning. -Wno-everything IS overridable,
-        # so it is fine provided a later flag turns -Wswitch back on.
+        # -w is absolute on Clang/GCC: nothing after it re-enables a warning.
         if '-w' in argv:
             print(f"FAIL: {rel} builds with -w, which disarms its EXHAUSTIVE switch "
-                  f"(use ${{SPECIE_QUIET_EXCEPT_SWITCH}} instead of -w)")
+                  f"(use ${{SPECIE_QUIET_EXCEPT_SWITCH}} or -Wswitch -Werror=switch instead of -w)")
+            fail = 1
+            continue
+        if '-Werror=switch' not in argv:
+            print(f"FAIL: {rel} carries an EXHAUSTIVE switch but does not build with -Werror=switch")
             fail = 1
             continue
         if '-Wno-everything' in argv:
             i = argv.index('-Wno-everything')
-            if not any(a in ('-Wswitch', '-Werror=switch') for a in argv[i+1:]):
-                print(f"FAIL: {rel} builds with -Wno-everything and nothing re-enables -Wswitch after it")
+            if '-Werror=switch' not in argv[i+1:]:
+                print(f"FAIL: {rel} builds with -Wno-everything and nothing re-enables -Werror=switch after it")
                 fail = 1
                 continue
-        # else: no suppressor, and -Wswitch is on by default in Clang.
+        else:
+            compiler = os.path.basename(argv[0]).lower() if argv else ''
+            if 'clang' not in compiler and '-Wswitch' not in argv and '-Wall' not in argv:
+                print(f"FAIL: {rel} builds with non-Clang ({compiler}) without -Wswitch or -Wall; "
+                      f"-Werror=switch alone does not enable -Wswitch on GCC")
+                fail = 1
+                continue
 print(f"switch_tripwire: {len(guarded)} annotated TU(s) checked" if not fail else "switch_tripwire: FAILED")
 sys.exit(fail)
 PY
@@ -126,9 +136,10 @@ for rel in files:
                   f"swallowed by the fall-through polarity instead of breaking the build. Remove the default and "
                   f"classify every enumerator; put the fail-safe pole AFTER the closing brace (as DispositionOf does).")
             fail = 1
-if checked < 5:
-    print(f"FAIL: the no-default scan matched only {checked} annotated switch(es) (expected >= 5 across "
-          f"block_submit_outcome.h / coin_state_commit_sink_graft.cpp / rpc/node_rpc.cpp). The switch<-annotation "
+if checked < 7:
+    print(f"FAIL: the no-default scan matched only {checked} annotated switch(es) (expected >= 7 across "
+          f"block_submit_outcome.h / coin_state_commit_sink_graft.cpp / chainstate_manager.cpp / "
+          f"block_commit.cpp / rpc/node_rpc.cpp). The switch<-annotation "
           f"association has regressed — the gate would silently check nothing.")
     fail = 1
 print(f"switch_tripwire no-default: {checked} annotated switch body(ies) scanned, none carry a default"
@@ -138,8 +149,6 @@ PY
 rc=$?
 [ $rc -eq 0 ] || exit $rc
 
-"${CXX:-c++}" --version 2>/dev/null | grep -qi clang || { echo "switch_tripwire: OK (non-Clang, checks skipped)"; exit 0; }
-
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 cat > "$TMP/sw.cpp" <<'EOF'
 enum class E { A, B, C };
@@ -147,16 +156,24 @@ int f(E e) { switch (e) { case E::A: return 0; case E::B: return 1; } return 2; 
 EOF
 probe() { "${CXX:-c++}" -c "$@" "$TMP/sw.cpp" -o /dev/null 2>&1 || true; }
 
-if probe -w -Werror=switch | grep -q 'not handled in switch'; then
-  echo "TRIPWIRE NOTE: '-w -Werror=switch' now fires on this toolchain — -w no longer wins."
-  echo "  SPECIE_QUIET_EXCEPT_SWITCH's -Wno-everything dance may be obsolete. Re-measure and simplify."
-  echo "  (Not a failure: the invariant is still enforced, just possibly over-engineered.)"
-fi
+if "${CXX:-c++}" --version 2>/dev/null | grep -qi clang; then
+  if probe -w -Werror=switch | grep -q 'not handled in switch'; then
+    echo "TRIPWIRE NOTE: '-w -Werror=switch' now fires on this toolchain — -w no longer wins."
+    echo "  SPECIE_QUIET_EXCEPT_SWITCH's -Wno-everything dance may be obsolete. Re-measure and simplify."
+    echo "  (Not a failure: the invariant is still enforced, just possibly over-engineered.)"
+  fi
 
-if ! probe -Wno-everything -Werror=switch | grep -q 'error:.*not handled in switch'; then
-  echo "TRIPWIRE FAIL: '-Wno-everything -Werror=switch' no longer produces an ERROR on a non-exhaustive"
-  echo "  switch. SPECIE_QUIET_EXCEPT_SWITCH is silently inert and every EXHAUSTIVE switch is unguarded."
-  exit 1
+  if ! probe -Wno-everything -Werror=switch | grep -q 'error:.*not handled in switch'; then
+    echo "TRIPWIRE FAIL: '-Wno-everything -Werror=switch' no longer produces an ERROR on a non-exhaustive"
+    echo "  switch. SPECIE_QUIET_EXCEPT_SWITCH is silently inert and every EXHAUSTIVE switch is unguarded."
+    exit 1
+  fi
+else
+  if ! probe -Wswitch -Werror=switch | grep -qE 'error:.*not handled in switch'; then
+    echo "TRIPWIRE FAIL: '-Wswitch -Werror=switch' did not produce an ERROR on a non-exhaustive switch"
+    echo "  (CXX=${CXX:-c++}). EXHAUSTIVE switches are unguarded."
+    exit 1
+  fi
 fi
 
 echo "switch_tripwire: OK"

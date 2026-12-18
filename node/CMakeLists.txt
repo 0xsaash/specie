@@ -111,7 +111,6 @@ set(SPECIE_CHAINSTATE_SRC
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/block_commit.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/ledger_block_view.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/block_transition.cpp
-    ${PROJECT_SOURCE_DIR}/node/src/chainstate/bridge_abi.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/bridge_state.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/state_recovery.cpp
     ${PROJECT_SOURCE_DIR}/node/src/chainstate/recovery.cpp
@@ -154,6 +153,7 @@ target_include_directories(
 target_link_libraries(
   specie_chainstate PUBLIC bitcoin_shell specie_consensus specie_storage
                            specie_ledger specie_tx specie_sync)
+target_compile_options(specie_chainstate PRIVATE -Wswitch -Werror=switch)
 
 add_library(
   specie_node STATIC ${PROJECT_SOURCE_DIR}/node/src/node/node_context.cpp
@@ -167,7 +167,7 @@ target_include_directories(
          ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/leveldb/include ${BS_GEN})
 target_link_libraries(specie_node PUBLIC specie_chainstate specie_mempool
                                          specie_sync specie_anchor)
-target_compile_options(specie_node PRIVATE -UNDEBUG -w)
+target_compile_options(specie_node PRIVATE -UNDEBUG)
 
 add_library(
   specie_rpc STATIC

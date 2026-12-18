@@ -82,6 +82,15 @@ public:
   // True iff the commitment is live in the current state.
   [[nodiscard]] virtual bool Contains(const uint8_t* commitment48) const = 0;
 
+  // Fills the live slot indices holding this commitment, in ascending order.
+  // True iff at least one instance is live. def:placement P2: equal commitments
+  // occupy distinct slots.
+  [[nodiscard]] virtual bool LiveSlots(const uint8_t* commitment48, std::vector<uint64_t>& out) const {
+    (void)commitment48;
+    out.clear();
+    return false;
+  }
+
   // Fills a membership proof for a commitment; true iff it is live.
   [[nodiscard]] virtual bool Prove(const uint8_t* commitment48, MembershipProof& out) const {
     (void)commitment48;

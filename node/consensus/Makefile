@@ -133,8 +133,9 @@ check-nullifier-genesis: poseidon2_constants.hpp
 check-nullifier-kats: poseidon2_constants.hpp ../../conformance/nullifier_kats.json
 	$(CXX) $(CXXFLAGS) $(TEST_SRC)/check_nullifier_kats.cpp -o $(BIN)/check_nullifier_kats && $(BIN)/check_nullifier_kats
 # spec: def:registry
+# The anchor-advance KATs use RegistryTree::advance, a test-only seam.
 check-registry-kats: poseidon2_constants.hpp ../../conformance/registry_kats.json
-	$(CXX) $(CXXFLAGS) $(TEST_SRC)/check_registry_kats.cpp -o $(BIN)/check_registry_kats && $(BIN)/check_registry_kats
+	$(CXX) $(CXXFLAGS) -DSPECIE_TEST_SEAMS $(TEST_SRC)/check_registry_kats.cpp -o $(BIN)/check_registry_kats && $(BIN)/check_registry_kats
 # spec: rule:bridgeregister
 check-registration-kats: poseidon2_constants.hpp ../../conformance/registration_kats.json
 	$(CXX) $(CXXFLAGS) $(TEST_SRC)/check_registration_kats.cpp -o $(BIN)/check_registration_kats && $(BIN)/check_registration_kats

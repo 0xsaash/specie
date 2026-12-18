@@ -675,25 +675,31 @@ impl FoldCore {
         let class_index = SIG_CLASSES
             .iter()
             .position(|&cl| cl == load_class)
-            .ok_or(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound))?;
+            .ok_or(FoldFailReason::RuleScreenDisagreement(crate::fold_rc::RuleScreenSub::LoadClassInvalid))?;
 
         let matured: Vec<(u64, Word12, Word12)> =
             bundle.matured.iter().map(|m| (m.amount, m.owner, m.salt)).collect();
         let ParsedBlock {
             emission, coinbase, txs, releases, segs, sigmas, digits, kps, auths, leaf_indices, kp_trees,
             n_real, n_real_segs: _, active, txfe, slots,
-        } = crate::prove::parse_block_body(&c, body, h, &matured, load_class)
-            .ok_or(FoldFailReason::BundleDecode(BundleDecodeError::Truncated))?;
+        } = crate::prove::parse_block_body(&c, body, h, &matured, load_class).map_err(|e| match e {
+            crate::prove::BodyParseError::WireDecode => FoldFailReason::BundleDecode(BundleDecodeError::Truncated),
+            crate::prove::BodyParseError::RuleScreen(sub) => FoldFailReason::RuleScreenDisagreement(sub),
+        })?;
 
         if coinbase.is_empty() || coinbase.len() > specie_prover::state_machine::MAXCB {
-            return Err(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound));
+            return Err(FoldFailReason::RuleScreenDisagreement(
+                crate::fold_rc::RuleScreenSub::CoinbaseCountOutOfRange,
+            ));
         }
 
         let n_locks = txs.iter().filter(|t| t.lock.is_some()).count();
         let n_regs = txs.iter().filter(|t| t.reg_params.is_some()).count();
         let n_bridge_ops = specie_prover::registry_w24::bridge_op_count(n_locks, n_regs, releases.len());
         if !specie_prover::registry_w24::within_bridge_op_ceiling(n_locks, n_regs, releases.len()) {
-            return Err(FoldFailReason::BundleDecode(BundleDecodeError::CountExceedsBound));
+            return Err(FoldFailReason::RuleScreenDisagreement(
+                crate::fold_rc::RuleScreenSub::BridgeOpCeilingExceeded,
+            ));
         }
         if n_bridge_ops != bundle.bridge.len() {
             return Err(FoldFailReason::BundleDecode(BundleDecodeError::BridgeWitnessMismatch));
@@ -855,14 +861,29 @@ impl FoldCore {
 }
 
 pub use crate::canonicity::{HIST_OFF_CLASSED, HIST_OFF_CLASSED_NO_BRIDGE, HIST_OFF_DIRECT};
+/// Reads the history frontier from aggregate public inputs, checking bounds before indexing.
+#[cfg(feature = "history")]
+pub(crate) fn hist_frontier_of_pis(
+    pis: &[KoalaBear],
+    hist_off: usize,
+) -> Result<specie_prover::history_w24::Frontier, specie_prover::history_w24::HistError> {
+    use p3_field::PrimeField32;
+    use specie_prover::history_w24::{Frontier, HistError, HIST_PEAKS};
+    const HEIGHT_IDX: usize = 2 * 12 + 3 * 16;
+    let need = hist_off.checked_add(12 + 12 * HIST_PEAKS).ok_or(HistError::OutOfRange)?;
+    if pis.len() <= HEIGHT_IDX || pis.len() < need {
+        return Err(HistError::OutOfRange);
+    }
+    let height = pis[HEIGHT_IDX].as_canonical_u32() as u64;
+    let peaks: [[KoalaBear; 12]; HIST_PEAKS] =
+        core::array::from_fn(|s| core::array::from_fn(|i| pis[hist_off + 12 + s * 12 + i]));
+    Frontier::from_authenticated(peaks, height + 1)
+}
+
 /// Reads the history frontier an aggregate attests; pass only verified aggregates.
 #[cfg(feature = "history")]
 pub fn hist_frontier_of_agg(p: &ProofWithPublicInputs<KoalaBear, C, D, NHO>, hist_off: usize) -> Result<specie_prover::history_w24::Frontier, specie_prover::history_w24::HistError> {
-    use p3_field::PrimeField32;
-    let height = p.public_inputs[2 * 12 + 3 * 16].as_canonical_u32() as u64;
-    let peaks: [[KoalaBear; 12]; specie_prover::history_w24::HIST_PEAKS] =
-        core::array::from_fn(|s| core::array::from_fn(|i| p.public_inputs[hist_off + 12 + s * 12 + i]));
-    specie_prover::history_w24::Frontier::from_authenticated(peaks, height + 1)
+    hist_frontier_of_pis(&p.public_inputs, hist_off)
 }
 
 pub(crate) fn block_network_id(pis: &[KoalaBear]) -> Option<u32> {
@@ -1413,5 +1434,18 @@ mod tests {
             precheck_sequential_bridge_witness(&c, &reg_in, &null_in, &txs, &rels_dup, &bws, 10),
             Err(FoldFailReason::StateRootUnreachable)
         );
+    }
+
+    #[cfg(feature = "history")]
+    #[test]
+    fn hist_frontier_of_pis_rejects_short_or_overflowing_offset() {
+        use p3_field::AbstractField;
+        use specie_prover::history_w24::{HistError, HIST_PEAKS};
+        assert_eq!(hist_frontier_of_pis(&[], HIST_OFF_CLASSED), Err(HistError::OutOfRange));
+        let short = vec![KoalaBear::zero(); HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS - 1];
+        assert_eq!(hist_frontier_of_pis(&short, HIST_OFF_CLASSED), Err(HistError::OutOfRange));
+        let full = vec![KoalaBear::zero(); HIST_OFF_CLASSED + 12 + 12 * HIST_PEAKS];
+        assert_eq!(hist_frontier_of_pis(&full, usize::MAX), Err(HistError::OutOfRange));
+        assert!(hist_frontier_of_pis(&full, HIST_OFF_CLASSED).is_ok());
     }
 }

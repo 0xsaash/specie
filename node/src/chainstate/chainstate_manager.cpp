@@ -99,6 +99,12 @@ ChainstateManager::ChainstateManager(const uc::ChainParams& params)
     return pindex;
   }
 
+  if (IsPreIndexRejected(hash)) {
+    LOG_CHAIN_DEBUG("AcceptBlockHeader: block {} is cached as structurally invalid", hash.ToString());
+    state.Invalid(RC::CACHED_INVALID, "duplicate", "known invalid header re-announced");
+    return nullptr;
+  }
+
   if (!CheckProofOfWork(header, specie::crypto::POWVerifyMode::VERIFY)) {
     state.Invalid(RC::CONSENSUS, "high-hash", "proof of work failed");
     LOG_CHAIN_ERROR("block header {} failed POW check", hash.ToString().substr(0, 16));
@@ -166,6 +172,10 @@ ChainstateManager::ChainstateManager(const uc::ChainParams& params)
 
 bool ChainstateManager::ProcessNewBlockHeader(const ::CBlockHeader& header,
                                               specie::validation::ValidationState& state) {
+  if (HadFatalError()) {
+    state.Error("chainstate halted after fatal error");
+    return false;
+  }
   ::CBlockIndex* pindex = AcceptBlockHeader(header, state);
   if (!pindex) return false;
   TryAddBlockIndexCandidate(pindex);
@@ -195,6 +205,7 @@ bool ChainstateManager::IsNetworkExpired() {
 
   if (height >= static_cast<int>(expiration)) {
     LOG_CHAIN_ERROR("Network expiration block {} reached. Please update to the latest version.", expiration);
+    m_network_expired.store(true, std::memory_order_release);
     EmitFatalError(fmt::format("Network expiration block {} reached", expiration),
                                               "Please update to the latest version.");
     return true;
@@ -203,6 +214,7 @@ bool ChainstateManager::IsNetworkExpired() {
 }
 
 void ChainstateManager::EmitFatalError(const std::string& debug_message, const std::string& user_action) {
+  LatchFatalError();
   if (m_notifications) {
     m_notifications->fatalError(Untranslated(debug_message + " — " + user_action));
   }
@@ -276,7 +288,7 @@ void ChainstateManager::CheckBlockIndex() const {
       pindexFirstNotTreeValid = pindex;
     if (!pindexFirstMissingData && m_commit_sink && !m_commit_sink->HasConnectableBody(*pindex))
       pindexFirstMissingData = pindex;
-    if (!pindexFirstUncovered && coverage_gate_ && !coverage_gate_(*pindex))
+    if (!pindexFirstUncovered && !PassesCoverageGate(*pindex))
       pindexFirstUncovered = pindex;
     if (!pindexFirstReconstructFailed && m_reconstruct_failed.count(pindex))
       pindexFirstReconstructFailed = pindex;
@@ -371,6 +383,10 @@ void ChainstateManager::CheckBlockIndex() const {
 
 bool ChainstateManager::ActivateBestChain(::CBlockIndex* pindexMostWork, const ::CBlockIndex* old_tip_override) {
   AssertLockHeld(::cs_main);
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("ActivateBestChain: refusing activation after a latched fatal error");
+    return false;
+  }
   std::vector<PendingNotification> pending_events;
 
   const bool is_initial_download = IsInitialBlockDownload();
@@ -483,6 +499,8 @@ std::optional<ChainstateManager::ActivateResult> ChainstateManager::ConnectFromF
     const ConnectStatus cs = ConnectTip(*it, events, is_initial_download);
     if (cs == ConnectStatus::CONNECTED) continue;
     if (cs == ConnectStatus::ABORT_UNCOVERED) {
+      m_coverage_pending.insert(*it);
+      m_coverage_pending.insert(newTip);
       if (!was_reorg) return std::nullopt;
       m_coverage_stalled.insert(*it);
       m_coverage_stalled.insert(newTip);
@@ -503,9 +521,40 @@ std::optional<ChainstateManager::ActivateResult> ChainstateManager::ConnectFromF
   return std::nullopt;
 }
 
+bool ChainstateManager::IsPreIndexRejected(const uint256& block_hash) const {
+  AssertLockHeld(::cs_main);
+  return m_preindex_rejects.count(block_hash) != 0;
+}
+
+void ChainstateManager::RememberPreIndexReject(const uint256& block_hash) {
+  AssertLockHeld(::cs_main);
+  if (block_hash.IsNull()) return;
+  if (!m_preindex_rejects.insert(block_hash).second) return;
+  m_preindex_reject_order.push_back(block_hash);
+  while (m_preindex_reject_order.size() > kMaxPreIndexRejects) {
+    m_preindex_rejects.erase(m_preindex_reject_order.front());
+    m_preindex_reject_order.pop_front();
+  }
+}
+
+void ChainstateManager::ForgetPreIndexReject(const uint256& block_hash) {
+  AssertLockHeld(::cs_main);
+  if (m_preindex_rejects.erase(block_hash) == 0) return;
+  m_preindex_reject_order.erase(
+      std::remove(m_preindex_reject_order.begin(), m_preindex_reject_order.end(), block_hash),
+      m_preindex_reject_order.end());
+}
+
 bool ChainstateManager::MarkHeaderFailedOnStructuralReject(const uint256& block_hash) {
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("MarkHeaderFailedOnStructuralReject: refusing after a latched fatal error");
+    return false;
+  }
   ::CBlockIndex* pindex = block_manager_.LookupBlockIndex(block_hash);
-  if (!pindex) return true;
+  if (!pindex) {
+    RememberPreIndexReject(block_hash);
+    return true;
+  }
   return InvalidBlockFound(pindex);
 }
 
@@ -528,9 +577,11 @@ bool ChainstateManager::InvalidBlockFound(::CBlockIndex* pindex) {
   InvalidChainFound(heaviest_invalid);
 
   const bool persisted = m_commit_sink->OnInvalidBlock(*pindex);
-  if (!persisted)
+  if (!persisted) {
+    LatchFatalError();
     LOG_CHAIN_ERROR("CRITICAL: InvalidBlockFound could not persist the FAILED mark for {} — aborting invalidation",
                     LogBlock(pindex));
+  }
   return persisted;
 }
 
@@ -628,6 +679,12 @@ void ChainstateManager::RecalculateBestHeader() {
 void ChainstateManager::SeedCandidatesAfterRecovery() {
   AssertLockHeld(::cs_main);
   active_tip_candidates_.Clear();
+  m_coverage_latched.clear();
+  const ::CChain& active = block_manager_.ActiveChain();
+  for (int h = 0; h <= active.Height(); ++h) {
+    const ::CBlockIndex* b = active[h];
+    if (b && !IdxFailed(b)) m_coverage_latched.insert(b);
+  }
   std::set<const ::CBlockIndex*> has_children;
   for (const auto& [hash, block] : block_manager_.GetBlockIndex())
     if (block.pprev && !IdxFailed(&block)) has_children.insert(block.pprev);
@@ -659,9 +716,20 @@ const ::CBlockIndex* ChainstateManager::GetBlockAtHeight(int height) const {
   return block_manager_.ActiveChain()[height];
 }
 
+bool ChainstateManager::PassesCoverageGate(const ::CBlockIndex& pindex) const {
+  AssertLockHeld(::cs_main);
+  if (!coverage_gate_) return true;
+  if (m_coverage_latched.count(&pindex) != 0) return true;
+  return coverage_gate_(pindex);
+}
+
 ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pindexNew,
                                                                std::vector<PendingNotification>& events,
                                                                bool is_initial_download) {
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("ConnectTip: refusing connect after a latched fatal error");
+    return ConnectStatus::FATAL;
+  }
   if (!pindexNew) {
     LOG_CHAIN_ERROR("ConnectTip: null block index");
     return ConnectStatus::FATAL;
@@ -682,7 +750,7 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
   }
   {
     // spec: rule:aggproof
-    if (coverage_gate_ && !coverage_gate_(*pindexNew)) {
+    if (!PassesCoverageGate(*pindexNew)) {
       LOG_CHAIN_DEBUG("ConnectTip: block {} at height {} not yet covered by an aggregate — withholding "
                       "(halt, NOT invalid)", pindexNew->GetBlockHash().ToString().substr(0, 16), pindexNew->nHeight);
       return ConnectStatus::ABORT_UNCOVERED;
@@ -694,24 +762,33 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
       return ConnectStatus::INVALID;
     }
     const auto cr = m_commit_sink->OnConnect(*pindexNew);
-    if (cr == IStateCommitSink::Result::REJECT_INVALID) {
+    // EXHAUSTIVE: no default case, so -Wswitch flags any new IStateCommitSink::Result value.
+    switch (cr) {
+    case IStateCommitSink::Result::COMMITTED:
+      break;
+    case IStateCommitSink::Result::REJECT_INVALID:
       LOG_CHAIN_ERROR("ConnectTip: block invalid (state-root/signature) at height {} hash {}",
                       pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
       return ConnectStatus::INVALID;
-    }
-    if (cr == IStateCommitSink::Result::ENGINE_POISONED) {
+    case IStateCommitSink::Result::ENGINE_POISONED:
       LOG_CHAIN_ERROR("ConnectTip: coin state poisoned at height {} hash {}",
                       pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
       return ConnectStatus::FATAL;
-    }
-    if (cr == IStateCommitSink::Result::BODY_MISMATCH) {
+    case IStateCommitSink::Result::BODY_MISMATCH:
       LOG_CHAIN_ERROR("ConnectTip: stored body does not reproduce header at height {} hash {} — PARKING "
                       "(not condemning: the body may be tampered/wrong; the header is PoW-valid). CS-H2.",
                       pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
       m_reconstruct_failed.insert(pindexNew);
       return ConnectStatus::ABORT_BODY_MISMATCH;
     }
+    if (cr != IStateCommitSink::Result::COMMITTED) {
+      LOG_CHAIN_ERROR("ConnectTip: unexpected commit sink result ({}) at height {} hash {} — HALTING",
+                      static_cast<int>(cr), pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
+      return ConnectStatus::FATAL;
+    }
     IdxRaiseFullyValid(pindexNew);
+    m_coverage_latched.insert(pindexNew);
+    m_coverage_pending.erase(pindexNew);
   }
 
   block_manager_.SetActiveTip(*pindexNew);
@@ -728,6 +805,10 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
 }
 
 bool ChainstateManager::DisconnectTip(std::vector<PendingNotification>& events, bool is_initial_download) {
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("DisconnectTip: refusing disconnect after a latched fatal error");
+    return false;
+  }
   ::CBlockIndex* pindexDelete = block_manager_.GetTip();
   assert(pindexDelete);
   assert(pindexDelete->pprev);
@@ -758,8 +839,13 @@ void ChainstateManager::ReconsiderCoverage() {
   AssertLockHeld(::cs_main);
   m_reconsider_coverage_calls.fetch_add(1, std::memory_order_relaxed);
   if (!coverage_gate_) return;
-  for (auto& entry : block_manager_.GetMutableBlockIndex()) {
-    TryAddBlockIndexCandidate(&entry.second);
+  std::vector<::CBlockIndex*> pending;
+  pending.reserve(m_coverage_pending.size() + m_coverage_stalled.size());
+  for (::CBlockIndex* p : m_coverage_pending) pending.push_back(p);
+  for (const ::CBlockIndex* p : m_coverage_stalled) pending.push_back(const_cast<::CBlockIndex*>(p));
+  m_coverage_pending.clear();
+  for (::CBlockIndex* p : pending) {
+    TryAddBlockIndexCandidate(p);
   }
 }
 
@@ -767,10 +853,14 @@ void ChainstateManager::TryAddBlockIndexCandidate(::CBlockIndex* pindex) {
   AssertLockHeld(::cs_main);
   if (!pindex || !IdxValidTree(pindex) || pindex->nChainWork == arith_uint256(0)) return;
   if (m_commit_sink && !m_commit_sink->HasConnectableBody(*pindex)) return;
-  // spec: rule:aggproof
-  if (coverage_gate_ && !coverage_gate_(*pindex)) return;
   const ::CBlockIndex* tip = block_manager_.GetTip();
   if (tip && CBlockIndexWorkComparator()(pindex, const_cast<::CBlockIndex*>(tip))) return;
+  // spec: rule:aggproof
+  if (!PassesCoverageGate(*pindex)) {
+    m_coverage_pending.insert(pindex);
+    return;
+  }
+  m_coverage_pending.erase(pindex);
   AddTipCandidate(pindex);
 }
 
@@ -843,6 +933,7 @@ bool ChainstateManager::Initialize(const ::CBlockHeader& genesis_header) {
   ::CBlockIndex* genesis = block_manager_.GetTip();
   if (genesis) {
     [[maybe_unused]] bool changed = IdxRaiseTree(genesis);
+    m_coverage_latched.insert(genesis);
     AddTipCandidate(genesis);
     m_best_header = genesis;
     LOG_CHAIN_TRACE("initialized with genesis as candidate: height={}, hash={}", genesis->nHeight,
@@ -940,6 +1031,10 @@ bool ChainstateManager::ContextualCheckBlockHeaderWrapper(const ::CBlockHeader& 
 
 bool ChainstateManager::InvalidateBlock(const uint256& hash) {
   AssertLockHeld(::cs_main);
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("InvalidateBlock: refusing invalidation after a latched fatal error");
+    return false;
+  }
   std::vector<PendingNotification> events;
   const bool is_initial_download = IsInitialBlockDownload();
 
@@ -972,6 +1067,7 @@ bool ChainstateManager::InvalidateBlock(const uint256& hash) {
 
   IdxMarkFailed(pindex);
   if (!m_commit_sink->OnInvalidBlock(*pindex)) {
+    LatchFatalError();
     LOG_CHAIN_ERROR("CRITICAL: InvalidateBlock could not persist the FAILED mark for {} — halting before any tip move",
                     hash.ToString());
     return false;
@@ -1044,6 +1140,11 @@ bool ChainstateManager::TestPersistFailedNoDisconnect(const uint256& hash) {
 
 bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
   AssertLockHeld(::cs_main);
+  if (HadFatalError()) {
+    LOG_CHAIN_ERROR("ReconsiderBlock: refusing reconsider after a latched fatal error");
+    return false;
+  }
+  ForgetPreIndexReject(hash);
   ::CBlockIndex* pindex = block_manager_.LookupBlockIndex(hash);
   if (!pindex) {
     LOG_CHAIN_ERROR("ReconsiderBlock: block {} not found", hash.ToString());
@@ -1056,7 +1157,10 @@ bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
   for (auto& [block_hash, block] : block_manager_.GetMutableBlockIndex()) {
     if (IdxFailed(&block) && block.GetAncestor(nHeight) == pindex) {
       block.nStatus &= ~(BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD);
-      if (!m_commit_sink->OnReconsiderBlock(block)) return false;
+      if (!m_commit_sink->OnReconsiderBlock(block)) {
+        LatchFatalError();
+        return false;
+      }
       TryAddBlockIndexCandidate(&block);
       if (&block == m_best_invalid) m_best_invalid = nullptr;
       reconsidered++;
@@ -1065,7 +1169,10 @@ bool ChainstateManager::ReconsiderBlock(const uint256& hash) {
   for (::CBlockIndex* p = pindex; p != nullptr; p = p->pprev) {
     if (IdxFailed(p)) {
       p->nStatus &= ~(BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD);
-      if (!m_commit_sink->OnReconsiderBlock(*p)) return false;
+      if (!m_commit_sink->OnReconsiderBlock(*p)) {
+        LatchFatalError();
+        return false;
+      }
       TryAddBlockIndexCandidate(p);
       if (p == m_best_invalid) m_best_invalid = nullptr;
     }
@@ -1172,7 +1279,7 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
       const bool fFailedChain = (pindexTest->nStatus & BLOCK_FAILED_VALID) != 0;
       const bool fMissingData = m_commit_sink && !m_commit_sink->HasConnectableBody(*pindexTest);
       // spec: rule:aggproof
-      const bool fUncovered   = coverage_gate_ && !coverage_gate_(*pindexTest);
+      const bool fUncovered   = !PassesCoverageGate(*pindexTest);
       const bool fReconstructFailed = m_reconstruct_failed.count(pindexTest) != 0;
       const bool fCoverageStalled = m_coverage_stalled.count(pindexTest) != 0;
       if (!fFailedChain && !fMissingData && !fUncovered && !fReconstructFailed && !fCoverageStalled
@@ -1184,6 +1291,7 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
       if (fFailedChain || fMissingData || fUncovered || fReconstructFailed || fCoverageStalled) {
         if (fFailedChain && (!m_best_invalid || pindexNew->nChainWork > m_best_invalid->nChainWork))
           m_best_invalid = pindexNew;
+        const bool record_coverage_pending = (fUncovered || fCoverageStalled) && !fFailedChain && !fMissingData;
         for (::CBlockIndex* pindexFailed = pindexNew; pindexFailed != pindexTest; pindexFailed = pindexFailed->pprev) {
           if ((fMissingData || fUncovered) && !fFailedChain && pindexFailed->pprev) {
             if (!pindexFailed->pprev->HaveNumChainTxs())
@@ -1191,8 +1299,10 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
             else if (m_commit_sink && !m_commit_sink->HasConnectableBody(*pindexFailed->pprev))
               m_counted_bodyless_strand.insert(std::make_pair(pindexFailed->pprev, pindexFailed));
           }
+          if (record_coverage_pending) m_coverage_pending.insert(pindexFailed);
           active_tip_candidates_.Remove(pindexFailed);
         }
+        if (record_coverage_pending) m_coverage_pending.insert(pindexTest);
         active_tip_candidates_.Remove(pindexTest);
         fInvalidAncestor = true;
         break;
@@ -1210,6 +1320,13 @@ void ChainstateManager::PruneCandidates() {
   for (::CBlockIndex* pindex : active_tip_candidates_.All())
     if (IdxFailed(pindex)) failed.push_back(pindex);
   for (::CBlockIndex* pindex : failed) active_tip_candidates_.Remove(pindex);
+  for (auto it = m_coverage_pending.begin(); it != m_coverage_pending.end();) {
+    ::CBlockIndex* p = *it;
+    if (IdxFailed(p) || (tip && CBlockIndexWorkComparator()(p, const_cast<::CBlockIndex*>(tip))))
+      it = m_coverage_pending.erase(it);
+    else
+      ++it;
+  }
 }
 
 

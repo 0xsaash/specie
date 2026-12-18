@@ -29,6 +29,7 @@
 #include <tx/release_batch.hpp>
 #include <tx/transaction.hpp>
 #include <ledger/ledger_abi.h>
+#include <storage/block_db.hpp>
 
 #include <boost/test/unit_test.hpp>
 
@@ -98,9 +99,11 @@ Fixture MakeFundedNode(const char* tag, uint64_t balance) {
   Word owner{};
   owner[0] = 0x11;
   f.node->SetMiningOwner(owner);
-  BOOST_REQUIRE_MESSAGE(f.node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 2),
+  BOOST_REQUIRE_MESSAGE(f.node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 1),
                         "mine through the aggproof gate with the mock producer present");
   f.node->SeedBridgeForTest(f.chain_id, W(0x90), balance);
+  BOOST_REQUIRE_MESSAGE(f.node->MineTo(static_cast<int>(specie::consensus::AGG_LAG) + 2),
+                        "commit the seeded bridgeRoot in the parent header");
   return f;
 }
 
@@ -396,15 +399,16 @@ BOOST_AUTO_TEST_CASE(a_ramp_release_header_on_a_losing_fork_is_condemned_at_rece
 }
 
 BOOST_AUTO_TEST_CASE(a_negative_verdict_is_invalid_not_a_halt) {
-  specie::consensus::fold::MockReleaseVerifier mock;
   const uint64_t start = 500'000, gross = 100'000;
-  Fixture f = MakeFundedNode("negverdict", start);
-  f.node->SeedRegWordsForTest(f.chain_id, W(0xC0), W(0xB0));
-  f.node->SetReleaseVerifier(&mock);
   Word owner{};
   owner[0] = 0x11;
 
   for (int32_t local_rc : {-2, -3}) {
+    specie::consensus::fold::MockReleaseVerifier mock;
+    const std::string tag = "negverdict-" + std::to_string(-local_rc);
+    Fixture f = MakeFundedNode(tag.c_str(), start);
+    f.node->SeedRegWordsForTest(f.chain_id, W(0xC0), W(0xB0));
+    f.node->SetReleaseVerifier(&mock);
     mock.code = local_rc;
     specie::tx::BlockRelease r;
     r.chain_id = f.chain_id;
@@ -420,9 +424,14 @@ BOOST_AUTO_TEST_CASE(a_negative_verdict_is_invalid_not_a_halt) {
                         "rc=" << local_rc << " (verifier/local fault) must return SYSTEM_ERROR without condemning (got "
                               << static_cast<int>(out) << ")");
     BOOST_CHECK_MESSAGE(f.node->Height() == h_before, "tip unchanged");
+    f.node->SetReleaseVerifier(nullptr);
   }
 
   {
+    specie::consensus::fold::MockReleaseVerifier mock;
+    Fixture f = MakeFundedNode("negverdict-invalid", start);
+    f.node->SeedRegWordsForTest(f.chain_id, W(0xC0), W(0xB0));
+    f.node->SetReleaseVerifier(&mock);
     mock.code = 1;
     specie::tx::BlockRelease r;
     r.chain_id = f.chain_id;
@@ -435,8 +444,8 @@ BOOST_AUTO_TEST_CASE(a_negative_verdict_is_invalid_not_a_halt) {
     const O out = f.node->SubmitBlock(*bytes);
     BOOST_CHECK_MESSAGE(out == O::INVALID,
                         "rc=1 (submitter fault) must return INVALID (got " << static_cast<int>(out) << ")");
+    f.node->SetReleaseVerifier(nullptr);
   }
-  f.node->SetReleaseVerifier(nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(condemning_a_ramp_release_header_kills_its_descendant_subtree) {
@@ -567,9 +576,13 @@ BOOST_AUTO_TEST_CASE(a_condemned_losing_fork_ramp_header_stays_failed_across_res
     owner[0] = 0x11;
     node->SetMiningOwner(owner);
     node->SetAggproofEnforce(false);
-    node->SeedBridgeForTest(W(0x33), W(0x90), 500'000);
+    specie::chainstate::BridgeState::RegParams reg_p{};
+    reg_p.burn_contract = W(0x33);
+    reg_p.anchor_genesis = W(0x90);
+    reg_p.release_vk_commit = W(0x53);
+    const Word cid = node->SeedBridgeParamsForTest(reg_p, 500'000);
     specie::tx::BlockRelease r;
-    r.chain_id = W(0x33);
+    r.chain_id = cid;
     r.gross = 100'000;
     r.dest = W(0xD0);
     r.nf = W(0x66);
@@ -1350,6 +1363,213 @@ BOOST_AUTO_TEST_CASE(get_bridge_registration_reads_the_live_root_of_trust) {
   Word v2{}, b2{}, a2{};
   BOOST_CHECK_MESSAGE(!f.node->GetBridgeRegistration(W(0x77), v2, b2, a2),
                       "an unregistered chain reports false (not a zero-filled answer)");
+}
+
+BOOST_AUTO_TEST_CASE(failed_disconnect_preserves_bridge_and_refuses_subsequent_blocks) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-in-e2e-disc-fail-latch";
+  const sfs::path dir_fork = sfs::temp_directory_path() / "specie-bridge-in-e2e-disc-fail-fork";
+  sfs::remove_all(dir);
+  sfs::remove_all(dir_fork);
+
+  const uint64_t start = 500'000;
+  const uint64_t gross = 100'000;
+  specie::chainstate::BridgeState::RegParams reg_p{};
+  reg_p.burn_contract = W(0x33);
+  reg_p.anchor_genesis = W(0x90);
+  reg_p.release_vk_commit = W(0x53);
+  Word chain_id{};
+  Word owner_main{};
+  owner_main[0] = 0x11;
+  Word owner_fork{};
+  owner_fork[0] = 0x22;
+  const int parent_h = static_cast<int>(specie::consensus::AGG_LAG) + 2;
+
+  {
+    auto setup = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_REQUIRE(setup->Startup());
+    setup->SetAggproofEnforce(false);
+    setup->SetMiningOwner(owner_main);
+    BOOST_REQUIRE(setup->MineTo(parent_h - 1) && setup->Height() == parent_h - 1);
+    chain_id = setup->SeedBridgeParamsForTest(reg_p, start);
+    BOOST_REQUIRE(setup->MineTo(parent_h) && setup->Height() == parent_h);
+  }
+  sfs::copy(dir, dir_fork, sfs::copy_options::recursive);
+
+  std::vector<uint8_t> a1_bytes;
+  std::vector<uint8_t> a2_bytes;
+  {
+    auto fork = specie::node::NodeContext::Create("regtest", dir_fork);
+    BOOST_REQUIRE(fork->Startup());
+    fork->SetAggproofEnforce(false);
+
+    auto a1 = fork->AssembleTemplateBlockBytes(owner_fork);
+    BOOST_REQUIRE(a1.has_value());
+    GrindTemplate(*a1);
+    BOOST_REQUIRE(fork->SubmitBlock(*a1) == O::CONNECTED);
+    a1_bytes = std::move(*a1);
+
+    auto a2 = fork->AssembleTemplateBlockBytes(owner_fork);
+    BOOST_REQUIRE(a2.has_value());
+    GrindTemplate(*a2);
+    BOOST_REQUIRE(fork->SubmitBlock(*a2) == O::CONNECTED);
+    a2_bytes = std::move(*a2);
+  }
+  sfs::remove_all(dir_fork);
+
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  node->SetAggproofEnforce(false);
+  const Word bridge_before = node->BridgeRoot();
+
+  specie::tx::BlockRelease r1;
+  r1.chain_id = chain_id;
+  r1.gross = gross;
+  r1.dest = W(0xD0);
+  r1.nf = W(0x44);
+  specie::consensus::ReleaseEffect eff1{};
+  BOOST_REQUIRE(specie::consensus::CheckRelease(r1, static_cast<uint64_t>(parent_h + 1), eff1) ==
+                specie::consensus::ReleaseGateError::Ok);
+
+  auto b_bytes = node->AssembleTemplateBlockBytesWithReleases(owner_main, {r1}, {Witness()});
+  BOOST_REQUIRE(b_bytes.has_value());
+  GrindTemplate(*b_bytes);
+  BOOST_REQUIRE(node->SubmitBlock(*b_bytes) == O::CONNECTED);
+  const std::string b_hex = node->BestBlockHashHex();
+  const auto b_hash = uint256::FromHex(b_hex);
+  BOOST_REQUIRE(b_hash.has_value());
+  const Word bridge_at_b = node->BridgeRoot();
+  BOOST_REQUIRE(bridge_at_b != bridge_before);
+  BOOST_REQUIRE_EQUAL(node->BridgeBalanceForTest(chain_id), start - gross);
+  BOOST_REQUIRE_EQUAL(node->CoinIsLive(eff1.coin.data()), 1);
+
+  specie::tx::BlockRelease r2;
+  r2.chain_id = chain_id;
+  r2.gross = gross;
+  r2.dest = W(0xD1);
+  r2.nf = W(0x45);
+  auto c_honest = node->AssembleTemplateBlockBytesWithReleases(owner_main, {r2}, {Witness()});
+  BOOST_REQUIRE(c_honest.has_value());
+  GrindTemplate(*c_honest);
+  CBlockHeader c_hdr;
+  BOOST_REQUIRE(c_hdr.Deserialize(c_honest->data(), CBlockHeader::HEADER_SIZE));
+  const uint256 c_hash = c_hdr.GetHash();
+
+  BOOST_REQUIRE(node->SubmitBlock(a1_bytes) == O::CONNECTED);
+  BOOST_REQUIRE_EQUAL(node->BestBlockHashHex(), b_hex);
+
+  node->Db().TestSetFailJournalReads(true);
+  const O reorg_out = node->SubmitBlock(a2_bytes);
+  node->Db().TestSetFailJournalReads(false);
+
+  BOOST_CHECK_MESSAGE(reorg_out == O::SYSTEM_ERROR,
+                      "a failed disconnect during reorg must report SYSTEM_ERROR, got " << static_cast<int>(reorg_out));
+  BOOST_CHECK(node->HadFatalError());
+  BOOST_CHECK(node->Chainstate().HadFatalError());
+  BOOST_CHECK_EQUAL(node->Height(), parent_h + 1);
+  BOOST_CHECK_EQUAL(node->BestBlockHashHex(), b_hex);
+  BOOST_CHECK_MESSAGE(node->BridgeRoot() == bridge_at_b,
+                      "m_bridge must roll back to tip B when disconnect fails, not stay rewound at parent");
+  BOOST_CHECK_EQUAL(node->BridgeBalanceForTest(chain_id), start - gross);
+  const auto elig = node->GetBridgeEligibility(chain_id, {r1.nf});
+  BOOST_REQUIRE_EQUAL(elig.nullifiers_spent.size(), 1u);
+  BOOST_CHECK_MESSAGE(elig.nullifiers_spent[0], "B's spent nullifier must remain spent while tip stays at B");
+  BOOST_CHECK_EQUAL(node->CoinIsLive(eff1.coin.data()), 1);
+
+  const O child_out = node->SubmitBlock(*c_honest);
+  BOOST_CHECK_MESSAGE(child_out == O::SYSTEM_ERROR,
+                      "after a latched fatal error, a child submission must return SYSTEM_ERROR, got "
+                          << static_cast<int>(child_out));
+  BOOST_CHECK_EQUAL(node->Height(), parent_h + 1);
+  BOOST_CHECK_EQUAL(node->BestBlockHashHex(), b_hex);
+  BOOST_CHECK(node->BridgeRoot() == bridge_at_b);
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* ci = node->Chainstate().LookupBlockIndex(c_hash);
+    BOOST_CHECK_MESSAGE(!ci || !(ci->nStatus & (BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD)),
+                        "an honest child submitted after a fatal error must never be marked FAILED");
+  }
+  BOOST_CHECK(!node->InvalidateBlock(*b_hash));
+  BOOST_CHECK(!node->ReconsiderBlock(*b_hash));
+  BOOST_CHECK(!WITH_LOCK(::cs_main, return node->Chainstate().ActivateBestChain(nullptr)));
+
+  node.reset();
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(failed_fallback_bridge_rebuild_preserves_bridge_and_latches_fatal) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-in-e2e-fallback-rebuild-fatal";
+  sfs::remove_all(dir);
+  Word owner{};
+  owner[0] = 0x11;
+
+  std::string b_hex;
+  uint256 b_hash;
+  Word bridge_at_b{};
+  std::vector<uint8_t> c_honest;
+  uint256 c_hash;
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_REQUIRE(node->Startup());
+    node->SetAggproofEnforce(false);
+    node->SetMiningOwner(owner);
+    BOOST_REQUIRE(node->MineTo(4) && node->Height() == 4);
+    b_hex = node->BestBlockHashHex();
+    const auto parsed = uint256::FromHex(b_hex);
+    BOOST_REQUIRE(parsed.has_value());
+    b_hash = *parsed;
+    bridge_at_b = node->BridgeRoot();
+
+    auto tmpl = node->AssembleTemplateBlockBytes(owner);
+    BOOST_REQUIRE(tmpl.has_value());
+    GrindTemplate(*tmpl);
+    CBlockHeader ch;
+    BOOST_REQUIRE(ch.Deserialize(tmpl->data(), CBlockHeader::HEADER_SIZE));
+    c_hash = ch.GetHash();
+    c_honest = std::move(*tmpl);
+  }
+
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  node->SetAggproofEnforce(false);
+  BOOST_REQUIRE_EQUAL(node->Height(), 4);
+  BOOST_REQUIRE_EQUAL(node->BestBlockHashHex(), b_hex);
+  const Word empty_bridge = node->BridgeRoot();
+  const Word chain_id = W(0x33);
+  const uint64_t seeded_balance = 500'000;
+  node->SeedBridgeForTest(chain_id, W(0x90), seeded_balance);
+  bridge_at_b = node->BridgeRoot();
+  BOOST_REQUIRE(bridge_at_b != empty_bridge);
+  BOOST_REQUIRE_EQUAL(node->BridgeBalanceForTest(chain_id), seeded_balance);
+
+  // After restart the in-memory snapshot ring is empty, so disconnect uses fallback rebuild.
+  node->SetBodyReadFailForTest(true);
+  BOOST_CHECK(!node->InvalidateBlock(b_hash));
+  node->SetBodyReadFailForTest(false);
+
+  BOOST_CHECK_GE(node->BridgeRebuildCountForTest(), 1u);
+  BOOST_CHECK(node->HadFatalError());
+  BOOST_CHECK(node->Chainstate().HadFatalError());
+  BOOST_CHECK_EQUAL(node->Height(), 4);
+  BOOST_CHECK_EQUAL(node->BestBlockHashHex(), b_hex);
+  BOOST_CHECK_MESSAGE(node->BridgeRoot() == bridge_at_b,
+                      "a failed fallback rebuild must restore the pre-disconnect bridge state");
+  BOOST_CHECK_EQUAL(node->BridgeBalanceForTest(chain_id), seeded_balance);
+
+  const O child_out = node->SubmitBlock(c_honest);
+  BOOST_CHECK_MESSAGE(child_out == O::SYSTEM_ERROR,
+                      "after a fallback-rebuild fatal error, child submission must return SYSTEM_ERROR, got "
+                          << static_cast<int>(child_out));
+  BOOST_CHECK_EQUAL(node->Height(), 4);
+  BOOST_CHECK_EQUAL(node->BestBlockHashHex(), b_hex);
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* ci = node->Chainstate().LookupBlockIndex(c_hash);
+    BOOST_CHECK_MESSAGE(!ci || !(ci->nStatus & (BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD)),
+                        "a child submitted after fallback-rebuild fatal must not be marked FAILED");
+  }
+
+  node.reset();
+  sfs::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

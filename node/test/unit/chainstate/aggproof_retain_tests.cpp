@@ -1575,4 +1575,180 @@ BOOST_AUTO_TEST_CASE(withheld_mint_stamps_ntx_before_gate_generate_block) {
   AssertWithheldMintStampsNtxThenConnects(*fx.node, LAG, 0);
 }
 
+BOOST_AUTO_TEST_CASE(reconsider_coverage_does_not_reverify_folded_history_and_adopts_verified) {
+  using MintOutcome = specie::node::NodeContext::MintOutcome;
+  F4Fixture fx("specie-aggproof-reconsider-no-reverify");
+  const int LAG = fx.LAG;
+  AcceptingVerifier v;
+  fx.node->SetAggregateVerifier(&v);
+
+  // Simulate producer-stored aggregates written directly to AggStore (without P2P adoption)
+  // across LAG + 1 blocks past the ramp so coverage advances into the second window.
+  const int K = LAG + 1;
+  for (int h = 1; h <= LAG; ++h)
+    fx.store(fx.at(h), {0xAA, static_cast<uint8_t>(h)});
+
+  for (int i = 0; i < K; ++i) {
+    BOOST_REQUIRE(fx.mint() == MintOutcome::Connected);
+    const int cur = fx.node->Height();
+    fx.store(fx.at(cur), {0xAA, static_cast<uint8_t>(cur)});
+  }
+  BOOST_REQUIRE_EQUAL(fx.node->Height(), LAG + K);
+  // Only two window boundary aggregates needed verification (heights LAG and 2*LAG).
+  BOOST_CHECK_LE(v.calls, 2);
+
+  // Repeated ReconsiderCoverage calls must not re-verify historical blocks below the tip.
+  const int calls_before = v.calls;
+  {
+    LOCK(::cs_main);
+    fx.node->Chainstate().ReconsiderCoverage();
+    fx.node->Chainstate().ReconsiderCoverage();
+  }
+  BOOST_CHECK_EQUAL(v.calls, calls_before);
+
+  // Because AggproofVerdict adopted the verified active-branch ancestor into m_agg_active,
+  // AggPullTarget sees current coverage and does not re-pull already-held aggregates.
+  uint256 pull_target;
+  int64_t pull_cov = -1;
+  BOOST_CHECK(!fx.node->AggPullTarget(pull_target, pull_cov));
+}
+
+BOOST_AUTO_TEST_CASE(commit_aggregate_invalidates_verified_memo_and_forces_reverify) {
+  using MintOutcome = specie::node::NodeContext::MintOutcome;
+  F4Fixture fx("specie-aggproof-commit-invalidates-memo");
+  const int LAG = fx.LAG;
+  ScriptedVerifier v;
+  v.rc_by_agg[{0x60, 0x0D}] = 0;
+  v.rc_by_agg[{0xBA, 0xD0}] = 4;
+  fx.node->SetAggregateVerifier(&v);
+
+  // Verify and adopt height 2 so m_agg_verified_ancestors and m_agg_active both record it.
+  const uint256 a2 = fx.at(2);
+  BOOST_REQUIRE_EQUAL(fx.node->VerifyAndStoreAggregate(a2, std::vector<uint8_t>{0x60, 0x0D}), 0);
+  BOOST_REQUIRE_EQUAL(v.seen.size(), 1u);
+
+  // Height LAG + 1 (floor_h = 1 <= 2) connects without re-verifying.
+  BOOST_REQUIRE(fx.mint() == MintOutcome::Connected);
+  BOOST_REQUIRE_EQUAL(fx.node->Height(), LAG + 1);
+  BOOST_CHECK_EQUAL(v.seen.size(), 1u);
+
+  // Overwrite height 2 via CommitAggregate with unverified invalid bytes; this must drop the
+  // memo and cursor entry so AggproofVerdict re-verifies the new bytes instead of vouching.
+  BOOST_REQUIRE(fx.node->CommitAggregate(a2, std::vector<uint8_t>{0xBA, 0xD0}));
+
+  // Height LAG + 2 (floor_h = 2) must re-verify {0xBA, 0xD0}, reject it, and erase the bad entry.
+  BOOST_CHECK(fx.mint() != MintOutcome::Connected);
+  BOOST_CHECK_EQUAL(fx.node->Height(), LAG + 1);
+  BOOST_CHECK_EQUAL(v.seen.size(), 2u);
+  BOOST_CHECK(v.verified({0xBA, 0xD0}));
+  BOOST_CHECK(!fx.has(a2));
+}
+
+BOOST_AUTO_TEST_CASE(unknown_ancestor_rc_distinct_and_offbranch_preserves_acquiring_target) {
+  const auto dirA = std::filesystem::temp_directory_path() / "specie-agg-hyg-A";
+  const auto dirB2 = std::filesystem::temp_directory_path() / "specie-agg-hyg-B2";
+  const auto dirB3 = std::filesystem::temp_directory_path() / "specie-agg-hyg-B3";
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB2);
+  std::filesystem::remove_all(dirB3);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+
+  const auto forkB2 = BuildBranchOwned(*params, dirB2, LAG + 6, 2);
+  const auto forkB3 = BuildBranchOwned(*params, dirB3, LAG + 8, 3);
+
+  specie::node::NodeContext A(*params, dirA);
+  BOOST_REQUIRE(A.Startup());
+  AcceptingVerifier accepting;
+  A.SetAggregateVerifier(&accepting);
+  BOOST_REQUIRE(A.MineTo(LAG + 4));
+
+  // Unknown ancestor returns AGG_UNKNOWN_ANCESTOR, distinct from VERIFIER_UNAVAILABLE.
+  uint256 bogus;
+  std::memset(bogus.data(), 0x5A, 32);
+  const int32_t unk_rc = A.VerifyAndStoreAggregate(bogus, std::vector<uint8_t>{0x01});
+  BOOST_CHECK_EQUAL(unk_rc, specie::chainstate::AGG_UNKNOWN_ANCESTOR);
+  BOOST_CHECK_NE(unk_rc, specie::consensus::fold::VERIFIER_UNAVAILABLE);
+
+  const uint256 a_cov = WITH_LOCK(::cs_main, return A.Chainstate().ActiveTip()->GetAncestor(4)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(a_cov, std::vector<uint8_t>{0x10}), 0);
+  A.SetAggproofEnforce(true);
+
+  for (const auto& blk : forkB2)
+    A.SubmitBlock(blk);
+  for (const auto& blk : forkB3)
+    A.SubmitBlock(blk);
+
+  CBlockHeader b2_hdr, b3_hdr;
+  BOOST_REQUIRE(b2_hdr.Deserialize(forkB2.back().data(), CBlockHeader::HEADER_SIZE));
+  BOOST_REQUIRE(b3_hdr.Deserialize(forkB3.back().data(), CBlockHeader::HEADER_SIZE));
+  const uint256 b2_tip = b2_hdr.GetHash();
+  const uint256 b3_tip = b3_hdr.GetHash();
+
+  const uint256 b3_cov2 =
+      WITH_LOCK(::cs_main, return A.Chainstate().LookupBlockIndex(b3_tip)->GetAncestor(2)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(b3_cov2, std::vector<uint8_t>{0x11}), 0);
+  BOOST_REQUIRE_EQUAL(A.CoverageForAnnouncement(b3_tip), 2);
+
+  // An unrelated weaker side-branch aggregate must not overwrite m_agg_acquiring on B3.
+  const uint256 b2_cov4 =
+      WITH_LOCK(::cs_main, return A.Chainstate().LookupBlockIndex(b2_tip)->GetAncestor(4)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(b2_cov4, std::vector<uint8_t>{0x12}), 0);
+  BOOST_CHECK_EQUAL(A.CoverageForAnnouncement(b3_tip), 2);
+
+  A.SetAggregateVerifier(nullptr);
+  A.SetAggproofEnforce(false);
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB2);
+  std::filesystem::remove_all(dirB3);
+}
+
+BOOST_AUTO_TEST_CASE(already_held_aggregate_is_readopted_and_reorg_rederives_agg_active) {
+  const auto dirA = std::filesystem::temp_directory_path() / "specie-agg-readopt-A";
+  const auto dirB = std::filesystem::temp_directory_path() / "specie-agg-readopt-B";
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+
+  const auto forkB = BuildBranchOwned(*params, dirB, LAG + 6, 2);
+
+  specie::node::NodeContext A(*params, dirA);
+  BOOST_REQUIRE(A.Startup());
+  AcceptingVerifier accepting;
+  A.SetAggregateVerifier(&accepting);
+  BOOST_REQUIRE(A.MineTo(LAG + 4));
+
+  const uint256 a_cov = WITH_LOCK(::cs_main, return A.Chainstate().ActiveTip()->GetAncestor(LAG + 2)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(a_cov, std::vector<uint8_t>{0x10}), 0);
+  BOOST_REQUIRE_EQUAL(A.AggActiveHeightForTest(), LAG + 2);
+  A.SetAggproofEnforce(true);
+
+  for (const auto& blk : forkB)
+    A.SubmitBlock(blk);
+  BOOST_REQUIRE_EQUAL(A.Height(), LAG + 4);
+
+  CBlockHeader b_hdr;
+  BOOST_REQUIRE(b_hdr.Deserialize(forkB.back().data(), CBlockHeader::HEADER_SIZE));
+  const uint256 b_tip = b_hdr.GetHash();
+  const uint256 b_cov =
+      WITH_LOCK(::cs_main, return A.Chainstate().LookupBlockIndex(b_tip)->GetAncestor(LAG)->GetBlockHash());
+
+  // Seed B's aggregate on disk without adopting it (as after restart or branch switch).
+  BOOST_REQUIRE(A.AggStore() && A.AggStore()->Write(b_cov, std::vector<uint8_t>{0x22}));
+  BOOST_REQUIRE_EQUAL(A.CoverageForAnnouncement(b_tip), -1);
+
+  // Re-receiving b_cov returns AGG_ALREADY_HELD, verifies+adopts it, switches tip to B,
+  // and UpdateForReorg re-derives m_agg_active onto B@LAG (even though old A@LAG+2 was higher).
+  const int32_t rc = A.VerifyAndStoreAggregate(b_cov, std::vector<uint8_t>{0x22});
+  BOOST_CHECK_EQUAL(rc, specie::chainstate::AGG_ALREADY_HELD);
+  BOOST_CHECK_EQUAL(A.Height(), LAG + 6);
+  BOOST_CHECK_EQUAL(A.AggActiveHeightForTest(), LAG);
+
+  A.SetAggregateVerifier(nullptr);
+  A.SetAggproofEnforce(false);
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

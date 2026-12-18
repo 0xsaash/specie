@@ -2,10 +2,11 @@
 // Distributed under the MIT software license.
 // FrontierState: a follower that trails the active tip by a fixed lag (AGG_LAG).
 //
-// The recursive aggregate proof lags mining, so the newest aggregate attests the state root at the
-// confirmed frontier f = tip - AGG_LAG. A light client trusts only that proven root, never a header's
-// claimed state root. FrontierState keeps a second coin state replaying confirmed blocks one lag
-// behind, so membership proofs taken from it fold to the client's aggregate-verified root.
+// It replays confirmed blocks at height f = max(0, tip - AGG_LAG) and checks its coin-state root
+// against that block's header. It does not inspect or select aggregates itself: a light client
+// MUST verify the chain aggregate for the returned blockhash (or authenticate that header via a
+// verified history receipt) and fold membership proofs against the aggregate's attested state-root
+// public input, never against an unauthenticated header stateRoot or a node-reported root.
 //
 // This is the functional core: it depends only on ICoinState and the IConfirmedChain and
 // IDurableBlockSource seams, so it can be driven in isolation. FrontierFollower supplies the
@@ -67,15 +68,17 @@ public:
 
   int64_t Height() const { return m_height; }
   Health State() const { return m_health; }
+  // True when healthy and not blocked on a deferred startup reconciliation.
+  bool CanServe() const { return m_health == Health::Ok && !m_reconcile_deferred; }
   // True when the persisted cursor cannot be reconciled and the replica must be rebuilt.
   bool NeedsRebuild() const { return m_needs_rebuild; }
   // Height the follower cannot advance past for want of input, or -1.
   int64_t BlockedAt() const { return m_blocked_at; }
   uint64_t BlockedRounds() const { return m_blocked_rounds; }
 
-  // Returns a membership proof from the trailing state; false when stalled.
+  // Returns a membership proof from the trailing state; false when stalled or deferred.
   bool Prove(const uint8_t* commitment48, MembershipProof& out) const {
-    if (m_health != Health::Ok)
+    if (!CanServe())
       return false;
     return m_trailing.Prove(commitment48, out);
   }
@@ -86,8 +89,17 @@ public:
       return false;
     if (!EnsureReconciled())
       return false;
-    const int64_t target = std::max<int64_t>(0, m_chain.TipHeight() - m_lag);
     bool needs_final_ckpt = false;
+    // Revert off-branch positions by hash even if a tip change arrived without a matching OnReorg.
+    while (m_height > 0) {
+      uint256 active_hash{};
+      if (m_blocks.GetBlockHash(m_height, active_hash) && active_hash == m_cur_hash)
+        break;
+      if (!RevertOne())
+        return false;
+      needs_final_ckpt = true;
+    }
+    const int64_t target = std::max<int64_t>(0, m_chain.TipHeight() - m_lag);
     while (m_height > target) {
       if (!RevertOne())
         return false;
@@ -103,7 +115,7 @@ public:
       if (m_on_checkpoint)
         m_on_checkpoint(m_height, m_cur_hash);
     }
-    if (needs_final_ckpt && m_height > 0) {
+    if (needs_final_ckpt) {
       if (m_trailing.Checkpoint() != specie::ledger::CoinStateStatus::OK) {
         m_health = Health::Stalled;
         return false;
@@ -146,14 +158,20 @@ private:
   enum class Reconciled { Done, Defer, NeedRebuild };
 
   Reconciled Reconcile() {
+    if (m_height > m_chain.TipHeight())
+      return Reconciled::NeedRebuild;
     const Word engine_root = m_trailing.Root();
     Word hr{};
     if (!m_chain.GetStateRoot(m_height, hr))
       return Reconciled::Defer;
     if (hr == engine_root) {
-      if (m_height > 0 && m_cur_hash.IsNull()) {
+      if (m_height > 0) {
         uint256 bh{};
-        if (m_blocks.GetBlockHash(m_height, bh)) {
+        if (!m_blocks.GetBlockHash(m_height, bh))
+          return Reconciled::Defer;
+        if (!m_cur_hash.IsNull() && m_cur_hash != bh)
+          return Reconciled::NeedRebuild;
+        if (m_cur_hash.IsNull()) {
           m_cur_hash = bh;
           if (m_on_checkpoint)
             m_on_checkpoint(m_height, m_cur_hash);
@@ -186,11 +204,14 @@ private:
     switch (Reconcile()) {
     case Reconciled::Done:
       m_reconciled = true;
+      m_reconcile_deferred = false;
       return true;
     case Reconciled::Defer:
+      m_reconcile_deferred = true;
       return false;
     case Reconciled::NeedRebuild:
       m_needs_rebuild = true;
+      m_reconcile_deferred = false;
       m_health = Health::Stalled;
       return false;
     }
@@ -260,6 +281,7 @@ private:
   std::function<void(int64_t, const uint256&)> m_on_checkpoint;
   Health m_health{Health::Ok};
   bool m_reconciled{false};
+  bool m_reconcile_deferred{false};
   bool m_needs_rebuild{false};
   int64_t m_blocked_at{-1};
   uint64_t m_blocked_rounds{0};

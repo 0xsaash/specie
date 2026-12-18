@@ -559,8 +559,13 @@ int main() {
     const auto mature = cli.get_block(1 + REGTEST_MATURITY);
     Check(mature.matured_slots.size() == 1, "raw block scan returns the slot assigned to the matured coinbase");
     Check(cli.get_coin(ch).live, "get_coin sees the matured coin live (over HTTP)");
+    specie::wallet::WBlock blk0 = cli.get_block(0);
     specie::wallet::WBlock blk = cli.get_block(1);
+    specie::wallet::WBlock blk2 = cli.get_block(2);
     Check(blk.height == 1, "get_block(1) body-scan returns the block (height 1)");
+    Check(blk0.hash != specie::wallet::Hash{} && blk.prev_hash == blk0.hash,
+          "get_block(1).prev_hash links to get_block(0).hash");
+    Check(blk2.prev_hash == blk.hash, "get_block(2).prev_hash links to get_block(1).hash");
 
     bool bcast_rej = false;
     try {

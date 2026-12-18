@@ -48,6 +48,7 @@ struct WTx {
 struct WBlock {
   uint64_t height = 0;
   Hash hash{};
+  Hash prev_hash{};
   int64_t time = 0;
   int64_t mediantime = 0;
   std::vector<WTx> txs;

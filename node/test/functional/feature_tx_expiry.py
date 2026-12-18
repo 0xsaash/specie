@@ -3,12 +3,12 @@
 # Distributed under the MIT software license.
 """Functional test: native transaction expiry is enforced end to end on a real node (def:txexpiry).
 
-A spend is admissible only while it can still be mined (expiry_height > tip), and the coinbase
-sentinel expiry_height == 0 is never valid on a real transaction. The test probes the exact boundary
-with testmempoolaccept (which does not mutate the pool) and checks that sendrawtransaction fails
-with RPC error -26 and the stable token "tx-expired", which wallets rely on. It then pools spends
-expiring at tip+1 and tip+2, mines one block, and checks only the tip+1 spend left the pool, and
-that the tip+2 spend is minable in the block at its expiry height.
+A spend is admissible to the mempool only with enough expiry headroom (expiry_height >= tip + 6),
+and the coinbase sentinel expiry_height == 0 is never valid on a real transaction. The test probes
+the exact boundary with testmempoolaccept (which does not mutate the pool) and checks that
+sendrawtransaction fails with RPC error -26 and the stable token "tx-expired", which wallets rely on.
+It then pools spends expiring at tip+6 and tip+7, advances six blocks, and checks only the tip+6
+spend left the pool, while the tip+7 spend stays minable in the block at its expiry height.
 """
 import os
 import sys
@@ -47,8 +47,15 @@ class TxExpiryTest(SpecieTestFramework):
             txhex, _ = w.build_spend([coin1], [out], expiry=expiry)
             return node.testmempoolaccept([txhex])[0]
 
+        MIN_ADMISSION_EXPIRY = 6
         assert_equal(accept(tip + 100)["allowed"], True)
-        assert_equal(accept(tip + 1)["allowed"], True)
+        assert_equal(accept(tip + MIN_ADMISSION_EXPIRY)["allowed"], True)
+        r_short = accept(tip + MIN_ADMISSION_EXPIRY - 1)
+        assert_equal(r_short["allowed"], False)
+        assert_equal(r_short["reject-reason"], "tx-expired")
+        r_next = accept(tip + 1)
+        assert_equal(r_next["allowed"], False)
+        assert_equal(r_next["reject-reason"], "tx-expired")
         r = accept(tip)
         assert_equal(r["allowed"], False)
         assert_equal(r["reject-reason"], "tx-expired")
@@ -70,22 +77,23 @@ class TxExpiryTest(SpecieTestFramework):
 
         # Pooled spends leave the pool when a connected block brings the tip to their expiry
         # height, and a spend whose expiry equals the next block's height can still be mined in
-        # that block. The block that moves the tip carries only an unrelated spend.
-        a_hex, a_id = w.build_spend([coin1], [out], expiry=tip + 1)
-        b_hex, b_id = w.build_spend([coin2], [out2], expiry=tip + 2)
+        # that block. The blocks that move the tip carry only an unrelated spend or coinbases.
+        a_hex, a_id = w.build_spend([coin1], [out], expiry=tip + MIN_ADMISSION_EXPIRY)
+        b_hex, b_id = w.build_spend([coin2], [out2], expiry=tip + MIN_ADMISSION_EXPIRY + 1)
         c_hex, c_id = w.build_spend([coin3], [out3], expiry=tip + 100)
         assert_equal(node.sendrawtransaction(a_hex), a_id.hex())
         assert_equal(node.sendrawtransaction(b_hex), b_id.hex())
         assert_equal(node.sendrawtransaction(c_hex), c_id.hex())
         assert_equal(sorted(node.getrawmempool()), sorted([a_id.hex(), b_id.hex(), c_id.hex()]))
         node.generateblock(signer.owner.hex(), [c_id.hex()])
-        assert_equal(node.getblockcount(), tip + 1)
+        node.generatetoowner(signer.owner.hex(), MIN_ADMISSION_EXPIRY - 1)
+        assert_equal(node.getblockcount(), tip + MIN_ADMISSION_EXPIRY)
         assert_equal(node.getrawmempool(), [b_id.hex()])
         assert_equal(node.getcoin(coin1.commitment().hex())["live"], True)
         r = node.testmempoolaccept([a_hex])[0]
         assert_equal((r["allowed"], r["reject-reason"]), (False, "tx-expired"))
         node.generateblock(signer.owner.hex(), [b_id.hex()])
-        assert_equal(node.getblockcount(), tip + 2)
+        assert_equal(node.getblockcount(), tip + MIN_ADMISSION_EXPIRY + 1)
         mined = node.getblock(node.getbestblockhash(), 2)["tx"]
         assert_equal([t["txid"] for t in mined if "txid" in t], [b_id.hex()])
         assert_equal(node.getrawmempool(), [])
@@ -94,8 +102,8 @@ class TxExpiryTest(SpecieTestFramework):
         ok_hex, _ = w.build_spend([coin1], [out], expiry=tip + 100)
         assert node.sendrawtransaction(ok_hex) in node.getrawmempool(), "valid-expiry spend not pooled"
 
-        print("feature_tx_expiry OK: expired/sentinel rejected (tx-expired), boundary tip+1 accepted, "
-              "valid spend relays")
+        print("feature_tx_expiry OK: expired/short/sentinel rejected (tx-expired), "
+              "boundary tip+6 accepted, valid spend relays")
 
 
 if __name__ == "__main__":

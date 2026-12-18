@@ -108,11 +108,17 @@ Word LockWord(uint64_t a_lock);
 // Computes dig(tx), bound to the network id and the fork in force at height; false on error.
 bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Word& out);
 
+// Computes dig(tx) under explicit signing-domain limbs [N0, N1, D0, D1] (16 bits each).
+bool TxidWithDomain(const SpecieTransaction& tx, const uint32_t domain[4], Word& out);
+
 // Test-only: encodes input deletes then output inserts as a coin-state op batch.
 bool DeriveEffects(const SpecieTransaction& tx, std::vector<uint8_t>& out);
 
 // True iff every input signature verifies over dig(tx) under that input's owner.
 bool VerifyTxSignatures(const SpecieTransaction& tx, uint32_t network_id, uint64_t height);
+
+// True iff every input signature verifies over TxidWithDomain(tx, domain) under each input's owner.
+bool VerifyTxSignaturesWithDomain(const SpecieTransaction& tx, const uint32_t domain[4]);
 
 // A coinbase output; its salt is derived by consensus rather than carried on the wire.
 struct CoinbaseOutput {

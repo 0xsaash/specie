@@ -8,6 +8,7 @@
 // compromised sidecar is ignored once the chain is configured.
 #include <node/node_context.hpp>
 
+#include <anchor/anchor_watcher.h>
 #include <anchor/bitcoin_spv.h>
 #include <anchor/spv_chain.h>
 
@@ -17,6 +18,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <filesystem>
+#include <limits>
 #include <string>
 
 using namespace specie::spv;
@@ -112,6 +114,73 @@ BOOST_AUTO_TEST_CASE(an_unconfigured_node_derives_no_depth_and_takes_no_headers)
   BOOST_CHECK(!node->BtcAnchorDepth(a.Hash()).has_value());
   BOOST_CHECK(!node->BtcAnchorDepth(cp.Hash()).has_value());
   BOOST_CHECK_EQUAL(node->BtcAnchorTipHeight(), -1);
+  node.reset();
+  fs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(out_of_range_anchor_height_does_not_truncate_or_trigger_conflict) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "specie-btc-anchor-height-bounds";
+  fs::remove_all(dir);
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  node->SetAggproofEnforce(false);
+  BOOST_REQUIRE(node->MineTo(20));
+  BOOST_REQUIRE_EQUAL(node->Height(), 20);
+
+  const auto id5 = node->HeaderIdAtHeight(5);
+  BOOST_REQUIRE(id5.has_value());
+  BOOST_CHECK(node->AnchorIdHexAt(5).has_value());
+
+  const uint64_t wrapped_heights[] = {
+      (uint64_t{1} << 32) + 5,
+      uint64_t{1} << 32,
+      (uint64_t{1} << 63) + 5,
+      static_cast<uint64_t>(std::numeric_limits<int>::max()) + 1,
+      std::numeric_limits<uint64_t>::max(),
+  };
+  for (uint64_t h : wrapped_heights) {
+    BOOST_CHECK_MESSAGE(!node->HeaderIdAtHeight(h).has_value(),
+                        "HeaderIdAtHeight must reject out-of-range height " << h << " without truncating to int");
+    BOOST_CHECK_MESSAGE(!node->AnchorIdHexAt(h).has_value(), "AnchorIdHexAt must reject out-of-range height " << h);
+    BOOST_CHECK_MESSAGE(!node->RaiseFinalityFloor(h, *id5), "RaiseFinalityFloor must reject out-of-range height " << h);
+  }
+  BOOST_CHECK_EQUAL(node->FinalityFloor(), 0u);
+
+  // AnchorState::Observe wired to NodeContext::HeaderIdAtHeight must treat 2^32 + 5 as
+  // NotYetValidated, never as a Conflict against block 5.
+  specie::anchor::AnchorId bogus_id{};
+  bogus_id.fill(0xAB);
+  specie::anchor::AnchorState watcher(0, 6);
+  auto id_at = [&node](uint64_t h) { return node->HeaderIdAtHeight(h); };
+  for (uint64_t h : wrapped_heights) {
+    const specie::anchor::ObservedAnchor obs{specie::anchor::Anchor{h, bogus_id}, uint256{}, 100, 6};
+    const auto verdict = watcher.Observe(obs, id_at, 20);
+    BOOST_CHECK_MESSAGE(verdict == specie::anchor::Ingest::NotYetValidated,
+                        "out-of-range anchor height " << h << " must yield NotYetValidated, not Conflict");
+  }
+  BOOST_CHECK_EQUAL(watcher.FinalityFloor(), 0u);
+
+  // Configure a 6-deep Bitcoin SPV chain and check RaiseFinalityFloorForBtcAnchor rejects
+  // wrapped/high-bit heights while accepting the genuine height 5.
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const BtcHeader cp = MineRoot(uint256::FromHex(std::string(64, '0')).value(), Val(1), 1000000, pl);
+  node->ConfigureBtcAnchorChain(cp, 0, SpvChainParams{pl, 2016});
+  BtcHeader prev = cp;
+  BtcHeader anchor_hdr{};
+  for (int i = 0; i < 6; ++i) {
+    prev = MineRoot(prev.Hash(), Val(0xC0 + i), 1000600 + 600 * i, pl);
+    if (i == 0)
+      anchor_hdr = prev;
+    BOOST_REQUIRE_EQUAL(node->SubmitBtcHeaders({prev}), 1);
+  }
+  for (uint64_t h : wrapped_heights) {
+    BOOST_CHECK(!node->RaiseFinalityFloorForBtcAnchor(h, *id5, anchor_hdr.Hash(), 6));
+  }
+  BOOST_CHECK_EQUAL(node->FinalityFloor(), 0u);
+  BOOST_CHECK(node->RaiseFinalityFloorForBtcAnchor(5, *id5, anchor_hdr.Hash(), 6));
+  BOOST_CHECK_EQUAL(node->FinalityFloor(), 5u);
+
   node.reset();
   fs::remove_all(dir);
 }

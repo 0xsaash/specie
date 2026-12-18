@@ -282,4 +282,116 @@ BOOST_AUTO_TEST_CASE(an_uncovered_block_is_not_admitted_as_a_candidate) {
   BOOST_CHECK_MESSAGE(listed, "a coverage re-run admits it once covered");
 }
 
+BOOST_AUTO_TEST_CASE(reconsider_coverage_skips_historical_blocks_below_tip) {
+  CsmHarness h;
+  ::CBlockIndex* tip = h.BuildBranch(h.genesis_hash, h.base_time, 15, 10);
+  h.Activate();
+  BOOST_REQUIRE(h.Tip() == tip);
+
+  bool allow_new = false;
+  int gate_calls = 0;
+  h.csm->SetCoverageGate([&](const ::CBlockIndex&) {
+    ++gate_calls;
+    return allow_new;
+  });
+
+  // With nothing pending coverage, ReconsiderCoverage must not scan historical blocks below tip.
+  h.csm->ReconsiderCoverage();
+  BOOST_CHECK_EQUAL(gate_calls, 0);
+
+  // Add one uncovered extension block; it enters the pending set with a single gate check.
+  ::CBlockIndex* next = h.Accept(CsmHeader(tip->GetBlockHash(), tip->GetBlockTime() + 600, 99, h.powbits));
+  BOOST_REQUIRE(next);
+  BOOST_CHECK_EQUAL(gate_calls, 1);
+  h.Activate();
+  BOOST_CHECK(h.Tip() == tip);
+
+  // Once covered, ReconsiderCoverage checks only the pending block, not the 15 below tip.
+  allow_new = true;
+  gate_calls = 0;
+  h.csm->ReconsiderCoverage();
+  BOOST_CHECK_EQUAL(gate_calls, 1);
+  h.Activate();
+  BOOST_CHECK(h.Tip() == next);
+}
+
+BOOST_AUTO_TEST_CASE(mid_reorg_total_verifier_outage_still_reconnects_latched_old_tip) {
+  CsmHarness h;
+
+  std::set<const ::CBlockIndex*> aset;
+  bool track_a_calls = false;
+  int gate_calls_on_a = 0;
+  bool outage_armed = false;
+  const ::CBlockIndex* a_tip = nullptr;
+  specie::chainstate::ChainstateManager* csm = h.csm.get();
+
+  h.csm->SetCoverageGate([&](const ::CBlockIndex& idx) {
+    if (track_a_calls && aset.count(&idx))
+      ++gate_calls_on_a;
+    // Once armed, simulate a total verifier outage as soon as the reorg unwinds off a_tip:
+    // every live gate query (for both A and B) returns false.
+    if (outage_armed && csm->GetTip() != a_tip)
+      return false;
+    return true;
+  });
+
+  a_tip = h.BuildBranch(h.genesis_hash, h.base_time, 2, 10);
+  for (const ::CBlockIndex* p = a_tip; p && p->GetBlockHash() != h.genesis_hash; p = p->pprev)
+    aset.insert(p);
+  h.Activate();
+  BOOST_REQUIRE_MESSAGE(h.Tip() == a_tip, "branch A connects while covered");
+
+  ::CBlockIndex* b_tip = h.BuildBranch(h.genesis_hash, h.base_time + 100, 4, 20);
+  BOOST_REQUIRE(b_tip->nChainWork > a_tip->nChainWork);
+
+  track_a_calls = true;
+  outage_armed = true;
+  h.Activate();
+
+  BOOST_CHECK_MESSAGE(
+      h.Tip() == a_tip,
+      "coverage latched at connect must reconnect the prior tip even when the live gate fails for every block; got @ "
+          << (h.Tip() ? (int)h.Tip()->nHeight : -1) << ", expected A2 @ " << (int)a_tip->nHeight);
+  BOOST_CHECK_EQUAL(gate_calls_on_a, 0);
+
+  outage_armed = false;
+  h.Activate();
+  BOOST_CHECK_MESSAGE(h.Tip() == b_tip, "once the outage clears a plain activation adopts the heavier branch B");
+}
+
+BOOST_AUTO_TEST_CASE(recovery_relatches_active_chain_against_mid_reorg_outage) {
+  CsmHarness h;
+
+  ::CBlockIndex* a_tip = h.BuildBranch(h.genesis_hash, h.base_time, 2, 10);
+  h.Activate();
+  BOOST_REQUIRE(h.Tip() == a_tip);
+
+  // Simulate post-restart re-seeding: SeedCandidatesAfterRecovery clears and rebuilds latches
+  // from the active chain.
+  {
+    LOCK(::cs_main);
+    h.csm->SeedCandidatesAfterRecovery();
+  }
+
+  bool outage_armed = false;
+  specie::chainstate::ChainstateManager* csm = h.csm.get();
+  h.csm->SetCoverageGate([&](const ::CBlockIndex&) {
+    if (outage_armed && csm->GetTip() != a_tip)
+      return false;
+    return true;
+  });
+
+  ::CBlockIndex* b_tip = h.BuildBranch(h.genesis_hash, h.base_time + 100, 4, 20);
+  BOOST_REQUIRE(b_tip->nChainWork > a_tip->nChainWork);
+
+  outage_armed = true;
+  h.Activate();
+  BOOST_CHECK_MESSAGE(h.Tip() == a_tip,
+                      "recovered active chain stays latched so a post-restart mid-reorg outage reconnects A2");
+
+  outage_armed = false;
+  h.Activate();
+  BOOST_CHECK(h.Tip() == b_tip);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

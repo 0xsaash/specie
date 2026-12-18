@@ -575,26 +575,203 @@ BOOST_AUTO_TEST_CASE(a_counted_bodyless_block_is_dropped_by_selection_never_cond
   BOOST_REQUIRE(bh.Deserialize(sb->data(), CBlockHeader::HEADER_SIZE));
   const uint256 self = bh.GetHash();
 
-  node.Bodies().TestSetFailWrites(true);
-  BOOST_REQUIRE_EQUAL(static_cast<int>(node.SubmitBlock(*sb)), static_cast<int>(Outcome::SYSTEM_ERROR));
-  node.Bodies().TestSetFailWrites(false);
+  {
+    LOCK(::cs_main);
+    specie::validation::ValidationState st;
+    ::CBlockIndex* pi = node.Chainstate().AcceptBlockHeader(bh, st);
+    BOOST_REQUIRE(pi != nullptr);
+    node.Chainstate().ReceivedBlockTransactions(pi, 1);
+    node.Chainstate().AddTipCandidate(pi);
+  }
   BOOST_REQUIRE_EQUAL(node.Height(), 0);
 
-  node.SubmitBlock(*gb);
+  BOOST_REQUIRE_EQUAL(static_cast<int>(node.SubmitBlock(*gb)), static_cast<int>(Outcome::CONNECTED));
   BOOST_REQUIRE_EQUAL(node.Height(), 1);
 
   CBlockHeader gh;
   BOOST_REQUIRE(gh.Deserialize(gb->data(), CBlockHeader::HEADER_SIZE));
-  LOCK(::cs_main);
-  BOOST_REQUIRE_MESSAGE(node.Chainstate().GetTip() && node.Chainstate().GetTip()->GetBlockHash() == gh.GetHash(),
-                        "the healthy sibling is the tip — the bodyless block never displaced it");
-  const ::CBlockIndex* pi = node.Chainstate().LookupBlockIndex(self);
-  BOOST_REQUIRE_MESSAGE(pi != nullptr, "the bodyless block is indexed (it was received)");
-  BOOST_REQUIRE_MESSAGE(
-      pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA),
-      "precondition (non-vacuous): the block is COUNTED (nTx) but genuinely BODYLESS (write faulted)");
-  BOOST_CHECK_MESSAGE(!(pi->nStatus & BLOCK_FAILED_VALID),
-                      "a counted-bodyless block must NEVER be connected as an empty body and durably condemned");
+  {
+    LOCK(::cs_main);
+    BOOST_REQUIRE_MESSAGE(node.Chainstate().GetTip() && node.Chainstate().GetTip()->GetBlockHash() == gh.GetHash(),
+                          "the healthy sibling is the tip — the bodyless block never displaced it");
+    const ::CBlockIndex* pi = node.Chainstate().LookupBlockIndex(self);
+    BOOST_REQUIRE_MESSAGE(pi != nullptr, "the bodyless block is indexed (it was received)");
+    BOOST_REQUIRE_MESSAGE(pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA),
+                          "precondition (non-vacuous): the block is COUNTED (nTx) but genuinely BODYLESS");
+    BOOST_CHECK_MESSAGE(!(pi->nStatus & BLOCK_FAILED_VALID),
+                        "a counted-bodyless block must NEVER be connected as an empty body and durably condemned");
+  }
+
+  // A disk-write failure during SubmitBlock leaves the block counted-bodyless without condemning
+  // it, latches a fatal error, and refuses subsequent submissions on the halted node.
+  const sfs::path io_dir = sfs::temp_directory_path() / "specie-bodyless-tripwire-iofail";
+  sfs::remove_all(io_dir);
+  specie::node::NodeContext io_node(*params, io_dir);
+  BOOST_REQUIRE(io_node.Startup());
+  {
+    LOCK(::cs_main);
+    io_node.Chainstate().TestSetSkipPoWChecks(true);
+  }
+  io_node.Bodies().TestSetFailWrites(true);
+  BOOST_REQUIRE_EQUAL(static_cast<int>(io_node.SubmitBlock(*sb)), static_cast<int>(Outcome::SYSTEM_ERROR));
+  io_node.Bodies().TestSetFailWrites(false);
+  BOOST_CHECK(io_node.HadFatalError());
+  BOOST_CHECK_EQUAL(io_node.Height(), 0);
+  BOOST_CHECK_EQUAL(static_cast<int>(io_node.SubmitBlock(*gb)), static_cast<int>(Outcome::SYSTEM_ERROR));
+  BOOST_CHECK_EQUAL(io_node.Height(), 0);
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* pi = io_node.Chainstate().LookupBlockIndex(self);
+    BOOST_REQUIRE(pi != nullptr);
+    BOOST_CHECK(pi->HaveNumChainTxs() && !(pi->nStatus & BLOCK_HAVE_DATA));
+    BOOST_CHECK(!(pi->nStatus & BLOCK_FAILED_VALID));
+  }
+
+  sfs::remove_all(io_dir);
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(unannounced_bad_sig_block_is_cached_and_not_reverified) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-unannounced-badsig-cache";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 1;
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+  {
+    LOCK(::cs_main);
+    node.Chainstate().TestSetSkipPoWChecks(true);
+  }
+
+  specie::tx::BlockBody bb;
+  bb.coinbase.push_back({0, owner});
+  specie::tx::SpecieTransaction tx;
+  tx.inputs.push_back({50'000'000, owner, {}, std::vector<uint8_t>(7192, 0xAB)});
+  tx.outputs.push_back({0, owner, {}});
+  bb.txs.push_back(std::move(tx));
+  const auto body = specie::tx::SerializeBlockBody(bb);
+
+  auto tmpl = node.AssembleTemplateBlockBytes(owner);
+  BOOST_REQUIRE(tmpl && tmpl->size() > CBlockHeader::HEADER_SIZE);
+  CBlockHeader hdr;
+  BOOST_REQUIRE(hdr.Deserialize(tmpl->data(), CBlockHeader::HEADER_SIZE));
+  const auto pr = specie::ledger::ComputePayloadRoot(bb);
+  std::memcpy(hdr.payloadRoot.begin(), pr.data(), 32);
+  const uint256 self = hdr.GetHash();
+
+  const auto hs = hdr.Serialize();
+  std::vector<uint8_t> block_bytes(hs.begin(), hs.end());
+  block_bytes.insert(block_bytes.end(), body.begin(), body.end());
+
+  // Submit directly without pre-announcing the header via AcceptBlockHeader.
+  BOOST_CHECK_EQUAL(node.SubmitSigVerifyCount(), 0u);
+  BOOST_CHECK(node.SubmitBlock(block_bytes) == Outcome::INVALID);
+  BOOST_CHECK_EQUAL(node.SubmitSigVerifyCount(), 1u);
+  BOOST_CHECK_EQUAL(node.Height(), 0);
+  {
+    LOCK(::cs_main);
+    BOOST_CHECK(node.Chainstate().LookupBlockIndex(self) == nullptr);
+    BOOST_CHECK(node.Chainstate().IsPreIndexRejected(self));
+    BOOST_CHECK_EQUAL(node.Chainstate().DebugPreIndexRejectCount(), 1u);
+  }
+
+  // Resubmission hits the pre-index reject cache without re-running signature verification.
+  BOOST_CHECK(node.SubmitBlock(block_bytes) == Outcome::CACHED_INVALID);
+  BOOST_CHECK_EQUAL(node.SubmitSigVerifyCount(), 1u);
+
+  // Header-only re-announcement of the same hash is also rejected as cached-invalid.
+  {
+    LOCK(::cs_main);
+    specie::validation::ValidationState st;
+    BOOST_CHECK(node.Chainstate().AcceptBlockHeader(hdr, st) == nullptr);
+    BOOST_CHECK(st.GetRejectClass() == specie::validation::ValidationState::RejectClass::CACHED_INVALID);
+    // ReconsiderBlock clears the unindexed reject entry while still returning false for unindexed.
+    BOOST_CHECK(!node.Chainstate().ReconsiderBlock(self));
+    BOOST_CHECK(!node.Chainstate().IsPreIndexRejected(self));
+    BOOST_CHECK_EQUAL(node.Chainstate().DebugPreIndexRejectCount(), 0u);
+  }
+
+  // After clearing, a fresh submission verifies once again and re-populates the cache.
+  BOOST_CHECK(node.SubmitBlock(block_bytes) == Outcome::INVALID);
+  BOOST_CHECK_EQUAL(node.SubmitSigVerifyCount(), 2u);
+  BOOST_CHECK(node.SubmitBlock(block_bytes) == Outcome::CACHED_INVALID);
+  BOOST_CHECK_EQUAL(node.SubmitSigVerifyCount(), 2u);
+
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(payload_root_mismatch_does_not_poison_preindex_reject_cache) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-payload-mismatch-no-poison";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 1;
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+  {
+    LOCK(::cs_main);
+    node.Chainstate().TestSetSkipPoWChecks(true);
+  }
+
+  auto tmpl = node.AssembleTemplateBlockBytes(owner);
+  BOOST_REQUIRE(tmpl && tmpl->size() > CBlockHeader::HEADER_SIZE);
+  CBlockHeader hdr;
+  BOOST_REQUIRE(hdr.Deserialize(tmpl->data(), CBlockHeader::HEADER_SIZE));
+  const uint256 self = hdr.GetHash();
+
+  // Pair the valid header with a different valid-syntax body whose payloadRoot mismatches.
+  specie::tx::BlockBody wrong_bb;
+  specie::tx::Word other_owner = owner;
+  other_owner[0] = 2;
+  wrong_bb.coinbase.push_back({specie::tx::Emission(1), other_owner});
+  const auto wrong_body = specie::tx::SerializeBlockBody(wrong_bb);
+  std::vector<uint8_t> poisoned(tmpl->begin(), tmpl->begin() + CBlockHeader::HEADER_SIZE);
+  poisoned.insert(poisoned.end(), wrong_body.begin(), wrong_body.end());
+
+  BOOST_CHECK(node.SubmitBlock(poisoned) == Outcome::INVALID);
+  BOOST_CHECK_EQUAL(node.SubmitSigVerifyCount(), 0u);
+  {
+    LOCK(::cs_main);
+    BOOST_CHECK(!node.Chainstate().IsPreIndexRejected(self));
+    BOOST_CHECK_EQUAL(node.Chainstate().DebugPreIndexRejectCount(), 0u);
+  }
+
+  // Submitting the genuine block with the same header still connects cleanly.
+  BOOST_CHECK(node.SubmitBlock(*tmpl) == Outcome::CONNECTED);
+  BOOST_CHECK_EQUAL(node.Height(), 1);
+
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(preindex_reject_cache_evicts_fifo_at_cap) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-preindex-reject-cap";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+
+  const size_t cap = specie::chainstate::ChainstateManager::kMaxPreIndexRejects;
+  const size_t extra = 8;
+  auto make_hash = [](size_t i) {
+    uint256 h;
+    std::memset(h.data(), 0, 32);
+    const uint64_t v = static_cast<uint64_t>(i + 1);
+    std::memcpy(h.data(), &v, sizeof(v));
+    return h;
+  };
+
+  {
+    LOCK(::cs_main);
+    for (size_t i = 0; i < cap + extra; ++i) {
+      BOOST_REQUIRE(node.Chainstate().MarkHeaderFailedOnStructuralReject(make_hash(i)));
+    }
+    BOOST_CHECK_EQUAL(node.Chainstate().DebugPreIndexRejectCount(), cap);
+    for (size_t i = 0; i < extra; ++i)
+      BOOST_CHECK(!node.Chainstate().IsPreIndexRejected(make_hash(i)));
+    for (size_t i = extra; i < cap + extra; ++i)
+      BOOST_CHECK(node.Chainstate().IsPreIndexRejected(make_hash(i)));
+  }
 
   sfs::remove_all(dir);
 }

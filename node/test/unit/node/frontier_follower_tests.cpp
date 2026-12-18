@@ -649,4 +649,45 @@ BOOST_AUTO_TEST_CASE(a_throw_during_a_drive_is_contained_status_stays_readable) 
   BOOST_CHECK(fol.ServeMembership(Commitment(5).data(), p, h) == FrontierFollower::ProofOutcome::Stalled);
 }
 
+BOOST_AUTO_TEST_CASE(restart_with_tip_below_checkpoint_rebuilds_onto_active_chain) {
+  FakeChain chain;
+  TempDir dir("specie_frontier_follower_tip_below_ckpt");
+  {
+    FrontierFollower fol(dir.p, LAG, ReadsFor(chain));
+    for (uint32_t c = 1; c <= 25; ++c)
+      chain.Extend(c);
+    fol.OnConnect();
+    BOOST_REQUIRE_EQUAL(fol.Height(), 19);
+    BOOST_REQUIRE(fol.Healthy());
+    MembershipProof p15;
+    int64_t h15 = -1;
+    BOOST_REQUIRE(fol.ServeMembership(Commitment(15).data(), p15, h15) == FrontierFollower::ProofOutcome::Ok);
+    BOOST_REQUIRE(p15.present);
+  }
+
+  // Rewind the chain below the persisted checkpoint (19) before restarting the follower.
+  chain.RewindTo(12);
+  FrontierFollower fol(dir.p, LAG, ReadsFor(chain));
+  fol.OnConnect();
+
+  const auto st = fol.GetStatus();
+  BOOST_CHECK(st.healthy);
+  BOOST_CHECK_EQUAL(st.height, 6);
+  BOOST_CHECK(st.has_root);
+  BOOST_CHECK(st.root == chain.roots[6]);
+
+  MembershipProof p5;
+  int64_t h5 = -1;
+  BOOST_REQUIRE(fol.ServeMembership(Commitment(5).data(), p5, h5) == FrontierFollower::ProofOutcome::Ok);
+  BOOST_CHECK(p5.present);
+  BOOST_CHECK_EQUAL(h5, 6);
+  BOOST_CHECK(Fold(p5) == specie::ledger::WordFromBytes(chain.roots[6].data()));
+
+  MembershipProof p15;
+  int64_t h15 = -1;
+  BOOST_REQUIRE(fol.ServeMembership(Commitment(15).data(), p15, h15) == FrontierFollower::ProofOutcome::Ok);
+  BOOST_CHECK_MESSAGE(!p15.present, "invalidated-branch coin must not be served after restart below checkpoint");
+  BOOST_CHECK_EQUAL(h15, 6);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

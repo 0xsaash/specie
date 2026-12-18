@@ -179,4 +179,85 @@ BOOST_AUTO_TEST_CASE(disconnect_tip_reconciles_the_frontier_follower) {
   fs::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(submit_block_invalid_child_runs_reorg_effects_when_parent_activates) {
+  const fs::path base = fs::temp_directory_path() / "specie-submit-invalid-child-reorg";
+  fs::remove_all(base);
+
+  specie::consensus::fold::MockAggregateVerifier verifier;
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+
+  specie::node::NodeContext node(*params, base / "node");
+  node.SetServeMembership(true);
+  BOOST_REQUIRE(node.Startup());
+  BOOST_REQUIRE(node.Frontier());
+  node.SetAggregateVerifier(&verifier);
+  node.SetAggproofEnforce(true);
+
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+  // Build the ramp (1..LAG), P1 (LAG+1), and invalid child X (LAG+2) with real PoW on a scratch
+  // node, then replay 1..LAG onto the node under test.
+  specie::node::NodeContext scratch(*params, base / "scratch");
+  BOOST_REQUIRE(scratch.Startup());
+  scratch.SetAggproofEnforce(false);
+  for (int h = 1; h <= LAG; ++h) {
+    auto b = scratch.AssembleTemplateBlockBytes(Owner());
+    BOOST_REQUIRE(b.has_value());
+    GrindTemplate(*b);
+    BOOST_REQUIRE(scratch.SubmitBlock(*b) == O::CONNECTED);
+    BOOST_REQUIRE(node.SubmitBlock(*b) == O::CONNECTED);
+  }
+  BOOST_REQUIRE_EQUAL(node.Height(), LAG);
+  BOOST_REQUIRE_EQUAL(node.Frontier()->Height(), 0);
+
+  auto p1 = scratch.AssembleTemplateBlockBytes(Owner());
+  BOOST_REQUIRE(p1.has_value());
+  GrindTemplate(*p1);
+  BOOST_REQUIRE(scratch.SubmitBlock(*p1) == O::CONNECTED);
+
+  auto x = scratch.AssembleTemplateBlockBytes(Owner());
+  BOOST_REQUIRE(x.has_value());
+  BOOST_REQUIRE(x->size() > 80 + 48);
+  (*x)[80] ^= 0xFF;
+  GrindTemplate(*x);
+
+  CBlockHeader p1_hdr, x_hdr;
+  BOOST_REQUIRE(p1_hdr.Deserialize(p1->data(), CBlockHeader::HEADER_SIZE));
+  BOOST_REQUIRE(x_hdr.Deserialize(x->data(), CBlockHeader::HEADER_SIZE));
+
+  BOOST_REQUIRE(node.SubmitBlock(*p1) == O::AGG_PENDING);
+  BOOST_REQUIRE_EQUAL(node.Height(), LAG);
+
+  const auto groot = specie::consensus::RGenesisStateRootBytes();
+  const std::vector<uint8_t> gid = Reversed(FromHex(*node.BlockHashAtHeightHex(0)));
+  auto commit_mock_agg = [&](int h) {
+    const std::string disp = *node.BlockHashAtHeightHex(h);
+    const auto info = node.GetBlockHeaderInfo(disp);
+    BOOST_REQUIRE(info.found);
+    const auto sentinel = specie::consensus::fold::MockAggregateSentinel(FromHex(info.header_hex), groot, gid);
+    const std::vector<uint8_t> agg(sentinel.begin(), sentinel.end());
+    BOOST_REQUIRE(node.CommitAggregate(IdFromDisplayHex(disp), agg));
+  };
+  // Commit aggregates for A@1 and A@2 without activating (simulates the producer commit window).
+  commit_mock_agg(1);
+  commit_mock_agg(2);
+  BOOST_REQUIRE_EQUAL(node.Height(), LAG);
+
+  const std::size_t indexed_before = node.IndexedBlockCount();
+  const O res = node.SubmitBlock(*x);
+  BOOST_CHECK_MESSAGE(res == O::INVALID,
+                      "child X with corrupt stateRoot must return INVALID (got " << static_cast<int>(res) << ")");
+  BOOST_CHECK_EQUAL(node.Height(), LAG + 1);
+  BOOST_CHECK_EQUAL(node.BestBlockHashHex(), p1_hdr.GetHash().ToString());
+  BOOST_CHECK_MESSAGE(node.IndexedBlockCount() == indexed_before + 1,
+                      "SubmitBlock returning INVALID after moving the tip to P1 must still run UpdateForReorg "
+                      "(session index "
+                          << indexed_before << " -> " << node.IndexedBlockCount() << ")");
+  BOOST_CHECK_MESSAGE(node.Frontier()->Height() == 1,
+                      "frontier follower must advance when SubmitBlock moves the tip before returning INVALID");
+
+  node.SetAggregateVerifier(nullptr);
+  node.SetServeMembership(false);
+  fs::remove_all(base);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

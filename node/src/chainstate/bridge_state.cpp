@@ -82,9 +82,10 @@ bool GetU64(std::istream& i, uint64_t& v) {
   return true;
 }
 bool GetW(std::istream& i, W12& w) {
-  for (auto& limb : w)
-    if (!GetU32(i, limb))
+  for (auto& limb : w) {
+    if (!GetU32(i, limb) || limb >= specie_core::KB::P)
       return false;
+  }
   return true;
 }
 
@@ -244,6 +245,7 @@ bool BridgeState::LoadSnapshotBlob(std::span<const uint8_t> blob) {
   return Decode(blob);
 }
 
+#ifdef SPECIE_TEST_SEAMS
 bool BridgeState::ReplaceSnapshotForTest(const Word& block_hash, std::vector<uint8_t> blob) {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
     if (it->first == block_hash) {
@@ -253,6 +255,7 @@ bool BridgeState::ReplaceSnapshotForTest(const Word& block_hash, std::vector<uin
   }
   return false;
 }
+#endif
 
 bool BridgeState::RestoreTo(const Word& block_hash) {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
@@ -273,48 +276,52 @@ bool BridgeState::Persist(uint64_t height, std::span<const uint8_t> block_hash32
   if (block_hash32.size() != 32)
     return false;
 
-  const std::filesystem::path final_path = *m_dir / kFile;
-  const std::filesystem::path tmp_path = *m_dir / (std::string(kFile) + ".tmp");
-  {
-    std::ofstream f(tmp_path, std::ios::binary | std::ios::trunc);
-    if (!f)
-      return false;
+  try {
+    const std::filesystem::path final_path = *m_dir / kFile;
+    const std::filesystem::path tmp_path = *m_dir / (std::string(kFile) + ".tmp");
+    {
+      std::ofstream f(tmp_path, std::ios::binary | std::ios::trunc);
+      if (!f)
+        return false;
 
-    std::ostringstream h(std::ios::binary);
-    PutU32(h, kFileMagic);
-    PutU32(h, kFileVersion);
-    PutU64(h, height);
-    h.write(reinterpret_cast<const char*>(block_hash32.data()), 32);
-    const specie::tx::Word root = BridgeStateRoot();
-    h.write(reinterpret_cast<const char*>(root.data()), static_cast<std::streamsize>(root.size()));
-    const std::string hdr = h.str();
-    f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+      std::ostringstream h(std::ios::binary);
+      PutU32(h, kFileMagic);
+      PutU32(h, kFileVersion);
+      PutU64(h, height);
+      h.write(reinterpret_cast<const char*>(block_hash32.data()), 32);
+      const specie::tx::Word root = BridgeStateRoot();
+      h.write(reinterpret_cast<const char*>(root.data()), static_cast<std::streamsize>(root.size()));
+      const std::string hdr = h.str();
+      f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
 
-    const std::vector<uint8_t> blob = Encode();
-    f.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
-    f.flush();
-    if (!f)
-      return false;
-  }
-  {
-    FILE* fp = std::fopen(tmp_path.c_str(), "rb");
-    if (!fp)
-      return false;
-    if (!FileCommit(fp)) {
-      std::fclose(fp);
-      return false;
+      const std::vector<uint8_t> blob = Encode();
+      f.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
+      f.flush();
+      if (!f)
+        return false;
     }
-    std::fclose(fp);
-  }
-  specie::storage::MaybeKill("bridge_persist_pre_rename");
+    {
+      FILE* fp = std::fopen(tmp_path.c_str(), "rb");
+      if (!fp)
+        return false;
+      if (!FileCommit(fp)) {
+        std::fclose(fp);
+        return false;
+      }
+      std::fclose(fp);
+    }
+    specie::storage::MaybeKill("bridge_persist_pre_rename");
 
-  std::error_code ec;
-  std::filesystem::rename(tmp_path, final_path, ec);
-  specie::storage::MaybeKill("bridge_persist_post_rename");
-  if (ec)
+    std::error_code ec;
+    std::filesystem::rename(tmp_path, final_path, ec);
+    specie::storage::MaybeKill("bridge_persist_post_rename");
+    if (ec)
+      return false;
+    DirectoryCommit(*m_dir);
+    return true;
+  } catch (...) {
     return false;
-  DirectoryCommit(*m_dir);
-  return true;
+  }
 }
 
 bool BridgeState::LoadBound(Binding& out) {
@@ -359,7 +366,7 @@ bool BridgeState::LoadBound(Binding& out) {
   if (!Decode(std::span<const uint8_t>(raw.data() + o, raw.size() - o)))
     return false;
 
-  if (BridgeStateRoot() != out.bridge_root) {
+  if (BridgeStateRoot() != out.bridge_root || !HasCompleteRegWords()) {
     Reset();
     out = Binding{};
     return false;
@@ -382,8 +389,13 @@ bool BridgeState::Decode(std::span<const uint8_t> blob) {
   reg.leaves.clear();
   nul.leaves.clear();
 
+  static constexpr uint64_t kMaxRegistryLeaves = 1ULL << specie_core::RegistryTree::DEPTH;
+  static constexpr uint64_t kMaxNullifierLeaves = 1ULL << specie_core::NullifierTree::DEPTH;
+
   uint64_t n = 0;
   if (!GetU64(f, reg.H) || !GetU64(f, n))
+    return false;
+  if (reg.H < 1 || reg.H > kMaxRegistryLeaves || n != reg.H)
     return false;
   for (uint64_t k = 0; k < n; ++k) {
     uint64_t idx = 0;
@@ -392,17 +404,28 @@ bool BridgeState::Decode(std::span<const uint8_t> blob) {
       return false;
     if (!GetU32(f, e.mono) || !GetU64(f, e.balance) || !GetU64(f, e.next_index) || !GetW(f, e.next_value))
       return false;
+    if (idx >= reg.H || e.next_index >= reg.H || reg.leaves.count(idx) != 0)
+      return false;
     reg.leaves[idx] = e;
   }
+  if (reg.leaves.size() != reg.H || reg.leaves.at(0).chain_id != specie_core::W12ZERO)
+    return false;
+
   if (!GetU64(f, nul.H) || !GetU64(f, n))
+    return false;
+  if (nul.H < 1 || nul.H > kMaxNullifierLeaves || n != nul.H)
     return false;
   for (uint64_t k = 0; k < n; ++k) {
     uint64_t idx = 0;
     specie_core::NullifierTree::Leaf l;
     if (!GetU64(f, idx) || !GetW(f, l.v) || !GetU64(f, l.next_index) || !GetW(f, l.next_value))
       return false;
+    if (idx >= nul.H || l.next_index >= nul.H || nul.leaves.count(idx) != 0)
+      return false;
     nul.leaves[idx] = l;
   }
+  if (nul.leaves.size() != nul.H || nul.leaves.at(0).v != specie_core::W12ZERO)
+    return false;
 
   std::map<Word, RegParams> rw;
   uint64_t nrw = 0;
@@ -448,6 +471,20 @@ std::optional<BridgeState::RegWords> BridgeState::RegWordsFor(const Word& chain_
   if (it == m_reg_words.end())
     return std::nullopt;
   return RegWords{it->second.release_vk_commit, it->second.burn_contract};
+}
+
+bool BridgeState::HasCompleteRegWords() const {
+  if (m_registry.leaves.size() < 1)
+    return false;
+  if (m_reg_words.size() + 1 != m_registry.leaves.size())
+    return false;
+  for (const auto& [idx, entry] : m_registry.leaves) {
+    if (idx == 0)
+      continue;
+    if (m_reg_words.find(ToWord(entry.chain_id)) == m_reg_words.end())
+      return false;
+  }
+  return true;
 }
 
 std::optional<BridgeState::Word> BridgeState::AnchorFor(const Word& chain_id) const {

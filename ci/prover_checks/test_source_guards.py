@@ -30,6 +30,16 @@ WORD_OFFSET = re.compile(
 )
 DECIDES = re.compile(r"\breturn None\b|\breturn \{[^}]*\bNone\b")
 RECORDS = re.compile(r"fold_reject_at|record_refusal")
+WEAK_HEIGHT_CALL = re.compile(r"\bc_bind_height_limbs_field_only_for_test\s*\(")
+WEAK_HEIGHT_INLINE = re.compile(
+    r"PI_HEIGHT[\s\S]{0,300}?(?:mul_add\([^;]*two16|two16[^;]*mul_add)"
+    r"|(?:1\s*<<\s*16|65536)[\s\S]{0,300}?PI_HEIGHT[\s\S]{0,200}?mul_add"
+)
+LEGACY_CANONICITY_BUILDERS = (
+    "build_cyclic_ivc_transition_bridge_n12",
+    "build_cyclic_ivc_transition_n12",
+    "build_cyclic_ivc_canonicity_direct",
+)
 
 
 def unbounded_allocations(source):
@@ -63,6 +73,19 @@ def unnamed_refusals(source):
         if not RECORDS.search("\n".join(lines[max(0, index - 6):index + 2])):
             silent.append(f"{index + 1}: {line.strip()[:90]}")
     return checked, silent
+
+
+def weak_height_bindings(source):
+    """Detect both named and inline modulo-p field-only PI_HEIGHT reconstructions."""
+    stripped = "\n".join(l.split("//")[0] for l in source.splitlines())
+    hits = []
+    for m in WEAK_HEIGHT_CALL.finditer(stripped):
+        line_no = stripped[:m.start()].count("\n") + 1
+        hits.append(f"{line_no}: named field-only height twin")
+    for m in WEAK_HEIGHT_INLINE.finditer(stripped):
+        line_no = stripped[:m.start()].count("\n") + 1
+        hits.append(f"{line_no}: inline field-only PI_HEIGHT reconstruction")
+    return hits
 
 
 class SourceGuards(unittest.TestCase):
@@ -148,6 +171,95 @@ class SourceGuards(unittest.TestCase):
     def test_refusal_control(self):
         self.assertEqual((1, ["2: return None;"]), unnamed_refusals("fn f() {\nreturn None;\n}"))
         self.assertEqual((1, []), unnamed_refusals("fn f() {\nfold_reject_at(line!());\nreturn None;\n}"))
+
+    def test_production_fold_has_no_weak_height_binding(self):
+        fold_src = ROOT / "prover/fold/specie-fold/src"
+        canon = (fold_src / "canonicity.rs").read_text()
+        classed = canon.split("pub fn build_cyclic_ivc_canonicity_classed(", 1)[1]
+        self.assertEqual([], weak_height_bindings(classed), "production classed step has weak height binding")
+        for rel in ("fold_core.rs", "prove.rs", "vk.rs", "pipeline.rs", "abi.rs"):
+            self.assertEqual([], weak_height_bindings((fold_src / rel).read_text()), rel)
+        # The three legacy unclassed builders in canonicity.rs (and vk::derive_fold_fixed_point,
+        # which wraps the direct demo builder) carry inline field-only height copies; ensure no
+        # production fold module calls any of them.
+        prod_only = ("fold_core.rs", "prove.rs", "pipeline.rs", "abi.rs")
+        for rel in prod_only:
+            text = "\n".join(l.split("//")[0] for l in (fold_src / rel).read_text().splitlines())
+            for legacy in LEGACY_CANONICITY_BUILDERS + ("derive_fold_fixed_point",):
+                calls = re.findall(rf"(?<!fn )\b{legacy}\s*\(", text)
+                self.assertEqual([], calls, f"{rel} calls legacy builder {legacy}")
+        for legacy in LEGACY_CANONICITY_BUILDERS + ("derive_fold_fixed_point",):
+            calls = re.findall(rf"(?<!fn )\b{legacy}\s*\(", classed)
+            self.assertEqual([], calls, f"build_cyclic_ivc_canonicity_classed calls legacy builder {legacy}")
+
+    def test_weak_height_binding_control(self):
+        bad_named = "c_bind_height_limbs_field_only_for_test(&mut b, h, lo, hi);"
+        bad_inline = (
+            "let two16 = builder.constant(KoalaBear::from_canonical_u32(1 << 16));\n"
+            "let ph = specie_prover::air::block_tx24::PI_HEIGHT;\n"
+            "let recon = builder.mul_add(block.public_inputs[ph + 1], two16, block.public_inputs[ph]);\n"
+            "builder.connect(recon, new_height);\n"
+        )
+        safe = (
+            "let ph = specie_prover::air::block_tx24::PI_HEIGHT;\n"
+            "crate::gadgets::c_bind_height_limbs(&mut builder, &hcanon_bits, h_lo, h_hi);\n"
+        )
+        self.assertTrue(weak_height_bindings(bad_named))
+        self.assertTrue(weak_height_bindings(bad_inline))
+        self.assertEqual([], weak_height_bindings(safe))
+
+    def test_cpp_block_format_version_matches_spec_and_rust(self):
+        spec = (ROOT / "docs/spec/specie-data-structures-spec.tex").read_text()
+        rust = (ROOT / "prover/validity/src/header.rs").read_text()
+        cpp = (ROOT / "node/src/chainstate/validation.hpp").read_text()
+        m_spec = re.search(r"\\newcommand\{\\specFormatVersion\}\{(\d+)\}", spec)
+        m_rust = re.search(r"pub const FORMAT_VERSION: u32 = (\d+);", rust)
+        m_cpp = re.search(r"static constexpr int32_t BLOCK_FORMAT_VERSION = (\d+);", cpp)
+        self.assertIsNotNone(m_spec)
+        self.assertIsNotNone(m_rust)
+        self.assertIsNotNone(m_cpp)
+        self.assertEqual(m_spec.group(1), m_rust.group(1))
+        self.assertEqual(m_spec.group(1), m_cpp.group(1))
+
+    def test_reserved_bridge_lock_rejects_not_raised(self):
+        pat = re.compile(
+            r"\breturn\s+Reject::(?:BridgeLockChainIdMismatch|BridgeLockFieldsInV1|BridgeLockMalformedCommitment)\b"
+        )
+        hits = []
+        for d in ("node/consensus", "node/src"):
+            for path in sorted((ROOT / d).rglob("*")):
+                if path.suffix not in (".h", ".hpp", ".cpp"):
+                    continue
+                for lineno, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+                    code = line.split("//", 1)[0]
+                    if pat.search(code):
+                        hits.append(f"{path.relative_to(ROOT)}:{lineno}: {code.strip()}")
+        self.assertEqual([], hits, "reserved bridge-lock Reject ordinals (19/21/22) must never be raised by node code")
+
+    def test_cpp_and_rust_fork_schedules_match_entry_by_entry(self):
+        rust = (ROOT / "prover/validity/src/signing_domain.rs").read_text()
+        cpp = (ROOT / "node/consensus/signing_domain.hpp").read_text()
+
+        def parse_rust_pairs(pattern):
+            m = re.search(pattern, rust)
+            self.assertIsNotNone(m, f"missing Rust schedule: {pattern}")
+            return [(int(h), int(f)) for h, f in re.findall(r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(1))]
+
+        def parse_cpp_pairs(name):
+            m = re.search(rf"FORK_SCHEDULE_{name}\[\]\s*=\s*\{{(.*?)\}};", cpp, re.S)
+            self.assertIsNotNone(m, f"missing C++ schedule: FORK_SCHEDULE_{name}")
+            return [(int(h), int(f)) for h, f in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", m.group(1))]
+
+        for cpp_name, rs_pat in [
+            ("MAINNET", r"Network::Mainnet\s*=>\s*&\[([^\]]+)\]"),
+            ("TESTNET", r"Network::Testnet\s*=>\s*&\[([^\]]+)\]"),
+            ("REGTEST", r"Network::Regtest\s*=>\s*&\[([^\]]+)\]"),
+            ("TEST_ACTIVATION", r"TEST_SCHEDULE_WITH_ACTIVATION[^=]+=\s*&\[([^\]]+)\]"),
+        ]:
+            rs_entries = parse_rust_pairs(rs_pat)
+            cpp_entries = parse_cpp_pairs(cpp_name)
+            self.assertTrue(rs_entries, cpp_name)
+            self.assertEqual(rs_entries, cpp_entries, f"fork schedule drift on {cpp_name}")
 
 
 if __name__ == "__main__":

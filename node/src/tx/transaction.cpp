@@ -262,7 +262,7 @@ static bool ReadTxFrom(Reader& r, SpecieTransaction& out) {
   if (tx.expiry_height > static_cast<uint64_t>(A_MAX))
     return false;
   if (version == specie::consensus::TX_VERSION_BRIDGE_LOCK) {
-    if (n_out > 1)
+    if (n_out != 1)
       return false;
     if (!r.word(tx.chain_id) || !IsCanonicalWord(tx.chain_id))
       return false;
@@ -277,7 +277,7 @@ static bool ReadTxFrom(Reader& r, SpecieTransaction& out) {
   }
   if (version == TX_VERSION_BRIDGE_REGISTER) {
     // spec: def:register
-    if (n_out > 1)
+    if (n_out != 1)
       return false;
     auto& p = tx.reg_params;
     for (Word* w : {&p.burn_contract, &p.anchor_genesis, &p.recovery_rule, &p.release_vk_commit})
@@ -356,15 +356,15 @@ bool Commitment(uint64_t amount, const Word& owner, const Word& salt, Word& out)
   return true;
 }
 
-// Computes the transaction digest (txid) bound to the network id and fork id at height.
-bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Word& out) {
+// Computes the transaction digest (txid) bound to explicit 16-bit domain limbs [N0, N1, D0, D1].
+bool TxidWithDomain(const SpecieTransaction& tx, const uint32_t domain[4], Word& out) {
+  if (!domain)
+    return false;
+  for (int i = 0; i < 4; ++i)
+    if (domain[i] > 0xFFFFu)
+      return false;
   if (tx.inputs.size() > MAX_INPUTS || tx.outputs.size() > MAX_OUTPUTS)
     return false;
-  if (network_id != specie_core::NET_MAINNET && network_id != specie_core::NET_TESTNET &&
-      network_id != specie_core::NET_REGTEST)
-    return false;
-  uint32_t domain[4];
-  specie_core::domain_limbs(network_id, height, domain);
   if (tx.fee_max > A_MAX)
     return false;
   if (tx.expiry_height > A_MAX)
@@ -436,6 +436,16 @@ bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Wor
   return true;
 }
 
+// Computes the transaction digest (txid) bound to the network id and fork id at height.
+bool Txid(const SpecieTransaction& tx, uint32_t network_id, uint64_t height, Word& out) {
+  if (network_id != specie_core::NET_MAINNET && network_id != specie_core::NET_TESTNET &&
+      network_id != specie_core::NET_REGTEST)
+    return false;
+  uint32_t domain[4];
+  specie_core::domain_limbs(network_id, height, domain);
+  return TxidWithDomain(tx, domain, out);
+}
+
 bool DeriveEffects(const SpecieTransaction& tx, std::vector<uint8_t>& out) {
   const uint32_t op_count = static_cast<uint32_t>(tx.inputs.size() + tx.outputs.size());
   std::vector<uint8_t> b;
@@ -459,15 +469,24 @@ bool DeriveEffects(const SpecieTransaction& tx, std::vector<uint8_t>& out) {
   return true;
 }
 
-bool VerifyTxSignatures(const SpecieTransaction& tx, uint32_t network_id, uint64_t height) {
+bool VerifyTxSignaturesWithDomain(const SpecieTransaction& tx, const uint32_t domain[4]) {
   Word txid;
-  if (!Txid(tx, network_id, height, txid))
+  if (!TxidWithDomain(tx, domain, txid))
     return false;
   for (const auto& in : tx.inputs) {
     if (!specie::ledger::VerifyTxSig(in.owner.data(), txid.data(), in.sig.data(), in.sig.size()))
       return false;
   }
   return true;
+}
+
+bool VerifyTxSignatures(const SpecieTransaction& tx, uint32_t network_id, uint64_t height) {
+  if (network_id != specie_core::NET_MAINNET && network_id != specie_core::NET_TESTNET &&
+      network_id != specie_core::NET_REGTEST)
+    return false;
+  uint32_t domain[4];
+  specie_core::domain_limbs(network_id, height, domain);
+  return VerifyTxSignaturesWithDomain(tx, domain);
 }
 
 // Derives the deterministic coinbase output salt from block height and output index.
@@ -504,9 +523,12 @@ uint64_t TxFee(const SpecieTransaction& tx) {
   for (const auto& o : tx.outputs)
     sout += o.amount;
   unsigned long long sink = sout;
-  // a_lock is principal moved into the bridge reserve, not a fee, so it is excluded from the fee.
+  // a_lock is principal moved into the bridge reserve and REGISTRATION_FEE_UNITS is the burned
+  // registration fee; neither is a regular tx fee.
   if (tx.version == specie::consensus::TX_VERSION_BRIDGE_LOCK)
     sink += tx.a_lock;
+  else if (tx.version == specie::consensus::TX_VERSION_BRIDGE_REGISTER)
+    sink += static_cast<uint64_t>(specie::consensus::REGISTRATION_FEE_UNITS);
   return sin < sink ? 0 : static_cast<uint64_t>(sin - sink);
 }
 
@@ -602,7 +624,8 @@ bool DeserializeBlockBody(std::span<const uint8_t> body, BlockBody& out) {
   uint8_t cbn = 0;
   if (!r.u8(cbn))
     return false;
-  if (cbn < 1 || cbn > MAX_OUTPUTS)
+  // spec: def:bodygrammar
+  if (cbn < 1 || cbn > specie_core::MAXCB)
     return false;
   for (int i = 0; i < cbn; ++i) {
     CoinbaseOutput o;

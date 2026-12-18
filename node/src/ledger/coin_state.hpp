@@ -45,6 +45,8 @@ public:
 
   [[nodiscard]] bool Contains(const uint8_t* commitment48) const override;
 
+  [[nodiscard]] bool LiveSlots(const uint8_t* commitment48, std::vector<uint64_t>& out) const override;
+
   [[nodiscard]] bool Prove(const uint8_t* commitment48, MembershipProof& out) const override;
 
   [[nodiscard]] bool ProveIndex(uint64_t index, MembershipProof& out) const override;
@@ -63,6 +65,11 @@ public:
 
   // True iff this instance is backed by an on-disk store.
   [[nodiscard]] bool IsDurable() const;
+
+#ifdef SPECIE_TEST_SEAMS
+  // Test-only seam: throw std::bad_alloc inside the next ApplyPlaced call.
+  void TestFailNextApplyWithBadAlloc(bool enable = true);
+#endif
 
 private:
   struct Impl;

@@ -35,6 +35,9 @@ inline constexpr uint8_t OP_PROTO_VERSION = 0x0A;
 // Fold protocol version the node speaks; a daemon reporting any other version is refused.
 inline constexpr uint32_t kFoldProtocolVersion = 3;
 
+// Socket receive timeout for a single OP_PROVE_BUNDLE IPC call (seconds).
+inline constexpr int kProveTimeoutSecs = 1800;
+
 // Build the little-endian OP_PROVE_BUNDLE payload: lengths and bytes, then the load class.
 inline std::vector<uint8_t> BuildProveBundleRequest(std::span<const uint8_t> prev_agg,
                                                     std::span<const uint8_t> header,
@@ -142,6 +145,7 @@ private:
   bool ReadAll(int fd, uint8_t* p, size_t n, bool* timed_out = nullptr);
 
   long SpawnDaemonProcess();
+  bool IsOwnedDaemonDead();
   void RestartOwnedDaemon(std::chrono::steady_clock::time_point recovery_deadline);
 
 public:

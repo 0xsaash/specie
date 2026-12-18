@@ -86,11 +86,14 @@ class P2PAggproofUnsolicitedTest(SpecieTestFramework):
         print(f"  [] sustained pushing → DISCONNECTED, and not a single verification across the flood")
         slow = node.add_p2p_connection(UnsolicitedPusher())
         slow_id = self.peer_id(node)
-        # Answer the node's pull first so the pushes below all count as unsolicited.
-        slow.wait_until(lambda: len(slow.getdata_agg) > 0, timeout=60)
-        slow.push(real_ancestor, garbage)
+        # Coverage is already current: height 10 is stored, and ProduceBundleUpTo
+        # (parent 81ca4e2f) verifies the mock fold then NoteAggregateAdopted, so
+        # AggPullTarget (cov + AGG_LAG > tip) is false. This commit does not change
+        # AggPullTarget or MaybeSendAggPull; a lagging node still GETAGGTIPs every
+        # connected peer, including a newly connected one. No pull is outstanding,
+        # so the first pushes below are unsolicited.
         slow.sync_with_ping(timeout=30)
-        slow_pulls = len(slow.getdata_agg)
+        assert_equal(len(slow.getdata_agg), 0)
         for _ in range(MAX_UNSOLICITED_AGGPROOF - 1):
             slow.push(real_ancestor, garbage)
         slow.sync_with_ping(timeout=30)
@@ -102,9 +105,9 @@ class P2PAggproofUnsolicitedTest(SpecieTestFramework):
         for _ in range(MAX_UNSOLICITED_AGGPROOF - 1):
             slow.push(real_ancestor, garbage)
         slow.sync_with_ping(timeout=30)
-        # No pull reached the peer meanwhile, so only the window reset can explain a count that
-        # starts again at 1.
-        assert_equal(len(slow.getdata_agg), slow_pulls)
+        # Coverage is still current, so only the window reset can explain a count
+        # that starts again at 1.
+        assert_equal(len(slow.getdata_agg), 0)
         node.wait_for_debug_log(["from peer=%d (1 so far)" % slow_id,
                                  "from peer=%d (%d so far)" % (slow_id, MAX_UNSOLICITED_AGGPROOF - 1)],
                                 offset=offset)
@@ -116,15 +119,12 @@ class P2PAggproofUnsolicitedTest(SpecieTestFramework):
               f"strikes decay, so a lost race cannot accumulate")
 
         # Exact threshold: MAX-1 pushes in one window keep the peer, the MAX-th disconnects it.
-        # A push that arrives while one of the node's own pulls to this peer is outstanding counts
-        # as the answer, not as unsolicited. Wait for the pull and answer it first, so that every
-        # push below is unsolicited.
+        # Same as `slow`: coverage is current, so there is no outstanding pull and every push
+        # below is unsolicited.
         edge = node.add_p2p_connection(UnsolicitedPusher())
         edge_id = self.peer_id(node)
-        edge.wait_until(lambda: len(edge.getdata_agg) > 0, timeout=60)
-        edge.push(real_ancestor, garbage)
         edge.sync_with_ping(timeout=30)
-        pulls = len(edge.getdata_agg)
+        assert_equal(len(edge.getdata_agg), 0)
         with node.assert_debug_log(["from peer=%d (%d so far)" % (edge_id, MAX_UNSOLICITED_AGGPROOF - 1)],
                                    unexpected_msgs=["Misbehaving: peer=%d" % edge_id]):
             edge.push_many(real_ancestor, garbage, MAX_UNSOLICITED_AGGPROOF - 1)
@@ -134,7 +134,7 @@ class P2PAggproofUnsolicitedTest(SpecieTestFramework):
                                     "Misbehaving: peer=%d: unsolicited aggproof flood" % edge_id]):
             edge.push(real_ancestor, garbage)
             edge.wait_for_disconnect(timeout=30)
-        assert_equal(len(edge.getdata_agg), pulls)
+        assert_equal(len(edge.getdata_agg), 0)
         print(f"  [edge] {MAX_UNSOLICITED_AGGPROOF - 1} pushes kept the peer, push {MAX_UNSOLICITED_AGGPROOF} disconnected it")
 
         print("p2p_aggproof_unsolicited OK: pushing aggregates never buys a verification; a burst is "

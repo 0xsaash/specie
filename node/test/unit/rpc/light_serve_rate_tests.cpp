@@ -152,4 +152,28 @@ BOOST_AUTO_TEST_CASE(prune_keeps_buckets_still_inside_their_window) {
   LightRateResetForTest();
 }
 
+BOOST_AUTO_TEST_CASE(light_query_strict_rejects_duplicates_and_lenient_ints) {
+  std::map<std::string, std::string> q;
+  std::string err;
+
+  BOOST_CHECK(LightParseQueryStrict("/light/headers?start=0&count=10", q, err));
+  BOOST_CHECK_EQUAL(q["start"], "0");
+  BOOST_CHECK_EQUAL(q["count"], "10");
+
+  BOOST_CHECK(!LightParseQueryStrict("/light/headers?start=0&start=1", q, err));
+  BOOST_CHECK(!LightParseQueryStrict("/light/header?hash=%61", q, err));
+  BOOST_CHECK(!LightParseQueryStrict("/light/blockhash?height=1&", q, err));
+  BOOST_CHECK(!LightParseQueryStrict("/light/blockhash?height", q, err));
+  BOOST_CHECK(!LightParseQueryStrict("/light/blockhash?=1", q, err));
+
+  BOOST_CHECK(LightParseNonNegInt("0") == 0);
+  BOOST_CHECK(LightParseNonNegInt("12345") == 12345);
+  BOOST_CHECK(!LightParseNonNegInt("5abc").has_value());
+  BOOST_CHECK(!LightParseNonNegInt(" 5").has_value());
+  BOOST_CHECK(!LightParseNonNegInt("+5").has_value());
+  BOOST_CHECK(!LightParseNonNegInt("-1").has_value());
+  BOOST_CHECK(!LightParseNonNegInt("05").has_value());
+  BOOST_CHECK(!LightParseNonNegInt("").has_value());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

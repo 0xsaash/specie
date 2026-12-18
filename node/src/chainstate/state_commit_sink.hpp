@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include <chainstate/body_resolution.h>
+#include <kernel/cs_main.h>
 
 class CBlockIndex;
 
@@ -36,10 +37,10 @@ public:
   };
 
   // Durably commits the block's body and state transition before the tip advances.
-  virtual Result OnConnect(::CBlockIndex& index) = 0;
+  virtual Result OnConnect(::CBlockIndex& index) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) = 0;
 
   // Durably reverts the current tip block before the tip moves back.
-  virtual Result OnDisconnect(const ::CBlockIndex& index) = 0;
+  virtual Result OnDisconnect(const ::CBlockIndex& index) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) = 0;
 
   // Durably records a block as invalid; false means the mark is not durable.
   virtual bool OnInvalidBlock(const ::CBlockIndex& index) {

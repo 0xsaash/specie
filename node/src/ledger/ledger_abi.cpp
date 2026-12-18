@@ -137,6 +137,8 @@ int32_t specie_ledger_check_block_view(const SpecieBlockView* view,
     tx.expiry_height = tv.expiry_height;
     tx.chain_id = RdW12(tv.chain_id);
     tx.a_lock = tv.a_lock;
+    if (tx.version == 2 && tv.mint_selector >= specie_core::KB::P)
+      return -1;
     tx.mint_selector = tv.mint_selector;
     tx.dest = RdW12(tv.dest);
     tx.nonce = RdW12(tv.nonce);

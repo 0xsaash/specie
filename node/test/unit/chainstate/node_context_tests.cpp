@@ -497,6 +497,8 @@ BOOST_AUTO_TEST_CASE(required_base_fee_counts_every_shape_term_of_the_parent_bod
     uint64_t fee = 0;
     {
       LOCK(::cs_main);
+      const auto pr = specie::ledger::ComputePayloadRoot(bb);
+      std::memcpy(p.payloadRoot.begin(), pr.data(), 32);
       p.phashBlock = &ph;
       p.nHeight = 9;
       p.baseFee = B;
@@ -895,6 +897,63 @@ BOOST_AUTO_TEST_CASE(a_deep_reorg_rebuild_primes_a_bounded_suffix_not_the_full_h
         primed >= 1,
         "sanity: the rebuild DID prime the reachable suffix, so the one-rebuild-per-reorg win still holds "
         "(the 2nd disconnect hits a primed snapshot rather than re-rebuilding).");
+  }
+
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(a_post_restart_rebuild_without_anchor_floor_caps_primed_snapshots_at_snapshot_depth) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-bridge-prime-cap-no-floor";
+  sfs::remove_all(dir);
+
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 1;
+  uint256 b10_hash;
+  uint256 b79_hash;
+
+  constexpr int kHeight = 80;
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE_MESSAGE(node.Startup(), "Startup() on fresh datadir");
+    std::string h;
+    for (int i = 1; i <= kHeight; ++i) {
+      BOOST_REQUIRE_MESSAGE((node.GenerateBlock(owner, {}, h) == MO::Connected), "mine block " << i);
+      if (i == 10)
+        b10_hash = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+      if (i == kHeight - 1)
+        b79_hash = WITH_LOCK(::cs_main, return node.Chainstate().GetTip()->GetBlockHash());
+    }
+    BOOST_REQUIRE_EQUAL(node.Height(), kHeight);
+  }
+
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE_MESSAGE(node.Startup(), "Startup() on existing datadir (recover)");
+    auto roots_track_tip = [](specie::node::NodeContext& n) -> bool {
+      auto tip_sr = WITH_LOCK(::cs_main, return n.Chainstate().GetTip()->stateRoot);
+      auto tip_br = WITH_LOCK(::cs_main, return n.Chainstate().GetTip()->bridgeRoot);
+      return std::memcmp(n.EnginePersistedRoot().data(), tip_sr.data(), 48) == 0 &&
+             std::memcmp(n.BridgeRoot().data(), tip_br.data(), 48) == 0;
+    };
+    // With anchoring off (floor 0), rebuild must still cap primed snapshots at kSnapshotDepth.
+    BOOST_REQUIRE_EQUAL(WITH_LOCK(::cs_main, return node.Chainstate().FinalityFloor()), 0);
+    const uint64_t rebuilds_before = node.BridgeRebuildCountForTest();
+
+    BOOST_REQUIRE_MESSAGE(node.InvalidateBlock(b79_hash), "invalidate block 79 -> tip 78");
+    BOOST_REQUIRE_EQUAL(node.Height(), kHeight - 2);
+    BOOST_CHECK_MESSAGE(roots_track_tip(node), "coin-state and bridge roots track tip 78 after disconnect");
+    BOOST_CHECK_EQUAL(node.BridgePrimedCountForTest(), specie::chainstate::BridgeState::kSnapshotDepth);
+    BOOST_CHECK_EQUAL(node.BridgeRebuildCountForTest(), rebuilds_before + 1);
+
+    // Reorg deeper than kSnapshotDepth (78 -> 9) must rebuild again and keep both roots valid.
+    BOOST_REQUIRE_MESSAGE(node.InvalidateBlock(b10_hash), "invalidate block 10 -> tip 9");
+    BOOST_REQUIRE_EQUAL(node.Height(), 9);
+    BOOST_CHECK_MESSAGE(!node.HadFatalError(), "deep post-restart reorg must not trigger a fatal error");
+    BOOST_CHECK_MESSAGE(roots_track_tip(node), "coin-state and bridge roots track tip 9 after deep reorg");
+    BOOST_CHECK_MESSAGE(node.BridgeRebuildCountForTest() > rebuilds_before + 1,
+                        "reorg deeper than kSnapshotDepth must trigger another rebuild (got "
+                            << node.BridgeRebuildCountForTest() - rebuilds_before << ")");
   }
 
   sfs::remove_all(dir);
@@ -2590,8 +2649,8 @@ BOOST_AUTO_TEST_CASE(receipt_capacity_gate_counts_coinbase_bridge_txs_and_releas
     bb.coinbase.push_back({1000ull, ShapeWord(0x01, 0)});
     bb.coinbase.push_back({1000ull, ShapeWord(0x01, 1)});
     AddOutputFiller(bb, n_plain_out, 100);
-    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 0, 7));
-    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 0, 8));
+    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 1, 7));
+    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 1, 8));
     AddShapeReleases(bb, 8);
     CBlockHeader h = ph;
     h.hashPrevBlock = ph.GetHash();
@@ -2600,9 +2659,9 @@ BOOST_AUTO_TEST_CASE(receipt_capacity_gate_counts_coinbase_bridge_txs_and_releas
     return HeaderPlusBody(h, bb);
   };
 
-  // 2 coinbase + 4084 outputs + 1 lock + 1 register + 8 releases = 4096 segments.
-  const auto over = child(4084);
-  const auto fit = child(4083);
+  // 2 coinbase + 4082 plain outputs + 2 bridge tx outputs + 1 lock + 1 register + 8 releases = 4096 segments.
+  const auto over = child(4082);
+  const auto fit = child(4081);
   BOOST_CHECK_MESSAGE(node.SubmitBlock(over) == Outcome::INVALID, "4096 segments are over the top class");
   const Outcome fo = node.SubmitBlock(fit);
   BOOST_CHECK_MESSAGE(fo == Outcome::STORED, "4095 segments fit and the body is stored; got " << static_cast<int>(fo));
@@ -2670,8 +2729,8 @@ BOOST_AUTO_TEST_CASE(connect_capacity_gate_counts_the_matured_coinbase) {
     bb.coinbase = tbb.coinbase;
     bb.matured_slots = tbb.matured_slots;
     AddOutputFiller(bb, n_plain_out, 100);
-    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 0, 7));
-    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 0, 8));
+    bb.txs.push_back(ShapeTx(specie::consensus::TX_VERSION_BRIDGE_LOCK, 0, 1, 7));
+    bb.txs.push_back(ShapeTx(specie::tx::TX_VERSION_BRIDGE_REGISTER, 0, 1, 8));
     AddShapeReleases(bb, 8);
     CBlockHeader h = th;
     SetPayloadRoot(h, bb);
@@ -2679,9 +2738,9 @@ BOOST_AUTO_TEST_CASE(connect_capacity_gate_counts_the_matured_coinbase) {
     return HeaderPlusBody(h, bb);
   };
 
-  // 1 coinbase + 4084 outputs + 1 lock + 1 register + 8 releases = 4095 at receipt, 4096 with the matured output.
-  const auto over = child(4084);
-  const auto fit = child(4083);
+  // 1 coinbase + 4082 plain + 2 bridge outputs + 1 lock + 1 register + 8 releases = 4095 at receipt, 4096 with matured.
+  const auto over = child(4082);
+  const auto fit = child(4081);
   const Outcome oo = node.SubmitBlock(over);
   BOOST_CHECK_MESSAGE(oo == Outcome::INVALID,
                       "the matured output pushes the body over the top class; got " << static_cast<int>(oo));
@@ -2714,5 +2773,72 @@ BOOST_AUTO_TEST_CASE(node_mempool_network_binding) {
   check(specie::chainstate::ChainParams::CreateRegTest(), 3u, "regtest");
   sfs::remove_all(base);
 }
+
+BOOST_AUTO_TEST_CASE(required_base_fee_rejects_corrupted_parent_payload_root) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-req-basefee-payloadroot";
+  sfs::remove_all(dir);
+  sfs::create_directories(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+
+  specie::tx::BlockBody bb;
+  bb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(bb);
+  const FlatFilePos pos = node.Bodies().WriteBody(body);
+  BOOST_REQUIRE(!pos.IsNull());
+
+  uint256 ph{};
+  ph.begin()[0] = 0x77;
+  ::CBlockIndex p;
+  bool io = false;
+  {
+    LOCK(::cs_main);
+    const auto pr = specie::ledger::ComputePayloadRoot(bb);
+    std::memcpy(p.payloadRoot.begin(), pr.data(), 32);
+    p.payloadRoot.begin()[0] ^= 0xFF;
+    p.phashBlock = &ph;
+    p.nHeight = 5;
+    p.baseFee = static_cast<uint64_t>(specie::consensus::BASE_FEE_GENESIS);
+    p.nStatus = BLOCK_HAVE_DATA;
+    p.nFile = pos.nFile;
+    p.nDataPos = pos.nPos;
+    (void)node.RequiredBaseFeeForTest(&p, static_cast<uint64_t>(specie::consensus::TARGET_PAYLOAD_BYTES), &io);
+  }
+  BOOST_CHECK_MESSAGE(io, "corrupted parent body failing payloadRoot check must report io_err (local fault)");
+
+  sfs::remove_all(dir);
+}
+
+#ifdef SPECIE_TEST_SEAMS
+BOOST_AUTO_TEST_CASE(template_projection_exception_reverts_live_state_via_raii) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-template-proj-raii";
+  sfs::remove_all(dir);
+  sfs::create_directories(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+
+  specie::tx::Word owner{};
+  owner[0] = 0x11;
+  BOOST_REQUIRE(node.MineTo(1));
+  const auto root_after_1 = node.EngineLiveRootForTest();
+
+  node.TestThrowAfterProjectionApplyForTest(true);
+  bool caught = false;
+  try {
+    (void)node.GetBlockTemplate(owner);
+  } catch (const std::bad_alloc&) {
+    caught = true;
+  }
+  BOOST_CHECK_MESSAGE(caught, "injected bad_alloc after projection ApplyPlaced must propagate to caller");
+  BOOST_CHECK_MESSAGE(node.EngineLiveRootForTest() == root_after_1,
+                      "RAII guard must revert live coin state on exception so no unmined value leaks");
+  BOOST_CHECK_MESSAGE(node.MineTo(2), "subsequent MineTo after reverted projection exception must succeed cleanly");
+  BOOST_CHECK_EQUAL(node.Height(), 2);
+
+  sfs::remove_all(dir);
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

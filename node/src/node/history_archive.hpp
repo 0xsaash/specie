@@ -169,8 +169,8 @@ public:
     if (!fo)
       return std::nullopt;
     const specie_core::HistFrontier& f = *fo;
-    // The caller's root is independent of the stored nodes; without this check a corrupted leaf
-    // would fold to itself and verify.
+    // Rejects any mismatch between the stored archive frontier and expected_root; gethistoryproof
+    // additionally checks served receipts against the aggregate's frontier when a verifier is wired.
     if (f.root() != expected_root)
       return std::nullopt;
     int k = -1;

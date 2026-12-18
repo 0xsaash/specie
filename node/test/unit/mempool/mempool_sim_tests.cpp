@@ -579,16 +579,26 @@ BOOST_AUTO_TEST_CASE(sim_expiry_height_boundaries) {
   int64_t tip = 999;
   auto Height = [&tip]() -> int64_t { return tip; };
   Mempool m(1u << 20, &AllLive, Mempool::DEFAULT_EXPIRY, Height, &AlwaysVerify);
+  const uint64_t kMin = Mempool::MIN_ADMISSION_EXPIRY_BLOCKS;
 
   BOOST_CHECK_MESSAGE(m.Accept(SimTx({SimCoin(1, 50'000'000)}, 200, 1, 0)) == AcceptResult::REJECT_EXPIRED,
                       "expiry_height 0 is never minable");
   tip = 1000;
   BOOST_CHECK_MESSAGE(m.Accept(SimTx({SimCoin(2, 50'000'000)}, 200, 2, 1000)) == AcceptResult::REJECT_EXPIRED,
                       "expiry == tip is refused");
-  BOOST_CHECK_MESSAGE(m.Accept(SimTx({SimCoin(3, 50'000'000)}, 200, 3, 1001)) == AcceptResult::ACCEPTED,
-                      "expiry == tip+1 is admitted");
+  BOOST_CHECK_MESSAGE(m.Accept(SimTx({SimCoin(3, 50'000'000)}, 200, 3, 1001)) == AcceptResult::REJECT_EXPIRED,
+                      "expiry == tip+1 is refused on admission to prevent next-block churn");
+  BOOST_CHECK_MESSAGE(m.Accept(SimTx({SimCoin(4, 50'000'000)}, 200, 4, 1000 + kMin - 1)) ==
+                          AcceptResult::REJECT_EXPIRED,
+                      "expiry == tip + k - 1 is refused on admission");
+  BOOST_CHECK_MESSAGE(m.Accept(SimTx({SimCoin(5, 50'000'000)}, 200, 5, 1000 + kMin)) == AcceptResult::ACCEPTED,
+                      "expiry == tip + k is admitted");
+
+  // Once admitted, the tx stays in the pool until tip reaches its expiry_height.
+  tip = static_cast<int64_t>(1000 + kMin - 1);
   BOOST_CHECK_EQUAL(m.EvictExpired(), 0);
-  tip = 1001;
+  BOOST_CHECK_EQUAL(m.Size(), 1u);
+  tip = static_cast<int64_t>(1000 + kMin);
   BOOST_CHECK_MESSAGE(m.EvictExpired() == 1, "the entry is evicted once the tip reaches its expiry");
   BOOST_CHECK_EQUAL(m.Size(), 0u);
 }
@@ -684,7 +694,8 @@ BOOST_AUTO_TEST_CASE(sim_amount_and_fee_bounds_map_to_their_verdicts) {
     SpecieTransaction t = SimTx({SimCoin(4, 50'000'000)}, 200, 4);
     t.inputs.push_back(t.inputs[0]);
     t.outputs[0].amount = 50'000'000;
-    BOOST_CHECK_MESSAGE(m.Accept(t) == AcceptResult::REJECT_STRUCTURE, "the same input twice is refused");
+    BOOST_CHECK_MESSAGE(m.Accept(t) == AcceptResult::REJECT_MEMBERSHIP,
+                        "two equal inputs against one live instance -> REJECT_MEMBERSHIP");
   }
   BOOST_CHECK_EQUAL(m.Size(), 0u);
 }

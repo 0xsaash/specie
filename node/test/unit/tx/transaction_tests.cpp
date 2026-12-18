@@ -278,8 +278,7 @@ BOOST_AUTO_TEST_CASE(v2_bridge_lock_wire_and_txid) {
     auto no_out = MakeV2();
     no_out.outputs.clear();
     SpecieTransaction o;
-    BOOST_CHECK_MESSAGE(Deserialize(Serialize(no_out), o) && o.outputs.empty(),
-                        "v2 with n_out == 0 is valid (lock has no dedicated output) and round-trips");
+    BOOST_CHECK_MESSAGE(!Deserialize(Serialize(no_out), o), "v2 with n_out == 0 rejected at the codec");
 
     auto two_out = MakeV2();
     two_out.outputs.push_back({0, Wd(0x51), Wd(0x61)});
@@ -354,8 +353,8 @@ BOOST_AUTO_TEST_CASE(v2_bridge_lock_wire_and_txid) {
     auto no_out = MakeV3();
     no_out.outputs.clear();
     SpecieTransaction o0;
-    BOOST_CHECK_MESSAGE(Deserialize(Serialize(no_out), o0) && o0.outputs.empty(),
-                        "v3 with n_out == 0 (full-consumption register) is valid and round-trips");
+    BOOST_CHECK_MESSAGE(!Deserialize(Serialize(no_out), o0),
+                        "v3 BRIDGE_REGISTER with n_out == 0 rejected at the codec");
 
     auto two_out = MakeV3();
     two_out.outputs.push_back({0, Wd(0x51), Wd(0x61)});
@@ -679,6 +678,13 @@ BOOST_AUTO_TEST_CASE(txfee_excludes_bridge_lock_principal) {
   lock0.a_lock = 21000;
   lock0.inputs.push_back({21005, Wd(0x11), Wd(0x21), std::vector<uint8_t>(SIG_BYTES, 0x09)});
   BOOST_CHECK_EQUAL(TxFee(lock0), 5u);
+
+  SpecieTransaction reg;
+  reg.version = specie::consensus::TX_VERSION_BRIDGE_REGISTER;
+  const uint64_t reg_fee = static_cast<uint64_t>(specie::consensus::REGISTRATION_FEE_UNITS);
+  reg.inputs.push_back({reg_fee + 25000, Wd(0x12), Wd(0x22), std::vector<uint8_t>(SIG_BYTES, 0x0a)});
+  reg.outputs.push_back({24993, Wd(0x52), Wd(0x62)});
+  BOOST_CHECK_MESSAGE(TxFee(reg) == 7u, "BRIDGE_REGISTER fee must exclude REGISTRATION_FEE_UNITS; got " << TxFee(reg));
 }
 
 BOOST_AUTO_TEST_CASE(txid_rejects_unsupported_versions) {
@@ -747,6 +753,109 @@ BOOST_AUTO_TEST_CASE(txid_binds_the_height_sensitive_signing_domain) {
       specie_core::fork_id_at_in(specie_core::FORK_SCHEDULE_TEST_ACTIVATION, n, 999) == 0u &&
           specie_core::fork_id_at_in(specie_core::FORK_SCHEDULE_TEST_ACTIVATION, n, 1000) == 7u,
       "fork_id_at_in steps fork_id 0 -> 7 at the activation height 1000 (the schedule lookup is height-sensitive)");
+
+  // Schedule well-formedness rejects non-zero start, non-monotone heights, out-of-domain heights,
+  // and repeated fork_ids.
+  constexpr specie_core::ForkEntry bad_start[] = {{1, 0}};
+  constexpr specie_core::ForkEntry bad_eq[] = {{0, 0}, {0, 1}};
+  constexpr specie_core::ForkEntry bad_dec[] = {{0, 0}, {5, 1}, {3, 2}};
+  constexpr specie_core::ForkEntry bad_dom[] = {{0, 0}, {specie_core::SCHEDULE_HEIGHT_MAX, 1}};
+  constexpr specie_core::ForkEntry bad_dup[] = {{0, 0}, {100, 7}, {200, 0}};
+  static_assert(!specie_core::fork_schedule_is_well_formed(nullptr, 0));
+  static_assert(!specie_core::fork_schedule_is_well_formed(bad_start, 1));
+  static_assert(!specie_core::fork_schedule_is_well_formed(bad_eq, 2));
+  static_assert(!specie_core::fork_schedule_is_well_formed(bad_dec, 3));
+  static_assert(!specie_core::fork_schedule_is_well_formed(bad_dom, 2));
+  static_assert(!specie_core::fork_schedule_is_well_formed(bad_dup, 3));
+
+  // Non-zero fork_id and high limb (D1) sensitivity via TxidWithDomain across activation boundary.
+  uint32_t dom_f0[4], dom_f7[4], dom_hi[4], dom_lo[4], dom_bad[4] = {1, 0, 0x10000u, 0};
+  specie_core::domain_limbs_for(specie_core::NET_MAINNET,
+                                specie_core::fork_id_at_in(specie_core::FORK_SCHEDULE_TEST_ACTIVATION, n, 999),
+                                dom_f0);
+  specie_core::domain_limbs_for(specie_core::NET_MAINNET,
+                                specie_core::fork_id_at_in(specie_core::FORK_SCHEDULE_TEST_ACTIVATION, n, 1000),
+                                dom_f7);
+  specie_core::domain_limbs_for(specie_core::NET_MAINNET, 0x0003BEEFu, dom_hi);
+  specie_core::domain_limbs_for(specie_core::NET_MAINNET, 0x0000BEEFu, dom_lo);
+
+  Word id_f0, id_f7, id_hi, id_lo, id_bad;
+  BOOST_REQUIRE(TxidWithDomain(tx, dom_f0, id_f0));
+  BOOST_REQUIRE(TxidWithDomain(tx, dom_f7, id_f7));
+  BOOST_REQUIRE(TxidWithDomain(tx, dom_hi, id_hi));
+  BOOST_REQUIRE(TxidWithDomain(tx, dom_lo, id_lo));
+  BOOST_CHECK_EQUAL(id_f0 == id_main, true);
+  BOOST_CHECK_MESSAGE(id_f0 != id_f7, "TxidWithDomain must change across fork activation 0 -> 7");
+  BOOST_CHECK_MESSAGE(id_f7 != id_hi, "TxidWithDomain must change for 0x0003BEEF");
+  BOOST_CHECK_MESSAGE(id_hi != id_lo, "TxidWithDomain must bind the high fork limb D1");
+  BOOST_CHECK_MESSAGE(!TxidWithDomain(tx, dom_bad, id_bad), "out-of-range 16-bit domain limb must be rejected");
+
+  // Cross-implementation KAT check: reproduce the exact Rust prover digests at fork_id = 7 and
+  // high-limb fork_id = 0x0003BEEF on the v1, v2 and v3 conformance vectors.
+  std::ifstream kf("conformance/tx_kats.json");
+  BOOST_REQUIRE_MESSAGE(kf.good(), "cannot open conformance/tx_kats.json");
+  std::stringstream kss;
+  kss << kf.rdbuf();
+  UniValue kj;
+  BOOST_REQUIRE(kj.read(kss.str()));
+  const UniValue& kvs = kj["vectors"];
+  auto hex_to_bytes = [](const std::string& h) {
+    std::vector<uint8_t> b(h.size() / 2);
+    for (size_t i = 0; i < b.size(); ++i)
+      b[i] = static_cast<uint8_t>(std::strtoul(h.substr(2 * i, 2).c_str(), nullptr, 16));
+    return b;
+  };
+  auto word_to_limb_hex = [](const Word& w) {
+    uint32_t limbs[12];
+    specie::ledger::WordFromBytes(w.data(), limbs);
+    char buf[9];
+    std::string s;
+    for (uint32_t l : limbs) {
+      std::snprintf(buf, sizeof buf, "%08x", l);
+      s += buf;
+    }
+    return s;
+  };
+  struct CrossCase {
+    const char* name;
+    const char* mainnet_f7;
+    const char* mainnet_hi;
+    const char* testnet_hi;
+  };
+  const CrossCase cases[] = {
+      {"worked_example_2in2out",
+       "6abaa32b21254b0f2298f77a19125eca539b95b93ee79a8763225db1192ee6332a46e4907a267ff03078f27342005de5",
+       "0e9dc87b574281ac4eb76edf162a86f53ad6bb1b201a209d5e3651d654f53f664aea51c84b87fc5e2ca6320f308ea26c",
+       "6fb448e13a4095f16f27617d79879a2855960e8e0670fced13addbd757a33e2e424a551474ddd93f25859c0e3f174258"},
+      {"bridge_lock_1in1out",
+       "240ea2f947e7dc513daa3721206cbd16195bc08469231695659fffb05527685b4ba857fc53b9482b22d10a42277543e5",
+       "303e3e502970fee6028a2d6a47475cec2e990cd6204b81fc510c896e077f9070385185bb141a89d3399a57b83d998bd3",
+       "7c7570273e7c1cce6b5dd05f15cbbfae31c980db27ad2598582bb32527716c772a4fd6cc5187dbe73cdfdee66dcd7d3d"},
+      {"bridge_register_1in1out",
+       "501b70d07ce59e8454bfa2a0088f1d5343b9b9bf68b13464377ce36d0cc1196d0b678ee819d60ac27a24c1e142a2b42c",
+       "48519a6c59d060874220e928671ded2e318aea214b13f66607f64f3827d702e361628e4062d766214e71ecde79e34882",
+       "3316aee148cc72676b41ef4f75c0a544713bad5b11fa50384a1ca66e68e4a0c13c92f9d814db7006523cc3a32fc2feb8"},
+  };
+  uint32_t dom_test_hi[4];
+  specie_core::domain_limbs_for(specie_core::NET_TESTNET, 0x0003BEEFu, dom_test_hi);
+  for (const auto& cc : cases) {
+    bool found = false;
+    for (size_t i = 0; i < kvs.size(); ++i) {
+      if (kvs[i]["name"].get_str() != cc.name)
+        continue;
+      found = true;
+      SpecieTransaction ktx;
+      BOOST_REQUIRE(Deserialize(hex_to_bytes(kvs[i]["serialized_hex"].get_str()), ktx));
+      Word w7, whi, wthi;
+      BOOST_REQUIRE(TxidWithDomain(ktx, dom_f7, w7));
+      BOOST_REQUIRE(TxidWithDomain(ktx, dom_hi, whi));
+      BOOST_REQUIRE(TxidWithDomain(ktx, dom_test_hi, wthi));
+      BOOST_CHECK_EQUAL(word_to_limb_hex(w7), cc.mainnet_f7);
+      BOOST_CHECK_EQUAL(word_to_limb_hex(whi), cc.mainnet_hi);
+      BOOST_CHECK_EQUAL(word_to_limb_hex(wthi), cc.testnet_hi);
+    }
+    BOOST_CHECK_MESSAGE(found, "missing tx_kats vector: " << cc.name);
+  }
 }
 
 BOOST_AUTO_TEST_CASE(the_known_tx_version_set_is_exactly_the_three_named_versions) {

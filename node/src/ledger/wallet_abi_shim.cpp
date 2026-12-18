@@ -36,8 +36,12 @@ inline void secure_zero(void* p, size_t n) {
 namespace {
 constexpr int32_t RC_OK = 1, RC_INVALID = 0, RC_ERR = -1;
 
-inline void RdWord(const uint8_t* p, uint32_t* w) {
+inline bool RdCanonicalWord(const uint8_t* p, uint32_t* w) {
   specie::ledger::WordFromBytes(p, w);
+  for (int i = 0; i < 12; ++i)
+    if (w[i] >= specie_core::KB::P)
+      return false;
+  return true;
 }
 inline void WrWord(const uint32_t* w, uint8_t* p) {
   specie::ledger::WordToBytes(w, p);
@@ -62,8 +66,8 @@ __attribute__((weak)) int32_t specie_hash_h2(const uint8_t x[48], const uint8_t 
   if (!x || !y || !out)
     return RC_ERR;
   uint32_t a[12], b[12], o[12];
-  RdWord(x, a);
-  RdWord(y, b);
+  if (!RdCanonicalWord(x, a) || !RdCanonicalWord(y, b))
+    return RC_ERR;
   specie_core::hash_two_n12(a, b, o);
   WrWord(o, out);
   return RC_OK;
@@ -78,8 +82,8 @@ __attribute__((weak)) int32_t specie_commit(uint64_t amount,
   if (amount > specie_core::A_MAX)
     return RC_INVALID;
   uint32_t ow[12], sa[12], o[12];
-  RdWord(owner, ow);
-  RdWord(salt, sa);
+  if (!RdCanonicalWord(owner, ow) || !RdCanonicalWord(salt, sa))
+    return RC_ERR;
   specie_core::commitment_12(amount, ow, sa, o);
   WrWord(o, out);
   return RC_OK;
@@ -92,10 +96,11 @@ __attribute__((weak)) int32_t specie_mint_commitment(const uint8_t chain_id[48],
                                                      uint8_t out[48]) {
   if (!chain_id || !dest || !nonce || !out)
     return RC_ERR;
+  if (mint_selector >= specie_core::KB::P)
+    return RC_ERR;
   uint32_t ci[12], de[12], no[12], o[12];
-  RdWord(chain_id, ci);
-  RdWord(dest, de);
-  RdWord(nonce, no);
+  if (!RdCanonicalWord(chain_id, ci) || !RdCanonicalWord(dest, de) || !RdCanonicalWord(nonce, no))
+    return RC_ERR;
   specie_core::mint_commitment_12(ci, mint_selector, de, no, o);
   WrWord(o, out);
   return RC_OK;
@@ -125,6 +130,9 @@ __attribute__((weak)) int32_t specie_sig_verify(const uint8_t owner[48],
                                                 const uint8_t* sig,
                                                 size_t sig_len) {
   if (!owner || !msg || !sig)
+    return RC_ERR;
+  uint32_t msg_w[12];
+  if (!RdCanonicalWord(msg, msg_w))
     return RC_ERR;
   return specie::ledger::VerifyTxSig(owner, msg, sig, sig_len) ? RC_OK : RC_INVALID;
 }

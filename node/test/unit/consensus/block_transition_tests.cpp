@@ -1,6 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Tests the canonical op order and tx_index produced by BuildBlockOps (block_transition.cpp).
+// AssignPlacement maps equal-commitment inputs onto distinct live slots (def:placement P2).
 // The op digest is bound to header.executionRoot, so the op table must be emitted in the
 // boundary-aware canonical order (def:execroot): matured-coinbase inserts first, then each
 // transaction in block order (its input deletes, then its output inserts, with bridge lock and
@@ -11,6 +12,7 @@
 // against the conformance execution vectors and the effects batch.
 
 #include <chainstate/block_transition.hpp>
+#include <ledger/coin_state.hpp>
 #include <tx/transaction.hpp>
 #include <consensus/consensus_constants.h>
 
@@ -129,9 +131,32 @@ BOOST_AUTO_TEST_CASE(build_block_ops_pairs_matured_slots_positionally_and_checks
   }
   {
     std::vector<TransitionOp> ops;
-    BOOST_CHECK_MESSAGE(
-        BuildBlockOps({}, body({7}), h, ops),
-        "BuildBlockOps' empty-matured path ignores recorded slots (the zero-count instance is a deferred category)");
+    BOOST_CHECK_MESSAGE(!BuildBlockOps({}, body({7}), h, ops),
+                        "empty matured_cb with spurious recorded matured slots must be rejected");
+  }
+  {
+    const std::vector<Word> three = {W(0x10), W(0x11), W(0x12)};
+    std::vector<TransitionOp> ops;
+    BOOST_CHECK_MESSAGE(!BuildBlockOps(three, body({1, 2, 3}), h, ops),
+                        "matured_cb count above MAXCB must be rejected");
+  }
+  {
+    specie::tx::BlockBody bb = body({7, 3});
+    specie::tx::SpecieTransaction lk;
+    lk.version = specie::consensus::TX_VERSION_BRIDGE_LOCK;
+    lk.chain_id = W(0x33);
+    lk.a_lock = 21000;
+    lk.mint_selector = 1;
+    lk.dest = W(0x90);
+    lk.nonce = W(0x91);
+    lk.inputs = {In(1)};
+    lk.outputs = {Out(1)};
+    bb.txs = {lk};
+    std::vector<TransitionOp> full_ops, bridge_ops;
+    BOOST_REQUIRE(BuildBlockOps(two, bb, h, full_ops));
+    BOOST_REQUIRE(specie::chainstate::BuildBridgeOps(bb, h, bridge_ops));
+    BOOST_CHECK(specie::chainstate::ComputeBridgeOpDigest(bridge_ops) ==
+                specie::chainstate::ComputeBridgeOpDigest(full_ops));
   }
 }
 
@@ -760,6 +785,50 @@ BOOST_AUTO_TEST_CASE(a_ramp_release_is_stripped_from_the_op_stream) {
     BOOST_CHECK_MESSAGE(!(bd == post_bd),
                         "ramp height " << h << ": ramp bridge digest must differ from the real post-ramp release");
   }
+}
+
+BOOST_AUTO_TEST_CASE(assign_placement_gives_equal_commitments_distinct_slots) {
+  specie::ledger::CoinState view;
+  specie::tx::SpecieTransaction t;
+  t.inputs = {In(1), In(1)};
+  t.outputs = {Out(1)};
+  Word cin{};
+  BOOST_REQUIRE(specie::tx::Commitment(t.inputs[0].amount, t.inputs[0].owner, t.inputs[0].salt, cin));
+  auto seed = [&] {
+    std::vector<uint64_t> slot;
+    BOOST_REQUIRE(view.PeekCreates(1, slot));
+    specie::ledger::PlacedBlock b;
+    b.txs.push_back({{}, {{cin, slot[0]}}});
+    specie::ledger::Word r{};
+    std::vector<uint8_t> rec;
+    BOOST_REQUIRE(view.ApplyPlaced(b, r, rec) == specie::ledger::CoinStateStatus::OK);
+    BOOST_REQUIRE(view.Checkpoint() == specie::ledger::CoinStateStatus::OK);
+    return slot[0];
+  };
+  const uint64_t a = seed();
+  const uint64_t bslot = seed();
+  BOOST_REQUIRE_NE(a, bslot);
+
+  specie::tx::BlockBody bb;
+  bb.txs = {t};
+  BOOST_REQUIRE(specie::chainstate::AssignPlacement(bb, view, 0, 1));
+  BOOST_CHECK_NE(bb.txs[0].inputs[0].index, bb.txs[0].inputs[1].index);
+  BOOST_CHECK((bb.txs[0].inputs[0].index == a && bb.txs[0].inputs[1].index == bslot) ||
+              (bb.txs[0].inputs[0].index == bslot && bb.txs[0].inputs[1].index == a));
+
+  specie::tx::BlockBody one;
+  one.txs = {t};
+  specie::ledger::CoinState single;
+  {
+    std::vector<uint64_t> slot;
+    BOOST_REQUIRE(single.PeekCreates(1, slot));
+    specie::ledger::PlacedBlock b;
+    b.txs.push_back({{}, {{cin, slot[0]}}});
+    specie::ledger::Word r{};
+    std::vector<uint8_t> rec;
+    BOOST_REQUIRE(single.ApplyPlaced(b, r, rec) == specie::ledger::CoinStateStatus::OK);
+  }
+  BOOST_CHECK(!specie::chainstate::AssignPlacement(one, single, 0, 1));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

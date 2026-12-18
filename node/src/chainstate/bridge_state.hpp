@@ -66,7 +66,10 @@ public:
   // Returns the registered release verifier commitment and burn contract, if recorded.
   [[nodiscard]] std::optional<RegWords> RegWordsFor(const Word& chain_id) const;
   [[nodiscard]] std::optional<Word> AnchorFor(const Word& chain_id) const;
+  // True iff every non-sentinel registered chain has its registration words recorded.
+  [[nodiscard]] bool HasCompleteRegWords() const;
 
+#ifdef SPECIE_TEST_SEAMS
   // Test only: sets registration words in memory; does not survive reopen.
   void SeedRegWordsForTest(const Word& chain_id, const Word& vk_commit, const Word& burn_contract) {
     RegParams p{};
@@ -81,6 +84,7 @@ public:
     m_reg_words[cid] = p;
     return cid;
   }
+#endif
 
   // Read-only view of the registry as of the prior block during connect.
   [[nodiscard]] const specie_core::RegistryTree& Registry() const { return m_registry; }
@@ -172,14 +176,19 @@ public:
 
   [[nodiscard]] bool HasSnapshot(const specie::tx::Word& block_hash) const;
 
+  // Returns the encoded current state as a snapshot blob suitable for LoadSnapshotBlob.
+  [[nodiscard]] std::vector<uint8_t> EncodeSnapshotBlob() const { return Encode(); }
+
   // Returns the encoded pre-block snapshot for block_hash without mutating state, or nullopt.
   [[nodiscard]] std::optional<std::vector<uint8_t>> SnapshotBlobFor(const specie::tx::Word& block_hash) const;
 
-  // Loads a snapshot blob produced by SnapshotBlobFor into this (typically scratch) BridgeState.
+  // Loads a snapshot blob produced by SnapshotBlobFor or EncodeSnapshotBlob into this state.
   [[nodiscard]] bool LoadSnapshotBlob(std::span<const uint8_t> blob);
 
+#ifdef SPECIE_TEST_SEAMS
   // Overwrites an existing retained snapshot blob for block_hash; test-only.
   bool ReplaceSnapshotForTest(const specie::tx::Word& block_hash, std::vector<uint8_t> blob);
+#endif
 
   // Which block the persisted state describes: height, hash and bridgeRoot.
   struct Binding {

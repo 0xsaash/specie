@@ -44,6 +44,14 @@ std::array<uint8_t, 32> H(uint8_t base) {
   return h;
 }
 
+BridgeState::RegParams Params(uint8_t base, uint8_t anchor_base) {
+  BridgeState::RegParams p{};
+  p.burn_contract = W(base);
+  p.anchor_genesis = W(anchor_base);
+  p.release_vk_commit = W(static_cast<uint8_t>(base + 0x20));
+  return p;
+}
+
 }
 
 BOOST_AUTO_TEST_SUITE(bridge_binding)
@@ -51,12 +59,13 @@ BOOST_AUTO_TEST_SUITE(bridge_binding)
 BOOST_AUTO_TEST_CASE(the_file_records_which_block_its_state_describes) {
   const sfs::path dir = FreshDir("specie-bridge-binding");
   const auto hash = H(0xC0);
+  Word cid{};
   Word root_at_persist{};
 
   {
     BridgeState bs(dir);
-    BOOST_REQUIRE(bs.RegisterChain(W(0x70), W(0x11)));
-    BOOST_REQUIRE(bs.CreditReserve(W(0x70), 300000));
+    cid = bs.SeedRegParamsForTest(Params(0x70, 0x11));
+    BOOST_REQUIRE(bs.CreditReserve(cid, 300000));
     root_at_persist = bs.BridgeStateRoot();
     BOOST_REQUIRE(bs.Persist(42, hash));
   }
@@ -69,16 +78,17 @@ BOOST_AUTO_TEST_CASE(the_file_records_which_block_its_state_describes) {
     BOOST_CHECK_MESSAGE(b.bridge_root == root_at_persist, "the recorded root must round-trip");
     BOOST_CHECK_MESSAGE(reopened.BridgeStateRoot() == root_at_persist,
                         "and the STATE must still load — the binding is a header on the payload, not a replacement");
-    BOOST_CHECK_EQUAL(reopened.Balance(W(0x70)), 300000u);
+    BOOST_CHECK_EQUAL(reopened.Balance(cid), 300000u);
   }
 }
 
 BOOST_AUTO_TEST_CASE(a_file_whose_root_disagrees_with_its_payload_is_refused) {
   const sfs::path dir = FreshDir("specie-bridge-binding-tamper");
+  Word cid{};
   {
     BridgeState bs(dir);
-    BOOST_REQUIRE(bs.RegisterChain(W(0x81), W(0x12)));
-    BOOST_REQUIRE(bs.CreditReserve(W(0x81), 250000));
+    cid = bs.SeedRegParamsForTest(Params(0x81, 0x12));
+    BOOST_REQUIRE(bs.CreditReserve(cid, 250000));
     BOOST_REQUIRE(bs.Persist(9, H(0xD0)));
   }
 
@@ -100,7 +110,7 @@ BOOST_AUTO_TEST_CASE(a_file_whose_root_disagrees_with_its_payload_is_refused) {
       !reopened.BindingOnDisk().present,
       "a file whose recorded root does not match its payload must be REFUSED — adopting it would give this "
       "node a bridgeRoot nobody else computes, which is precisely the invisible divergence this guards");
-  BOOST_CHECK_MESSAGE(reopened.Balance(W(0x81)) == 0u,
+  BOOST_CHECK_MESSAGE(reopened.Balance(cid) == 0u,
                       "refusal must leave the live state EMPTY, not half-loaded — the caller rebuilds from the chain");
 }
 
@@ -108,7 +118,7 @@ BOOST_AUTO_TEST_CASE(an_unbound_legacy_file_is_refused_not_upgraded) {
   const sfs::path dir = FreshDir("specie-bridge-binding-legacy");
   {
     BridgeState bs(dir);
-    BOOST_REQUIRE(bs.RegisterChain(W(0x91), W(0x13)));
+    (void)bs.SeedRegParamsForTest(Params(0x91, 0x13));
     BOOST_REQUIRE(bs.Persist(5, H(0xE0)));
   }
   const sfs::path f = dir / "bridge.dat";

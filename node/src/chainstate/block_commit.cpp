@@ -20,8 +20,9 @@
 #include <ledger/ledger_journal.hpp>
 #include <tx/transaction.hpp>
 
-#include <cstdint>
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -100,7 +101,9 @@ CommitResult BlockCommit::Connect(uint64_t height,
   {
     tx::BlockBody bb = std::move(parsed);
 
-    switch (PrescreenBody(bb, height)) {
+    const auto prescreen = PrescreenBody(bb, height);
+    // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
+    switch (prescreen) {
     case Prescreen::Ok:
       break;
     case Prescreen::BridgeOps:
@@ -112,6 +115,8 @@ CommitResult BlockCommit::Connect(uint64_t height,
     case Prescreen::RegisterEnvelope:
       return CommitResult::BRIDGE_MISMATCH;
     }
+    if (prescreen != Prescreen::Ok)
+      return CommitResult::STRUCTURE_FAIL;
 
     LedgerBlockView lview;
     BuildLedgerBlockView(bb, height, lview);
@@ -129,33 +134,61 @@ CommitResult BlockCommit::Connect(uint64_t height,
     if (const auto gate = ClassifyValueGateResult(ledger_rc))
       return *gate;
 
-    if (m_bridge && (!expected_bridge_root48.empty() || !bb.releases.empty())) {
+    bool has_bridge_ops = !bb.releases.empty();
+    if (!has_bridge_ops) {
+      for (const auto& t : bb.txs) {
+        if (specie::consensus::BridgeOpsInTx(t) > 0) {
+          has_bridge_ops = true;
+          break;
+        }
+      }
+    }
+    const bool has_nonzero_expected_bridge =
+        !expected_bridge_root48.empty() &&
+        std::any_of(expected_bridge_root48.begin(), expected_bridge_root48.end(), [](uint8_t b) { return b != 0; });
+    if (!m_bridge && (has_bridge_ops || has_nonzero_expected_bridge))
+      return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
+
+    if (m_bridge) {
+      if (expected_bridge_root48.size() != sizeof(Word))
+        return CommitResult::BRIDGE_MISMATCH;
       const auto fee_burned = BridgeState::BurnedFeeAt(base_fee, height);
       const auto bridge_err =
           m_bridge->ApplyBlock(bb, fee_burned, height, m_release_verifier, m_require_release_verify);
       if (bridge_err != BridgeState::ApplyError::Ok) {
-        if (bridge_err == BridgeState::ApplyError::VerifierUnavailable ||
-            bridge_err == BridgeState::ApplyError::LocalStateMissing) {
+        switch (bridge_err) {
+        case BridgeState::ApplyError::Ok:
+          break;
+        case BridgeState::ApplyError::VerifierUnavailable:
+        case BridgeState::ApplyError::LocalStateMissing:
+        case BridgeState::ApplyError::Internal:
           return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
-        }
-        if (bridge_err == BridgeState::ApplyError::BadReleaseProof ||
-            (bridge_err == BridgeState::ApplyError::NotRegistered && !bb.releases.empty())) {
+        case BridgeState::ApplyError::BadReleaseProof:
           return CommitResult::VALUE_FAIL;
-        }
-        return CommitResult::BRIDGE_MISMATCH;
-      }
-      if (!expected_bridge_root48.empty()) {
-        Word bd{};
-        if (!bridge_op_digest48.empty()) {
-          if (bridge_op_digest48.size() != bd.size())
-            return CommitResult::BRIDGE_MISMATCH;
-          std::memcpy(bd.data(), bridge_op_digest48.data(), bd.size());
-        }
-        const Word post = m_bridge->BridgeRoot(bd);
-        if (expected_bridge_root48.size() != post.size() ||
-            std::memcmp(post.data(), expected_bridge_root48.data(), post.size()) != 0) {
+        case BridgeState::ApplyError::NotRegistered:
+          return !bb.releases.empty() ? CommitResult::VALUE_FAIL : CommitResult::BRIDGE_MISMATCH;
+        case BridgeState::ApplyError::EnvelopeViolation:
+        case BridgeState::ApplyError::Duplicate:
+        case BridgeState::ApplyError::FeeInsufficient:
+        case BridgeState::ApplyError::BelowFee:
+        case BridgeState::ApplyError::InactivePool:
+        case BridgeState::ApplyError::ReserveUnderflow:
+        case BridgeState::ApplyError::ReplayedNullifier:
+        case BridgeState::ApplyError::AmountRange:
+        case BridgeState::ApplyError::AmountLimitExceeded:
           return CommitResult::BRIDGE_MISMATCH;
         }
+        return CommitResult::RELEASE_VERIFY_UNAVAILABLE;
+      }
+      Word bd{};
+      if (!bridge_op_digest48.empty()) {
+        if (bridge_op_digest48.size() != bd.size())
+          return CommitResult::BRIDGE_MISMATCH;
+        std::memcpy(bd.data(), bridge_op_digest48.data(), bd.size());
+      }
+      const Word post = m_bridge->BridgeRoot(bd);
+      if (std::memcmp(post.data(), expected_bridge_root48.data(), post.size()) != 0) {
+        return CommitResult::BRIDGE_MISMATCH;
       }
     }
 

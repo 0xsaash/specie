@@ -10,6 +10,8 @@
 // identity of poseidon2 is gated by the equivalence and state KAT tests.
 
 #include <tx/transaction.hpp>
+#include <chainstate/wallet_abi.h>
+#include <wallet/core/include/specie/wallet/specie_wallet.h>
 #include <ledger/sig_scheme.h>
 #include <ledger/coin_state.hpp>
 #include <ledger/word_codec.h>
@@ -134,6 +136,34 @@ BOOST_AUTO_TEST_CASE(engine_membership) {
   BOOST_CHECK_MESSAGE(eng.ApplyPlaced(b, root, rec) == CoinStateStatus::OK, "apply insert(coin)");
   BOOST_CHECK_MESSAGE(eng.Contains(coin.data()), "commitment live after insert");
   BOOST_CHECK_MESSAGE(!eng.Contains(absent.data()), "unrelated commitment absent");
+}
+
+BOOST_AUTO_TEST_CASE(abi_hash_and_commit_reject_noncanonical_limbs) {
+  uint8_t canon[48]{}, noncanon_p[48]{}, noncanon_max[48]{}, out[48]{};
+  noncanon_p[0] = 0x01;
+  noncanon_p[3] = 0x7f;
+  noncanon_max[0] = noncanon_max[1] = noncanon_max[2] = noncanon_max[3] = 0xff;
+
+  BOOST_CHECK_EQUAL(specie_hash_h2(canon, canon, out), 1);
+  BOOST_CHECK_EQUAL(specie_hash_h2(noncanon_p, canon, out), -1);
+  BOOST_CHECK_EQUAL(specie_hash_h2(canon, noncanon_max, out), -1);
+
+  BOOST_CHECK_EQUAL(specie_commit(100, canon, canon, out), 1);
+  BOOST_CHECK_EQUAL(specie_commit(100, noncanon_p, canon, out), -1);
+  BOOST_CHECK_EQUAL(specie_commit(100, canon, noncanon_max, out), -1);
+}
+
+BOOST_AUTO_TEST_CASE(abi_sig_verify_rejects_noncanonical_msg) {
+  uint8_t canon[48]{}, noncanon_p[48]{}, noncanon_max[48]{};
+  noncanon_p[0] = 0x01;
+  noncanon_p[3] = 0x7f;
+  noncanon_max[0] = noncanon_max[1] = noncanon_max[2] = noncanon_max[3] = 0xff;
+  // All-zero kSigBytes passes XMSS wire deserialization, so msg would reach message_digits -> permute24.
+  const std::vector<uint8_t> zero_sig(specie::ledger::kSigBytes, 0);
+
+  BOOST_CHECK_EQUAL(specie_sig_verify(canon, canon, zero_sig.data(), zero_sig.size()), 0);
+  BOOST_CHECK_EQUAL(specie_sig_verify(canon, noncanon_p, zero_sig.data(), zero_sig.size()), -1);
+  BOOST_CHECK_EQUAL(specie_sig_verify(canon, noncanon_max, zero_sig.data(), zero_sig.size()), -1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

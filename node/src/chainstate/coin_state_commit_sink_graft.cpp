@@ -57,9 +57,11 @@ void CoinStateCommitSink::GetPayload(const ::CBlockIndex& index,
   std::memcpy(h.data(), bh.data(), 32);
   auto it = m_pending.find(h);
   if (it != m_pending.end()) {
-    std::vector<uint8_t> pbody = std::move(it->second.first);
-    std::vector<uint8_t> peffects = std::move(it->second.second);
-    m_pending.erase(it);
+    const std::size_t entry_bytes = it->second.body.size() + it->second.effects.size();
+    std::vector<uint8_t> pbody = std::move(it->second.body);
+    std::vector<uint8_t> peffects = std::move(it->second.effects);
+    it->second.bytes = entry_bytes;
+    ErasePendingEntry(it);
     if (m_verify_pending) {
       std::vector<uint8_t> derived;
       pending_outcome = m_verify_pending(index, pbody, derived);
@@ -71,10 +73,9 @@ void CoinStateCommitSink::GetPayload(const ::CBlockIndex& index,
       }
       pending_verify_failed = true;
     } else {
-      body = std::move(pbody);
-      effects = std::move(peffects);
-      m_payload_outcome = PayloadOutcome::Ok;
-      return;
+      // Fail closed: never trust caller-supplied pending effects without a verifier.
+      pending_verify_failed = true;
+      pending_outcome = PayloadOutcome::Unavailable;
     }
   }
   if (m_reconstruct) {
@@ -92,18 +93,97 @@ void CoinStateCommitSink::GetPayload(const ::CBlockIndex& index,
   body.clear();
 }
 
-static constexpr std::size_t kMaxPendingPayloads = 64;
+void CoinStateCommitSink::ErasePendingEntry(std::map<std::array<uint8_t, 32>, PendingEntry>::iterator it) {
+  const std::size_t bytes = it->second.Bytes();
+  m_pending_bytes = (m_pending_bytes >= bytes) ? (m_pending_bytes - bytes) : 0;
+  m_pending_order.erase(it->second.order_it);
+  m_pending.erase(it);
+}
+
+void CoinStateCommitSink::PruneExpiredPendingPayloads() {
+  if (m_pending.empty() || m_pending_ttl.count() <= 0)
+    return;
+  const auto now = PendingNow();
+  while (!m_pending_order.empty()) {
+    auto it = m_pending.find(m_pending_order.front());
+    if (it == m_pending.end()) {
+      m_pending_order.pop_front();
+      continue;
+    }
+    if (IsPendingExpired(it->second, now)) {
+      ErasePendingEntry(it);
+    } else {
+      break;
+    }
+  }
+}
 
 void CoinStateCommitSink::SetPendingPayload(const std::array<uint8_t, 32>& block_hash,
                                             std::vector<uint8_t> body,
                                             std::vector<uint8_t> effects) {
-  if (m_pending.size() >= kMaxPendingPayloads && m_pending.find(block_hash) == m_pending.end())
-    m_pending.erase(m_pending.begin());
-  m_pending[block_hash] = {std::move(body), std::move(effects)};
+  PruneExpiredPendingPayloads();
+  if (auto existing = m_pending.find(block_hash); existing != m_pending.end()) {
+    ErasePendingEntry(existing);
+  }
+  const std::size_t entry_bytes = body.size() + effects.size();
+  if (entry_bytes > m_max_pending_bytes) {
+    // Larger than the whole pending budget: skip staging (durable body reconstructor serves connect).
+    return;
+  }
+  while (!m_pending_order.empty() &&
+         (m_pending.size() >= kMaxPendingPayloads || m_pending_bytes + entry_bytes > m_max_pending_bytes)) {
+    auto oldest = m_pending.find(m_pending_order.front());
+    if (oldest == m_pending.end()) {
+      m_pending_order.pop_front();
+      continue;
+    }
+    ErasePendingEntry(oldest);
+  }
+  m_pending_order.push_back(block_hash);
+  auto order_it = std::prev(m_pending_order.end());
+  PendingEntry entry;
+  entry.body = std::move(body);
+  entry.effects = std::move(effects);
+  entry.bytes = entry_bytes;
+  entry.staged_at = PendingNow();
+  entry.order_it = order_it;
+  m_pending_bytes += entry_bytes;
+  m_pending.emplace(block_hash, std::move(entry));
+}
+
+bool CoinStateCommitSink::PersistBridge(uint64_t height, std::span<const uint8_t> hash) const {
+  return !m_bridge || m_bridge->Persist(height, hash);
+}
+
+void CoinStateCommitSink::PersistBridgeBestEffort(uint64_t height,
+                                                  std::span<const uint8_t> hash,
+                                                  const char* op) const noexcept {
+  if (!m_bridge)
+    return;
+  try {
+    if (!PersistBridge(height, hash)) {
+      LOG_WARN("bridge: Persist(height {}) FAILED after a committed {} — bridge.dat is now "
+               "stale-behind; recoverable at startup (rebuild from chain), but the disk write is failing",
+               height,
+               op);
+    }
+  } catch (const std::exception& e) {
+    LOG_WARN("bridge: Persist(height {}) threw ({}) after a committed {} — bridge.dat is now "
+             "stale-behind; recoverable at startup (rebuild from chain)",
+             height,
+             e.what(),
+             op);
+  } catch (...) {
+    LOG_WARN("bridge: Persist(height {}) threw an unknown exception after a committed {} — "
+             "bridge.dat is now stale-behind; recoverable at startup (rebuild from chain)",
+             height,
+             op);
+  }
 }
 
 void CoinStateCommitSink::RecoverCoinState() {
   m_state.Reopen();
+  m_state_self_checked = false;
 }
 
 bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) {
@@ -140,7 +220,41 @@ bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) 
   return true;
 }
 
-Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANALYSIS {
+bool CoinStateCommitSink::OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger) {
+  if (!m_bridge || !m_verify_bridge_root || !index.pprev)
+    return true;
+  bool ok = false;
+  try {
+    ok = m_verify_bridge_root(*index.pprev);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr,
+                 "FATAL: %s — the local bridge-state check FAULTED (%s). Treating as OUR "
+                 "corruption; refusing to condemn the chain; halting. Rebuild: delete the derived "
+                 "stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                 trigger,
+                 e.what());
+    return false;
+  } catch (...) {
+    std::fprintf(stderr,
+                 "FATAL: %s — the local bridge-state check FAULTED (unknown error). Treating as OUR "
+                 "corruption; refusing to condemn the chain; halting. Rebuild: delete the derived "
+                 "stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                 trigger);
+    return false;
+  }
+  if (!ok) {
+    std::fprintf(stderr,
+                 "FATAL: %s WITH a divergent local bridge state (does not match parent bridgeRoot) — "
+                 "this is OUR corruption, not the block's. Refusing to condemn the chain; halting. "
+                 "Rebuild: delete the derived stores and resync: "
+                 "<datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                 trigger);
+    return false;
+  }
+  return true;
+}
+
+Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) {
   AssertLockHeld(::cs_main);
   std::vector<uint8_t> body, effects;
   GetPayload(index, body, effects);
@@ -153,6 +267,31 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
     return Result::BODY_MISMATCH;
   case PayloadOutcome::Ok:
     break;
+  }
+
+  if (index.pprev) {
+    try {
+      const specie::ledger::Word live_root = m_state.Root();
+      if (std::memcmp(live_root.data(), index.pprev->stateRoot.data(), live_root.size()) != 0) {
+        std::fprintf(stderr,
+                     "FATAL: connect at height %d — live coin-state root does not match parent stateRoot. "
+                     "Treating as OUR corruption; refusing to connect or condemn; halting. Rebuild: delete "
+                     "the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}.\n",
+                     index.nHeight);
+        return Result::ENGINE_POISONED;
+      }
+    } catch (const std::exception& e) {
+      std::fprintf(stderr,
+                   "FATAL: connect at height %d — live coin-state Root() FAULTED (%s). Halting.\n",
+                   index.nHeight,
+                   e.what());
+      return Result::ENGINE_POISONED;
+    } catch (...) {
+      std::fprintf(stderr,
+                   "FATAL: connect at height %d — live coin-state Root() FAULTED (unknown error). Halting.\n",
+                   index.nHeight);
+      return Result::ENGINE_POISONED;
+    }
   }
 
   const uint64_t height = static_cast<uint64_t>(index.nHeight);
@@ -205,20 +344,22 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
   switch (r) {
   case specie::chainstate::CommitResult::OK:
-    if (m_bridge && !m_bridge->Persist(height, hash))
-      LOG_WARN("bridge: Persist(height {}) FAILED after a committed tip — bridge.dat is now "
-               "stale-behind; recoverable at startup (rebuild from chain), but the disk write is failing",
-               height);
+    PersistBridgeBestEffort(height, hash, "tip");
     return Result::COMMITTED;
 
   case specie::chainstate::CommitResult::STRUCTURE_FAIL:
   case specie::chainstate::CommitResult::SIGNATURE_FAIL:
   case specie::chainstate::CommitResult::EXPIRED_FAIL:
+    return Result::REJECT_INVALID;
+
   case specie::chainstate::CommitResult::BRIDGE_MISMATCH:
+    if (!OurBridgeProvenSoundBeforeCondemn(index, "bridge mismatch"))
+      return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
 
   case specie::chainstate::CommitResult::VALUE_FAIL:
-    if (!OurStateProvenSoundBeforeCondemn("value/membership rejection"))
+    if (!OurStateProvenSoundBeforeCondemn("value/membership rejection") ||
+        !OurBridgeProvenSoundBeforeCondemn(index, "value/membership rejection"))
       return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
 
@@ -227,6 +368,8 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
       return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
   case specie::chainstate::CommitResult::COINSTATE_REJECTED:
+    if (!OurStateProvenSoundBeforeCondemn("coin-state slot rejection"))
+      return Result::ENGINE_POISONED;
     return Result::REJECT_INVALID;
   case specie::chainstate::CommitResult::STATE_MISMATCH_POISONED:
     RecoverCoinState();
@@ -249,6 +392,7 @@ Result CoinStateCommitSink::OnConnect(::CBlockIndex& index) NO_THREAD_SAFETY_ANA
 }
 
 Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
+  AssertLockHeld(::cs_main);
   const ::CBlockIndex* parent = index.pprev;
   if (!parent)
     return Result::ENGINE_POISONED;
@@ -261,21 +405,73 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
   const std::span<const uint8_t> parent_hash{parent_bh.data(), 32};
   const std::span<const uint8_t> proot{parent_root.data(), 48};
 
-  if (m_bridge && !m_bridge->RestoreTo(BlockHashWord(bh))) {
-    if (!m_rebuild_bridge)
+  // Save the live bridge state before rewinding so any disconnect failure leaves m_bridge aligned
+  // with the still-connected tip instead of stranded at the parent.
+  std::vector<uint8_t> pre_bridge;
+  if (m_bridge) {
+    try {
+      pre_bridge = m_bridge->EncodeSnapshotBlob();
+    } catch (const std::exception& e) {
+      LOG_WARN("bridge: failed to snapshot pre-disconnect bridge state at height {}: {}", height, e.what());
       return Result::ENGINE_POISONED;
-    if (!m_rebuild_bridge(*parent))
+    } catch (...) {
+      LOG_WARN("bridge: failed to snapshot pre-disconnect bridge state at height {} (unknown exception)", height);
       return Result::ENGINE_POISONED;
+    }
+  }
+
+  const auto restore_pre_bridge = [&]() noexcept {
+    if (!m_bridge || pre_bridge.empty())
+      return;
+    try {
+      if (!m_bridge->LoadSnapshotBlob(pre_bridge)) {
+        LOG_WARN("bridge: failed to restore pre-disconnect bridge state after disconnect failure "
+                 "at height {}",
+                 height);
+      }
+    } catch (const std::exception& e) {
+      LOG_WARN("bridge: restoring pre-disconnect bridge state threw at height {}: {}", height, e.what());
+    } catch (...) {
+      LOG_WARN("bridge: restoring pre-disconnect bridge state threw unknown exception at height {}", height);
+    }
+  };
+
+  if (m_bridge) {
+    bool restored = m_bridge->RestoreTo(BlockHashWord(bh));
+    if (restored && m_verify_bridge_root && !m_verify_bridge_root(*parent)) {
+      LOG_WARN("bridge: restored snapshot for disconnect at height {} does not match parent "
+               "bridgeRoot — rebuilding from chain",
+               height);
+      restored = false;
+    }
+    if (!restored) {
+      bool rebuilt = false;
+      try {
+        rebuilt = m_rebuild_bridge && m_rebuild_bridge(*parent);
+      } catch (const std::exception& e) {
+        LOG_WARN("bridge: rebuild for disconnect at height {} threw ({}) — restoring pre-disconnect state",
+                 height,
+                 e.what());
+        rebuilt = false;
+      } catch (...) {
+        LOG_WARN("bridge: rebuild for disconnect at height {} threw unknown exception — restoring pre-disconnect state",
+                 height);
+        rebuilt = false;
+      }
+      if (!rebuilt) {
+        restore_pre_bridge();
+        return Result::ENGINE_POISONED;
+      }
+    }
   }
 
   const specie::chainstate::CommitResult r = m_commit.Disconnect(height, hash, parent_hash, proot);
+  if (r != specie::chainstate::CommitResult::OK)
+    restore_pre_bridge();
   // EXHAUSTIVE: no default case, so -Wswitch reports any new enum value.
   switch (r) {
   case specie::chainstate::CommitResult::OK:
-    if (m_bridge && !m_bridge->Persist(static_cast<uint64_t>(parent->nHeight), parent_hash))
-      LOG_WARN("bridge: Persist(height {}) FAILED after a committed disconnect — bridge.dat is now "
-               "stale-behind; recoverable at startup, but the disk write is failing",
-               parent->nHeight);
+    PersistBridgeBestEffort(static_cast<uint64_t>(parent->nHeight), parent_hash, "disconnect");
     return Result::COMMITTED;
   case specie::chainstate::CommitResult::COINSTATE_ERR:
     RecoverCoinState();

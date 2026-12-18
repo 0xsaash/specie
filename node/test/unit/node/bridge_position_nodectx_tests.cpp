@@ -201,9 +201,10 @@ std::vector<uint8_t> SignedTemplate(NodeContext& node, uint8_t version) {
   BOOST_REQUIRE_EQUAL(specie_xmss_keygen(seed.data(), owner.data(), &handle), 1);
   const std::unique_ptr<void, decltype(&specie_xmss_free)> signer(handle, specie_xmss_free);
   node.SetMiningOwner(owner);
-  for (int i = 0; i < 10; ++i)
+  for (int i = 0; i < 9; ++i)
     Mine(node, owner);
   node.SeedBridgeForTest(W(0x33), W(0x90), 2'000'000);
+  Mine(node, owner);
   for (uint64_t i = 1; i <= 2; ++i) {
     SpecieTransaction tx;
     tx.version = i == 1 ? 1 : version;
@@ -252,6 +253,7 @@ BOOST_AUTO_TEST_CASE(receipt_rejects_and_marks_header_before_parent_body_arrives
       body.coinbase.push_back({specie::tx::Emission(2), W(0x11)});
       SpecieTransaction ordinary, bridge;
       bridge.version = version;
+      bridge.outputs.push_back({1000, W(0x40), W(0x41)});
       body.txs = {bridge, ordinary};
       auto header = parent_header;
       header.hashPrevBlock = parent_header.GetHash();
@@ -301,7 +303,9 @@ BOOST_AUTO_TEST_CASE(receipt_rejects_a_non_tail_bridge_tx_and_k_plus_one_bridge_
 
   SpecieTransaction ordinary, lock, reg;
   lock.version = 2;
+  lock.outputs.push_back({1000, W(0x40), W(0x41)});
   reg.version = 3;
+  reg.outputs.push_back({1000, W(0x42), W(0x43)});
 
   {
     const auto [out, index] = submit({lock, ordinary, reg});

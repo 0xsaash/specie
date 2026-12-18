@@ -20,11 +20,16 @@ use crate::wire::{
 
 /// Minimum total release fee (base units) for timed or partial flushes on main and test.
 pub const DEFAULT_MIN_BATCH_FEE: u64 = 100;
+/// Default minimum Specie confirmations before an unanchored spent burn may be garbage-collected.
+pub const DEFAULT_RETENTION_BLOCKS: u64 = 144;
+/// Forward wall-clock step above monotonic progress treated as a clock jump rather than real time.
+const CLOCK_JUMP_TOLERANCE_SECS: u64 = 60;
 
 #[derive(Debug, Clone)]
 pub struct RelayerConfig {
     pub network: Network,
     pub retention_secs: u64,
+    pub retention_blocks: u64,
     pub poll_interval_ms: u64,
     pub batch_window_secs: u64,
     pub rebroadcast_interval_secs: u64,
@@ -37,6 +42,7 @@ impl Default for RelayerConfig {
         Self {
             network: Network::Main,
             retention_secs: 86_400,
+            retention_blocks: DEFAULT_RETENTION_BLOCKS,
             poll_interval_ms: 2_000,
             batch_window_secs: 120,
             rebroadcast_interval_secs: 60,
@@ -71,6 +77,8 @@ pub struct RelayerEngine<R: NodeRpc> {
     rpc: R,
     journal: RelayerJournal,
     backends: BTreeMap<String, Box<dyn ChainProofBackend>>,
+    last_tick_clock: Option<(u64, u64)>,
+    gc_count: u64,
 }
 
 impl<R: NodeRpc> RelayerEngine<R> {
@@ -80,7 +88,13 @@ impl<R: NodeRpc> RelayerEngine<R> {
             rpc,
             journal,
             backends: BTreeMap::new(),
+            last_tick_clock: None,
+            gc_count: 0,
         }
+    }
+
+    pub fn gc_count(&self) -> u64 {
+        self.gc_count
     }
 
     pub fn register_backend(&mut self, backend: Box<dyn ChainProofBackend>) -> Result<(), String> {
@@ -118,10 +132,21 @@ impl<R: NodeRpc> RelayerEngine<R> {
 
     /// Run one reconciliation tick for every registered chain.
     pub fn tick_all(&mut self, now_unix: u64, is_startup: bool) -> Vec<(String, Result<TickOutcome, String>)> {
+        self.tick_all_at(now_unix, now_unix, is_startup)
+    }
+
+    /// Run one reconciliation tick for every registered chain with an explicit monotonic clock.
+    pub fn tick_all_at(
+        &mut self,
+        now_unix: u64,
+        now_mono_secs: u64,
+        is_startup: bool,
+    ) -> Vec<(String, Result<TickOutcome, String>)> {
+        let clock_shifted = self.reconcile_wall_clock(now_unix, now_mono_secs);
         let chain_ids: Vec<String> = self.backends.keys().cloned().collect();
         let mut results = Vec::with_capacity(chain_ids.len());
         for cid in chain_ids {
-            let r = self.tick_chain_hex(&cid, now_unix, is_startup);
+            let r = self.tick_chain_hex(&cid, now_unix, is_startup, clock_shifted);
             results.push((cid, r));
         }
         results
@@ -134,8 +159,46 @@ impl<R: NodeRpc> RelayerEngine<R> {
         now_unix: u64,
         is_startup: bool,
     ) -> Result<TickOutcome, String> {
+        self.tick_chain_at(chain_id, now_unix, now_unix, is_startup)
+    }
+
+    /// Run one level-triggered reconciliation tick for chain_id with an explicit monotonic clock.
+    pub fn tick_chain_at(
+        &mut self,
+        chain_id: &Word12,
+        now_unix: u64,
+        now_mono_secs: u64,
+        is_startup: bool,
+    ) -> Result<TickOutcome, String> {
+        let clock_shifted = self.reconcile_wall_clock(now_unix, now_mono_secs);
         let cid_hex = word_to_hex(chain_id);
-        self.tick_chain_hex(&cid_hex, now_unix, is_startup)
+        self.tick_chain_hex(&cid_hex, now_unix, is_startup, clock_shifted)
+    }
+
+    fn reconcile_wall_clock(&mut self, now_unix: u64, now_mono_secs: u64) -> bool {
+        let mut shifted = false;
+        if let Some((prev_wall, prev_mono)) = self.last_tick_clock {
+            if now_unix > 0 && prev_wall > 0 {
+                let wall_delta = now_unix.saturating_sub(prev_wall);
+                let mono_delta = now_mono_secs.saturating_sub(prev_mono);
+                if wall_delta > mono_delta.saturating_add(CLOCK_JUMP_TOLERANCE_SECS) {
+                    let jump = wall_delta - mono_delta;
+                    let n = self.journal.shift_spent_timestamps_forward(jump);
+                    if n > 0 {
+                        eprintln!(
+                            "specie-relayer: forward wall-clock jump of {jump}s detected \
+                             (wall_delta={wall_delta}s, mono_delta={mono_delta}s); \
+                             shifted {n} spent burn timestamp(s) forward"
+                        );
+                        shifted = true;
+                    }
+                }
+            }
+        }
+        if now_unix > 0 {
+            self.last_tick_clock = Some((now_unix, now_mono_secs));
+        }
+        shifted
     }
 
     fn tick_chain_hex(
@@ -143,6 +206,7 @@ impl<R: NodeRpc> RelayerEngine<R> {
         cid_hex: &str,
         now_unix: u64,
         is_startup: bool,
+        clock_shifted: bool,
     ) -> Result<TickOutcome, String> {
         let chain_id = hex_to_word(cid_hex)?;
         let allows_mainnet = self
@@ -183,28 +247,65 @@ impl<R: NodeRpc> RelayerEngine<R> {
             record: BurnRecord,
         }
 
-        let mut journal_dirty = false;
+        let mut journal_dirty = clock_shifted;
         let mut unspent: Vec<UnspentItem> = Vec::new();
         let mut unspent_map: HashMap<String, BurnRecord> = HashMap::new();
 
         for ((nf_hex, jb), &spent) in entries.iter().zip(elig.nullifiers_spent.iter()) {
             if spent {
-                let first_t = jb.first_seen_spent_unix.unwrap_or(now_unix);
-                if jb.first_seen_spent_unix.is_none() {
-                    if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
-                        slot.first_seen_spent_unix = Some(first_t);
-                        journal_dirty = true;
+                let first_h = match jb.first_seen_spent_height {
+                    Some(h) => h,
+                    None => {
+                        if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
+                            slot.first_seen_spent_height = Some(elig.tip_height);
+                            journal_dirty = true;
+                        }
+                        elig.tip_height
                     }
-                }
-                if now_unix.saturating_sub(first_t) >= self.config.retention_secs {
+                };
+                // Refuse to anchor retention on a pre-epoch (0) or future timestamp.
+                let first_t = match jb.first_seen_spent_unix {
+                    Some(t) if t > 0 && (now_unix == 0 || t <= now_unix) => Some(t),
+                    _ if now_unix > 0 => {
+                        if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
+                            slot.first_seen_spent_unix = Some(now_unix);
+                            journal_dirty = true;
+                        }
+                        Some(now_unix)
+                    }
+                    _ => None,
+                };
+                let elapsed_secs = first_t
+                    .filter(|_| now_unix > 0)
+                    .map(|t| now_unix.saturating_sub(t));
+                let time_ok = elapsed_secs
+                    .map(|d| d >= self.config.retention_secs)
+                    .unwrap_or(false);
+                let anchored_final = elig.finality_floor > 0 && first_h <= elig.finality_floor;
+                let blocks_elapsed = elig.tip_height.saturating_sub(first_h).max(0) as u64;
+                let depth_ok = anchored_final || blocks_elapsed >= self.config.retention_blocks;
+                if time_ok && depth_ok {
                     if self.journal.remove_burn(cid_hex, nf_hex) {
+                        self.gc_count = self.gc_count.saturating_add(1);
                         journal_dirty = true;
+                        eprintln!(
+                            "specie-relayer: gc spent burn chain={} nf={} first_seen_height={} \
+                             tip_height={} finality_floor={} anchored_final={} elapsed_secs={}",
+                            &cid_hex[..cid_hex.len().min(16)],
+                            &nf_hex[..nf_hex.len().min(16)],
+                            first_h,
+                            elig.tip_height,
+                            elig.finality_floor,
+                            anchored_final,
+                            elapsed_secs.unwrap_or(0),
+                        );
                     }
                 }
             } else {
-                if jb.first_seen_spent_unix.is_some() {
+                if jb.first_seen_spent_unix.is_some() || jb.first_seen_spent_height.is_some() {
                     if let Some(slot) = self.journal.burn_mut(cid_hex, nf_hex) {
                         slot.first_seen_spent_unix = None;
+                        slot.first_seen_spent_height = None;
                         journal_dirty = true;
                     }
                 }

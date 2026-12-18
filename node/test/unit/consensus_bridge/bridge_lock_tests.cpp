@@ -275,7 +275,7 @@ BOOST_AUTO_TEST_CASE(value_gate) {
     const uint32_t kP = 0x7f000001u;
     int32_t sub = 0;
     const int32_t r = Gate(BuildBody(H, Emission(H), owner, 2, chain, FLOOR, Pat(0x71), {in}, {change}, kP), H, sub);
-    Check(r != 0 && sub == 22, "v2 mint_selector >= p -> BridgeLockMalformedCommitment (ord 22)");
+    Check(r == -1, "v2 mint_selector >= p -> ABI malformed input (-1), never reserved ord 22");
   }
   {
     // mint_selector = P-1 is the largest canonical selector; the otherwise well-formed lock connects.
@@ -430,6 +430,15 @@ BOOST_AUTO_TEST_CASE(mint_commitment_abi) {
           "specie_mint_commitment(chain,token,dest,nonce) == KAT mint_commitment");
     uint8_t junk[48];
     Check(specie_mint_commitment(chain_id, 7, nullptr, nonce, junk) < 0, "null dest -> error");
+    Check(specie_mint_commitment(chain_id, 0x7f000001u, dest, nonce, junk) == -1,
+          "mint_selector >= p -> -1 (no abort)");
+    uint8_t noncanon_p[48]{}, noncanon_max[48]{};
+    noncanon_p[0] = 0x01;
+    noncanon_p[3] = 0x7f;
+    noncanon_max[0] = noncanon_max[1] = noncanon_max[2] = noncanon_max[3] = 0xff;
+    Check(specie_mint_commitment(noncanon_p, 7, dest, nonce, junk) == -1, "non-canonical chain_id -> -1");
+    Check(specie_mint_commitment(chain_id, 7, noncanon_max, nonce, junk) == -1, "non-canonical dest -> -1");
+    Check(specie_mint_commitment(chain_id, 7, dest, noncanon_p, junk) == -1, "non-canonical nonce -> -1");
   }
 }
 

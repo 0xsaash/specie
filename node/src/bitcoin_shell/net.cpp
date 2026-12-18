@@ -767,11 +767,13 @@ int V1Transport::readHeader(std::span<const uint8_t> msg_bytes)
         return -1;
     }
 
-    // reject messages larger than MAX_SIZE or MAX_PROTOCOL_MESSAGE_LENGTH
+    // reject messages larger than MAX_SIZE, MAX_PROTOCOL_MESSAGE_LENGTH, or the per-command cap
     // NOTE: failing to perform this check previously allowed a malicious peer to make us allocate 32MiB of memory per
     // connection. See https://bitcoincore.org/en/2024/07/03/disclose_receive_buffer_oom.
-    if (hdr.nMessageSize > MAX_SIZE || hdr.nMessageSize > MAX_PROTOCOL_MESSAGE_LENGTH) {
-        LogDebug(BCLog::NET, "Header error: Size too large (%s, %u bytes), peer=%d\n", SanitizeString(hdr.GetMessageType()), hdr.nMessageSize, m_node_id);
+    const std::string msg_type = hdr.GetMessageType();
+    const size_t cmd_limit = MaxP2PMessageSize(msg_type);
+    if (hdr.nMessageSize > MAX_SIZE || hdr.nMessageSize > MAX_PROTOCOL_MESSAGE_LENGTH || hdr.nMessageSize > cmd_limit) {
+        LogDebug(BCLog::NET, "Header error: Size too large (%s, %u bytes, limit %zu), peer=%d\n", SanitizeString(msg_type), hdr.nMessageSize, cmd_limit, m_node_id);
         return -1;
     }
 

@@ -258,6 +258,78 @@ bool HistoryStore::PersistAppend(uint64_t expect_count,
   return true;
 }
 
+bool HistoryStore::PersistReorg(uint64_t expect_count,
+                                const Word& expect_root,
+                                uint64_t fork_count,
+                                const std::vector<PeakRef>& fork_peaks,
+                                const Levels& delta,
+                                uint64_t new_count,
+                                const Word& new_root) {
+  std::lock_guard<std::mutex> lk(m_mu);
+  if (m_test_throw_next_append) {
+    m_test_throw_next_append = false;
+    throw std::runtime_error("history_store: injected reorg exception (test)");
+  }
+  if (m_test_fail_next_append) {
+    m_test_fail_next_append = false;
+    return false;
+  }
+  if (m_corrupt || m_gen == 0)
+    return false;
+  if (m_count != expect_count || m_root != expect_root)
+    return false;
+  if (fork_count == 0 || fork_count > expect_count || fork_count > new_count || new_count > kMaxCount)
+    return false;
+
+  const size_t new_levels = LevelsForCount(new_count);
+  if (delta.size() != new_levels)
+    return false;
+  for (size_t l = 0; l < new_levels; ++l)
+    if (delta[l].size() != static_cast<size_t>((new_count >> l) - (fork_count >> l)))
+      return false;
+
+  {
+    uint64_t start = 0;
+    size_t pi = 0;
+    for (int k = 63; k >= 0; --k) {
+      if (((fork_count >> k) & 1) == 0)
+        continue;
+      const uint64_t idx = start >> k;
+      if (pi >= fork_peaks.size() || fork_peaks[pi].level != static_cast<uint8_t>(k) || fork_peaks[pi].index != idx)
+        return false;
+      Bytes sv;
+      if (!m_impl->db.Read(KeyNode(m_gen, static_cast<size_t>(k), idx), sv) || sv.size() != 48)
+        return false;
+      if (std::memcmp(fork_peaks[pi].word.data(), sv.data(), 48) != 0)
+        return false;
+      start += (1ull << k);
+      ++pi;
+    }
+    if (pi != fork_peaks.size())
+      return false;
+  }
+
+  CDBBatch batch(m_impl->db);
+  const size_t old_levels = LevelsForCount(expect_count);
+  for (size_t l = 0; l < old_levels; ++l) {
+    const uint64_t old_end = expect_count >> l;
+    const uint64_t new_end = (l < new_levels) ? (new_count >> l) : 0;
+    const uint64_t erase_from = std::max<uint64_t>(fork_count >> l, new_end);
+    for (uint64_t idx = erase_from; idx < old_end; ++idx)
+      batch.Erase(KeyNode(m_gen, l, idx));
+  }
+  for (size_t l = 0; l < new_levels; ++l) {
+    const uint64_t base = fork_count >> l;
+    for (size_t i = 0; i < delta[l].size(); ++i)
+      batch.Write(KeyNode(m_gen, l, base + i), WordBytes(delta[l][i]));
+  }
+  batch.Write(KeyMarker(m_gen), EncodeMarker(new_count, new_root));
+  m_impl->db.WriteBatch(batch, true);
+  m_count = new_count;
+  m_root = new_root;
+  return true;
+}
+
 bool HistoryStore::PersistRewrite(const Levels& levels, uint64_t count, const Word& root) {
   std::lock_guard<std::mutex> lk(m_mu);
   return RewriteLocked(levels, count, root);

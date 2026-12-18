@@ -17,6 +17,7 @@
 #include <mempool/mempool.hpp>
 #include <chainstate/block.hpp>
 #include <ledger/i_coin_state.hpp>
+#include <consensus/fold/prover_client.hpp>
 #include <consensus/fold/witness_bundle.hpp>
 #include <consensus/consensus_constants.h>
 #include <anchor/anchor.h>
@@ -172,7 +173,7 @@ public:
   bool Startup();
 
   void SetShutdownRequest(std::function<void()> fn) { m_kernel_notifications.SetShutdownRequest(std::move(fn)); }
-  bool HadFatalError() const { return m_kernel_notifications.HadFatalError(); }
+  bool HadFatalError() const;
   void SetFatalForTest(bool f) { m_kernel_notifications.TestSetFatal(f); }
 
   void SetBodyReadFailForTest(bool fail);
@@ -232,6 +233,7 @@ public:
     std::string chain;
     std::string tip_hash;
     int64_t tip_height{0};
+    int64_t finality_floor{0};
     uint64_t next_height{0};
     bool release_height_eligible{false};
     bool registered{false};
@@ -301,6 +303,12 @@ public:
   FrontierFollower* Frontier() { return m_frontier.get(); }
   void SetServeHistory(bool v) { m_serve_history = v; }
   HistoryService* History() { return m_history.get(); }
+  int32_t VerifyHistoryReceiptForTip(specie::consensus::fold::HistoryReceiptVerifier& v,
+                                     const std::string& tip_hex,
+                                     uint64_t claim_height,
+                                     std::span<const uint8_t> claim_header,
+                                     const std::vector<std::array<uint32_t, 12>>& path,
+                                     uint8_t out_id32[32]);
   int32_t VerifyServedHistoryReceipt(specie::consensus::fold::HistoryReceiptVerifier& v,
                                      uint64_t claim_height,
                                      const std::optional<std::string>& explicit_tip_hex,
@@ -360,6 +368,9 @@ public:
     bool found{false};
     bool serveable{false};
     std::string reason;
+    std::string hash;
+    std::string header;
+    bool on_active_chain{false};
     int height{0};
     std::string bridge_root;
     std::string bridge_state_root;
@@ -450,6 +461,9 @@ public:
   void SetOwnedAggregateVerifier(std::unique_ptr<specie::consensus::fold::AggregateVerifier> v);
   void SetReleaseVerifier(specie::consensus::fold::ReleaseVerifier* v);
   void SetOwnedReleaseVerifier(std::unique_ptr<specie::consensus::fold::ReleaseVerifier> v);
+  void SetHistoryReceiptVerifier(specie::consensus::fold::HistoryReceiptVerifier* v);
+  void SetOwnedHistoryReceiptVerifier(std::unique_ptr<specie::consensus::fold::HistoryReceiptVerifier> v);
+  specie::consensus::fold::HistoryReceiptVerifier* GetHistoryReceiptVerifier() const { return m_history_verifier; }
   void SetRequireReleaseVerifyForTest(bool require);
   void BuildProducerEnv();
   void SetFoldClient(std::unique_ptr<specie::consensus::fold::IStatelessFold> fc);
@@ -474,47 +488,80 @@ public:
   bool WaitForProducerHeight(int target_h, int timeout_ms = 120000);
   void StopProducerThread();
   bool ProducerStopRequested() const { return m_producer_stop.load(); }
+  // Per-height recovery budget for DriveToTarget; must cover a full IPC prove timeout plus respawn.
+  static constexpr int64_t kProducerRetryBudgetSecs =
+      (static_cast<int64_t>(specie::consensus::AGG_LAG) *
+           static_cast<int64_t>(specie::consensus::BLOCK_INTERVAL_SECONDS) >
+       static_cast<int64_t>(specie::consensus::fold::kProveTimeoutSecs) + 600)
+          ? (static_cast<int64_t>(specie::consensus::AGG_LAG) *
+             static_cast<int64_t>(specie::consensus::BLOCK_INTERVAL_SECONDS))
+          : (static_cast<int64_t>(specie::consensus::fold::kProveTimeoutSecs) + 600);
+  static_assert(kProducerRetryBudgetSecs >= specie::consensus::fold::kProveTimeoutSecs,
+                "per-height producer retry budget must cover at least one full IPC prove timeout");
+
+  void SetProducerErrorRetryBaseForTest(std::chrono::milliseconds base) {
+    std::lock_guard<std::mutex> lk(m_producer_wake_mtx);
+    m_producer_error_retry_base = base;
+    m_producer_error_backoff = base;
+  }
+
   int ProducerFailedHeightForTest() const { return m_producer_failed_height.load(); }
   int ProducerCursorHeightForTest() const { return m_producer_cursor_height.load(); }
   uint64_t FrontierRootReplayCountForTest() const { return m_frontier_root_replays; }
   size_t LastBridgeWitnessReplayBlocksForTest() const {
     return m_last_bridge_witness_replayed.load(std::memory_order_relaxed);
   }
+#ifdef SPECIE_TEST_SEAMS
   bool ReplaceBridgeSnapshotForTest(int64_t height, std::vector<uint8_t> blob);
+#endif
   int64_t AggActiveHeightForTest() const;
   void SetMonotonicNowForTest(int64_t secs) { m_mono_now_for_test = secs; }
 
   uint64_t RequiredBaseFeeForTest(const ::CBlockIndex* parent, uint64_t target, bool* io_err) const;
+#ifdef SPECIE_TEST_SEAMS
+  // Test-only seam: throw std::bad_alloc inside ProjectPlacedStateRoot after ApplyPlaced succeeds.
+  void TestThrowAfterProjectionApplyForTest(bool enable) { m_test_throw_after_projection_apply = enable; }
+  specie::ledger::Word EngineLiveRootForTest() const {
+    LOCK(::cs_main);
+    return m_state->Root();
+  }
+#endif
   const std::filesystem::path& Datadir() const;
 
   specie::tx::Word BridgeRoot() const;
 
+#ifdef SPECIE_TEST_SEAMS
   // spec: rule:aggproof
   void SeedBridgeForTest(const specie::tx::Word& chain_id, const specie::tx::Word& anchor_genesis, uint64_t balance);
+  specie::tx::Word SeedBridgeParamsForTest(const specie::chainstate::BridgeState::RegParams& p, uint64_t balance);
   void SeedRegWordsForTest(const specie::tx::Word& chain_id,
                            const specie::tx::Word& vk_commit,
                            const specie::tx::Word& burn_contract);
+#endif
 
   bool RebuildBridgeFromChain() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   bool RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_path = false) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
+  bool BridgeMatchesCommittedRoot(const ::CBlockIndex* target) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
   std::optional<specie::tx::Word> ProjectedBridgeRoot(const specie::tx::BlockBody& bb,
                                                       uint64_t base_fee,
-                                                      uint64_t height) const;
+                                                      uint64_t height) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   std::optional<specie::tx::Word> ProjectedBridgeRootOn(specie::chainstate::BridgeState& scratch,
                                                         const specie::tx::BlockBody& bb,
                                                         uint64_t base_fee,
-                                                        uint64_t height) const;
+                                                        uint64_t height) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
-  bool PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const;
+  bool PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   void ApplyAutoTemplatePolicy(specie::tx::BlockBody& bb,
                                uint64_t base_fee,
                                uint64_t height,
                                size_t template_bytes,
-                               uint64_t min_coinbase_outputs = 1) const;
+                               uint64_t min_coinbase_outputs = 1) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   bool ConnectMempoolBlock(const specie::tx::Word& owner);
 
@@ -584,10 +631,14 @@ public:
                                                      bool min_pow_checked = true,
                                                      bool force_processing = true);
 
+  // Activates the best chain under cs_main and runs UpdateForReorg whenever the tip moves.
+  bool ActivateBestChain();
+
   std::size_t PendingPayloadCount() const;
 
   uint64_t BodyReadCount() const;
   uint64_t BodyWriteCount() const;
+  uint64_t SubmitSigVerifyCount() const { return m_submit_sig_verify_count.load(std::memory_order_relaxed); }
 
   std::size_t IndexedBlockCount() const;
 
@@ -699,7 +750,7 @@ private:
   std::chrono::seconds m_mempool_expiry{specie::mempool::Mempool::DEFAULT_EXPIRY};
   size_t m_mempool_max_bytes{static_cast<size_t>(specie::mempool::Mempool::DEFAULT_MAX_SIZE_BYTES)};
 
-  std::unique_ptr<specie::chainstate::BridgeState> m_bridge;
+  std::unique_ptr<specie::chainstate::BridgeState> m_bridge GUARDED_BY(::cs_main);
   uint64_t m_bridge_rebuild_count{0};
   uint64_t m_last_prime_count{0};
   std::unique_ptr<specie::spv::SpvHeaderChain> m_btc_spv;
@@ -711,6 +762,7 @@ private:
 
   std::atomic<uint64_t> m_agg_store_epoch{0};
   std::atomic<uint64_t> m_agg_gap_epoch{0};
+  std::atomic<uint64_t> m_submit_sig_verify_count{0};
   mutable uint256 m_agg_active_neg_tip{};
   mutable uint64_t m_agg_active_neg_epoch{0};
   mutable bool m_agg_active_neg_valid{false};
@@ -730,14 +782,17 @@ private:
   mutable const ::CBlockIndex* m_agg_fr_target_idx{nullptr};
   mutable int64_t m_agg_fr_cov{std::numeric_limits<int64_t>::min()};
   int64_t m_agg_local_faults{0};
-  mutable uint256 m_bridge_unapp_tip{};
-  mutable std::set<specie::tx::Word> m_bridge_unapp;
-  mutable std::deque<specie::tx::Word> m_bridge_unapp_order;
+  std::set<const ::CBlockIndex*> m_agg_verified_ancestors GUARDED_BY(::cs_main);
+  mutable uint256 m_bridge_unapp_tip GUARDED_BY(::cs_main){};
+  mutable std::set<specie::tx::Word> m_bridge_unapp GUARDED_BY(::cs_main);
+  mutable std::deque<specie::tx::Word> m_bridge_unapp_order GUARDED_BY(::cs_main);
   std::unique_ptr<specie::consensus::fold::AggregateVerifier> m_null_verifier;
   std::unique_ptr<specie::consensus::fold::AggregateVerifier> m_owned_verifier;
   specie::consensus::fold::AggregateVerifier* m_agg_verifier{nullptr};
   std::unique_ptr<specie::consensus::fold::ReleaseVerifier> m_owned_release_verifier;
   specie::consensus::fold::ReleaseVerifier* m_release_verifier{nullptr};
+  std::unique_ptr<specie::consensus::fold::HistoryReceiptVerifier> m_owned_history_verifier;
+  specie::consensus::fold::HistoryReceiptVerifier* m_history_verifier{nullptr};
   bool m_require_release_verify{false};
   // spec: rule:aggproof
   bool m_aggproof_enforce{false};
@@ -780,6 +835,11 @@ private:
   std::chrono::milliseconds m_coverage_retry_backoff{2000};
   static constexpr std::chrono::milliseconds kCoverageRetryBase{2000};
   static constexpr std::chrono::milliseconds kCoverageRetryMax{60000};
+  bool m_producer_retry_scheduled{false};
+  std::chrono::steady_clock::time_point m_producer_retry_at{};
+  std::chrono::milliseconds m_producer_error_retry_base{5000};
+  std::chrono::milliseconds m_producer_error_backoff{5000};
+  static constexpr std::chrono::milliseconds kProducerErrorRetryMax{300000};
   void ArmCoverageRetry();
   bool RetryWithheldCoverageIfArmed();
   void StartProducerThread();
@@ -818,8 +878,19 @@ private:
   std::function<void(int64_t, int, const std::string&)> m_relbatch_peer_penalty;
   mutable std::mutex m_relbatch_hooks_mtx;
 
-  void PackReleaseMempoolBatches(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const
-      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  void PackReleaseMempoolBatches(specie::tx::BlockBody& bb,
+                                 uint64_t base_fee,
+                                 uint64_t height,
+                                 uint64_t min_cb_outputs = 1) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  // Projects pblk onto live coin state under an RAII revert guard and writes out_applied.
+  // Any exception or revert failure restores live state (or falls back to Reopen/EmitFatalError).
+  bool ProjectPlacedStateRoot(const specie::ledger::PlacedBlock& pblk,
+                              specie::ledger::Word& out_applied,
+                              const char* context) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+#ifdef SPECIE_TEST_SEAMS
+  bool m_test_throw_after_projection_apply{false};
+#endif
 
   bool ConnectAssembledBlock(specie::tx::BlockBody body);
 
@@ -912,6 +983,8 @@ private:
                                                           const std::vector<uint8_t>& pending_body,
                                                           std::vector<uint8_t>& effects)
       EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
+  void EmitFatalError(const std::string& msg);
 
   std::map<std::string, std::pair<int, specie::tx::BlockBody>> m_blockindex;
   std::deque<std::string> m_index_order;

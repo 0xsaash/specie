@@ -486,9 +486,11 @@ int main() {
                            A_MAX,
                            none_set,
                            none_set) == Reject::BridgeLockInvalidOutputs);
-  chk("v2 non-canonical mint_selector (>= p) -> BridgeLockMalformedCommitment",
+  // A mint_selector >= p never reaches the ledger: wire decode and ABI ingest reject it, so the
+  // ledger does not inspect it and reserved ordinal 22 is never raised.
+  chk("v2 mint_selector (>= p) is not a ledger reject (decode owns it) -> None",
       validate_bridge_lock({coin}, {change}, cid, 25000, KB::P, st, reg_lk, p, fx, A_MAX, none_set, none_set) ==
-          Reject::BridgeLockMalformedCommitment);
+          Reject::None);
   chk("a_lock = MIN_LOCK_AMOUNT-1 (21083) -> BridgeLockAmountOutOfRange",
       validate_bridge_lock({coin},
                            {change},

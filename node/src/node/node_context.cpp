@@ -175,6 +175,12 @@ uint64_t RequiredBaseFee(specie::chainstate::BodyStore& bodies,
         *io_err = true;
       return static_cast<uint64_t>(specie::consensus::BASE_FEE_GENESIS);
     }
+    const auto got_pr = specie::ledger::ComputePayloadRoot(bb);
+    if (std::memcmp(got_pr.data(), parent->payloadRoot.begin(), 32) != 0) {
+      if (io_err)
+        *io_err = true;
+      return static_cast<uint64_t>(specie::consensus::BASE_FEE_GENESIS);
+    }
     const auto shape = specie::consensus::TallyTxShape(bb.txs);
     parent_payload_len = specie::consensus::BlockPayloadVbytes(shape, bb.coinbase.size(), bb.releases.size());
     parent_load = specie::consensus::BlockLoad(shape, bb.coinbase.size(), bb.releases.size());
@@ -196,31 +202,54 @@ namespace specie::node {
 static constexpr uint32_t kExtraNonceRounds = 64;
 
 NodeContext::NodeContext(const specie::chainstate::ChainParams& params, std::filesystem::path datadir)
-    : m_params(params), m_datadir(std::move(datadir)) {
-  m_state_dir = (m_datadir / "coinstate").string();
-  m_bridge = std::make_unique<specie::chainstate::BridgeState>(m_datadir / "bridge");
-}
+    : m_params(params), m_datadir(std::move(datadir)), m_state_dir((m_datadir / "coinstate").string()),
+      m_bridge(std::make_unique<specie::chainstate::BridgeState>(m_datadir / "bridge")) {}
 
 specie::tx::Word NodeContext::BridgeRoot() const {
+  LOCK(::cs_main);
   return m_bridge->BridgeRoot(specie::tx::Word{});
 }
 
+bool NodeContext::HadFatalError() const {
+  return m_kernel_notifications.HadFatalError() || (m_chainstate && m_chainstate->HadFatalError());
+}
+
+void NodeContext::EmitFatalError(const std::string& msg) {
+  if (m_chainstate)
+    m_chainstate->LatchFatalError();
+  m_kernel_notifications.fatalError(Untranslated(msg));
+}
+
 uint64_t NodeContext::BridgeBalanceForTest(const specie::tx::Word& chain_id) const {
+  LOCK(::cs_main);
   return m_bridge->Balance(chain_id);
 }
 
+#ifdef SPECIE_TEST_SEAMS
 void NodeContext::SeedBridgeForTest(const specie::tx::Word& chain_id,
                                     const specie::tx::Word& anchor_genesis,
                                     uint64_t balance) {
+  LOCK(::cs_main);
   m_bridge->RegisterChain(chain_id, anchor_genesis);
   m_bridge->CreditReserve(chain_id, balance);
+}
+
+specie::tx::Word NodeContext::SeedBridgeParamsForTest(const specie::chainstate::BridgeState::RegParams& p,
+                                                      uint64_t balance) {
+  LOCK(::cs_main);
+  const specie::tx::Word cid = m_bridge->SeedRegParamsForTest(p);
+  if (balance > 0)
+    m_bridge->CreditReserve(cid, balance);
+  return cid;
 }
 
 void NodeContext::SeedRegWordsForTest(const specie::tx::Word& chain_id,
                                       const specie::tx::Word& vk_commit,
                                       const specie::tx::Word& burn_contract) {
+  LOCK(::cs_main);
   m_bridge->SeedRegWordsForTest(chain_id, vk_commit, burn_contract);
 }
+#endif
 
 bool NodeContext::PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const {
   bool has_bridge_tx = false;
@@ -270,7 +299,7 @@ bool NodeContext::PruneUnappliableBridgeTxs(specie::tx::BlockBody& bb, uint64_t 
   }
 
   size_t trials = 0, dropped = 0, unexamined = 0;
-  auto try_idx = [&](size_t i) {
+  auto try_idx = [&](size_t i) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
     const auto& t = bb.txs[i];
     specie::tx::Word txid{};
     const bool have_id =
@@ -330,7 +359,7 @@ std::optional<specie::tx::Word> NodeContext::ProjectedBridgeRootOn(specie::chain
                                                                    uint64_t height) const {
   std::vector<specie::chainstate::TransitionOp> bd_ops;
   specie::tx::Word bd{};
-  if (specie::chainstate::BuildBlockOps({}, bb, height, bd_ops))
+  if (specie::chainstate::BuildBridgeOps(bb, height, bd_ops))
     bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
   return scratch.ProjectOnto(bb, specie::chainstate::BridgeState::BurnedFeeAt(base_fee, height), bd, height);
 }
@@ -456,9 +485,11 @@ bool NodeContext::Startup() {
   }
   m_sink = std::make_unique<specie::chainstate::CoinStateCommitSink>(*m_commit, *m_state);
   m_sink->SetBridge(m_bridge.get());
-  m_sink->SetFatalHandler([this](const std::string& what) { m_kernel_notifications.fatalError(Untranslated(what)); });
+  m_sink->SetFatalHandler([this](const std::string& what) { EmitFatalError(what); });
   m_sink->SetBridgeRebuilder([this](const ::CBlockIndex& target)
                                  NO_THREAD_SAFETY_ANALYSIS { return RebuildBridgeTo(&target, true); });
+  m_sink->SetBridgeRootVerifier([this](const ::CBlockIndex& target)
+                                    NO_THREAD_SAFETY_ANALYSIS { return BridgeMatchesCommittedRoot(&target); });
   m_sink->SetPayloadReconstructor(
       [this](const ::CBlockIndex& idx, std::vector<uint8_t>& body, std::vector<uint8_t>& effects)
           NO_THREAD_SAFETY_ANALYSIS { return ReconstructConnectPayload(idx, body, effects); });
@@ -531,11 +562,16 @@ bool NodeContext::Startup() {
 
   if (m_serve_membership) {
     FrontierFollower::ChainReads reads;
-    reads.tip_height = [this]() -> int64_t {
+    reads.tip_height = [this]() NO_THREAD_SAFETY_ANALYSIS -> int64_t {
+      AssertLockHeld(::cs_main);
       const ::CBlockIndex* t = m_chainstate->GetTip();
       return t ? static_cast<int64_t>(t->nHeight) : 0;
     };
-    reads.get_state_root = [this](int64_t h, specie::ledger::Word& out) -> bool {
+    reads.get_state_root = [this](int64_t h, specie::ledger::Word& out) NO_THREAD_SAFETY_ANALYSIS -> bool {
+      AssertLockHeld(::cs_main);
+      const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+      if (!tip || h < 0 || h > static_cast<int64_t>(tip->nHeight))
+        return false;
       const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(h));
       if (!idx)
         return false;
@@ -684,13 +720,14 @@ bool NodeContext::Startup() {
         }
       }
       const std::array<uint8_t, 48> r0 = ws_root;
-      m_chainstate->SetAnchorCheckpointGate([this, ws_floor, r0](const ::CBlockIndex& idx) -> bool {
-        AssertLockHeld(::cs_main);
-        if (static_cast<uint64_t>(idx.nHeight) != ws_floor)
-          return true;
-        const auto r = FrontierRootOfAncestry(&idx, ws_floor);
-        return r.has_value() && *r == r0;
-      });
+      m_chainstate->SetAnchorCheckpointGate([this, ws_floor, r0](const ::CBlockIndex& idx)
+                                                NO_THREAD_SAFETY_ANALYSIS -> bool {
+                                                  AssertLockHeld(::cs_main);
+                                                  if (static_cast<uint64_t>(idx.nHeight) != ws_floor)
+                                                    return true;
+                                                  const auto r = FrontierRootOfAncestry(&idx, ws_floor);
+                                                  return r.has_value() && *r == r0;
+                                                });
     }
 
     const uint64_t floor0 = persisted_floor > ws_floor ? persisted_floor : ws_floor;
@@ -713,6 +750,7 @@ bool NodeContext::Startup() {
         continue;
       const int32_t rc = VerifyAggregateForAncestor(idx, agg);
       if (rc == 0) {
+        m_agg_verified_ancestors.insert(idx);
         m_agg_active = idx;
         LOG_INFO("aggproof: restored agg_active from disk at height {} (verified)", idx->nHeight);
         break;
@@ -739,12 +777,13 @@ bool NodeContext::Startup() {
       int got_h = 0;
       if (GetBlockBody(tip_hash.ToString(), tip_bb, got_h)) {
         std::vector<specie::chainstate::TransitionOp> tip_ops;
-        if (specie::chainstate::BuildBlockOps({}, tip_bb, static_cast<uint64_t>(got_h), tip_ops))
+        if (specie::chainstate::BuildBridgeOps(tip_bb, static_cast<uint64_t>(got_h), tip_ops))
           bd_tip = specie::chainstate::ComputeBridgeOpDigest(tip_ops);
       }
       agrees = (b.height == static_cast<uint64_t>(tip->nHeight)) &&
                std::memcmp(b.block_hash.data(), tip_hash.begin(), 32) == 0 &&
-               std::memcmp(m_bridge->BridgeRoot(bd_tip).data(), tip->bridgeRoot.data(), 48) == 0;
+               std::memcmp(m_bridge->BridgeRoot(bd_tip).data(), tip->bridgeRoot.data(), 48) == 0 &&
+               m_bridge->HasCompleteRegWords();
     }
 
     if (!agrees) {
@@ -755,6 +794,18 @@ bool NodeContext::Startup() {
                   "bridgeRoot no other node computes.");
         return false;
       }
+    } else if (!at_genesis && !m_bridge->HasCompleteRegWords()) {
+      const bool is_regtest = (m_params.GetChainType() == specie::chainstate::ChainType::REGTEST);
+      LOG_WARN("bridge: durable state is missing registration words for one or more chains — rebuilding from chain");
+      const std::vector<uint8_t> saved_blob = m_bridge->EncodeSnapshotBlob();
+      if (!RebuildBridgeFromChain()) {
+        if (!is_regtest) {
+          LOG_ERROR("FATAL: bridge state could not be rebuilt to restore missing registration words.");
+          return false;
+        }
+        LOG_WARN("bridge: regtest seeded bridge state has no on-chain registration txs; keeping root-matching state");
+        (void)m_bridge->LoadSnapshotBlob(saved_blob);
+      }
     }
   }
 
@@ -763,22 +814,24 @@ bool NodeContext::Startup() {
   if (recovered) {
     const ::CBlockIndex* pre_tip = m_chainstate->ActiveTip();
     if (!m_chainstate->ActivateBestChain(nullptr)) {
-      LOG_WARN("startup re-activation did not complete (system-error already fatal, or network expired) — "
-               "holding at the committed tip");
+      if (m_chainstate->HadFatalError() && !m_chainstate->NetworkExpired()) {
+        LOG_ERROR("FATAL: startup re-activation latched a fatal error — refusing to start node");
+        return false;
+      }
+      LOG_WARN("startup re-activation did not complete (network expired) — holding at the committed tip");
+    } else if (m_chainstate->HadFatalError()) {
+      LOG_ERROR("FATAL: startup re-activation latched a fatal error — refusing to start node");
+      return false;
     }
     const ::CBlockIndex* post_tip = m_chainstate->ActiveTip();
     if (post_tip && post_tip != pre_tip)
       UpdateForReorg(pre_tip, post_tip);
   }
 
-  if (m_frontier) {
-    LOCK(::cs_main);
+  if (m_frontier)
     DriveFrontier(nullptr);
-  }
-  if (m_history_worker) {
-    LOCK(::cs_main);
+  if (m_history_worker)
     NotifyHistory(m_chainstate ? m_chainstate->ActiveTip() : nullptr);
-  }
 
   {
     specie::mempool::ReleaseAdmissionEnv env;
@@ -839,6 +892,25 @@ bool NodeContext::RebuildBridgeFromChain() {
   return m_chainstate ? RebuildBridgeTo(m_chainstate->ActiveTip()) : false;
 }
 
+bool NodeContext::BridgeMatchesCommittedRoot(const ::CBlockIndex* target) const {
+  AssertLockHeld(::cs_main);
+  if (!m_bridge || !target)
+    return false;
+  specie::tx::Word bd{};
+  if (target->nHeight > 0) {
+    specie::tx::BlockBody bb;
+    int got_h = 0;
+    if (!GetBlockBody(target->GetBlockHash().ToString(), bb, got_h))
+      return false;
+    std::vector<specie::chainstate::TransitionOp> ops;
+    if (!specie::chainstate::BuildBridgeOps(bb, static_cast<uint64_t>(target->nHeight), ops))
+      return false;
+    bd = specie::chainstate::ComputeBridgeOpDigest(ops);
+  }
+  const specie::tx::Word live = m_bridge->BridgeRoot(bd);
+  return std::memcmp(live.data(), target->bridgeRoot.data(), 48) == 0;
+}
+
 bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_path) {
   AssertLockHeld(::cs_main);
   ++m_bridge_rebuild_count;
@@ -846,6 +918,13 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
     return false;
   if (!target || target->nHeight == 0) {
     m_bridge->Reset();
+    if (target) {
+      const specie::tx::Word genesis_root = m_bridge->BridgeRoot(specie::tx::Word{});
+      if (std::memcmp(genesis_root.data(), target->bridgeRoot.data(), 48) != 0) {
+        LOG_ERROR("bridge rebuild: genesis root does not match committed bridgeRoot");
+        return false;
+      }
+    }
     return true;
   }
 
@@ -857,9 +936,8 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
 
   m_bridge->Reset();
 
-  specie::tx::Word target_bd{};
-
-  static constexpr int64_t kMaxPrimedSnapshots = 4096;
+  // Match steady-state kSnapshotDepth so post-restart rebuilds bound snapshot RAM identically.
+  static constexpr int64_t kMaxPrimedSnapshots = static_cast<int64_t>(specie::chainstate::BridgeState::kSnapshotDepth);
   const int64_t floor = m_chainstate ? m_chainstate->FinalityFloor() : 0;
   const int64_t prime_from = std::max<int64_t>(floor, static_cast<int64_t>(target->nHeight) - kMaxPrimedSnapshots);
   if (prime_full_path)
@@ -883,7 +961,7 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
       specie::tx::Word key{};
       const uint256 ih = idx->GetBlockHash();
       std::memcpy(key.data(), ih.data(), 32);
-      m_bridge->SnapshotFor(key, false);
+      m_bridge->SnapshotFor(key, true);
       ++m_last_prime_count;
     }
 
@@ -893,15 +971,29 @@ bool NodeContext::RebuildBridgeTo(const ::CBlockIndex* target, bool prime_full_p
                 h);
       return false;
     }
-    std::vector<specie::chainstate::TransitionOp> bd_ops;
-    if (specie::chainstate::BuildBlockOps({}, bb, height, bd_ops))
-      target_bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
-  }
 
-  const specie::tx::Word rebuilt = m_bridge->BridgeRoot(target_bd);
-  if (std::memcmp(rebuilt.data(), target->bridgeRoot.data(), 48) != 0) {
-    LOG_ERROR("bridge rebuild: replayed root does not match the committed bridgeRoot at height {}", target->nHeight);
-    return false;
+    bool has_bridge_ops = !bb.releases.empty();
+    if (!has_bridge_ops) {
+      for (const auto& t : bb.txs) {
+        if (specie::consensus::BridgeOpsInTx(t) > 0) {
+          has_bridge_ops = true;
+          break;
+        }
+      }
+    }
+    if ((prime_full_path && h >= prime_from) || has_bridge_ops || idx == target) {
+      std::vector<specie::chainstate::TransitionOp> bd_ops;
+      if (!specie::chainstate::BuildBridgeOps(bb, height, bd_ops)) {
+        LOG_ERROR("bridge rebuild: failed to derive bridge ops at height {}", h);
+        return false;
+      }
+      const specie::tx::Word block_bd = specie::chainstate::ComputeBridgeOpDigest(bd_ops);
+      const specie::tx::Word rebuilt = m_bridge->BridgeRoot(block_bd);
+      if (std::memcmp(rebuilt.data(), idx->bridgeRoot.data(), 48) != 0) {
+        LOG_ERROR("bridge rebuild: replayed root does not match the committed bridgeRoot at height {}", h);
+        return false;
+      }
+    }
   }
 
   const uint256 target_hash = target->GetBlockHash();
@@ -1087,6 +1179,9 @@ std::optional<specie::anchor::AnchorId> NodeContext::HeaderIdAtHeight(uint64_t h
   if (!m_chainstate)
     return std::nullopt;
   LOCK(::cs_main);
+  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+  if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
+    return std::nullopt;
   const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(height));
   if (!idx)
     return std::nullopt;
@@ -1114,6 +1209,9 @@ bool NodeContext::RaiseFinalityFloor(uint64_t height, const specie::anchor::Anch
   if (!m_chainstate)
     return false;
   LOCK(::cs_main);
+  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+  if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
+    return false;
   const int64_t cur = m_chainstate->FinalityFloor();
   if (static_cast<int64_t>(height) <= cur)
     return false;
@@ -1147,7 +1245,8 @@ bool NodeContext::RaiseFinalityFloorForBtcAnchor(uint64_t height,
   // spec: rule:btcfinality
   const ::CBlockIndex* tip = m_chainstate->ActiveTip();
   const int64_t tip_h = tip ? tip->nHeight : -1;
-  if (tip_h < static_cast<int64_t>(height) + specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH)
+  if (tip_h < 0 || height > static_cast<uint64_t>(tip_h) ||
+      static_cast<uint64_t>(tip_h) - height < static_cast<uint64_t>(specie::anchor::ANCHOR_SPECIE_FINALIZATION_DEPTH))
     return false;
 
   return RaiseFinalityFloor(height, expected_id);
@@ -1312,7 +1411,7 @@ std::string Hex48Of(const specie::tx::Word& w) {
 
 NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string& block_hash_hex) const {
   BridgeMembership m;
-  if (!m_chainstate || !m_bridge)
+  if (!m_chainstate)
     return m;
 
   struct Step {
@@ -1325,6 +1424,8 @@ NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string
   std::string target_hash;
   {
     LOCK(::cs_main);
+    if (!m_bridge)
+      return m;
     const auto parsed = uint256::FromHex(block_hash_hex);
     if (!parsed)
       return m;
@@ -1335,6 +1436,9 @@ NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string
     m.height = idx->nHeight;
     std::memcpy(header_root.data(), idx->bridgeRoot.data(), 48);
     target_hash = idx->GetBlockHash().ToString();
+    m.hash = target_hash;
+    m.header = HexStr(idx->GetBlockHeader().Serialize());
+    m.on_active_chain = m_chainstate->IsOnActiveChain(idx);
     for (const ::CBlockIndex* a = idx; a && a->nHeight > 0; a = a->pprev)
       chain.push_back({a->GetBlockHash().ToString(), static_cast<uint64_t>(a->nHeight), a->baseFee});
     std::reverse(chain.begin(), chain.end());
@@ -1348,7 +1452,7 @@ NodeContext::BridgeMembership NodeContext::GetBridgeMembership(const std::string
     return m;
   }
   std::vector<specie::chainstate::TransitionOp> ops;
-  if (!specie::chainstate::BuildBlockOps({}, bb, static_cast<uint64_t>(got_h), ops)) {
+  if (!specie::chainstate::BuildBridgeOps(bb, static_cast<uint64_t>(got_h), ops)) {
     m.reason = "block body does not form an op stream";
     return m;
   }
@@ -1526,7 +1630,18 @@ specie::ledger::Word NodeContext::EnginePersistedRoot() const {
 void NodeContext::BuildMempool() {
   m_mempool = std::make_unique<specie::mempool::Mempool>(
       m_mempool_max_bytes,
-      [this](const uint8_t* c) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) { return m_chainstate->CoinIsLive(c); },
+      [this](const uint8_t* c) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+        if (!m_state)
+          return -1;
+        try {
+          std::vector<uint64_t> slots;
+          if (!m_state->LiveSlots(c, slots))
+            return 0;
+          return static_cast<int>(slots.size());
+        } catch (...) {
+          return -1;
+        }
+      },
       m_mempool_expiry,
       [this]() EXCLUSIVE_LOCKS_REQUIRED(::cs_main) -> int64_t {
         const ::CBlockIndex* t = m_chainstate->GetTip();
@@ -1561,6 +1676,8 @@ const std::filesystem::path& NodeContext::Datadir() const {
 
 bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError())
+    return false;
   const ::CBlockIndex* tip = m_chainstate->GetTip();
   if (!tip)
     return false;
@@ -1580,16 +1697,8 @@ bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
     return false;
 
   specie::ledger::Word applied{};
-  std::vector<uint8_t> prec;
-  if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+  if (!ProjectPlacedStateRoot(pblk, applied, "mint"))
     return false;
-  specie::ledger::Word back{};
-  if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-    if (!m_state->Reopen())
-      m_kernel_notifications.fatalError(Untranslated(
-          "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
-    return false;
-  }
 
   CBlockHeader h;
   h.nVersion = 1;
@@ -1650,9 +1759,13 @@ bool NodeContext::ConnectAssembledBlock(specie::tx::BlockBody bb) {
   // spec: rule:aggproof
   if (m_aggproof_enforce && !AggproofAccept(pindex))
     return false;
-  if (!m_chainstate->ActivateBestChain(nullptr))
-    return false;
+  const bool activated = m_chainstate->ActivateBestChain(nullptr);
   const ::CBlockIndex* nt = m_chainstate->GetTip();
+  if (!activated) {
+    if (nt && nt != tip)
+      UpdateForReorg(tip, nt);
+    return false;
+  }
   if (nt == tip)
     return false;
   if (nt != pindex) {
@@ -1724,6 +1837,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
 
   {
     LOCK(::cs_main);
+    if (m_chainstate->HadFatalError())
+      return MintOutcome::Failed;
     const ::CBlockIndex* tip = m_chainstate->GetTip();
     if (!tip)
       return MintOutcome::Failed;
@@ -1806,16 +1921,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
     if (!DeriveV9Transition(tip, height, bb, effects, ringRoot, execRoot, nullptr, &pblk))
       return MintOutcome::Failed;
     specie::ledger::Word applied{};
-    std::vector<uint8_t> prec;
-    if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+    if (!ProjectPlacedStateRoot(pblk, applied, "mint"))
       return MintOutcome::Failed;
-    specie::ledger::Word back{};
-    if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-      if (!m_state->Reopen())
-        m_kernel_notifications.fatalError(Untranslated(
-            "mint: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
-      return MintOutcome::Failed;
-    }
 
     h.nVersion = 1;
     h.hashPrevBlock = tip->GetBlockHash();
@@ -1880,6 +1987,8 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
 
   {
     LOCK(::cs_main);
+    if (m_chainstate->HadFatalError())
+      return MintOutcome::Failed;
     const ::CBlockIndex* tip = m_chainstate->GetTip();
     if (!tip || tip->GetBlockHash() != tip_hash)
       return MintOutcome::StaleTip;
@@ -1899,8 +2008,12 @@ NodeContext::MintOutcome NodeContext::GenerateBlock(const specie::tx::Word& owne
       return (cov == AggCoverage::Invalid || cov == AggCoverage::ConfigUnavailable) ? MintOutcome::Failed
                                                                                     : MintOutcome::AggPending;
     }
-    if (!m_chainstate->ActivateBestChain(nullptr))
+    if (!m_chainstate->ActivateBestChain(nullptr)) {
+      const ::CBlockIndex* moved = m_chainstate->GetTip();
+      if (moved && moved->GetBlockHash() != tip_hash)
+        UpdateForReorg(m_chainstate->LookupBlockIndex(tip_hash), moved);
       return MintOutcome::Failed;
+    }
     if ((pindex->nStatus & BLOCK_FAILED_VALID) && !bb.releases.empty()) {
       if (m_staged_gen != staged_gen) {
         LOG_WARN("mint: our staged op-4 release block at height {} was CONDEMNED at connect, but the "
@@ -1975,8 +2088,12 @@ bool NodeContext::InvalidateBlock(const uint256& hash) {
   if (!pindex || pindex->nHeight == 0)
     return false;
   const ::CBlockIndex* old_tip = m_chainstate->GetTip();
-  if (!m_chainstate->InvalidateBlock(hash))
+  if (!m_chainstate->InvalidateBlock(hash)) {
+    const ::CBlockIndex* new_tip = m_chainstate->GetTip();
+    if (new_tip && new_tip != old_tip)
+      UpdateForReorg(old_tip, new_tip);
     return false;
+  }
   const bool activated = m_chainstate->ActivateBestChain(nullptr, old_tip);
   const ::CBlockIndex* new_tip = m_chainstate->GetTip();
   if (new_tip != old_tip)
@@ -1999,6 +2116,8 @@ bool NodeContext::ReconsiderBlock(const uint256& hash) {
 std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const specie::tx::Word& owner,
                                                                         const CoinbaseSplit& split) {
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError())
+    return std::nullopt;
   const ::CBlockIndex* tip = m_chainstate->GetTip();
   if (!tip)
     return std::nullopt;
@@ -2025,7 +2144,7 @@ std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const sp
                               EXCLUSIVE_LOCKS_REQUIRED(::cs_main) { return m_chainstate->CoinIsLive(c.data()) == 1; });
   const uint64_t min_cb_outputs = (split.bps > 0 && split.owner != owner) ? 2 : 1;
   ApplyAutoTemplatePolicy(bb, base_fee, height, MAX_BLOCK_TEMPLATE_BYTES, min_cb_outputs);
-  PackReleaseMempoolBatches(bb, base_fee, height);
+  PackReleaseMempoolBatches(bb, base_fee, height, min_cb_outputs);
   if (AutoTemplateReproducesReorgFailed(tip->GetBlockHash(), owner, height, bb.txs, split))
     bb.txs.clear();
   uint64_t cb_value = CoinbaseReward(bb.txs, bb.releases, height);
@@ -2040,18 +2159,8 @@ std::optional<NodeContext::BlockTemplate> NodeContext::GetBlockTemplate(const sp
   if (!DeriveV9Transition(tip, height, bb, effects, ringRoot, execRoot, nullptr, &pblk))
     return std::nullopt;
   specie::ledger::Word applied{};
-  std::vector<uint8_t> prec;
-  if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+  if (!ProjectPlacedStateRoot(pblk, applied, "mint/template"))
     return std::nullopt;
-  {
-    specie::ledger::Word back{};
-    if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-      if (!m_state->Reopen())
-        m_kernel_notifications.fatalError(Untranslated(
-            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
-      return std::nullopt;
-    }
-  }
 
   BlockTemplate t;
   t.base_fee = base_fee;
@@ -2091,6 +2200,8 @@ std::optional<std::vector<uint8_t>> NodeContext::AssembleTemplateBlockBytesWithR
     const std::vector<specie::tx::ReleaseWitness>& witnesses,
     bool allow_ramp_for_test) {
   LOCK(::cs_main);
+  if (m_chainstate->HadFatalError())
+    return std::nullopt;
   const ::CBlockIndex* tip = m_chainstate->GetTip();
   if (!tip)
     return std::nullopt;
@@ -2148,18 +2259,8 @@ std::optional<std::vector<uint8_t>> NodeContext::AssembleTemplateBlockBytesWithR
   if (!DeriveV9Transition(tip, height, bb, effects, ringRoot, execRoot, nullptr, &pblk))
     return std::nullopt;
   specie::ledger::Word applied{};
-  std::vector<uint8_t> prec;
-  if (m_state->ApplyPlaced(pblk, applied, prec) != specie::ledger::CoinStateStatus::OK)
+  if (!ProjectPlacedStateRoot(pblk, applied, "mint/template"))
     return std::nullopt;
-  {
-    specie::ledger::Word back{};
-    if (m_state->RevertPlaced(prec, back) != specie::ledger::CoinStateStatus::OK) {
-      if (!m_state->Reopen())
-        m_kernel_notifications.fatalError(Untranslated(
-            "mint/template: coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable"));
-      return std::nullopt;
-    }
-  }
 
   CBlockHeader h;
   h.nVersion = 1;
@@ -2373,47 +2474,60 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   const std::vector<uint8_t> hdr(block_bytes.begin(), block_bytes.begin() + CBlockHeader::HEADER_SIZE);
   const std::vector<uint8_t> body(block_bytes.begin() + body_start, block_bytes.end());
 
-  LOCK(::cs_main);
   CBlockHeader h;
   if (!h.Deserialize(hdr.data(), hdr.size()))
     return O::INVALID;
-  const ::CBlockIndex* old_tip = m_chainstate->GetTip();
-  if (!old_tip)
-    return O::SYSTEM_ERROR;
-  const ::CBlockIndex* parent = m_chainstate->LookupBlockIndex(h.hashPrevBlock);
-  if (!parent)
-    return O::ORPHAN;
-
-  {
-    specie::validation::ValidationState hstate;
-    if (!m_chainstate->CheckHeaderContextFree(h, hstate))
-      return O::INVALID;
-  }
-
   const uint256 self_hash = h.GetHash();
-  if (const ::CBlockIndex* known = m_chainstate->LookupBlockIndex(self_hash)) {
-    if (known->nStatus & BLOCK_FAILED_VALID)
+  uint64_t height = 0;
+  const uint32_t signing_net_id = specie::chainstate::SigningNetworkId(m_params.GetChainType());
+
+  // Cheap header, index, PoW, and reject-cache gates under cs_main before any body work.
+  {
+    LOCK(::cs_main);
+    if (m_chainstate->HadFatalError()) {
+      LOG_WARN("SubmitBlock: refusing block submission after a latched fatal error");
+      return O::SYSTEM_ERROR;
+    }
+    if (!m_chainstate->GetTip())
+      return O::SYSTEM_ERROR;
+    const ::CBlockIndex* parent = m_chainstate->LookupBlockIndex(h.hashPrevBlock);
+    if (!parent)
+      return O::ORPHAN;
+
+    {
+      specie::validation::ValidationState hstate;
+      if (!m_chainstate->CheckHeaderContextFree(h, hstate))
+        return O::INVALID;
+    }
+
+    if (const ::CBlockIndex* known = m_chainstate->LookupBlockIndex(self_hash)) {
+      if (known->nStatus & BLOCK_FAILED_VALID)
+        return O::CACHED_INVALID;
+      if (known->nStatus & BLOCK_HAVE_DATA)
+        return O::ALREADY_HAVE;
+    }
+    if (m_chainstate->IsPreIndexRejected(self_hash))
       return O::CACHED_INVALID;
-    if (known->nStatus & BLOCK_HAVE_DATA)
-      return O::ALREADY_HAVE;
+
+    if (!force_processing && !min_pow_checked)
+      return O::LOW_WORK;
+
+    if (!m_chainstate->TestGetSkipContextualChecks() &&
+        h.nBits != specie::chainstate::GetNextWorkRequired(parent, m_params))
+      return O::INVALID;
+
+    if (static_cast<int64_t>(h.nTime) >
+        GetTime<std::chrono::seconds>().count() + specie::validation::MAX_FUTURE_BLOCK_TIME) {
+      return O::TIME_FUTURE;
+    }
+
+    if (static_cast<int64_t>(h.nTime) <= parent->GetMedianTimePast())
+      return O::INVALID;
+
+    height = static_cast<uint64_t>(parent->nHeight) + 1;
   }
 
-  if (!force_processing && !min_pow_checked)
-    return O::LOW_WORK;
-
-  if (!m_chainstate->TestGetSkipContextualChecks() &&
-      h.nBits != specie::chainstate::GetNextWorkRequired(parent, m_params))
-    return O::INVALID;
-
-  if (static_cast<int64_t>(h.nTime) >
-      GetTime<std::chrono::seconds>().count() + specie::validation::MAX_FUTURE_BLOCK_TIME) {
-    return O::TIME_FUTURE;
-  }
-
-  if (static_cast<int64_t>(h.nTime) <= parent->GetMedianTimePast())
-    return O::INVALID;
-
-  const uint64_t height = static_cast<uint64_t>(parent->nHeight) + 1;
+  // Context-free body decode, payloadRoot hashing, and signature verification run off cs_main.
   specie::tx::BlockBody bb;
   if (!specie::tx::DeserializeBlockBody(body, bb))
     return O::INVALID;
@@ -2422,39 +2536,52 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
     if (std::memcmp(pr.data(), h.payloadRoot.begin(), 32) != 0)
       return O::INVALID;
   }
+
+  bool structural_invalid = false;
   // spec: rule:aggproof
   if (!specie::consensus::BridgeOpsWithinCeiling(bb)) {
+    structural_invalid = true;
+  } else if (!specie::consensus::NoTxAfterBridgeOp(bb)) {
+    structural_invalid = true;
+    // spec: rule:releaseheight
+  } else if (!bb.releases.empty() && height <= specie::consensus::AGG_LAG) {
+    structural_invalid = true;
+    // spec: def:capclass, rule:aggproof
+  } else if (specie::consensus::BlockCapacityClass(specie::consensus::TallyTxShape(bb.txs),
+                                                   bb.coinbase.size(),
+                                                   0,
+                                                   bb.releases.size()) == 0) {
+    structural_invalid = true;
+  } else {
+    m_submit_sig_verify_count.fetch_add(1, std::memory_order_relaxed);
+    if (!specie::tx::VerifyBlockBodySignatures(bb, signing_net_id, height))
+      structural_invalid = true;
+  }
+
+  LOCK(::cs_main);
+  if (m_chainstate->HadFatalError()) {
+    LOG_WARN("SubmitBlock: refusing block submission after a latched fatal error");
+    return O::SYSTEM_ERROR;
+  }
+  const ::CBlockIndex* old_tip = m_chainstate->GetTip();
+  if (!old_tip)
+    return O::SYSTEM_ERROR;
+  if (const ::CBlockIndex* known = m_chainstate->LookupBlockIndex(self_hash)) {
+    if (known->nStatus & BLOCK_FAILED_VALID)
+      return O::CACHED_INVALID;
+    if (known->nStatus & BLOCK_HAVE_DATA)
+      return O::ALREADY_HAVE;
+  }
+  if (m_chainstate->IsPreIndexRejected(self_hash))
+    return O::CACHED_INVALID;
+  if (structural_invalid) {
     if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
       return O::SYSTEM_ERROR;
     return O::INVALID;
   }
-  if (!specie::consensus::NoTxAfterBridgeOp(bb)) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
-  // spec: rule:releaseheight
-  if (!bb.releases.empty() && height <= specie::consensus::AGG_LAG) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
-  // spec: def:capclass, rule:aggproof
-  if (specie::consensus::BlockCapacityClass(specie::consensus::TallyTxShape(bb.txs),
-                                            bb.coinbase.size(),
-                                            0,
-                                            bb.releases.size()) == 0) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
-  if (!specie::tx::VerifyBlockBodySignatures(body,
-                                             specie::chainstate::SigningNetworkId(m_params.GetChainType()),
-                                             height)) {
-    if (!m_chainstate->MarkHeaderFailedOnStructuralReject(self_hash))
-      return O::SYSTEM_ERROR;
-    return O::INVALID;
-  }
+  const ::CBlockIndex* parent = m_chainstate->LookupBlockIndex(h.hashPrevBlock);
+  if (!parent)
+    return O::ORPHAN;
   // spec: rule:mmr
   if (parent->HaveNumChainTxs()) {
     bool bf_io_err = false;
@@ -2514,6 +2641,11 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
     activation_ok = m_suppress_activation_for_test ? true : m_chainstate->ActivateBestChain(nullptr);
   }
 
+  const ::CBlockIndex* nt = m_chainstate->GetTip();
+  if (nt && nt != old_tip) {
+    UpdateForReorg(old_tip, nt);
+  }
+
   if (!activation_ok)
     return O::SYSTEM_ERROR;
 
@@ -2537,11 +2669,6 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   if (!bi || (bi->nStatus & BLOCK_FAILED_VALID))
     return O::INVALID;
 
-  const ::CBlockIndex* nt = m_chainstate->GetTip();
-  if (nt != old_tip) {
-    UpdateForReorg(old_tip, nt);
-  }
-
   // spec: rule:aggproof
   if (pindex && m_chainstate->GetTip() != pindex) {
     if (!parent->HaveNumChainTxs())
@@ -2553,6 +2680,18 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
     }
   }
   return O::CONNECTED;
+}
+
+bool NodeContext::ActivateBestChain() {
+  LOCK(::cs_main);
+  if (!m_chainstate)
+    return false;
+  const ::CBlockIndex* const old_tip = m_chainstate->GetTip();
+  const bool ok = m_chainstate->ActivateBestChain(nullptr);
+  const ::CBlockIndex* const new_tip = m_chainstate->GetTip();
+  if (new_tip && new_tip != old_tip)
+    UpdateForReorg(old_tip, new_tip);
+  return ok;
 }
 
 std::size_t NodeContext::PendingPayloadCount() const {
@@ -2591,13 +2730,11 @@ void NodeContext::PersistTxLocations(const std::string& block_hash_hex,
     }
   }
   try {
-    if (erase) {
-      m_db->EraseTxLocations(ids);
-      return;
-    }
-    std::array<uint8_t, 32> bh{};
-    std::memcpy(bh.data(), parsed->begin(), 32);
-    m_db->WriteTxLocations(ids, std::span<const uint8_t>(bh.data(), 32));
+    const std::span<const uint8_t> block_hash(parsed->begin(), parsed->size());
+    if (erase)
+      m_db->EraseTxLocations(ids, block_hash);
+    else
+      m_db->WriteTxLocations(ids, block_hash);
   } catch (const std::exception& e) {
     LOG_WARN("tx-location index {} FAILED for block {} ({}) — auxiliary lookup index, continuing "
              "(GetConfirmedTx re-checks the active chain)",
@@ -2648,8 +2785,6 @@ void NodeContext::IndexConfirmedBlock(const std::string& block_hash_hex, int hei
 }
 
 void NodeContext::UnindexBlock(const std::string& block_hash_hex) {
-  if (auto it = m_blockindex.find(block_hash_hex); it != m_blockindex.end())
-    PersistTxLocations(block_hash_hex, it->second.second, static_cast<uint64_t>(it->second.first), true);
   EraseIndexed(block_hash_hex);
   for (auto it = m_index_order.begin(); it != m_index_order.end(); ++it) {
     if (*it == block_hash_hex) {
@@ -2737,6 +2872,8 @@ bool NodeContext::ComputeRingTransition(const ::CBlockIndex* parent,
                                         uint384& ringroot_out,
                                         bool* io_error) const {
   AssertLockHeld(::cs_main);
+  if (this_cb.size() > specie_core::MAXCB)
+    return false;
   using specie::chainstate::W12;
   using specie::chainstate::WordToW12;
   const int N = m_params.GetConsensus().nCoinbaseMaturity;
@@ -2815,6 +2952,9 @@ bool NodeContext::DeriveV9Transition(const ::CBlockIndex* parent,
   AssertLockHeld(::cs_main);
   if (io_error)
     *io_error = false;
+  // spec: def:bodygrammar
+  if (bb.coinbase.empty() || bb.coinbase.size() > specie_core::MAXCB)
+    return false;
   std::vector<specie::tx::Word> this_cb;
   for (uint32_t j = 0; j < bb.coinbase.size(); ++j) {
     specie::tx::Word c{};
@@ -3089,7 +3229,7 @@ bool ExtractBridgeOps(const specie::tx::BlockBody& bb,
   using namespace specie::consensus;
   out.clear();
   std::vector<specie::chainstate::TransitionOp> ops;
-  if (!specie::chainstate::BuildBlockOps({}, bb, height, ops))
+  if (!specie::chainstate::BuildBridgeOps(bb, height, ops))
     return false;
 
   size_t rel_cursor = 0;
@@ -3173,7 +3313,7 @@ bool BridgeReplayMatchesParentCommit(const specie::chainstate::BridgeState& scra
     if (!parent_body)
       return false;
     std::vector<specie::chainstate::TransitionOp> pops;
-    if (!specie::chainstate::BuildBlockOps({}, *parent_body, parent_height, pops))
+    if (!specie::chainstate::BuildBridgeOps(*parent_body, parent_height, pops))
       return false;
     parent_bd = specie::chainstate::ComputeBridgeOpDigest(pops);
   }
@@ -3310,6 +3450,7 @@ bool NodeContext::GetConfirmedBridgeWitnessByHash(const uint256& hash,
   return true;
 }
 
+#ifdef SPECIE_TEST_SEAMS
 bool NodeContext::ReplaceBridgeSnapshotForTest(int64_t height, std::vector<uint8_t> blob) {
   LOCK(::cs_main);
   if (!m_chainstate || !m_bridge || height < 1)
@@ -3322,6 +3463,7 @@ bool NodeContext::ReplaceBridgeSnapshotForTest(int64_t height, std::vector<uint8
   std::memcpy(key.data(), bh.data(), 32);
   return m_bridge->ReplaceSnapshotForTest(key, std::move(blob));
 }
+#endif
 
 bool NodeContext::ActiveBlockId(int64_t height, uint256& out) const {
   if (!m_chainstate)
@@ -3389,8 +3531,8 @@ specie::chainstate::PayloadOutcome NodeContext::DeriveCheckedEffects(const ::CBl
   bool io_err = false;
   if (!DeriveV9Transition(index.pprev, static_cast<uint64_t>(index.nHeight), bb, fx, ringRoot, execRoot, &io_err)) {
     if (io_err) {
-      m_kernel_notifications.fatalError(Untranslated(
-          "ring derivation: unreadable ancestor block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+      EmitFatalError(
+          "ring derivation: unreadable ancestor block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
       return PO::LocalIoFault;
     }
     return PO::Mismatch;
@@ -3401,8 +3543,8 @@ specie::chainstate::PayloadOutcome NodeContext::DeriveCheckedEffects(const ::CBl
     bool bf_io_err = false;
     const uint64_t required = RequiredBaseFee(*m_bodies, index.pprev, BaseFeeTarget(), &bf_io_err);
     if (bf_io_err) {
-      m_kernel_notifications.fatalError(Untranslated(
-          "baseFee derivation: unreadable parent block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+      EmitFatalError(
+          "baseFee derivation: unreadable parent block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
       return PO::LocalIoFault;
     }
     if (index.baseFee != required)
@@ -3493,14 +3635,14 @@ specie::chainstate::PayloadOutcome NodeContext::ReconstructConnectPayload(const 
 
   std::vector<uint8_t> b;
   if (!m_bodies->ReadBody(pos, b)) {
-    m_kernel_notifications.fatalError(Untranslated(
-        "connect payload: unreadable OWN block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+    EmitFatalError(
+        "connect payload: unreadable OWN block body — block bodies on disk may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
     return PO::LocalIoFault;
   }
   specie::tx::BlockBody bb;
   if (!specie::tx::DeserializeBlockBody(b, bb)) {
-    m_kernel_notifications.fatalError(Untranslated(
-        "connect payload: OWN block body on disk failed to parse — block bodies may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}"));
+    EmitFatalError(
+        "connect payload: OWN block body on disk failed to parse — block bodies may be corrupt; delete the derived stores and resync: <datadir>/{coinstate,blockdb,blocks,bridge,frontierstate}");
     return PO::LocalIoFault;
   }
   const PO d = DeriveCheckedEffects(index, bb, effects);
@@ -3511,6 +3653,10 @@ specie::chainstate::PayloadOutcome NodeContext::ReconstructConnectPayload(const 
 }
 
 void NodeContext::SetAggregateVerifier(specie::consensus::fold::AggregateVerifier* v) {
+  {
+    LOCK(::cs_main);
+    m_agg_verified_ancestors.clear();
+  }
   m_agg_verifier = v ? v : (m_owned_verifier ? m_owned_verifier.get() : m_null_verifier.get());
 }
 
@@ -3528,6 +3674,15 @@ void NodeContext::SetReleaseVerifier(specie::consensus::fold::ReleaseVerifier* v
 void NodeContext::SetOwnedReleaseVerifier(std::unique_ptr<specie::consensus::fold::ReleaseVerifier> v) {
   m_owned_release_verifier = std::move(v);
   SetReleaseVerifier(m_owned_release_verifier.get());
+}
+
+void NodeContext::SetHistoryReceiptVerifier(specie::consensus::fold::HistoryReceiptVerifier* v) {
+  m_history_verifier = v;
+}
+
+void NodeContext::SetOwnedHistoryReceiptVerifier(std::unique_ptr<specie::consensus::fold::HistoryReceiptVerifier> v) {
+  m_owned_history_verifier = std::move(v);
+  SetHistoryReceiptVerifier(m_owned_history_verifier.get());
 }
 
 void NodeContext::SetRequireReleaseVerifyForTest(bool require) {
@@ -3614,11 +3769,16 @@ bool NodeContext::NoteAggregateAdopted(const ::CBlockIndex* A) EXCLUSIVE_LOCKS_R
   const ::CBlockIndex* tip = m_chainstate ? m_chainstate->ActiveTip() : nullptr;
 
   if (OnSameBranch(A, tip)) {
-    if (!m_agg_active || A->nHeight > m_agg_active->nHeight) {
+    if (!m_agg_active || !OnSameBranch(m_agg_active, tip) || A->nHeight > m_agg_active->nHeight) {
       m_agg_active = A;
       RefreshAggEpisode();
       return true;
     }
+    return false;
+  }
+  const ::CBlockIndex* target = BlockingBranchRef();
+  if (m_agg_acquiring && !OnSameBranch(A, m_agg_acquiring) && OnSameBranch(m_agg_acquiring, target) &&
+      !OnSameBranch(A, target)) {
     return false;
   }
   if (!m_agg_acquiring || !OnSameBranch(A, m_agg_acquiring) || A->nHeight > m_agg_acquiring->nHeight) {
@@ -3760,14 +3920,26 @@ NodeContext::AggVerdict NodeContext::AggproofVerdict(const ::CBlockIndex* block,
   std::vector<uint8_t> agg;
   AggVerdict bad = v;
   bool have_bad = false;
+  const ::CBlockIndex* active_tip = m_chainstate ? m_chainstate->ActiveTip() : nullptr;
   for (int64_t h = N - 1; h >= floor_h; --h) {
     const ::CBlockIndex* cand = block->GetAncestor(static_cast<int>(h));
     if (!cand)
       continue;
+    if (m_agg_verified_ancestors.count(cand) && m_agg_store && m_agg_store->Has(cand->GetBlockHash())) {
+      if (OnSameBranch(cand, active_tip))
+        NoteAggregateAdopted(cand);
+      v.a_height = cand->nHeight;
+      v.present = true;
+      v.rc = 0;
+      return v;
+    }
     if (!(m_agg_store && m_agg_store->Read(cand->GetBlockHash(), agg)))
       continue;
     const int32_t rc = VerifyAggregateForAncestor(cand, agg);
     if (rc == 0) {
+      m_agg_verified_ancestors.insert(cand);
+      if (OnSameBranch(cand, active_tip))
+        NoteAggregateAdopted(cand);
       v.a_height = cand->nHeight;
       v.present = true;
       v.rc = 0;
@@ -3813,39 +3985,51 @@ std::optional<uint64_t> NodeContext::AggregateSizeForBlockHex(const std::string&
 std::optional<NodeContext::HeldAggregate> NodeContext::HeldAggregateForBlockHex(const std::string& hash_hex) const {
   if (!m_chainstate || !m_agg_store)
     return std::nullopt;
-  LOCK(::cs_main);
   const auto parsed = uint256::FromHex(hash_hex);
   if (!parsed)
     return std::nullopt;
-  const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(*parsed);
-  if (!idx)
-    return std::nullopt;
+  uint256 bh;
+  int64_t height = -1;
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(*parsed);
+    if (!idx)
+      return std::nullopt;
+    bh = idx->GetBlockHash();
+    height = idx->nHeight;
+  }
   HeldAggregate out;
-  if (!m_agg_store->Read(idx->GetBlockHash(), out.bytes))
+  if (!m_agg_store->Read(bh, out.bytes))
     return std::nullopt;
-  out.hash_hex = idx->GetBlockHash().GetHex();
-  out.height = idx->nHeight;
+  out.hash_hex = bh.GetHex();
+  out.height = height;
   return out;
 }
 
 std::optional<NodeContext::HeldAggregate> NodeContext::ActiveAggregateBytes() const {
   if (!m_chainstate || !m_agg_store)
     return std::nullopt;
-  LOCK(::cs_main);
-  const ::CBlockIndex* tip = m_chainstate->ActiveTip();
-  if (!tip)
-    return std::nullopt;
-  const int64_t cov = CoverageHeight();
-  if (cov < 0)
-    return std::nullopt;
-  const ::CBlockIndex* cov_idx = tip->GetAncestor(static_cast<int>(cov));
-  if (!cov_idx)
-    return std::nullopt;
+  uint256 bh;
+  int64_t height = -1;
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* tip = m_chainstate->ActiveTip();
+    if (!tip)
+      return std::nullopt;
+    const int64_t cov = CoverageHeight();
+    if (cov < 0)
+      return std::nullopt;
+    const ::CBlockIndex* cov_idx = tip->GetAncestor(static_cast<int>(cov));
+    if (!cov_idx)
+      return std::nullopt;
+    bh = cov_idx->GetBlockHash();
+    height = cov_idx->nHeight;
+  }
   HeldAggregate out;
-  if (!m_agg_store->Read(cov_idx->GetBlockHash(), out.bytes))
+  if (!m_agg_store->Read(bh, out.bytes))
     return std::nullopt;
-  out.hash_hex = cov_idx->GetBlockHash().GetHex();
-  out.height = cov_idx->nHeight;
+  out.hash_hex = bh.GetHex();
+  out.height = height;
   return out;
 }
 
@@ -3984,9 +4168,9 @@ int32_t NodeContext::VerifyStoreAndNoteAggRound(const uint256& ancestor,
 
   using specie::chainstate::AggRoundOutcome;
   AggRoundOutcome kind;
-  if (local_unavail || rc == -2) {
+  if (local_unavail || rc == specie::chainstate::AGG_STORAGE_ERROR) {
     kind = AggRoundOutcome::LocalFault;
-  } else if (rc == 0) {
+  } else if (rc == 0 || rc == specie::chainstate::AGG_ALREADY_HELD) {
     const int64_t cov_now = CoverageForAnnouncement(request_target);
     kind = (cov_now > request_target_cov) ? AggRoundOutcome::Supplied : AggRoundOutcome::NotSupplied;
   } else {
@@ -4000,14 +4184,56 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
                                         std::span<const uint8_t> agg,
                                         bool* out_local_unavail) {
   AggVerifyInputs in;
+  std::vector<uint8_t> held_agg;
+  bool already_held = false;
+  bool need_readopt = false;
+  bool held_already_verified = false;
   {
     LOCK(::cs_main);
-    if (HasAggregate(ancestor))
-      return specie::chainstate::AGG_ALREADY_HELD;
     const ::CBlockIndex* A = m_chainstate->LookupBlockIndex(ancestor);
-    if (!A)
-      return -1;
-    in = DeriveAggVerifyInputs(A);
+    if (HasAggregate(ancestor)) {
+      already_held = true;
+      if (!A || CoverageForBranch(A) >= A->nHeight)
+        return specie::chainstate::AGG_ALREADY_HELD;
+      need_readopt = true;
+      held_already_verified = m_agg_verified_ancestors.count(A) != 0;
+      if (!held_already_verified) {
+        if (!m_agg_store->Read(ancestor, held_agg))
+          return specie::chainstate::AGG_ALREADY_HELD;
+        in = DeriveAggVerifyInputs(A);
+      }
+    } else {
+      if (!A)
+        return specie::chainstate::AGG_UNKNOWN_ANCESTOR;
+      in = DeriveAggVerifyInputs(A);
+    }
+  }
+
+  if (already_held && need_readopt) {
+    if (!held_already_verified) {
+      const int32_t rc = VerifyAggregateWithInputs(in, held_agg);
+      if (out_local_unavail &&
+          (rc == specie::consensus::fold::VK_UNAVAILABLE || rc == specie::consensus::fold::VERIFIER_UNAVAILABLE)) {
+        *out_local_unavail = true;
+      }
+      if (rc != 0)
+        return specie::chainstate::AGG_ALREADY_HELD;
+    }
+    LOCK(::cs_main);
+    const ::CBlockIndex* A = m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr;
+    if (A && HasAggregate(ancestor)) {
+      m_agg_verified_ancestors.insert(A);
+      const bool advanced = NoteAggregateAdopted(A);
+      if (m_chainstate && advanced) {
+        const ::CBlockIndex* const old_tip = m_chainstate->GetTip();
+        m_chainstate->ReconsiderCoverage();
+        m_chainstate->ActivateBestChain(nullptr);
+        const ::CBlockIndex* const new_tip = m_chainstate->GetTip();
+        if (new_tip != old_tip)
+          UpdateForReorg(old_tip, new_tip);
+      }
+    }
+    return specie::chainstate::AGG_ALREADY_HELD;
   }
 
   const int32_t rc = VerifyAggregateWithInputs(in, agg);
@@ -4027,15 +4253,17 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
         LOG_WARN("aggproof: FAILED to persist a VERIFIED aggregate for ancestor {} (disk full / I/O?) — "
                  "NOT adopting the coverage cursor; will re-accept it later",
                  ancestor.ToString().substr(0, 16));
-        return -2;
+        return specie::chainstate::AGG_STORAGE_ERROR;
       }
       adopt = true;
     } else {
       std::vector<uint8_t> held;
       adopt = m_agg_store->Read(ancestor, held) && held == std::vector<uint8_t>(agg.begin(), agg.end());
     }
-    const bool advanced =
-        adopt && NoteAggregateAdopted(m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr);
+    const ::CBlockIndex* adopted_idx = m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr;
+    if (adopt && adopted_idx)
+      m_agg_verified_ancestors.insert(adopted_idx);
+    const bool advanced = adopt && NoteAggregateAdopted(adopted_idx);
     if (m_chainstate && advanced) {
       const ::CBlockIndex* const old_tip = m_chainstate->GetTip();
       m_chainstate->ReconsiderCoverage();
@@ -4063,6 +4291,7 @@ void NodeContext::EraseProvablyBadAggregateAt(const ::CBlockIndex* a) {
   AssertLockHeld(::cs_main);
   if (!m_agg_store || !a)
     return;
+  m_agg_verified_ancestors.erase(a);
   m_agg_store_epoch.fetch_add(1, std::memory_order_relaxed);
   m_agg_gap_epoch.fetch_add(1, std::memory_order_relaxed);
   if (m_agg_store->Erase(a->GetBlockHash()))
@@ -4076,6 +4305,22 @@ bool NodeContext::CommitAggregate(const uint256& id, std::span<const uint8_t> ag
   if (!m_agg_store)
     return false;
   LOCK(::cs_main);
+  if (m_chainstate) {
+    if (const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(id)) {
+      m_agg_verified_ancestors.erase(idx);
+      if (m_agg_active == idx) {
+        m_agg_active = nullptr;
+        for (const ::CBlockIndex* p = idx->pprev; p; p = p->pprev) {
+          if (m_agg_verified_ancestors.count(p)) {
+            m_agg_active = p;
+            break;
+          }
+        }
+      }
+      if (m_agg_acquiring == idx)
+        m_agg_acquiring = nullptr;
+    }
+  }
   RefreshAggEpisode();
   m_agg_store_epoch.fetch_add(1, std::memory_order_relaxed);
   if (!m_agg_store->Write(id, agg))
@@ -4260,9 +4505,18 @@ void NodeContext::ProducerThreadLoop() {
     {
       std::unique_lock<std::mutex> lk(m_producer_wake_mtx);
       m_producer_idle.store(true);
-      m_producer_wake_cv.wait(lk, [this] { return m_producer_target_set || m_producer_stop.load(); });
-      if (m_producer_stop.load())
-        return;
+      if (m_producer_retry_scheduled) {
+        m_producer_wake_cv.wait_until(lk, m_producer_retry_at, [this] {
+          return m_producer_target_set || m_producer_stop.load();
+        });
+        if (m_producer_stop.load())
+          return;
+        m_producer_retry_scheduled = false;
+      } else {
+        m_producer_wake_cv.wait(lk, [this] { return m_producer_target_set || m_producer_stop.load(); });
+        if (m_producer_stop.load())
+          return;
+      }
       target = m_producer_target_hash;
       m_producer_target_set = false;
       m_producer_idle.store(false);
@@ -4305,15 +4559,37 @@ void NodeContext::ProduceBundleUpTo() {
              reorg_lca);
   const int64_t old_cov = m_producer_env->Cov();
   specie::consensus::fold::DriveTrace trace;
-  constexpr auto kProducerRetryBudget =
-      std::chrono::seconds(specie::consensus::AGG_LAG * specie::consensus::BLOCK_INTERVAL_SECONDS);
+  constexpr auto kProducerRetryBudget = std::chrono::seconds(kProducerRetryBudgetSecs);
   const specie::consensus::fold::DriveResult r =
       specie::consensus::fold::DriveToTarget(*m_producer_env, *m_fold_client, trace, 1000, kProducerRetryBudget);
   const int64_t new_cov = m_producer_env->Cov();
   m_producer_cursor_height.store(static_cast<int>(new_cov));
 
   if (new_cov > old_cov) {
+    // Verify the highest newly folded aggregate off cs_main before adopting into m_agg_active,
+    // keeping producer coverage and AggPullTarget current without trusting an unverified fold.
+    uint256 top_folded_id;
+    AggVerifyInputs top_in;
+    std::vector<uint8_t> top_agg;
+    bool have_top = false;
+    {
+      LOCK(::cs_main);
+      if (ActiveBlockId(new_cov, top_folded_id) && m_agg_store && m_agg_store->Read(top_folded_id, top_agg)) {
+        if (const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(top_folded_id)) {
+          top_in = DeriveAggVerifyInputs(idx);
+          have_top = true;
+        }
+      }
+    }
+    const bool top_verified = have_top && VerifyAggregateWithInputs(top_in, top_agg) == 0;
+
     LOCK(::cs_main);
+    if (top_verified) {
+      if (const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(top_folded_id)) {
+        m_agg_verified_ancestors.insert(idx);
+        NoteAggregateAdopted(idx);
+      }
+    }
     LOG_INFO("aggproof(prove): coverage advanced {}→{} (+{} block(s) folded) — relaying to peers",
              old_cov,
              new_cov,
@@ -4343,38 +4619,47 @@ void NodeContext::ProduceBundleUpTo() {
   case specie::consensus::fold::DriveResult::Cancelled:
     m_producer_failed_height.store(-1);
     break;
-  case specie::consensus::fold::DriveResult::Halted:
-  case specie::consensus::fold::DriveResult::Stalled:
+  case specie::consensus::fold::DriveResult::Halted: {
+    const int failed_h = static_cast<int>(new_cov) + 1;
+    m_producer_failed_height.store(failed_h);
+    LOG_ERROR("aggproof(bundle): producer HALTED at block@{} — prover disagreed with the node's "
+              "consensus verdict (permanent fault; coverage withheld above cov+AGG_LAG until resolved).",
+              failed_h);
+    break;
+  }
+  case specie::consensus::fold::DriveResult::Stalled: {
+    const int failed_h = static_cast<int>(new_cov) + 1;
+    m_producer_failed_height.store(failed_h);
+    LOG_WARN("aggproof(bundle): producer STALLED at block@{} after bundle reconcile — coverage "
+             "withheld above cov+AGG_LAG until it clears (relay / retry / operator).",
+             failed_h);
+    break;
+  }
   case specie::consensus::fold::DriveResult::SystemError: {
     const int failed_h = static_cast<int>(new_cov) + 1;
     m_producer_failed_height.store(failed_h);
-    bool is_bridge = false;
-    {
-      LOCK(::cs_main);
-      uint256 fid;
-      specie::tx::BlockBody bb;
-      int bh{};
-      if (ActiveBlockId(failed_h, fid) && GetBlockBody(fid.ToString(), bb, bh)) {
-        is_bridge = !bb.releases.empty();
-        for (const auto& t : bb.txs)
-          if (t.version == 2 || t.version == 3) {
-            is_bridge = true;
-            break;
-          }
-      }
-    }
-    if (is_bridge)
-      LOG_WARN("aggproof(bundle): producer STALLED at block@{} — it carries bridge ops "
-               "(register/lock/release) and the daemon rejected the stream-2 bridge witness "
-               "(RegPath/RegSplice/NullSplice against R_{{H-1}}). Non-bridge production is unaffected.",
-               failed_h);
-    else
-      LOG_WARN("aggproof(bundle): producer could not cover block@{} (DriveResult {}) — production "
-               "withholds coverage above cov+AGG_LAG until it clears (relay / retry / operator).",
-               failed_h,
-               static_cast<int>(r));
+    LOG_WARN("aggproof(bundle): producer hit local/daemon SystemError at block@{} — coverage "
+             "withheld above cov+AGG_LAG until the prover recovers.",
+             failed_h);
     break;
   }
+  }
+
+  if (new_cov > old_cov || r == specie::consensus::fold::DriveResult::ReachedTarget ||
+      r == specie::consensus::fold::DriveResult::Yielded || r == specie::consensus::fold::DriveResult::Halted) {
+    std::lock_guard<std::mutex> lk(m_producer_wake_mtx);
+    m_producer_error_backoff = m_producer_error_retry_base;
+    m_producer_retry_scheduled = false;
+  }
+
+  if ((r == specie::consensus::fold::DriveResult::SystemError || r == specie::consensus::fold::DriveResult::Stalled) &&
+      new_cov < m_producer_env->Target()) {
+    std::lock_guard<std::mutex> lk(m_producer_wake_mtx);
+    if (!m_producer_stop.load()) {
+      m_producer_retry_at = std::chrono::steady_clock::now() + m_producer_error_backoff;
+      m_producer_retry_scheduled = true;
+      m_producer_error_backoff = std::min(m_producer_error_backoff * 2, kProducerErrorRetryMax);
+    }
   }
 
   if (r == specie::consensus::fold::DriveResult::Yielded && new_cov < m_producer_env->Target()) {
@@ -4457,12 +4742,18 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
   bool disconnected_any = false;
   // REORG-EFFECT-CELL: reorg-failed-payloads
   m_reorg_failed_payloads.clear();
-  for (const ::CBlockIndex* p = old_tip; p && p != fork; p = p->pprev) {
+  std::vector<const ::CBlockIndex*> disconnected;
+  for (const ::CBlockIndex* p = old_tip; p && p != fork; p = p->pprev)
+    disconnected.push_back(p);
+  // Process disconnected blocks oldest-first so re-admission visits earlier transactions first.
+  std::reverse(disconnected.begin(), disconnected.end());
+  for (const ::CBlockIndex* p : disconnected) {
     disconnected_any = true;
     const std::string hh = p->GetBlockHash().ToString();
     specie::tx::BlockBody db;
     int h{};
     if (GetBlockBody(hh, db, h)) {
+      PersistTxLocations(hh, db, static_cast<uint64_t>(h), true);
       if (p->nStatus & BLOCK_FAILED_VALID) {
         const auto pr = specie::ledger::ComputePayloadRoot(db);
         uint256 proot;
@@ -4486,7 +4777,28 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
     UnindexBlock(hh);  // REORG-EFFECT-CELL: tx-index
   }
 
-  for (const ::CBlockIndex* p = new_tip; p && p != fork; p = p->pprev) {
+  if (disconnected_any && (!m_agg_active || !OnSameBranch(m_agg_active, new_tip))) {
+    if (m_agg_acquiring && OnSameBranch(m_agg_acquiring, new_tip)) {
+      m_agg_active = m_agg_acquiring;
+      m_agg_acquiring = nullptr;
+    } else {
+      m_agg_active = nullptr;
+      for (const ::CBlockIndex* p = new_tip; p; p = p->pprev) {
+        if (m_agg_verified_ancestors.count(p)) {
+          m_agg_active = p;
+          break;
+        }
+      }
+    }
+    RefreshAggEpisode();
+  }
+
+  // Connect in height order so a repeated txid is indexed under its first block on this branch.
+  std::vector<const ::CBlockIndex*> connected;
+  for (const ::CBlockIndex* p = new_tip; p && p != fork; p = p->pprev)
+    connected.push_back(p);
+  for (auto it = connected.rbegin(); it != connected.rend(); ++it) {
+    const ::CBlockIndex* p = *it;
     const std::string hh = p->GetBlockHash().ToString();
     specie::tx::BlockBody cb;
     int h{};
@@ -4504,6 +4816,8 @@ void NodeContext::UpdateForReorg(const ::CBlockIndex* old_tip, const ::CBlockInd
 
   if (m_mempool && disconnected_any)
     m_mempool->EvictNonLive();
+  if (m_mempool)
+    m_mempool->RevalidateForForkChange();
 
   // REORG-EFFECT-CELL: mempool
   if (m_mempool)
@@ -4588,6 +4902,51 @@ std::optional<uint64_t> NodeContext::HeightOfBlockHex(const std::string& hash_he
   return static_cast<uint64_t>(bi->nHeight);
 }
 
+int32_t NodeContext::VerifyHistoryReceiptForTip(specie::consensus::fold::HistoryReceiptVerifier& v,
+                                                const std::string& tip_hex,
+                                                uint64_t claim_height,
+                                                std::span<const uint8_t> claim_header,
+                                                const std::vector<specie_core::W12>& path,
+                                                uint8_t out_id32[32]) {
+  namespace F = specie::consensus::fold;
+  if (!m_agg_store || !m_chainstate)
+    return F::HISTORY_RECEIPT_UNAVAILABLE;
+  const auto tipu = uint256::FromHex(tip_hex);
+  if (!tipu)
+    return F::HISTORY_RECEIPT_UNAVAILABLE;
+
+  AggVerifyInputs in;
+  {
+    LOCK(::cs_main);
+    const ::CBlockIndex* tip = m_chainstate->LookupBlockIndex(*tipu);
+    if (!tip || claim_height > static_cast<uint64_t>(tip->nHeight))
+      return F::HISTORY_RECEIPT_UNAVAILABLE;
+    in = DeriveAggVerifyInputs(tip);
+  }
+  std::vector<uint8_t> agg;
+  if (!m_agg_store->Read(*tipu, agg) || agg.empty())
+    return F::HISTORY_RECEIPT_UNAVAILABLE;
+  const std::span<const uint8_t> vk = F::FoldVkFor(in.rules_version, RingDepth());
+  if (vk.empty())
+    return F::HISTORY_VK_UNAVAILABLE;
+
+  const int32_t rc = F::CheckHistoryReceipt(v,
+                                            vk,
+                                            std::span<const uint8_t>(in.header.data(), in.header.size()),
+                                            in.height,
+                                            std::span<const uint8_t>(in.cum_work.data(), in.cum_work.size()),
+                                            std::span<const uint8_t>(in.groot.data(), in.groot.size()),
+                                            std::span<const uint8_t>(in.gid.data(), in.gid.size()),
+                                            std::span<const uint8_t>(agg.data(), agg.size()),
+                                            claim_height,
+                                            claim_header,
+                                            path,
+                                            out_id32);
+  if (rc == F::HISTORY_ABI_VK_DECODE)
+    return F::HISTORY_VK_UNAVAILABLE;
+  return rc;
+}
+
 int32_t NodeContext::VerifyServedHistoryReceipt(specie::consensus::fold::HistoryReceiptVerifier& v,
                                                 uint64_t claim_height,
                                                 const std::optional<std::string>& explicit_tip_hex,
@@ -4624,42 +4983,19 @@ int32_t NodeContext::VerifyServedHistoryReceipt(specie::consensus::fold::History
   if (m_history_serve_mid_hook)
     m_history_serve_mid_hook();
 
-  AggVerifyInputs in;
   std::vector<uint8_t> claim_header;
   {
     LOCK(::cs_main);
     const ::CBlockIndex* tip = m_chainstate->LookupBlockIndex(*tipu);
     if (!tip || claim_height > static_cast<uint64_t>(tip->nHeight))
       return F::HISTORY_RECEIPT_UNAVAILABLE;
-    in = DeriveAggVerifyInputs(tip);
     const ::CBlockIndex* claim = tip->GetAncestor(static_cast<int>(claim_height));
     if (!claim)
       return F::HISTORY_RECEIPT_UNAVAILABLE;
     const auto hdr = claim->GetBlockHeader().Serialize();
     claim_header.assign(hdr.begin(), hdr.end());
   }
-  std::vector<uint8_t> agg;
-  if (!m_agg_store->Read(*tipu, agg) || agg.empty())
-    return F::HISTORY_RECEIPT_UNAVAILABLE;
-  const std::span<const uint8_t> vk = F::FoldVkFor(in.rules_version, RingDepth());
-  if (vk.empty())
-    return F::HISTORY_VK_UNAVAILABLE;
-
-  const int32_t rc = F::CheckHistoryReceipt(v,
-                                            vk,
-                                            std::span<const uint8_t>(in.header.data(), in.header.size()),
-                                            in.height,
-                                            std::span<const uint8_t>(in.cum_work.data(), in.cum_work.size()),
-                                            std::span<const uint8_t>(in.groot.data(), in.groot.size()),
-                                            std::span<const uint8_t>(in.gid.data(), in.gid.size()),
-                                            std::span<const uint8_t>(agg.data(), agg.size()),
-                                            claim_height,
-                                            std::span<const uint8_t>(claim_header.data(), claim_header.size()),
-                                            proof->path,
-                                            out_id32);
-  if (rc == F::HISTORY_ABI_VK_DECODE)
-    return F::HISTORY_VK_UNAVAILABLE;
-  return rc;
+  return VerifyHistoryReceiptForTip(v, tip_hex, claim_height, claim_header, proof->path, out_id32);
 }
 
 std::optional<std::string> NodeContext::AncestorHashHex(const std::string& tip_hash_hex, uint64_t height) const {
@@ -4755,6 +5091,7 @@ NodeContext::BridgeEligibility NodeContext::GetBridgeEligibility(const specie::t
 
   e.tip_hash = tip->GetBlockHash().ToString();
   e.tip_height = static_cast<int64_t>(tip->nHeight);
+  e.finality_floor = m_chainstate->FinalityFloor();
   e.next_height = static_cast<uint64_t>(tip->nHeight) + 1;
   e.release_height_eligible = (e.next_height > specie::consensus::AGG_LAG);
   e.release_fee_bps = specie_release_fee_bps(e.next_height);
@@ -4842,7 +5179,84 @@ NodeContext::ReleaseMempoolSnapshot NodeContext::GetReleaseMempoolSnapshot() con
   return s;
 }
 
-void NodeContext::PackReleaseMempoolBatches(specie::tx::BlockBody& bb, uint64_t base_fee, uint64_t height) const {
+bool NodeContext::ProjectPlacedStateRoot(const specie::ledger::PlacedBlock& pblk,
+                                         specie::ledger::Word& out_applied,
+                                         const char* context) {
+  AssertLockHeld(::cs_main);
+  const specie::ledger::Word expected_back = m_state->Root();
+  specie::ledger::Word applied{};
+  std::vector<uint8_t> prec;
+  const auto apply_status = m_state->ApplyPlaced(pblk, applied, prec);
+  if (apply_status != specie::ledger::CoinStateStatus::OK) {
+    if (apply_status == specie::ledger::CoinStateStatus::IO_ERROR ||
+        apply_status == specie::ledger::CoinStateStatus::CORRUPT) {
+      if (!m_state->Reopen()) {
+        EmitFatalError(std::string(context) +
+                       ": coin-state projection apply faulted and Reopen() failed — engine unrecoverable");
+      }
+    }
+    return false;
+  }
+
+  struct ProjectionRevertGuard {
+    NodeContext* self;
+    specie::ledger::ICoinState* state;
+    const std::vector<uint8_t>* prec;
+    const specie::ledger::Word expected_back;
+    const char* context;
+    bool reverted{false};
+    bool ok{false};
+
+    void RevertNow() noexcept {
+      if (reverted)
+        return;
+      reverted = true;
+      bool revert_ok = false;
+      try {
+        specie::ledger::Word back{};
+        revert_ok = (state->RevertPlaced(*prec, back) == specie::ledger::CoinStateStatus::OK && back == expected_back);
+      } catch (...) {
+        revert_ok = false;
+      }
+      if (revert_ok) {
+        ok = true;
+        return;
+      }
+      bool reopened = false;
+      try {
+        reopened = state->Reopen();
+      } catch (...) {
+        reopened = false;
+      }
+      if (!reopened) {
+        try {
+          self->EmitFatalError(
+              std::string(context) +
+              ": coin-state projection rollback failed and checkpoint-restore (Reopen) failed — engine unrecoverable");
+        } catch (...) {
+        }
+      }
+      ok = false;
+    }
+
+    ~ProjectionRevertGuard() { RevertNow(); }
+  } guard{this, m_state.get(), &prec, expected_back, context};
+
+#ifdef SPECIE_TEST_SEAMS
+  if (m_test_throw_after_projection_apply) {
+    m_test_throw_after_projection_apply = false;
+    throw std::bad_alloc();
+  }
+#endif
+  out_applied = applied;
+  guard.RevertNow();
+  return guard.ok;
+}
+
+void NodeContext::PackReleaseMempoolBatches(specie::tx::BlockBody& bb,
+                                            uint64_t base_fee,
+                                            uint64_t height,
+                                            uint64_t min_cb_outputs) const {
   AssertLockHeld(::cs_main);
   if (height <= specie::consensus::AGG_LAG)
     return;
@@ -4914,7 +5328,7 @@ void NodeContext::PackReleaseMempoolBatches(specie::tx::BlockBody& bb, uint64_t 
       continue;
 
     const uint64_t trial_cb_val = CoinbaseReward(bb.txs, bb.releases, height) + batch_fee_sum;
-    const uint64_t trial_cb_outs = CoinbaseOutputCount(trial_cb_val);
+    const uint64_t trial_cb_outs = std::max(CoinbaseOutputCount(trial_cb_val), min_cb_outputs);
     if (specie::consensus::BlockCapacityClass(shape, trial_cb_outs, specie_core::MAXCB, n_rel + b_cnt) == 0) {
       continue;
     }

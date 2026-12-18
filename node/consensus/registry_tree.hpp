@@ -186,7 +186,8 @@ struct RegistryTree {
     leaves[i].balance -= amount;
     return Err::Ok;
   }
-  // Sets anchor_state and mono, requiring mono to strictly increase.
+#ifdef SPECIE_TEST_SEAMS
+  // Test-only primitive kept for conformance KATs; consensus uses a static anchor and never advances it.
   Err advance(const W& chain_id, const W& new_anchor_state, uint32_t new_mono) {
     SPECIE_ENSURE(is_canonical(chain_id), "advance: non-canonical chain_id limb (>= p) -- consensus input violation");
     SPECIE_ENSURE(is_canonical(new_anchor_state),
@@ -201,6 +202,7 @@ struct RegistryTree {
     leaves[i].mono = new_mono;
     return Err::Ok;
   }
+#endif
 
   size_t checkpoint() const { return journal.size(); }
   // Undoes the most recent journalled mutation; false if the journal is empty.

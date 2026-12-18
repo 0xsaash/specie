@@ -235,6 +235,7 @@ BOOST_AUTO_TEST_CASE(rpc_eligibility_verify_send_greedy_m4_and_reorg_readmit, *b
     const UniValue el = h.Call("getbridgeeligibility", std::move(args));
     BOOST_CHECK_EQUAL(el["chain"].get_str(), "regtest");
     BOOST_CHECK_EQUAL(el["tip_height"].getInt<int64_t>(), 0);
+    BOOST_CHECK_EQUAL(el["finality_floor"].getInt<int64_t>(), 0);
     BOOST_CHECK_EQUAL(el["next_height"].getInt<uint64_t>(), 1u);
     BOOST_CHECK(!el["release_height_eligible"].get_bool());
     BOOST_CHECK(!el["registered"].get_bool());

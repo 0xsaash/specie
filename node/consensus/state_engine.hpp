@@ -158,6 +158,8 @@ static inline NodeRec deserialize(const std::vector<uint8_t>& b) {
     throw LdbCorruptError("deserialize: internal record at height 0 (corrupt store)");
   n.key = rd_w8(&b[3]);
   n.hash = rd_w8(&b[3 + W12_BYTES]);
+  if (!is_canonical(n.hash))
+    throw LdbCorruptError("deserialize: node hash is not canonical (corrupt store)");
   if (!n.leaf) {
     n.lo = rd_node_id(&b[LEAF_BYTES]);
     n.hi = rd_node_id(&b[LEAF_BYTES + NODE_ID_BYTES]);

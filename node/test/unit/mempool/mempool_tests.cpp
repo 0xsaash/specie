@@ -5,14 +5,17 @@
 // fee, floor, membership, signatures last), then acceptance, conflicts, duplicates, block removal
 // and fee-ordered templates, using a committed signature fixture so no keys are generated at runtime.
 // Further cases cover eviction, expiry, the prefix index, bridge-lock rejection, peer-penalty
-// categories, network-bound signatures and the verified-signature cache.
+// categories, network-bound signatures, the verified-signature cache, and equal-commitment
+// twin spends (def:placement P2): admission by live instance count, distinct placement, and connect.
 // The membership oracle is an in-memory coin state; mempool operations hold cs_main.
 
 #include <mempool/mempool.hpp>
 #include "util/mempool_fixture.hpp"
 
+#include <chainstate/block_transition.hpp>
 #include <ledger/coin_state.hpp>
 #include <consensus/consensus_constants.h>
+#include <consensus/signing_domain.hpp>
 #include <ledger/ledger_abi.h>
 #include <sync.h>
 #include <kernel/cs_main.h>
@@ -50,7 +53,16 @@ void InsertOpening(CoinState& eng, uint64_t amt, const Word& owner, const Word& 
 }
 
 auto Oracle(CoinState& eng) {
-  return [&eng](const uint8_t* c) { return eng.Contains(c) ? 1 : 0; };
+  return [&eng](const uint8_t* c) {
+    std::vector<uint64_t> slots;
+    if (!eng.LiveSlots(c, slots))
+      return 0;
+    return static_cast<int>(slots.size());
+  };
+}
+
+bool AlwaysVerify(const SpecieTransaction&) {
+  return true;
 }
 
 SpecieTransaction UnsignedTx(uint64_t in_amt,
@@ -299,7 +311,8 @@ BOOST_AUTO_TEST_CASE(parity_with_block_value_gate) {
     t.inputs.push_back({1'000'000, Wd(0x30), Wd(0x31), SIG});
     t.inputs.push_back({1'000'000, Wd(0x30), Wd(0x31), SIG});
     t.outputs.push_back({FL, Wd(0xC0), Wd(0xC1)});
-    BOOST_CHECK_MESSAGE(mp.Accept(t) == AcceptResult::REJECT_STRUCTURE, "duplicate input commitment -> reject");
+    BOOST_CHECK_MESSAGE(mp.Accept(t) == AcceptResult::REJECT_MEMBERSHIP,
+                        "two equal inputs with no live instances -> REJECT_MEMBERSHIP");
   }
   {
     SpecieTransaction t;
@@ -965,6 +978,112 @@ BOOST_AUTO_TEST_CASE(metadata_enumeration_agrees_with_the_template_selection) {
   BOOST_CHECK_MESSAGE(mp.CollectMetaRanked(smallest).size() < full.size(),
                       "the tight budget must exclude at least one entry, or the knapsack path was never exercised");
   BOOST_CHECK_MESSAGE(mp.CollectMetaRanked(0).empty(), "a zero budget must select nothing");
+}
+
+BOOST_AUTO_TEST_CASE(equal_commitment_twins_admit_place_and_connect) {
+  CoinState eng;
+  LOCK(::cs_main);
+  const uint64_t amt = 50'000'000;
+  const Word owner = Wd(0xA0);
+  const Word salt = Wd(0xA1);
+  Word cin{};
+  BOOST_REQUIRE(Commitment(amt, owner, salt, cin));
+  InsertCoin(eng, cin);
+  InsertCoin(eng, cin);
+  std::vector<uint64_t> live;
+  BOOST_REQUIRE(eng.LiveSlots(cin.data(), live));
+  BOOST_REQUIRE_EQUAL(live.size(), 2u);
+  BOOST_CHECK_NE(live[0], live[1]);
+
+  Mempool mp(1 << 20, Oracle(eng), Mempool::DEFAULT_EXPIRY, nullptr, AlwaysVerify);
+
+  const std::vector<uint8_t> SIG(6404, 0x07);
+  SpecieTransaction over;
+  over.fee_max = 10'000'000;
+  over.expiry_height = 1'000'000;
+  over.inputs.push_back({amt, owner, salt, SIG});
+  over.inputs.push_back({amt, owner, salt, SIG});
+  over.inputs.push_back({amt, owner, salt, SIG});
+  over.outputs.push_back({amt * 3 - 1'000, Wd(0xC2), Wd(0xC3)});
+  BOOST_CHECK_MESSAGE(mp.Accept(over) == AcceptResult::REJECT_MEMBERSHIP,
+                      "three equal inputs against two live instances are rejected");
+
+  SpecieTransaction t;
+  t.fee_max = 10'000'000;
+  t.expiry_height = 1'000'000;
+  t.inputs.push_back({amt, owner, salt, SIG});
+  t.inputs.push_back({amt, owner, salt, SIG});
+  t.outputs.push_back({amt * 2 - 1'000, Wd(0xC0), Wd(0xC1)});
+  BOOST_CHECK_MESSAGE(mp.Accept(t) == AcceptResult::ACCEPTED, "two live twins spent together are admitted");
+
+  specie::tx::BlockBody bb;
+  bb.txs.push_back(t);
+  BOOST_REQUIRE(specie::chainstate::AssignPlacement(bb, eng, 0, 1));
+  BOOST_REQUIRE_EQUAL(bb.txs[0].inputs.size(), 2u);
+  BOOST_CHECK_NE(bb.txs[0].inputs[0].index, bb.txs[0].inputs[1].index);
+  BOOST_CHECK((bb.txs[0].inputs[0].index == live[0] && bb.txs[0].inputs[1].index == live[1]) ||
+              (bb.txs[0].inputs[0].index == live[1] && bb.txs[0].inputs[1].index == live[0]));
+
+  specie::ledger::PlacedBlock pb;
+  pb.txs.push_back({});
+  pb.txs[0].inputs.push_back({cin, bb.txs[0].inputs[0].index});
+  pb.txs[0].inputs.push_back({cin, bb.txs[0].inputs[1].index});
+  Word cout{};
+  BOOST_REQUIRE(Commitment(bb.txs[0].outputs[0].amount, bb.txs[0].outputs[0].owner, bb.txs[0].outputs[0].salt, cout));
+  pb.txs[0].outputs.push_back({cout, bb.txs[0].outputs[0].index});
+  specie::ledger::Word root{};
+  std::vector<uint8_t> rec;
+  BOOST_CHECK_MESSAGE(eng.ApplyPlaced(pb, root, rec) == specie::ledger::CoinStateStatus::OK,
+                      "the placed twin spend connects");
+  std::vector<uint64_t> left;
+  BOOST_CHECK(!eng.LiveSlots(cin.data(), left));
+  BOOST_CHECK_EQUAL(mp.EvictNonLive(), 1);
+}
+
+BOOST_AUTO_TEST_CASE(mempool_revalidates_and_filters_templates_across_fork_activation_and_reorg) {
+  CoinState eng;
+  LOCK(::cs_main);
+
+  Word owner{};
+  std::vector<std::vector<uint8_t>> sigs;
+  BOOST_REQUIRE_MESSAGE(LoadFixture("node/test/fixtures/mempool_keys.bin", owner, sigs),
+                        "load node/test/fixtures/mempool_keys.bin");
+  InsertOpening(eng, COIN1_AMOUNT, owner, Coin1Salt());
+  MechanicsTxs m = BuildMechanicsTxs(owner);
+  m.t1.inputs[0].sig = sigs[0];  // Signed under (NET_REGTEST, fork_id = 0).
+
+  // 1. Forward activation: 0 -> 7 at height 1000 (FORK_SCHEDULE_TEST_ACTIVATION).
+  int64_t tip = 998;  // next_h = 999 -> fork_id = 0
+  auto test_fork = [](uint64_t h) {
+    const size_t n = sizeof(specie_core::FORK_SCHEDULE_TEST_ACTIVATION) / sizeof(specie_core::ForkEntry);
+    return specie_core::fork_id_at_in(specie_core::FORK_SCHEDULE_TEST_ACTIVATION, n, h);
+  };
+  Mempool mp(1 << 20, Oracle(eng), Mempool::DEFAULT_EXPIRY, [&tip]() { return tip; }, nullptr, 3u, test_fork);
+
+  BOOST_REQUIRE(mp.Accept(m.t1) == AcceptResult::ACCEPTED);
+  BOOST_REQUIRE_EQUAL(mp.Size(), 1u);
+  BOOST_REQUIRE_EQUAL(mp.CollectForTemplate(SIZE_MAX).size(), 1u);
+
+  // Tip advances to 999 -> next block is height 1000 -> fork_id = 7.
+  tip = 999;
+  BOOST_CHECK_MESSAGE(mp.CollectForTemplate(SIZE_MAX).empty(),
+                      "CollectForTemplate must never offer a tx admitted under a superseded fork_id");
+  mp.RemoveForBlock({});
+  BOOST_CHECK_MESSAGE(mp.Size() == 0u, "RemoveForBlock must evict entries whose signatures fail under the new fork_id");
+
+  // 2. Reorg across activation: admit under fork_id = 0 at height 1000 (inverted test schedule),
+  // then reorg back to height 999 where fork_id = 7 applies.
+  int64_t tip2 = 999;  // next_h = 1000 -> fork_id = 0 under inverted schedule
+  auto inv_fork = [](uint64_t h) -> uint32_t { return h >= 1000 ? 0u : 7u; };
+  Mempool mp2(1 << 20, Oracle(eng), Mempool::DEFAULT_EXPIRY, [&tip2]() { return tip2; }, nullptr, 3u, inv_fork);
+  BOOST_REQUIRE(mp2.Accept(m.t1) == AcceptResult::ACCEPTED);
+  BOOST_REQUIRE_EQUAL(mp2.Size(), 1u);
+
+  tip2 = 998;  // next_h = 999 -> fork_id = 7
+  BOOST_CHECK_MESSAGE(mp2.CollectForTemplate(SIZE_MAX).empty(),
+                      "template must drop entries after a reorg crosses back to an earlier fork_id");
+  BOOST_CHECK_EQUAL(mp2.RevalidateForForkChange(), 1);
+  BOOST_CHECK_EQUAL(mp2.Size(), 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

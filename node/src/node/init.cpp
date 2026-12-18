@@ -35,6 +35,7 @@
 #include <chainparamsbase.h>
 #include <util/specie_networks.h>
 #include <logging.h>
+#include <scheduler.h>
 #include <util/chaintype.h>
 #include <util/exception.h>
 #include <util/fs.h>
@@ -42,6 +43,7 @@
 #include <util/signalinterrupt.h>
 #include <util/tokenpipe.h>
 #include <tinyformat.h>
+#include <consensus/fold/history_receipt_verifier.hpp>
 #include <tx/transaction.hpp>
 
 #include <chrono>
@@ -51,6 +53,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -78,6 +81,8 @@ struct NodeInitState {
     std::unique_ptr<specie::chainstate::ChainParams> chainparams;
     std::unique_ptr<NodeContext> node;
     std::unique_ptr<PeerStack> peer_stack;
+    std::unique_ptr<CScheduler> log_scheduler;
+    std::thread log_scheduler_thread;
     bool rpc_started{false};
     bool daemonized{false};
 };
@@ -152,6 +157,7 @@ void SetupNodeArgs(ArgsManager& args)
     args.AddArg("-regtest", "Use the regression test chain", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
     args.AddArg("-testnet", "Use the test chain", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
     args.AddArg("-debug=<category>", "Enable a debug logging category (e.g. net; repeatable). Logs to <datadir>/debug.log", ArgsManager::ALLOW_ANY, OptionsCategory::DEBUG_TEST);
+    args.AddArg("-logratelimit", strprintf("Apply rate limiting to unconditional logging to mitigate disk-filling attacks (default: %u)", BCLog::DEFAULT_LOGRATELIMIT), ArgsManager::ALLOW_ANY, OptionsCategory::DEBUG_TEST);
     args.AddArg("-rpc", "Start the HTTP JSON-RPC server (cookie auth: <datadir>/.cookie)", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     args.AddArg("-rpcport=<port>", "Listen for JSON-RPC connections on <port>", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     args.AddArg("-lightserve", "Enable the read-only, NO-AUTH, CORS-enabled /light/ REST surface for browser light clients (blockcount/bestblockhash/blockhash/header/headers/aggregate; membership?commitment= when -servemembership is also set). Opt-in; the admin JSON-RPC at / stays cookie-gated. The listener is loopback-only and NOT configurable (-rpcbind/-rpcallowip are not accepted by specied), so serving browsers publicly means fronting it with a reverse proxy. Expensive endpoints (aggregate/headers) are rate-limited to 8/min per DIRECT peer IP; behind a reverse proxy or CDN all users share one budget (X-Forwarded-For is not trusted), so rate-limit at the proxy instead. (default: off)", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
@@ -178,7 +184,7 @@ void SetupNodeArgs(ArgsManager& args)
     args.AddArg("-minreleasebatchfee=<units>", strprintf("Minimum total release fee (in base units) required for admission to the Bridge-IN release mempool (default: %llu on mainnet/testnet, 0 on regtest; set 0 to disable)", (unsigned long long)specie::mempool::DEFAULT_MIN_RELEASE_BATCH_FEE), ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-aggproof", "ENFORCE rule:aggproof at connect: reject blocks above AGG_LAG without a held+valid aggregate (default: ON for mainnet/testnet, off = observe-and-log for regtest). With no aggregate producer this halts the chain at AGG_LAG (the k-deferred halt, not a fork).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-prove", "Run the aggregate PRODUCER: after connecting a block, produce the aggregate its descendant AGG_LAG blocks later need (off the critical path), so the node can mine THROUGH the -aggproof gate. Requires a fold build; inert otherwise (default: off = validator, no production).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    args.AddArg("-servemembership", "Run the membership follower: maintain a durable trailing coin state at tip - AGG_LAG so light clients can be served inclusion proofs against the aggregate-proven frontier. Adds a second (small) state DB and a per-connect update. Off by default; independent of -lightserve.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    args.AddArg("-servemembership", "Run the membership follower: maintain a durable trailing coin state at max(0, tip - AGG_LAG) so light clients can be served inclusion proofs along with the frontier blockhash. Light clients MUST fetch and verify the aggregate for that blockhash and fold proofs to the aggregate's state-root public input (never to an unauthenticated header stateRoot). Adds a second (small) state DB and a per-connect update. Off by default; independent of -lightserve.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-servehistory", "Run the history accumulator: maintain a durable Poseidon2 MMR over block ids so clients can be served position-derived history receipts (gethistoryproof). Recovery/reorg I/O runs on a dedicated worker thread, off cs_main; works on validators and producers alike. Adds a small state DB. Off by default.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-provefri=<n>", "FRI parameter set the producer proves under: 0 = production (the pinned VK, what a mainnet -prove node must emit), 1 = dev (fast, DIFFERENT VK — vertical-slice testing only). Only meaningful with -prove (default: 0).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     args.AddArg("-provemock", "REGTEST ONLY: satisfy the -aggproof gate with a cheap MOCK aggregate (no proving) so functional/regtest tests can mine THROUGH the gate instantly. Installs a mock producer+verifier and implies -prove. Rejected off regtest (the mock is NOT a proof).", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
@@ -298,10 +304,23 @@ void Shutdown(NodeInitState& state)
     state.peer_stack.reset();
     state.node.reset();
     LogInfo("clean shutdown");
+    LogInstance().SetRateLimiting(nullptr);
+    if (state.log_scheduler) state.log_scheduler->stop();
+    if (state.log_scheduler_thread.joinable()) state.log_scheduler_thread.join();
+    state.log_scheduler.reset();
 }
 
 bool AppInitMain(NodeInitState& state, const ArgsManager& args, const fs::path& datadir, specie::chainstate::ChainType net)
 {
+    if (args.GetBoolArg("-logratelimit", BCLog::DEFAULT_LOGRATELIMIT)) {
+        state.log_scheduler = std::make_unique<CScheduler>();
+        state.log_scheduler_thread = std::thread([s = state.log_scheduler.get()] { s->serviceQueue(); });
+        auto limiter = BCLog::LogRateLimiter::Create(
+            [s = state.log_scheduler.get()](auto func, auto window) { s->scheduleEvery(std::move(func), window); },
+            BCLog::RATELIMIT_MAX_BYTES,
+            BCLog::RATELIMIT_WINDOW);
+        LogInstance().SetRateLimiting(std::move(limiter));
+    }
     LogInfo("specied %d.%d.%d starting on chain '%s' (datadir %s)",
             SPECIE_VERSION_MAJOR, SPECIE_VERSION_MINOR, SPECIE_VERSION_PATCH,
             ChainTypeStr(net), fs::PathToString(datadir));
@@ -473,6 +492,9 @@ bool AppInitMain(NodeInitState& state, const ArgsManager& args, const fs::path& 
     if (want_release_verify) {
         state.node->SetOwnedReleaseVerifier(specie::consensus::fold::MakeFoldReleaseVerifier());
         LogInfo("hand-off B: tip release accept screen installed (fri=%u)", prove_fri);
+    }
+    if (!args.GetBoolArg("-provemock", false) && !args.GetBoolArg("-verifymock", false)) {
+        state.node->SetOwnedHistoryReceiptVerifier(specie::consensus::fold::MakeFoldHistoryReceiptVerifier());
     }
 #else
     // spec: rule:aggproof
