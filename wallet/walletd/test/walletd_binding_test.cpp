@@ -7,6 +7,7 @@
 // replica raises a double-sign alarm, and that wallet_lock drops the signer and zeroizes the key.
 // Runs in-process (no HTTP); XMSS key generation makes it slow.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include <stdexcept>
 #include <univalue.h>
@@ -48,13 +49,14 @@ static void seal_seed(const std::string& path, const std::string& pass, const st
   at_rest_write(path, pass, payload);
 }
 
-struct MempoolChain : public ChainClient {
+struct MempoolChain : public specie::wallet::test::RegtestChainClient {
   uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   std::vector<WTx> mem;
   bool throw_mem = false;
-  uint64_t get_block_count() override { return 2000; }
+  uint64_t count = 2000;
+  uint64_t get_block_count() override { return count; }
   Hash get_best_block_hash() override { return Hash{}; }
   WBlock get_block(uint64_t h) override {
     WBlock b;
@@ -713,7 +715,9 @@ int main() {
             "Issue29g: declare the wallet's creation (under its OWN mnemonic-derived seed) before its first unlock");
     }
     Check(specie::walletd::wallet_unlock(c, PASS, err), "Issue29g: unlock (km available for the marker MAC)");
-    c.chain = nullptr;
+    MempoolChain genesis;
+    genesis.count = 1;
+    c.chain = &genesis;
     auto seed_for = [&](const Path& p) { return c.km->derive_path_seed(p.change, p.index); };
     const auto put = [](const std::string& p, std::vector<uint8_t> b) {
       std::ofstream f(p, std::ios::binary | std::ios::trunc);
@@ -860,8 +864,8 @@ int main() {
     chain.mem.clear();
     Check(!guard_throws(mktx(cC, 500)), "recovered coin, mempool clean -> allowed (no visible spend)");
     chain.throw_mem = true;
-    Check(!guard_throws(mktx(cC, 500)),
-          "mempool UNQUERYABLE (the 99% case) -> allowed, NOT fail-closed (cool-down is the backstop)");
+    Check(guard_throws(mktx(cC, 500)), "an unreadable mempool refuses a pre-restore coin");
+    Check(!guard_throws(mktx(cC, 1500)), "a post-restore coin does not depend on mempool availability");
     chain.throw_mem = false;
     ctx.recovered_height = -1;
     put_mempool_spend(cC);

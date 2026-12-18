@@ -12,6 +12,7 @@
 // A non-owned address spent without leaf_index must not block a restore. A scripted ChainClient
 // plays the node, because an honest node never omits leaf_index.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 
 #include "specie/wallet/abi.h"
@@ -47,9 +48,12 @@ static void Check(bool c, const char* w) {
     ++g_fail;
 }
 
-struct ScriptedChain : public ChainClient {
+struct ScriptedChain : public specie::wallet::test::RegtestChainClient {
   std::vector<WBlock> blocks;
   bool synced = true;
+  bool network_known = true;
+  NodeStatus node_status() override { return network_known ? RegtestChainClient::node_status() : NodeStatus{}; }
+  bool mempool_available = true;
   bool replace_tip_after_discovery = false;
   bool mismatched_parent = false;
   uint64_t get_base_fee() override { return 0; }
@@ -70,6 +74,8 @@ struct ScriptedChain : public ChainClient {
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
   std::vector<WTx> get_mempool() override {
+    if (!mempool_available)
+      throw std::runtime_error("node cannot return a listed transaction");
     if (replace_tip_after_discovery) {
       blocks.back().hash[0] ^= 1;
       replace_tip_after_discovery = false;
@@ -265,10 +271,22 @@ int main() {
           "pending recovery survives a restart before the tip is reached");
 
     chain.synced = true;
+    chain.network_known = false;
+    Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("NODE_CHAIN_UNKNOWN") != std::string::npos &&
+              !ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
+          "unknown network keeps recovery pending even on a synced node");
+    chain.network_known = true;
     Check(!rpc.call(ctx, "rescan", params(std::nullopt), e).isNull() && e.empty(),
           "a routine scan can rediscover wallet coins");
     Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
           "a routine scan cannot certify a pending recovery");
+    chain.mempool_available = false;
+    const auto previous_checkpoint = ctx.highwater.last_scanned_hash;
+    Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("MEMPOOL_UNAVAILABLE") != std::string::npos &&
+              !ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path) &&
+              ctx.highwater.last_scanned_hash == previous_checkpoint,
+          "an incomplete recovery scan preserves the checkpoint and leaves signing pending");
+    chain.mempool_available = true;
     chain.replace_tip_after_discovery = true;
     Check(rpc.call(ctx, "rescan", params(true), e).isNull() && e.find("RESTORE_TIP_CHANGED") != std::string::npos,
           "a replacement block at the same height requires a fresh recovery scan");

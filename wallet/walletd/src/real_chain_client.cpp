@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>
+#include <set>
 
 namespace specie::walletd {
 
@@ -155,6 +156,8 @@ bool parse_tx_obj(const UniValue& t, WTx& wt) {
     return false;
   need_word(t["txid"], wt.txid, "txid");
   const UniValue& vin = t["vin"];
+  if (!vin.isArray() || !t["vout"].isArray())
+    throw std::runtime_error("getrawtransaction: invalid input or output array");
   wt.coinbase = (vin.size() == 0);
   for (size_t k = 0; k < vin.size(); ++k) {
     const UniValue& in = vin[k];
@@ -163,7 +166,8 @@ bool parse_tx_obj(const UniValue& t, WTx& wt) {
     need_word(in["salt"], salt, "input salt");
     const uint64_t amt = parse_amount(in["amount"]);
     Hash c{};
-    specie_commit(amt, owner.data(), salt.data(), c.data());
+    if (specie_commit(amt, owner.data(), salt.data(), c.data()) != SPECIE_SIG_VALID)
+      throw std::runtime_error("getrawtransaction: invalid input opening");
     WInput wi;
     wi.commitment = c;
     wi.owner = owner;
@@ -558,29 +562,29 @@ WBlock RealChainClient::get_block(uint64_t height) {
   return blk;
 }
 
-std::vector<WTx> RealChainClient::get_mempool() {
-  std::vector<WTx> out;
-  const UniValue ids = rpc_call(host_, port_, cookie_path_, "getrawmempool", "[]");
+std::vector<WTx> read_mempool(const UniValue& ids, const std::function<UniValue(const std::string&)>& lookup) {
   if (!ids.isArray())
-    return out;
-  for (size_t i = 0; i < ids.size(); ++i) {
-    if (!ids[i].isStr())
-      continue;
-    const std::string txid_hex = ids[i].get_str();
-    if (!is_hex(txid_hex))
-      continue;
-    try {
-      const UniValue t = rpc_call(host_, port_, cookie_path_, "getrawtransaction", "[\"" + txid_hex + "\",true]");
-      WTx wt;
-      if (parse_tx_obj(t, wt)) {
-        wt.coinbase = false;
-        out.push_back(std::move(wt));
-      }
-    } catch (const std::exception&) {
-      continue;
-    }
+    throw std::runtime_error("getrawmempool: expected an array of transaction IDs");
+  std::vector<WTx> out;
+  std::set<Hash> seen;
+  for (const auto& id : ids.getValues()) {
+    Hash expected{};
+    need_word(id, expected, "mempool txid");
+    if (!seen.insert(expected).second)
+      throw std::runtime_error("getrawmempool: duplicate txid");
+    WTx tx;
+    if (!parse_tx_obj(lookup(id.get_str()), tx) || tx.txid != expected || tx.inputs.empty())
+      throw std::runtime_error("getrawtransaction: missing or mismatched mempool transaction");
+    out.push_back(std::move(tx));
   }
   return out;
+}
+
+std::vector<WTx> RealChainClient::get_mempool() {
+  const UniValue ids = rpc_call(host_, port_, cookie_path_, "getrawmempool", "[]");
+  return read_mempool(ids, [&](const std::string& id) {
+    return rpc_call(host_, port_, cookie_path_, "getrawtransaction", "[\"" + id + "\",true]");
+  });
 }
 
 bool broadcast_disables_fee_check(const std::vector<uint8_t>& raw_tx) {

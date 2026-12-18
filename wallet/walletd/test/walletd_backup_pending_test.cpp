@@ -5,6 +5,7 @@
 // markbackupdone clears it, and importing a wallet never sets it. This stops a user from using
 // a wallet before recording the backup. Runs through the real RPC dispatch with a stub node.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 
 #include "specie/wallet/bip39.h"
@@ -55,7 +56,7 @@ struct Rpc {
     return UniValue();
   }
 };
-struct StubChain : public specie::wallet::ChainClient {
+struct StubChain : public specie::wallet::test::RegtestChainClient {
   uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }

@@ -10,6 +10,7 @@
 // Datadir wiring mirrors the layout the walletd main program sets up.
 #ifndef SPECIE_WALLETD_TEST_BBOX_HARNESS_HPP
 #define SPECIE_WALLETD_TEST_BBOX_HARNESS_HPP
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/abi.h"
@@ -64,7 +65,7 @@ static std::string hex(const std::vector<uint8_t>& v) {
   }
   return s;
 }
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
   uint64_t get_base_fee() override { return 0; }

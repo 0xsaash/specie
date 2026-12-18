@@ -7,6 +7,7 @@
 // walletd with a fake chain that accepts broadcasts.
 // Slow because key generation folds a 2^16-leaf tree.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
 #include "node_tx.hpp"
@@ -115,7 +116,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
   return r;
 }
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }

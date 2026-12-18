@@ -348,7 +348,7 @@ int main() {
 
   {
     using specie::walletd::parse_tx_obj;
-    const std::string W(96, 'a');
+    const std::string W(96, '1');
     auto vin = [&](const std::string& owner, int64_t amt, bool with_leaf, int64_t leaf) {
       UniValue in(UniValue::VOBJ);
       in.pushKV("owner", owner);
@@ -397,6 +397,37 @@ int main() {
         thr = true;
       }
       Check(!thr && !ret, "a non-tx object (no txid) returns false, not a throw");
+    }
+
+    {
+      const auto good = tx1(vin(W, 1000, true, 5));
+      const auto lookup = [&](const std::string&) { return good; };
+      UniValue ids(UniValue::VARR);
+      Check(specie::walletd::read_mempool(ids, lookup).empty(), "an empty mempool is available");
+      ids.push_back(W);
+      Check(specie::walletd::read_mempool(ids, lookup).size() == 1, "a complete listed transaction is retained");
+      auto refused = [&](const UniValue& list, const auto& fetch) {
+        try {
+          (void)specie::walletd::read_mempool(list, fetch);
+          return false;
+        } catch (const std::exception&) {
+          return true;
+        }
+      };
+      Check(refused(UniValue(), lookup), "a malformed mempool listing is unavailable");
+      UniValue no_inputs(UniValue::VOBJ);
+      no_inputs.pushKV("txid", W);
+      no_inputs.pushKV("vout", UniValue(UniValue::VARR));
+      Check(refused(ids, [&](const std::string&) { return no_inputs; }), "a missing input array is unavailable");
+      ids.push_back(std::string(96, '2'));
+      Check(refused(ids, lookup), "a mismatched second transaction invalidates the entire mempool read");
+      Check(refused(ids,
+                    [&](const std::string& id) {
+                      if (id != W)
+                        throw std::runtime_error("listed transaction disappeared");
+                      return good;
+                    }),
+            "a failed second lookup cannot return a partial mempool");
     }
 
     Check(threw(tx1(vin(W, -1, false, 0))), "negative amount -> throw (was: static_cast wrap to huge uint64)");

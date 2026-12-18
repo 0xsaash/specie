@@ -11,6 +11,7 @@
 //   2. the change salts and commitments differ;
 //   3. a preview and the matching send yield the same change salt.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 
@@ -67,7 +68,7 @@ static std::string hx(const std::array<uint8_t, 48>& a) {
   return s;
 }
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
   uint64_t get_base_fee() override { return 0; }

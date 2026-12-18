@@ -94,7 +94,8 @@ public:
     throw std::runtime_error("mine_to_owner: not supported by this ChainClient");
   }
 
-  virtual std::vector<WTx> get_mempool() { return {}; }
+  // Return every listed transaction, or throw if the mempool cannot be read in full.
+  virtual std::vector<WTx> get_mempool() { throw std::runtime_error("get_mempool: unavailable"); }
 };
 
 }

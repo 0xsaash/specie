@@ -8,6 +8,7 @@
 // It also checks that a destination or chain id that is not a canonical field word is refused
 // for both preview and confirm, before any coin is selected or any one-time leaf is bound.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
 #include "node_tx.hpp"
@@ -107,7 +108,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
   return r;
 }
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return 20; }

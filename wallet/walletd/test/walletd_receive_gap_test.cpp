@@ -8,6 +8,8 @@
 
 struct ReceiptChain : FakeChain {
   std::vector<WBlock> blocks;
+  bool network_known = true;
+  NodeStatus node_status() override { return network_known ? FakeChain::node_status() : NodeStatus{}; }
   std::vector<WTx> mempool;
   std::vector<uint8_t> last_wire;
   Hash broadcast(const std::vector<uint8_t>& wire) override {
@@ -141,6 +143,12 @@ int main() {
   spend.txid = mksalt(11);
   spend.inputs = {{commitment, first, 3}};
   chain.append({spend});
+  chain.network_known = false;
+  Check(rotate().isNull() && error.starts_with("NODE_CHAIN_UNKNOWN") && wallet.ctx.km->active_index() == 0,
+        "an unidentified chain cannot authorize rotation even with a receipt");
+  Check(rpc.call(wallet.ctx, "getaddress", UniValue(UniValue::VARR), error).isObject() && error.empty(),
+        "the current receive address remains readable without network identity");
+  chain.network_known = true;
   auto result = rotate();
   Check(result.isObject() && result["address_index"].getInt<int>() == 1,
         "a spent receipt permits exactly one rotation: " + error);

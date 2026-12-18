@@ -13,6 +13,7 @@
 #define SPECIE_WALLETD_REAL_CHAIN_CLIENT_HPP
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -90,6 +91,10 @@ specie::wallet::NodeStatus node_status_from_info(const UniValue& info, const Uni
 
 // Parses an untrusted verbose tx into a WTx; false to skip, throws on a malformed tx.
 bool parse_tx_obj(const UniValue& t, specie::wallet::WTx& wt);
+
+// Read every transaction named in the mempool response, or throw without returning a partial view.
+std::vector<specie::wallet::WTx> read_mempool(const UniValue& ids,
+                                              const std::function<UniValue(const std::string&)>& lookup);
 
 // Wire version byte of a BRIDGE_LOCK tx, mirroring the node consensus constant.
 inline constexpr uint8_t WALLET_TX_VERSION_BRIDGE_LOCK = 2;

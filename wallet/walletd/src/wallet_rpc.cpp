@@ -82,6 +82,22 @@ static uint64_t required_base_fee(const WalletContext& w) {
   }
 }
 
+static std::string wallet_network_issue(const WalletContext& w) {
+  const NodeStatus status = w.chain ? w.chain->node_status() : NodeStatus{};
+  if (!status.known || status.chain.empty())
+    return "NODE_CHAIN_UNKNOWN: cannot verify the node's network. Check the node connection and retry.";
+  const char* expected = node_chain_name(w.net);
+  if (status.chain != expected)
+    return "NODE_CHAIN_MISMATCH: the node reports chain '" + status.chain + "' but the wallet is configured for '" +
+           expected + "'. Connect to the wallet's network.";
+  return {};
+}
+
+static void require_wallet_network(const WalletContext& w) {
+  if (const auto issue = wallet_network_issue(w); !issue.empty())
+    throw JSONRPCError(RPC_WALLET_ERROR, issue);
+}
+
 void require_sign_freshness(WalletContext& w, uint64_t tip) {
   if (w.provenance_unknown)
     throw JSONRPCError(
@@ -96,27 +112,12 @@ void require_sign_freshness(WalletContext& w, uint64_t tip) {
         "recovery scan, so its one-time-key cursors are not yet fenced to their on-chain positions. Signing "
         "now could re-sign an already-consumed leaf and DISCLOSE the key. Run a recovery scan (the Restore "
         "flow, or Settings -> Recovery scan) against a fully-synced, non-pruned node first.");
-  if (!w.chain)
-    return;
-  if (!w.chain->node_network_synced())
+  if (w.chain && !w.chain->node_network_synced())
     throw JSONRPCError(RPC_WALLET_ERROR,
                        "NODE_NOT_SYNCED: the node is not at the network tip (still syncing, no peers, or behind) — "
                        "refusing to sign until it catches up so the anti-rollback chain floor is complete. Read-only "
                        "RPCs remain available.");
-  {
-    const specie::wallet::NodeStatus st = w.chain->node_status();
-    const char* expected = specie::walletd::node_chain_name(w.net);
-    if (st.known && st.chain != expected)
-      throw JSONRPCError(
-          RPC_WALLET_ERROR,
-          std::string("NODE_CHAIN_MISMATCH: the node reports chain '") + st.chain +
-              "' but this wallet is configured "
-              "for '" +
-              expected +
-              "' (--chain). A signature made here would be bound to the wrong signing domain, "
-              "rejected by the node, and would still consume a one-time key. Point the wallet at a node on its own "
-              "chain (or restart walletd with the matching --chain).");
-  }
+  require_wallet_network(w);
   if (w.highwater.last_scanned_height > tip)
     throw JSONRPCError(RPC_WALLET_ERROR,
                        "NODE_REGRESSED: the node tip (" + std::to_string(tip) +
@@ -1306,6 +1307,8 @@ std::string vault_checkpoint_issue(const WalletContext& w, const VaultContent& c
   try {
     if (!w.chain || !w.chain->node_network_synced())
       return "Wallet has no synced chain for verifying the vault scan checkpoint.";
+    if (const auto issue = wallet_network_issue(w); !issue.empty())
+      return issue;
     const uint64_t count = w.chain->get_block_count();
     if (!count || writer.scanned_height < 0 || uint64_t(writer.scanned_height) >= count ||
         (w.recovered_height >= 0 && uint64_t(w.recovered_height) >= count) ||
@@ -1982,9 +1985,7 @@ OwnerRoot receive_address(WalletContext& w, bool request_rotation = false) {
   auto require_receipt = [&] {
     if (!w.chain || !w.tracker || !w.chain->node_network_synced())
       throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: connect to a synced node before rotating the address.");
-    const auto status = w.chain->node_status();
-    if (status.known && status.chain != node_chain_name(w.net))
-      throw JSONRPCError(RPC_WALLET_ERROR, "NODE_CHAIN_MISMATCH: connect to the wallet's network before rotating.");
+    require_wallet_network(w);
     const auto owner = w.km->active_root();
     w.tracker->sync(*w.chain, SYNC_CHUNK_BLOCKS, std::chrono::steady_clock::now() + SYNC_WALL_BUDGET);
     const auto count = w.tracker->last_node_count();
@@ -2177,9 +2178,7 @@ RPCMethod getbalance() {
 static void require_recovery_node(WalletContext& w) {
   if (!w.chain || !w.chain->node_network_synced())
     throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: wait for node sync before restoring the wallet.");
-  const auto status = w.chain->node_status();
-  if (status.known && status.chain != node_chain_name(w.net))
-    throw JSONRPCError(RPC_WALLET_ERROR, "NODE_CHAIN_MISMATCH: recovery requires the wallet's network.");
+  require_wallet_network(w);
 }
 
 static Hash synced_recovery_tip(WalletContext& w) {
@@ -5264,21 +5263,12 @@ void guard_inputs_no_pending_spend(WalletContext& w, const Tx& tx) {
   if (!any_recovered)
     return;
   std::set<Hash> spent;
-  bool mempool_available = false;
+  if (!w.chain)
+    throw JSONRPCError(RPC_WALLET_ERROR, "MEMPOOL_UNAVAILABLE: connect to the node before spending a recovered coin.");
   try {
-    for (const auto& mtx : w.chain->get_mempool())
-      for (const auto& min : mtx.inputs)
-        spent.insert(min.commitment);
-    mempool_available = true;
-  } catch (...) {
-    mempool_available = false;
-  }
-  if (!mempool_available) {
-    wlog(LogLevel::Info,
-         "recovery",
-         "wr:restore mempool quarantine: node mempool is not queryable — the "
-         "targeted pending-spend detector did NOT run; relying on the cool-down + explicit arming");
-    return;
+    spent = pending_spend_commitments(*w.chain);
+  } catch (const std::exception& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
   }
   for (const auto& in : tx.inputs)
     if (coin_pre_recovery(w, in.coin.height) && spent.count(in.coin.commitment))

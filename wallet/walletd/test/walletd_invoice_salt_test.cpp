@@ -4,6 +4,7 @@
 // it opens. Without it the payer would derive its own salt and produce a different commitment from
 // the one the receiver precomputed, so owner-scan finds the funds but reconciliation never does.
 // Also covers the review pin (expected_txid) and restart and rescan behavior over one datadir.
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/abi.h"
@@ -499,7 +500,7 @@ int main() {
 
   std::printf("\n[] a duplicate sighting OLDER than the reorg window does not survive the deep-reorg full rescan\n");
   {
-    struct ReorgChain : public ChainClient {
+    struct ReorgChain : public specie::wallet::test::RegtestChainClient {
       uint64_t count = 2101;
       uint8_t fork = 0;
       OwnerRoot owner{};

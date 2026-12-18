@@ -8,6 +8,7 @@
 // mock-ABI symbols. Keygen (about 5 s tree fold) is not exercised; getaddress is checked on its
 // no-root path instead.
 
+#include "regtest_chain_client.hpp"
 #include "node_tx.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
@@ -105,7 +106,7 @@ static Resp HttpPost(int port, const std::string& auth, const std::string& body)
   return r;
 }
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t get_base_fee() override { return 0; }
   bool node_network_synced() override { return true; }
   uint64_t node_prune_height() override { return 0; }

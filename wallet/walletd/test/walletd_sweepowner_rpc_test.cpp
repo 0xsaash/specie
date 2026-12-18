@@ -12,6 +12,7 @@
 //   7. OWNER_EXHAUSTED: a tree with no leaf left cannot sweep
 // XMSS keygen (about 5 s) runs once in-process.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 
@@ -62,7 +63,7 @@ public:
   uint32_t ctr_ = 0;
 };
 
-struct FakeChain : public ChainClient {
+struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
   bool reject_broadcast = false;

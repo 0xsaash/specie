@@ -9,6 +9,7 @@
 // node yields NODE_FORKED with the record frozen, and a rescan re-establishes it. It also checks
 // that a node withholding the recorded block leaves signing refused, and cannot overwrite the record.
 
+#include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
 
@@ -53,7 +54,7 @@ public:
   uint32_t ctr_ = 0;
 };
 
-struct ForkChain : public ChainClient {
+struct ForkChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 300;
   uint8_t fork = 0;
   Hash hash_at(uint64_t h) const {
