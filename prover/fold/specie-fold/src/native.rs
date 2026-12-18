@@ -249,6 +249,10 @@ pub fn native_fri_query(
     let log_max_height = log_global_max_height;
     let mut idx = index0;
     let mut folded_eval = Challenge2::zero();
+    assert!(
+        ro_desc.len() == 1 && ro_desc[0].0 == log_max_height,
+        "GHSA-f69f: single-AIR native_fri_query expects exactly one reduced opening at log_max_height"
+    );
     let mut ro_iter = ro_desc.iter().copied().peekable();
     let mut traces = Vec::new();
     let num_layers = tr.betas.len();

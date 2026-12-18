@@ -3,8 +3,8 @@
 //! aggregate proof) is registered, funded by a lock, and a burn it records is carried as a
 //! payload-resident release proof through the wire ingress (to_wire, serialize_producer_body_full,
 //! build_block_from_body) and verified in-circuit by the fold.
-//! A release at height <= AGG_LAG is a ramp no-op, so the chain runs: register@1, lock@2, no-op
-//! blocks @3..=6, real release@7, the recipient's spend of the released coin @8, no-op @9.
+//! Releases are rejected at ramp heights (height <= AGG_LAG), so the chain runs: register@1,
+//! lock@2, coinbase-only blocks @3..=6, real release@7, the recipient's spend of the released coin @8, no-op @9.
 //! The no-op blocks reuse the cached identity bridge-aggregate fallback after bridge ops advanced
 //! the registry or nullifier root, so they check that the fallback carries the running roots.
 //! Run with --release.

@@ -318,13 +318,20 @@ impl FoldCore {
         (core, dummy_bridge_agg)
     }
 
-    pub(crate) fn work_proof_for(&self, n_bits: u32) -> ProofWithPublicInputs<KoalaBear, C, D, NHO> {
+    pub(crate) fn work_proof_for(&self, n_bits: u32) -> Result<ProofWithPublicInputs<KoalaBear, C, D, NHO>, ProveError> {
         if let Some(p) = self.work_proofs.borrow().get(&n_bits) {
-            return p.clone();
+            return Ok(p.clone());
         }
-        let (_data, proof) = wrap_real_work24(&make_work24_bundle(n_bits));
+        let (_data, proof) = crate::pipeline::try_wrap_real_work24(&make_work24_bundle(n_bits)).map_err(|e| {
+            match e {
+                crate::pipeline::WrapProveError::Transient => ProveError::ProveFailedTransient,
+                crate::pipeline::WrapProveError::OodMismatch | crate::pipeline::WrapProveError::Failed => {
+                    ProveError::ProveFailed
+                }
+            }
+        })?;
         self.work_proofs.borrow_mut().insert(n_bits, proof.clone());
-        proof
+        Ok(proof)
     }
 
     pub(crate) fn dummy_bridge_agg(&self) -> ProofWithPublicInputs<KoalaBear, C, D, NHO> {
@@ -361,11 +368,10 @@ impl FoldCore {
         };
         let bits_of = |idx: u64| -> Vec<bool> { (0..STATE_DEPTH).map(|l| ((idx >> l) & 1) == 1).collect() };
 
-        let (.., mut wire_releases, mut wire_batches) =
+        let (.., wire_releases, wire_batches) =
             specie_prover::tx_wire::deserialize_producer_body_batch_v2(body).ok_or_else(mismatch)?;
-        if height <= specie_prover::state_machine::AGG_LAG {
-            wire_releases.clear();
-            wire_batches.clear();
+        if height <= specie_prover::state_machine::AGG_LAG && (!wire_releases.is_empty() || !wire_batches.is_empty()) {
+            return Err(mismatch());
         }
         if wire_batches.len() > MAX_BATCHES {
             return Err(mismatch());
@@ -496,7 +502,13 @@ impl FoldCore {
                 proof: pf,
             })
         });
-        let (_data, proof) = wrap_bridge_block_compressed_cached(&wit, &slots).map_err(|_| unreach())?;
+        let (_data, proof) = wrap_bridge_block_compressed_cached(&wit, &slots).map_err(|e| {
+            if e.starts_with("TRANSIENT:") {
+                FoldFailReason::ProveFailedTransient
+            } else {
+                unreach()
+            }
+        })?;
         Ok(proof)
     }
 
@@ -639,7 +651,13 @@ impl FoldCore {
             }
         }
 
-        let proof = self.cyc.prove(pw).map_err(|_| ProveError::ProveFailed)?;
+        let proof = self.cyc.prove(pw).map_err(|e| {
+            if crate::is_transient_prover_err!(e) {
+                ProveError::ProveFailedTransient
+            } else {
+                ProveError::ProveFailed
+            }
+        })?;
         check_cyclic_proof_verifier_data(&proof, &self.cyc.verifier_only, &self.cyc.common)
             .map_err(|_| ProveError::BindingFailed)?;
         Ok(proof)
@@ -833,9 +851,20 @@ impl FoldCore {
         let mut ch = Challenger2::new(SpeciePerm16);
         let proof = prove(&config, &air, &mut ch, trace, &pis);
         let mbundle = MembershipBundle { proof, pis, depth };
-        let block_wrap = match crate::pipeline::try_wrap_wots_class_cached(load_class, &mbundle) {
+        let block_wrap = match crate::pipeline::try_wrap_wots_class_cached_with_reason(load_class, &mbundle) {
             Ok(w) => w,
-            Err(_) => { restore(); return Err(FoldFailReason::BlockWrapOodMismatch); }
+            Err(crate::pipeline::WrapProveError::OodMismatch) => {
+                restore();
+                return Err(FoldFailReason::BlockWrapOodMismatch);
+            }
+            Err(crate::pipeline::WrapProveError::Transient) => {
+                restore();
+                return Err(FoldFailReason::ProveFailedTransient);
+            }
+            Err(crate::pipeline::WrapProveError::Failed) => {
+                restore();
+                return Err(FoldFailReason::ProveFailedDeterministic);
+            }
         };
         restore();
 

@@ -483,8 +483,7 @@ where
                 .rev()
                 .map(|(log_height, (_alpha_pow, ro))| (log_height, ro))
                 .collect())
-        })
-        .expect("fri err");
+        })?;
 
         Ok(())
     }

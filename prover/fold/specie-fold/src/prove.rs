@@ -13,6 +13,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildRefusal {
     Reject { line: u32 },
+    Transient { line: u32 },
     TraceUnsatisfied { row: usize, constraint: usize, residual: u32, site_file: &'static str, site_line: u32 },
     Panic { msg: String },
 }
@@ -28,6 +29,14 @@ fn fold_reject_at(line: u32) {
     record_refusal(BuildRefusal::Reject { line });
     if std::env::var("FOLD_BUILD_WHY").is_ok() {
         eprintln!("FOLD_BUILD_WHY: block build REJECTED at prove.rs:{line}");
+    }
+}
+
+#[inline]
+fn fold_transient_at(line: u32) {
+    record_refusal(BuildRefusal::Transient { line });
+    if std::env::var("FOLD_BUILD_WHY").is_ok() {
+        eprintln!("FOLD_BUILD_WHY: block build TRANSIENT prove error at prove.rs:{line}");
     }
 }
 
@@ -57,6 +66,7 @@ pub enum ProveError {
     BaseFoldMismatch,
     MissingGenesis,
     ProveFailed,
+    ProveFailedTransient,
     BindingFailed,
     ParentTripleMismatch,
     StaleBridgeAgg,
@@ -261,13 +271,14 @@ pub(crate) fn parse_block_body(
     use specie_prover::tx_wire::dig;
     use specie_prover::wots_w24::{KpSeed, CHAINS};
     use specie_prover::xmss_sig;
-        let (_coinbase_total, coinbase, matured_slots, txs, mut releases, _batch_witnesses) =
+        let (_coinbase_total, coinbase, matured_slots, txs, releases, batch_witnesses) =
             specie_prover::tx_wire::deserialize_producer_body_batch_v2(body)
                 .ok_or(BodyParseError::WireDecode)?;
         let emission = specie_prover::state_machine::emission(h);
         // spec: rule:releaseheight
-        if h <= specie_prover::state_machine::AGG_LAG {
-            releases.clear();
+        if h <= specie_prover::state_machine::AGG_LAG && (!releases.is_empty() || !batch_witnesses.is_empty()) {
+            fold_reject_at(line!());
+            return Err(BodyParseError::RuleScreen(RuleScreenSub::ReleaseAtRampHeight));
         }
 
         let mut segs: Vec<Seg> = Vec::new();
@@ -427,9 +438,7 @@ pub fn place_body_against(
         if tx.lock.is_some() { si += 1; }
         if tx.reg_params.is_some() { si += 1; }
     }
-    if h > specie_prover::state_machine::AGG_LAG {
-        for r in releases.iter_mut() { r.idx = slots[si]; si += 1; }
-    }
+    for r in releases.iter_mut() { r.idx = slots[si]; si += 1; }
     debug_assert_eq!(si, parsed.n_real_segs, "the walk covers exactly the real segs");
     Some(serialize_producer_body_batch_v2(&coinbase, &matured_slots, &txs, &releases, &witnesses))
 }
@@ -808,7 +817,12 @@ impl FoldProver {
         };
         let common = &self.core.burn_common;
         let mut witnesses: Vec<(u32, ReleaseWitness)> = Vec::new();
-        if self.height + 1 > specie_prover::state_machine::AGG_LAG {
+        if self.height + 1 <= specie_prover::state_machine::AGG_LAG {
+            if !releases.is_empty() || !wire_batches.is_empty() {
+                fold_reject_at(line!());
+                return None;
+            }
+        } else {
             if wire_batches.len() > specie_prover::air::bridge_block24::MAX_BATCHES {
                 fold_reject_at(line!());
                 return None;
@@ -1144,9 +1158,18 @@ impl FoldProver {
         let mut ch = Challenger2::new(SpeciePerm16);
         let proof = prove(&config, &air, &mut ch, trace, &pis);
         let bundle = MembershipBundle { proof, pis, depth };
-        let wrap = match crate::pipeline::try_wrap_wots_class_cached(load_class, &bundle) {
+        let wrap = match crate::pipeline::try_wrap_wots_class_cached_with_reason(load_class, &bundle) {
             Ok(w) => w,
-            Err(_) => { restore(); return { fold_reject_at(line!()); None }; }
+            Err(crate::pipeline::WrapProveError::Transient) => {
+                restore();
+                fold_transient_at(line!());
+                return None;
+            }
+            Err(_) => {
+                restore();
+                fold_reject_at(line!());
+                return None;
+            }
         };
         restore();
 
@@ -1157,7 +1180,17 @@ impl FoldProver {
             .map(|i| commitment_of_12(&c, segs[i].amount, &segs[i].owner, &segs[i].salt))
             .collect();
         let (ring_bundle, q_new) = ring_wrap_bundle(&c, &self.ring, &cb_commits, h);
-        let (_rwd, ring_wrap) = wrap_real_ring24(&ring_bundle);
+        let (_rwd, ring_wrap) = match crate::pipeline::try_wrap_real_ring24(&ring_bundle) {
+            Ok(v) => v,
+            Err(crate::pipeline::WrapProveError::Transient) => {
+                fold_transient_at(line!());
+                return None;
+            }
+            Err(_) => {
+                fold_reject_at(line!());
+                return None;
+            }
+        };
 
         for (si, seg) in segs.iter().enumerate() {
             if !active[si] { continue; }
@@ -1366,7 +1399,17 @@ impl FoldProver {
                 proof: &rw.burn_proof,
             })
         });
-        let (_data, proof) = wrap_bridge_block_compressed_cached(&wit, &slots).ok()?;
+        let (_data, proof) = match wrap_bridge_block_compressed_cached(&wit, &slots) {
+            Ok(v) => v,
+            Err(e) if e.starts_with("TRANSIENT:") => {
+                fold_transient_at(line!());
+                return None;
+            }
+            Err(_) => {
+                fold_reject_at(line!());
+                return None;
+            }
+        };
         Some(proof)
     }
 
@@ -1942,7 +1985,12 @@ mod op_stream_diff_export {
             let release = tx_wire::WireReleaseGross { chain_id: tx_wire::wd(0x01), gross: 500_000, dest: tx_wire::wd(0xC0), nf: tx_wire::wd(0xF0), idx: 20 };
             let witness = tx_wire::WireBatchWitness { b_cnt: 1, proof_bytes: vec![0u8; 8], vk_bytes: vec![0u8; 8], param_words: core::array::from_fn(|_| ZERO12) };
             let coinbase = vec![(EMISSION_INITIAL, r.word())];
-            vectors.push(vector_json(&c, "bridge_release_ramp_suppressed", h, load_class, &coinbase, &[], &[], &[tx], &[release], &[witness], true, false, Some("ReleaseAtRampHeight")));
+            let producer = tx_wire::serialize_producer_body_batch_v2(&coinbase, &[], &[tx], &[release], &[witness]);
+            assert!(
+                super::parse_block_body(&c, &producer, h, &[], load_class).err()
+                    == Some(super::BodyParseError::RuleScreen(crate::fold_rc::RuleScreenSub::ReleaseAtRampHeight)),
+                "ramp-height body carrying releases must be rejected, not silently suppressed",
+            );
         }
 
         {

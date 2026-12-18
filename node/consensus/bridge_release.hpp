@@ -5,8 +5,9 @@
 // is spliced against the carried nullifier root; application is atomic. Mirrors bridge_release.rs.
 // The proof, the dust floor and the per-release cap are checked by the Rust stateless accept C-ABI,
 // and at connect by the aggregate proof (rule:aggproof); none of that is repeated here.
-// Ramp no-op (rule:releaseheight): at height <= AGG_LAG there is no covering aggregate, so a
-// release applies nothing and returns Ok, matching the fold and the executionRoot exclusion.
+// Ramp guard (rule:releaseheight): at height <= AGG_LAG there is no covering aggregate, so
+// releases are rejected at admission/parsing and by the fold; this state-mutation helper applies
+// nothing and returns Ok as a defensive no-op if ever called at a ramp height.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -27,7 +28,8 @@ struct Release {
 enum class ReleaseError { Ok, NotRegistered, InactivePool, ReserveUnderflow, ReplayedNullifier };
 
 // spec: rule:releaseheight
-// Applies a block's releases in canonical order, atomically; a no-op at height <= AGG_LAG.
+// Applies a block's releases in canonical order, atomically; defensive no-op at height <= AGG_LAG
+// (ramp releases are rejected upstream at admission/parsing and by the fold).
 inline ReleaseError apply_releases(RegistryTree& registry,
                                    NullifierTree& nullifier,
                                    const std::vector<Release>& releases,

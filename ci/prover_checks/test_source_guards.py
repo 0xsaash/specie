@@ -29,7 +29,7 @@ WORD_OFFSET = re.compile(
     r"(?:(\d{1,2})\s*\*\s*(12|N2)|(12|N2)\s*\*\s*(\d{1,2}))\s*;"
 )
 DECIDES = re.compile(r"\breturn None\b|\breturn \{[^}]*\bNone\b")
-RECORDS = re.compile(r"fold_reject_at|record_refusal")
+RECORDS = re.compile(r"fold_reject_at|fold_transient_at|record_refusal")
 WEAK_HEIGHT_CALL = re.compile(r"\bc_bind_height_limbs_field_only_for_test\s*\(")
 WEAK_HEIGHT_INLINE = re.compile(
     r"PI_HEIGHT[\s\S]{0,300}?(?:mul_add\([^;]*two16|two16[^;]*mul_add)"

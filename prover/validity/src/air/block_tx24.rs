@@ -290,10 +290,23 @@ const RELC: usize = RELBASE + 134;
 const RELNC: usize = RELBASE + 149;
 const RELEND: usize = RELBASE + 150;
 
-const _: () = assert!(
-    (2 * crate::state_machine::SEC_FEE_BPS[0] * crate::state_machine::FLOOR) / 10_000 >= crate::state_machine::F_FEE,
-    "ad-valorem release fee at FLOOR must clear F_FEE from genesis"
-);
+const _: () = {
+    let bps = crate::state_machine::SEC_FEE_BPS;
+    let mut i = 0usize;
+    while i < bps.len() {
+        assert!(
+            (2 * bps[i] * crate::state_machine::FLOOR) / 10_000 >= crate::state_machine::F_FEE,
+            "ad-valorem release fee at FLOOR must clear F_FEE across every SEC_FEE_BPS era"
+        );
+        if i > 0 {
+            assert!(
+                bps[i] >= bps[i - 1],
+                "SEC_FEE_BPS schedule must be non-decreasing across eras"
+            );
+        }
+        i += 1;
+    }
+};
 
 // A literal so dependent crates never evaluate the deep `const` column chain, which exceeds
 // rustc's default const-eval depth.

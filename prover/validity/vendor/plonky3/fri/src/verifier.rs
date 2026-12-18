@@ -103,6 +103,14 @@ where
     M: Mmcs<F> + 'a,
     G: FriGenericConfig<F>,
 {
+    // SPECIE LOCAL MODIFICATION (see PLONKY3-MODIFICATIONS.md #11).
+    // GHSA-f69f-5fx9-w9r9: reject mixed-height reduced openings so `folded_eval += ro`
+    // only initializes the fold at `log_max_height` and never rolls lower-degree
+    // polynomials in without fresh randomness.
+    if reduced_openings.len() != 1 || reduced_openings[0].0 != log_max_height {
+        return Err(FriError::InvalidProofShape);
+    }
+
     let mut folded_eval = F::zero();
     let mut ro_iter = reduced_openings.into_iter().peekable();
 
