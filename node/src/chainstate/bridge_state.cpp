@@ -97,29 +97,64 @@ BridgeState::BridgeState(std::filesystem::path dir) : m_dir(std::move(dir)) {
   LoadBound(m_binding);
 }
 
+const specie_core::W12& BridgeState::CachedRegistryRoot() const {
+  if (!m_reg_root_cache) {
+    m_reg_root_cache = m_registry.root();
+#ifdef SPECIE_TEST_SEAMS
+    ++m_reg_root_computes;
+#endif
+  }
+  return *m_reg_root_cache;
+}
+
+const specie_core::W12& BridgeState::CachedNullifierRoot() const {
+  if (!m_null_root_cache) {
+    m_null_root_cache = m_nullifier.root();
+#ifdef SPECIE_TEST_SEAMS
+    ++m_null_root_computes;
+#endif
+  }
+  return *m_null_root_cache;
+}
+
+std::shared_ptr<const std::vector<uint8_t>> BridgeState::EncodedCurrent() const {
+  if (m_encoded_cache && m_encoded_gen == m_state_gen)
+    return m_encoded_cache;
+  auto blob = std::make_shared<std::vector<uint8_t>>(Encode());
+  m_encoded_cache = blob;
+  m_encoded_gen = m_state_gen;
+  return blob;
+}
+
 specie::tx::Word BridgeState::RegistryRoot() const {
-  return ToWord(m_registry.root());
+  return ToWord(CachedRegistryRoot());
 }
 specie::tx::Word BridgeState::NullifierRoot() const {
-  return ToWord(m_nullifier.root());
+  return ToWord(CachedNullifierRoot());
 }
 
 specie::tx::Word BridgeState::BridgeStateRoot() const {
   specie_core::W12 dom = specie_core::W12ZERO;
   dom[0] = specie_core::DOM_BRIDGE_ROOT;
-  return ToWord(specie_core::h2(specie_core::h2(m_registry.root(), m_nullifier.root()), dom));
+  return ToWord(specie_core::h2(specie_core::h2(CachedRegistryRoot(), CachedNullifierRoot()), dom));
 }
 
 specie::tx::Word BridgeState::BridgeRoot(const specie::tx::Word& bridge_op_digest) const {
-  return ToWord(specie_core::bridge_root(m_registry.root(), m_nullifier.root(), ToLimbs(bridge_op_digest)));
+  return ToWord(specie_core::bridge_root(CachedRegistryRoot(), CachedNullifierRoot(), ToLimbs(bridge_op_digest)));
 }
 
 bool BridgeState::RegisterChain(const Word& chain_id, const Word& anchor_genesis) {
-  return m_registry.register_chain(ToLimbs(chain_id), ToLimbs(anchor_genesis)) != UINT64_MAX;
+  if (m_registry.register_chain(ToLimbs(chain_id), ToLimbs(anchor_genesis)) == UINT64_MAX)
+    return false;
+  InvalidateRegistry();
+  return true;
 }
 
 bool BridgeState::CreditReserve(const Word& chain_id, uint64_t amount) {
-  return m_registry.credit(ToLimbs(chain_id), amount) == specie_core::RegistryTree::Err::Ok;
+  if (m_registry.credit(ToLimbs(chain_id), amount) != specie_core::RegistryTree::Err::Ok)
+    return false;
+  InvalidateRegistry();
+  return true;
 }
 
 uint64_t BridgeState::Balance(const Word& chain_id) const {
@@ -153,6 +188,9 @@ void BridgeState::Reset() {
   m_reg_words.clear();
   m_snapshots.clear();
   m_binding = Binding{};
+  m_encoded_cache.reset();
+  m_encoded_gen = 0;
+  InvalidateAll();
 }
 
 BridgeState::Mark BridgeState::Checkpoint() const {
@@ -160,14 +198,27 @@ BridgeState::Mark BridgeState::Checkpoint() const {
 }
 
 void BridgeState::RevertTo(const Mark& m) {
-  m_registry.revert_to(m.registry);
-  m_nullifier.revert_to(m.nullifier);
-  RebuildNullifierKeyIndex();
-  for (auto it = m_reg_words.begin(); it != m_reg_words.end();)
-    it = m_registry.contains(ToLimbs(it->first)) ? std::next(it) : m_reg_words.erase(it);
+  const bool reg_changed = (m_registry.checkpoint() != m.registry);
+  const bool null_changed = (m_nullifier.checkpoint() != m.nullifier);
+  if (!reg_changed && !null_changed)
+    return;
+  if (reg_changed) {
+    m_registry.revert_to(m.registry);
+    for (auto it = m_reg_words.begin(); it != m_reg_words.end();)
+      it = m_registry.contains(ToLimbs(it->first)) ? std::next(it) : m_reg_words.erase(it);
+    InvalidateRegistry();
+  }
+  if (null_changed) {
+    m_nullifier.revert_to(m.nullifier);
+    RebuildNullifierKeyIndex();
+    InvalidateNullifier();
+  }
 }
 
 std::vector<uint8_t> BridgeState::Encode() const {
+#ifdef SPECIE_TEST_SEAMS
+  ++m_encode_calls;
+#endif
   std::ostringstream f(std::ios::binary);
   PutU32(f, kMagic);
   PutU32(f, kVersion);
@@ -207,12 +258,14 @@ std::vector<uint8_t> BridgeState::Encode() const {
 }
 
 bool BridgeState::SnapshotFor(const Word& block_hash, bool cap) {
+  auto blob = EncodedCurrent();
   for (auto& e : m_snapshots)
-    if (e.first == block_hash) {
-      e.second = Encode();
+    if (e.block_hash == block_hash) {
+      e.state_gen = m_state_gen;
+      e.blob = std::move(blob);
       return true;
     }
-  m_snapshots.emplace_back(block_hash, Encode());
+  m_snapshots.push_back(SnapshotEntry{block_hash, m_state_gen, std::move(blob)});
   if (cap)
     while (m_snapshots.size() > kSnapshotDepth)
       m_snapshots.pop_front();
@@ -221,7 +274,7 @@ bool BridgeState::SnapshotFor(const Word& block_hash, bool cap) {
 
 void BridgeState::RemoveSnapshot(const Word& block_hash) {
   for (auto it = m_snapshots.begin(); it != m_snapshots.end(); ++it)
-    if (it->first == block_hash) {
+    if (it->block_hash == block_hash) {
       m_snapshots.erase(it);
       return;
     }
@@ -229,15 +282,15 @@ void BridgeState::RemoveSnapshot(const Word& block_hash) {
 
 bool BridgeState::HasSnapshot(const Word& block_hash) const {
   for (const auto& e : m_snapshots)
-    if (e.first == block_hash)
+    if (e.block_hash == block_hash)
       return true;
   return false;
 }
 
 std::optional<std::vector<uint8_t>> BridgeState::SnapshotBlobFor(const Word& block_hash) const {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it)
-    if (it->first == block_hash)
-      return it->second;
+    if (it->block_hash == block_hash && it->blob)
+      return *it->blob;
   return std::nullopt;
 }
 
@@ -248,8 +301,9 @@ bool BridgeState::LoadSnapshotBlob(std::span<const uint8_t> blob) {
 #ifdef SPECIE_TEST_SEAMS
 bool BridgeState::ReplaceSnapshotForTest(const Word& block_hash, std::vector<uint8_t> blob) {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
-    if (it->first == block_hash) {
-      it->second = std::move(blob);
+    if (it->block_hash == block_hash) {
+      it->state_gen = 0;
+      it->blob = std::make_shared<std::vector<uint8_t>>(std::move(blob));
       return true;
     }
   }
@@ -259,11 +313,18 @@ bool BridgeState::ReplaceSnapshotForTest(const Word& block_hash, std::vector<uin
 
 bool BridgeState::RestoreTo(const Word& block_hash) {
   for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
-    if (!(it->first == block_hash))
+    if (!(it->block_hash == block_hash))
       continue;
-    if (!Decode(it->second))
-      return false;
-    while (!m_snapshots.empty() && !(m_snapshots.back().first == block_hash))
+    if (it->state_gen == 0 || it->state_gen != m_state_gen) {
+      if (!it->blob || !Decode(*it->blob))
+        return false;
+      if (it->state_gen != 0) {
+        m_state_gen = it->state_gen;
+        m_encoded_gen = it->state_gen;
+        m_encoded_cache = it->blob;
+      }
+    }
+    while (!m_snapshots.empty() && !(m_snapshots.back().block_hash == block_hash))
       m_snapshots.pop_back();
     return true;
   }
@@ -294,8 +355,8 @@ bool BridgeState::Persist(uint64_t height, std::span<const uint8_t> block_hash32
       const std::string hdr = h.str();
       f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
 
-      const std::vector<uint8_t> blob = Encode();
-      f.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
+      const auto blob = EncodedCurrent();
+      f.write(reinterpret_cast<const char*>(blob->data()), static_cast<std::streamsize>(blob->size()));
       f.flush();
       if (!f)
         return false;
@@ -377,6 +438,9 @@ bool BridgeState::LoadBound(Binding& out) {
 }
 
 bool BridgeState::Decode(std::span<const uint8_t> blob) {
+#ifdef SPECIE_TEST_SEAMS
+  ++m_decode_calls;
+#endif
   std::string str(reinterpret_cast<const char*>(blob.data()), blob.size());
   std::istringstream f(str, std::ios::binary);
 
@@ -463,6 +527,9 @@ bool BridgeState::Decode(std::span<const uint8_t> blob) {
   m_nullifier = std::move(nul);
   RebuildNullifierKeyIndex();
   m_reg_words = std::move(rw);
+  m_encoded_cache.reset();
+  m_encoded_gen = 0;
+  InvalidateAll();
   return true;
 }
 
@@ -666,11 +733,12 @@ BridgeState::ApplyError BridgeState::ApplyBlock(const specie::tx::BlockBody& bb,
       // Releases apply to the running trees, after this block's registrations and locks, so a lock
       // earlier in the block can fund a release.
       err = map_rel(specie_core::apply_releases(m_registry, m_nullifier, rs, height));
-      if (err == ApplyError::Ok) {
+      if (err == ApplyError::Ok && !rs.empty()) {
         for (const auto& r : rs) {
           const auto key = specie_core::NullifierTree::nf_key(r.chain_id, r.nf);
           m_nullifier_keys.insert(ToWord(key));
         }
+        InvalidateAll();
       }
     }
   }
@@ -686,6 +754,8 @@ BridgeState BridgeState::ProjectionScratch() const {
   scratch.m_nullifier = m_nullifier;
   scratch.m_nullifier_keys = m_nullifier_keys;
   scratch.m_reg_words = m_reg_words;
+  scratch.m_reg_root_cache = m_reg_root_cache;
+  scratch.m_null_root_cache = m_null_root_cache;
   return scratch;
 }
 
