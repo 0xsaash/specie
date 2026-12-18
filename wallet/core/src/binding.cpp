@@ -239,9 +239,19 @@ std::optional<ReplayBlob> BindOnceSigner::replay_of(const Path& p) const {
 
 void BindOnceSigner::set_tree_provider(
     std::function<XmssTree&(uint32_t, uint32_t)> tree_for,
-    std::function<void(uint32_t, uint32_t, const std::vector<uint8_t>&)> persist_state) {
+    std::function<void(uint32_t, uint32_t, const std::vector<uint8_t>&)> persist_state,
+    std::function<OwnerRoot(uint32_t, uint32_t)> owner_for) {
+  owner_for_ = std::move(owner_for);
   tree_for_ = std::move(tree_for);
   persist_state_ = std::move(persist_state);
+}
+
+OwnerRoot BindOnceSigner::expected_owner(const Path& p) const {
+  if (owner_for_)
+    return owner_for_(p.change, p.index);
+  Seed seed = seed_for_(tree_for_ ? Path{p.change, p.index, 0} : p);
+  ScopeWipe wipe(seed);
+  return XmssTree::owner_root_for_seed(seed);
 }
 
 void BindOnceSigner::set_device(std::string device_id, std::function<std::vector<RangeRecord>()> ranges_for) {
@@ -348,38 +358,54 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p,
     map_[p] = Binding{dig, replay};
     try {
       persist();
-      Seed seed = seed_for_(p);
-      ScopeWipe _seed(seed);
-      auto sig = wots_sign(seed, dig);
-      sig_cache_[p] = sig;
-      return sig;
     } catch (...) {
       map_.erase(p);
       throw;
     }
+    Seed seed = seed_for_(p);
+    ScopeWipe wipe(seed);
+    auto sig = wots_sign(seed, dig);
+    sig_cache_[p] = sig;
+    return sig;
   }
   if (floor_for_ && p.leaf < next_leaf_for(p.change, p.index))
     throw std::runtime_error("requested signing leaf is below the address floor");
+  const OwnerRoot owner = expected_owner(p);
   map_[p] = Binding{dig, replay};
+  bool state_saved = false;
   try {
-    // On failure the in-memory binding is erased: a retry must not emit a signature with nothing durable.
     XmssTree& tree = tree_for_(p.change, p.index);
-    auto sig = tree.sign_at(p.leaf, dig, [&](const std::vector<uint8_t>& state) {
-      persist();
-      persist_state_(p.change, p.index, state);
-    });
+    auto sig = tree.sign_at(
+        p.leaf,
+        dig,
+        [&](const std::vector<uint8_t>& state) {
+          persist();
+          persist_state_(p.change, p.index, state);
+          state_saved = true;
+        },
+        owner);
     sig_cache_[p] = sig;
     return sig;
   } catch (...) {
-    map_.erase(p);
+    // Once persisted, the binding must still forbid other digests after a verification failure.
+    if (!state_saved)
+      map_.erase(p);
     throw;
   }
 }
 
 std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) const {
   auto cached = sig_cache_.find(p);
-  if (cached != sig_cache_.end())
+  if (cached != sig_cache_.end()) {
+    const auto owner = expected_owner(p);
+    try {
+      verify_signed_leaf(owner, dig, tree_for_ ? p.leaf : 0, cached->second, cached->second.size());
+    } catch (...) {
+      sig_cache_.erase(cached);
+      throw;
+    }
     return cached->second;
+  }
   if (!tree_for_) {
     Seed s = seed_for_(p);
     ScopeWipe _s(s);
@@ -390,7 +416,7 @@ std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) 
   Seed rseed = seed_for_(Path{p.change, p.index, 0});
   ScopeWipe _r(rseed);
   XmssTree replay_tree(rseed);
-  auto sig = replay_tree.sign_at(p.leaf, dig, [](const std::vector<uint8_t>&) {});
+  auto sig = replay_tree.sign_at(p.leaf, dig, [](const std::vector<uint8_t>&) {}, expected_owner(p));
   sig_cache_[p] = sig;
   return sig;
 }

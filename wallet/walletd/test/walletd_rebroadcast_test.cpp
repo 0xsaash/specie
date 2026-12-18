@@ -23,6 +23,7 @@
 #include "specie/wallet/salt_source.h"
 
 #include <crypto/hex_base.h>
+#include <tx/transaction.hpp>
 
 #include <event2/buffer.h>
 #include <event2/event.h>
@@ -155,17 +156,20 @@ int main() {
   const fs::path pending = dir / "pending";
   fs::create_directories(pending);
 
-  auto fixture = [](uint8_t tag) {
+  XmssTree tree(Seed{});
+  auto fixture = [&](uint8_t tag) {
     SignedTx st;
     st.tx.fee = tag + 10;
     st.tx.expiry_height = 100;
     Coin input;
     input.amount = 100'000;
+    input.owner = tree.root();
     st.tx.inputs.push_back({input});
     st.tx.outputs.push_back({100'000 - st.tx.fee, {}, {}});
-    st.sigs.push_back(std::vector<uint8_t>(tag, 0));
     specie::walletd::stamp_signing_domain(st.tx, Network::Regtest, 0);
-    return std::pair{HexStr(specie::walletd::node_digest(st.tx)), specie::walletd::node_serialize(st)};
+    const auto digest = specie::walletd::node_digest(st.tx);
+    st.sigs.push_back(tree.sign_at(tag, digest, [](const std::vector<uint8_t>&) {}));
+    return std::pair{HexStr(digest), specie::walletd::node_serialize(st)};
   };
   const auto [txA, wA] = fixture(1);
   const auto [txB, wB] = fixture(2);
@@ -223,6 +227,18 @@ int main() {
     std::vector<std::string> ids = {txA, txB, txC};
     std::sort(ids.begin(), ids.end());
     Check(r.find(ids[0]) < r.find(ids[1]) && r.find(ids[1]) < r.find(ids[2]), "listpending is sorted by txid");
+  }
+
+  {
+    specie::tx::SpecieTransaction damaged;
+    if (!specie::tx::Deserialize(wA, damaged))
+      throw std::runtime_error("invalid signed test fixture");
+    damaged.inputs.at(0).sig.at(0) ^= 1;
+    write_wire(pending, txA, specie::tx::Serialize(damaged));
+    const auto response = call("rebroadcast", "[\"" + txA + "\"]");
+    Check(Has(response, "signature-verification-failed") && chain.drain().empty(),
+          "a damaged stored signature is refused before broadcast");
+    write_wire(pending, txA, wA);
   }
 
   {

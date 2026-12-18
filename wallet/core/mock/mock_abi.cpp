@@ -3,7 +3,7 @@
 // mock_abi.cpp: a deterministic mock of the wallet C ABI (specie_wallet.h) for unit tests.
 // It honors the same ABI shapes as the real signer and hash: 48-byte Words and 7192-byte signatures.
 // It is not consensus: the hash is SHA-256, owners are a deterministic fold of the seed, signatures
-// are deterministic filler bound to the owner, and verify checks only shape and owner binding.
+// are deterministic filler derived from the owner, digest and leaf.
 // The XMSS signer mock keeps a real forward-only cursor so leaf-discipline tests are not vacuous.
 
 #include "specie/wallet/abi.h"
@@ -42,6 +42,16 @@ void expand(const std::vector<uint8_t>& material, uint8_t* out, size_t n) {
 void put_u32(std::vector<uint8_t>& v, uint32_t x) {
   for (int i = 0; i < 4; i++)
     v.push_back(uint8_t(x >> (8 * i)));
+}
+
+void mock_signature(const uint8_t owner[48], const uint8_t msg[48], uint32_t leaf, uint8_t* out) {
+  std::vector<uint8_t> material(owner, owner + 48);
+  material.insert(material.end(), msg, msg + 48);
+  put_u32(material, leaf);
+  std::memcpy(out, owner, 48);
+  expand(material, out + 48, SPECIE_SIG_BYTES - 48);
+  for (int i = 0; i < 4; ++i)
+    out[SPECIE_SIG_LEAF_OFFSET + i] = uint8_t(leaf >> (8 * i));
 }
 
 void canonicalize(uint8_t* b, int limbs) {
@@ -172,14 +182,22 @@ int32_t specie_sig_sign(const uint8_t seed[48], const uint8_t msg[48], uint8_t* 
   }
   uint8_t owner[48];
   specie_sig_keygen(seed, owner);
-  std::memcpy(out_sig, owner, 48);
-  std::vector<uint8_t> m(seed, seed + 48);
-  m.insert(m.end(), msg, msg + 48);
-  const char* t = "specie/mock/wots/sig";
-  m.insert(m.end(), t, t + std::strlen(t));
-  expand(m, out_sig + 48, SPECIE_SIG_BYTES - 48);
+  mock_signature(owner, msg, 0, out_sig);
   *out_sig_len = SPECIE_SIG_BYTES;
   return SPECIE_SIG_VALID;
+}
+
+int32_t specie_sig_verify(const uint8_t owner[48], const uint8_t msg[48], const uint8_t* sig, size_t sig_len) {
+  if (!owner || !msg || !sig)
+    return SPECIE_SIG_EINVAL;
+  if (sig_len != SPECIE_SIG_BYTES)
+    return SPECIE_SIG_INVALID;
+  uint32_t leaf = 0;
+  for (int i = 0; i < 4; ++i)
+    leaf |= uint32_t(sig[SPECIE_SIG_LEAF_OFFSET + i]) << (8 * i);
+  std::array<uint8_t, SPECIE_SIG_BYTES> expected;
+  mock_signature(owner, msg, leaf, expected.data());
+  return std::memcmp(sig, expected.data(), expected.size()) == 0 ? SPECIE_SIG_VALID : SPECIE_SIG_INVALID;
 }
 
 int32_t specie_wots_verify(const uint8_t owner[48], const uint8_t msg[48], const uint8_t* sig, size_t sig_len) {
@@ -225,15 +243,10 @@ int32_t specie_xmss_sign(void* handle, const uint8_t msg[48], uint8_t* out_sig, 
     *out_sig_len = SPECIE_SIG_BYTES;
     return SPECIE_SIG_EINVAL;
   }
-  std::array<uint8_t, 48> m{};
-  std::memcpy(m.data(), msg, 48);
-  for (int b = 0; b < 8; b++)
-    m[40 + b] = uint8_t(t->leaf >> (8 * b));
-  size_t n = *out_sig_len;
-  const int32_t rc = specie_sig_sign(t->seed.data(), m.data(), out_sig, &n);
-  if (rc != SPECIE_SIG_VALID)
-    return rc;
-  *out_sig_len = n;
+  Word owner{};
+  specie_sig_keygen(t->seed.data(), owner.data());
+  mock_signature(owner.data(), msg, uint32_t(t->leaf), out_sig);
+  *out_sig_len = SPECIE_SIG_BYTES;
   t->leaf++;
   return SPECIE_SIG_VALID;
 }

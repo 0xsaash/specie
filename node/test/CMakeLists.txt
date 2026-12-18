@@ -548,6 +548,7 @@ add_test(NAME xmss_cursor_test COMMAND xmss_cursor_test)
 add_executable(
   xmss_tree_test ${PROJECT_SOURCE_DIR}/node/test/util/xmss_tree_test.cpp
                  ${PROJECT_SOURCE_DIR}/wallet/core/src/xmss_tree.cpp
+                 ${PROJECT_SOURCE_DIR}/wallet/core/src/signer.cpp
                  ${PROJECT_SOURCE_DIR}/wallet/core/src/sha256.cpp
                  ${PROJECT_SOURCE_DIR}/wallet/core/src/atomic_file.cpp)
 target_include_directories(
@@ -559,6 +560,7 @@ set_tests_properties(xmss_tree_test PROPERTIES ENVIRONMENT "SPECIE_TEST_TREE_CAC
 add_executable(xmss_tree_cache_test
                ${PROJECT_SOURCE_DIR}/node/test/util/xmss_tree_cache_test.cpp
                ${PROJECT_SOURCE_DIR}/wallet/core/src/xmss_tree.cpp
+               ${PROJECT_SOURCE_DIR}/wallet/core/src/signer.cpp
                ${PROJECT_SOURCE_DIR}/wallet/core/src/sha256.cpp
                ${PROJECT_SOURCE_DIR}/wallet/core/src/atomic_file.cpp)
 target_include_directories(xmss_tree_cache_test PRIVATE ${PROJECT_SOURCE_DIR}/node/src)
@@ -619,6 +621,7 @@ add_executable(
   ${PROJECT_SOURCE_DIR}/node/test/util/wallet_recovery_conformance_test.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/recovery.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/xmss_tree.cpp
+  ${PROJECT_SOURCE_DIR}/wallet/core/src/signer.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/atomic_file.cpp
   ${PROJECT_SOURCE_DIR}/wallet/core/src/sha256.cpp)
 target_include_directories(

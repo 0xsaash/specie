@@ -27,6 +27,7 @@
 #define SPECIE_SIG_BYTES 7192
 // Size of the one-time WOTS leaf that forms the prefix of the wire signature.
 #define SPECIE_WOTS_LEAF_BYTES 6404
+#define SPECIE_SIG_LEAF_OFFSET (SPECIE_WOTS_LEAF_BYTES + 16 * SPECIE_OWNER_BYTES)
 
 enum {
   // ABI return code: success or valid signature (>=1).

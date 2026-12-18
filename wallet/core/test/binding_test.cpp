@@ -213,6 +213,58 @@ int main() {
   const Msg dig1 = mkdig(0x01), dig2 = mkdig(0x02);
   const ReplayBlob rb = mkreplay(500);
 
+  {
+    const Path path{0, 0, 3};
+    const auto file = (dir / "signature-check.dat").string();
+    XmssTree other_tree(seed_for_other(path));
+    const auto owner = XmssTree::owner_root_for_seed(seed_for(path));
+    auto expected = owner;
+    auto configure = [&](BindOnceSigner& signer) {
+      signer.set_tree_provider([&](uint32_t, uint32_t) -> XmssTree& { return other_tree; },
+                               [](uint32_t, uint32_t, const std::vector<uint8_t>&) {},
+                               [&](uint32_t, uint32_t) { return expected; });
+    };
+    auto verification_refused = [](auto sign) {
+      try {
+        sign();
+      } catch (const std::runtime_error& e) {
+        return std::string(e.what()).find("SIGNATURE_VERIFICATION_FAILED") != std::string::npos;
+      }
+      return false;
+    };
+    {
+      BindOnceSigner signer(seed_for, file);
+      configure(signer);
+      CHECK(verification_refused([&] { signer.bind_and_sign(path, dig1, rb); }));
+      CHECK(signer.is_bound(path) == dig1);
+      CHECK(other_tree.cursor() == path.leaf + 1);
+      bool conflicting_digest_refused = false;
+      try {
+        signer.bind_and_sign(path, dig2, rb);
+      } catch (const AlreadyBoundToOther&) {
+        conflicting_digest_refused = true;
+      }
+      CHECK(conflicting_digest_refused);
+      // A retry must regenerate under the correct seed, even in the same process.
+      const auto sig = signer.resign(path);
+      CHECK(specie_sig_verify(owner.data(), dig1.data(), sig.data(), sig.size()) == SPECIE_SIG_VALID);
+    }
+    {
+      BindOnceSigner reopened(seed_for, file);
+      configure(reopened);
+      expected = other_tree.root();
+      CHECK(verification_refused([&] { reopened.resign(path); }));
+      expected = owner;
+      const auto sig = reopened.resign(path);
+      CHECK(specie_sig_verify(owner.data(), dig1.data(), sig.data(), sig.size()) == SPECIE_SIG_VALID);
+      expected = other_tree.root();
+      CHECK(verification_refused([&] { reopened.resign(path); }));
+      CHECK(verification_refused([&] { verify_signed_leaf(owner, dig2, path.leaf, sig, sig.size()); }));
+      CHECK(verification_refused([&] { verify_signed_leaf(owner, dig1, path.leaf + 1, sig, sig.size()); }));
+      CHECK(verification_refused([&] { verify_signed_leaf(owner, dig1, path.leaf, sig, sig.size() - 1); }));
+    }
+  }
+
   std::vector<uint8_t> sigA;
   {
     BindOnceSigner s(seed_for, store);

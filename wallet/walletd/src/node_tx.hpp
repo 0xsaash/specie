@@ -36,10 +36,14 @@ void stamp_signing_domain(specie::wallet::Tx& tx, specie::wallet::Network net, u
 // Computes the node's consensus digest of tx under the pair it carries; throws if unstamped.
 specie::wallet::Hash node_digest(const specie::wallet::Tx& tx);
 
-// Computes the wire's id in the domain of the prospective inclusion block.
-std::optional<specie::wallet::Hash> wire_txid(const std::vector<uint8_t>& wire,
-                                              specie::wallet::Network net,
-                                              uint64_t inclusion_height);
+struct ReplayWireCheck {
+  specie::wallet::Hash txid;
+  bool signatures_valid;
+};
+// Checks a pending wire under the signing domain of its prospective inclusion block.
+std::optional<ReplayWireCheck> check_replay_wire(const std::vector<uint8_t>& wire,
+                                                 specie::wallet::Network net,
+                                                 uint64_t inclusion_height);
 
 // Returns the canonical wire bytes of a signed tx, as accepted by sendrawtransaction.
 std::vector<uint8_t> node_serialize(const specie::wallet::SignedTx& st);
