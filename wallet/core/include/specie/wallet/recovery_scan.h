@@ -39,7 +39,7 @@ public:
     std::multimap<Hash, size_t> live;
     std::map<uint64_t, std::vector<size_t>> immature;
     for (uint64_t h = 0; count && h <= tip_; h++) {
-      WBlock b = chain.get_block(h);
+      WBlock b = chain.get_linked_block(h, tip_hash_);
       tip_hash_ = b.hash;
       if (h >= g_coinbase_maturity) {
         auto mature = immature.find(h - g_coinbase_maturity);

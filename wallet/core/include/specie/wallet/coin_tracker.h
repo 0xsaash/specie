@@ -39,6 +39,8 @@ public:
 
   // Scans the inclusive height range [from, to] from the chain.
   void scan_range(ChainClient& c, uint64_t from, uint64_t to);
+  // Rebuilds the chain view from genesis through the supplied snapshot height.
+  void rescan_through(ChainClient& c, uint64_t tip);
   // Like scan_range but stops between blocks after the deadline; returns the height reached.
   uint64_t scan_range_until(ChainClient& c, uint64_t from, uint64_t to, std::chrono::steady_clock::time_point deadline);
   uint64_t last_node_count() const { return last_node_count_; }

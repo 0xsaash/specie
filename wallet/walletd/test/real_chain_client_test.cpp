@@ -560,6 +560,8 @@ int main() {
     Check(mature.matured_slots.size() == 1, "raw block scan returns the slot assigned to the matured coinbase");
     Check(cli.get_coin(ch).live, "get_coin sees the matured coin live (over HTTP)");
     specie::wallet::WBlock blk = cli.get_block(1);
+    Check(blk.parent_hash == cli.get_block(0).hash && blk.parent_hash == cli.get_block_hash(0),
+          "first block extends the actual genesis hash");
     Check(blk.height == 1, "get_block(1) body-scan returns the block (height 1)");
 
     bool bcast_rej = false;

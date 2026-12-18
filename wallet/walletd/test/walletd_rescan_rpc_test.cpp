@@ -51,6 +51,7 @@ struct ScriptedChain : public ChainClient {
   std::vector<WBlock> blocks;
   bool synced = true;
   bool replace_tip_after_discovery = false;
+  bool mismatched_parent = false;
   bool node_network_synced() override { return synced; }
   uint64_t node_prune_height() override { return 0; }
   uint64_t get_block_count() override { return blocks.size(); }
@@ -58,7 +59,12 @@ struct ScriptedChain : public ChainClient {
   WBlock get_block(uint64_t h) override {
     if (h >= blocks.size())
       throw std::runtime_error("no such block");
-    return blocks[h];
+    auto block = blocks[h];
+    if (h > 0)
+      block.parent_hash = blocks[h - 1].hash;
+    if (mismatched_parent && h == 1)
+      block.parent_hash[0] ^= 1;
+    return block;
   }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
@@ -204,6 +210,15 @@ int main() {
     Check(!ctx.restore_fence_applied && !sfs::exists(ctx.fence_applied_path),
           "... but the fence marker is still NOT written while a spend is unfenceable");
     Check(ctx.recovered_height < 0, "... and a routine rescan never arms the recovery marker");
+  }
+
+  {
+    std::string e;
+    chain.mismatched_parent = true;
+    const auto r = rpc.call(ctx, "rescan", params(true), e);
+    Check(r.isNull() && e.find("CHAIN_SCAN_CHANGED") != std::string::npos && !ctx.restore_fence_applied,
+          "discovery rejects an unlinked block even when the tip hash stays the same");
+    chain.mismatched_parent = false;
   }
 
   std::printf("\n[3] the node now reports leaf_index=0 for that spend: restore=true succeeds and FENCES\n");
@@ -463,6 +478,30 @@ int main() {
           "recovery applies and checkpoints only this device's range");
     specie::walletd::wallet_lock(w6b);
     sfs::remove_all(d6b);
+  }
+
+  {
+    std::string e;
+    WBlock paid;
+    paid.height = chain.blocks.size();
+    paid.hash = fill(0xC5);
+    WTx payment;
+    payment.txid = fill(0xD5);
+    payment.outputs = {{70000, R, fill(0x15)}};
+    paid.txs = {payment};
+    const auto commitment = tracker.watch_invoice(70000, R, fill(0x15));
+    chain.blocks.push_back(paid);
+    auto scan = [&] { return rpc.call(ctx, "rescan", params(false), e); };
+    Check(scan().isObject() && tracker.live_count(commitment) == 1 && tracker.invoices().at(0).paid,
+          "routine rescan records a live payment and marks its invoice paid");
+    const auto floor = ctx.highwater.high_water_for(0, 0);
+    chain.blocks.back().hash = fill(0xE5);
+    chain.blocks.back().txs.clear();
+    Check(scan().isObject() && tracker.live_count(commitment) == 0 && !tracker.invoices().at(0).paid &&
+              tracker.scanned_hash_at(paid.height) == chain.blocks.back().hash,
+          "rescan drops an orphaned coin and clears its registered invoice at the replacement tip");
+    Check(floor >= 2001 && ctx.highwater.high_water_for(0, 0) >= floor,
+          "rebuilding the active chain keeps the durable signing floor");
   }
 
   specie::walletd::wallet_lock(ctx);

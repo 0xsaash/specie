@@ -52,6 +52,7 @@ struct WBlock {
   int64_t mediantime = 0;
   std::vector<WTx> txs;
   std::vector<uint32_t> matured_slots;
+  Hash parent_hash{};
 };
 
 // A coin owned by this wallet, discovered by scanning block bodies.

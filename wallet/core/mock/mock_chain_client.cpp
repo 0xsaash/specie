@@ -26,7 +26,9 @@ void MockChainClient::add_block(const WBlock& b) {
       created_[c] = Created{o.amount, b.height, tx.coinbase};
     }
   }
+  const Hash parent = get_best_block_hash();
   blocks_.push_back(b);
+  blocks_.back().parent_hash = parent;
 }
 
 void MockChainClient::add_empty_blocks(uint64_t count) {

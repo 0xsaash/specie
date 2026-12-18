@@ -45,6 +45,48 @@ int main() {
   const OwnerRoot A = mkowner(0xA1);
   const OwnerRoot B = mkowner(0xB2);
 
+  {
+    struct SwitchingChain : MockChainClient {
+      bool switch_at_two = false;
+      WBlock get_block(uint64_t height) override {
+        if (height == 2 && switch_at_two) {
+          switch_at_two = false;
+          reorg_to(0);
+          WBlock replacement;
+          replacement.height = 1;
+          replacement.hash = mktxid(0xB1);
+          add_block(replacement);
+          add_empty_blocks(1);
+        }
+        return MockChainClient::get_block(height);
+      }
+    } chain;
+
+    chain.add_empty_blocks(1);
+    WTx payment;
+    payment.outputs = {{1000000, A, mksalt(1)}};
+    WBlock paid;
+    paid.height = 1;
+    paid.hash = mktxid(0xA1);
+    paid.txs = {payment};
+    chain.add_block(paid);
+    CoinTracker tracker;
+    tracker.watch_owner(A);
+    tracker.sync(chain);
+    chain.add_empty_blocks(1);
+    chain.switch_at_two = true;
+    bool interrupted = false;
+    try {
+      tracker.sync(chain);
+    } catch (const std::runtime_error& error) {
+      interrupted = std::string(error.what()).find("CHAIN_SCAN_CHANGED") != std::string::npos;
+    }
+    CHECK_MSG(interrupted && tracker.last_scanned() == 1, "an unrelated child cannot advance the scan");
+    CHECK_MSG(tracker.sync(chain) == 2 && tracker.scanned_hash_at(1) == mktxid(0xB1) &&
+                  tracker.balance(2).confirmed == 0,
+              "retry disconnects the orphan and scans the replacement history");
+  }
+
   MockChainClient cli;
   CoinTracker t;
   t.watch_owner(A);

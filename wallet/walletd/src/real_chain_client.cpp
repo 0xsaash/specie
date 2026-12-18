@@ -465,6 +465,7 @@ WBlock RealChainClient::get_block(uint64_t height) {
   if (height == 0) {
     WBlock g;
     g.height = 0;
+    g.hash = get_block_hash(0);
     return g;
   }
 
@@ -495,6 +496,7 @@ WBlock RealChainClient::get_block(uint64_t height) {
   const auto body_size = ReadCompactSize(reader, false);
   if (header.GetHash().GetHex() != hash_hex || body_size != reader.size())
     throw std::runtime_error("getblock: raw block identity or length mismatch");
+  from_hex_blockhash(header.hashPrevBlock.GetHex(), blk.parent_hash);
   specie::tx::BlockBody body;
   if (reader.empty() && !header.payloadRoot.IsNull())
     throw std::runtime_error("getblock: missing committed body");

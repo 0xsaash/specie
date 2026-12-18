@@ -55,7 +55,11 @@ struct MempoolChain : public ChainClient {
   bool throw_mem = false;
   uint64_t get_block_count() override { return 2000; }
   Hash get_best_block_hash() override { return Hash{}; }
-  WBlock get_block(uint64_t) override { return WBlock{}; }
+  WBlock get_block(uint64_t h) override {
+    WBlock b;
+    b.height = h;
+    return b;
+  }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
   Hash broadcast(const std::vector<uint8_t>&) override { return Hash{}; }
   std::vector<WTx> get_mempool() override {

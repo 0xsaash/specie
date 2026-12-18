@@ -11,6 +11,7 @@ struct ReceiptChain : FakeChain {
   void append(std::vector<WTx> txs) {
     WBlock block;
     block.height = blocks.size();
+    block.parent_hash = blocks.empty() ? Hash{} : blocks.back().hash;
     block.hash = mksalt(uint8_t(block.height + 1));
     block.txs = std::move(txs);
     blocks.push_back(std::move(block));

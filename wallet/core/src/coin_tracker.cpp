@@ -194,14 +194,27 @@ void CoinTracker::scan_range(ChainClient& c, uint64_t from, uint64_t to) {
   (void)scan_range_until(c, from, to, std::chrono::steady_clock::time_point::max());
 }
 
+void CoinTracker::rescan_through(ChainClient& c, uint64_t tip) {
+  rewind_scan();
+  scan_range(c, 0, tip);
+  last_node_count_ = tip + 1;
+}
+
 uint64_t CoinTracker::scan_range_until(ChainClient& c,
                                        uint64_t from,
                                        uint64_t to,
                                        std::chrono::steady_clock::time_point deadline) {
+  Hash parent{};
+  if (from > 0 && from <= to) {
+    const auto prior = scanned_hash_at(from - 1);
+    parent = prior ? *prior : c.get_block_hash(from - 1);
+  }
   for (uint64_t h = from; h <= to; ++h) {
     if (h > from && std::chrono::steady_clock::now() >= deadline)
       break;
-    process_block(c.get_block(h));
+    const auto block = c.get_linked_block(h, parent);
+    process_block(block);
+    parent = block.hash;
   }
   return last_scanned_ >= 0 ? uint64_t(last_scanned_) : 0;
 }

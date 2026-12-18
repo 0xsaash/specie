@@ -77,6 +77,7 @@ struct ForkChain : public ChainClient {
     WBlock b;
     b.height = h;
     b.hash = hash_at(h);
+    b.parent_hash = h ? hash_at(h - 1) : Hash{};
     return b;
   }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }

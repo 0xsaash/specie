@@ -69,6 +69,14 @@ public:
 
   virtual WBlock get_block(uint64_t height) = 0;
 
+  // Return the next block only if it extends the history already scanned.
+  WBlock get_linked_block(uint64_t height, const Hash& parent) {
+    WBlock block = get_block(height);
+    if (block.height != height || (height != 0 && block.parent_hash != parent))
+      throw std::runtime_error("CHAIN_SCAN_CHANGED: block does not extend the scanned chain; retry the scan");
+    return block;
+  }
+
   // Looks up a commitment in the node's state tree via JSON-RPC.
   virtual CoinStatus get_coin(const Hash& commitment) = 0;
 

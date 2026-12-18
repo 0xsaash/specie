@@ -2249,9 +2249,12 @@ UniValue scan_wallet(WalletContext& w, bool is_restore) {
   if (!whole_tree_owned)
     for (const auto& [key, fence] : rr.leaf_fence)
       scanned.watch_owner(w.km->tree_for(key.change, key.index).root());
-  scanned.scan_range(*w.chain, 0, tip);
-  if (is_restore && (scanned.scanned_hash_at(tip) != start_hash || synced_recovery_tip(w) != start_hash))
+  scanned.rescan_through(*w.chain, tip);
+  const Hash active_hash = is_restore ? synced_recovery_tip(w) : w.chain->get_block_hash(tip);
+  if (scanned.scanned_hash_at(tip) != view.tip_hash() || active_hash != view.tip_hash())
     throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
+  if (tip < w.highwater.last_scanned_height)
+    throw JSONRPCError(RPC_WALLET_ERROR, "NODE_BEHIND: rescan did not reach the saved wallet checkpoint.");
   HighWater next = w.highwater;
   raise_observed_floors(w, scanned, next);
   for (auto& [key, fence] : rr.leaf_fence) {
@@ -2261,11 +2264,8 @@ UniValue scan_wallet(WalletContext& w, bool is_restore) {
     }
     next.raise(key.change, key.index, fence);
   }
-  next.last_scanned_height = std::max(tip, next.last_scanned_height);
-  if (auto hh = scanned.scanned_hash_at(next.last_scanned_height))
-    next.last_scanned_hash = *hh;
-  else
-    next.last_scanned_hash = w.chain->get_block(next.last_scanned_height).hash;
+  next.last_scanned_height = tip;
+  next.last_scanned_hash = view.tip_hash();
   try {
     checkpoint_highwater(w, std::move(next));
     w.km->adopt_recovered(rr);
