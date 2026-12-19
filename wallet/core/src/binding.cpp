@@ -103,11 +103,11 @@ std::set<uint32_t> BindOnceSigner::frozen_branches() const {
   return freezes_.branches;
 }
 
-SigningFreezes BindOnceSigner::signing_freezes() const {
+SigningJournalSnapshot BindOnceSigner::journal_snapshot() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   if (storage_failed_ || freezes_pending_)
-    throw std::runtime_error("cannot export signing freezes before the journal is durable");
-  return freezes_;
+    throw std::runtime_error("cannot export signing records before the journal is durable");
+  return {map_, recovery_leaves_, freezes_};
 }
 
 bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {

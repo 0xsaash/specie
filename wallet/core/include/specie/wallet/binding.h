@@ -88,6 +88,13 @@ struct SigningFreezes {
   std::set<std::pair<uint32_t, uint32_t>> owners;
 };
 
+// All durable signing records from one instant, suitable for an encrypted backup.
+struct SigningJournalSnapshot {
+  std::map<Path, Binding> bindings;
+  RecoveryLeafMap recovery_leaves;
+  SigningFreezes freezes;
+};
+
 // Thrown when a path is already bound to a different digest; carries the prior digest.
 struct AlreadyBoundToOther : std::runtime_error {
   Msg other;
@@ -170,7 +177,7 @@ public:
   // Latch vault alarms before a write-merge can replace the conflicting replica.
   void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);
   std::set<uint32_t> frozen_branches() const;
-  SigningFreezes signing_freezes() const;
+  SigningJournalSnapshot journal_snapshot() const;
   bool owner_conflicted(uint32_t change, uint32_t index) const;
 
   // A zero expiry stays reserved. Positive expiries through settled_expiry are released.

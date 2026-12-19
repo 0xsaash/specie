@@ -62,8 +62,14 @@ static std::string vault_checkpoint_issue(const WalletContext& w, const VaultCon
 }
 
 std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& content) {
-  content.freezes = w.signer->signing_freezes();
-  content.freezes.branches = frozen_branches_of(w);
+  auto journal = w.signer->journal_snapshot();
+  content.bindings = std::move(journal.bindings);
+  content.recovery_leaves = std::move(journal.recovery_leaves);
+  content.freezes = std::move(journal.freezes);
+  // A range conflict may also be known by the daemon before a signer uses the branch.
+  const auto branches = frozen_branches_of(w);
+  content.freezes.branches.insert(branches.begin(), branches.end());
+  content.ranges = w.ranges;
   const auto last = last_sequence(w, w.device_id);
   if (last == UINT64_MAX)
     throw std::runtime_error("vault writer sequence exhausted");
@@ -222,9 +228,6 @@ static std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::strin
   std::sort(content.pending_allocs.begin(), content.pending_allocs.end());
   content.pending_allocs.erase(std::unique(content.pending_allocs.begin(), content.pending_allocs.end()),
                                content.pending_allocs.end());
-  content.bindings = w.signer->bindings();
-  content.recovery_leaves = w.signer->recovery_leaves();
-  content.ranges = w.ranges;
   return seal_writer_snapshot(w, content);
 }
 
