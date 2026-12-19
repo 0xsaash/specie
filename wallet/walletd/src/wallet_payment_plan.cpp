@@ -31,13 +31,16 @@ using namespace specie::wallet;
 int64_t payment_units(const UniValue& value) {
   if (value.isNum()) {
     const auto& text = value.getValStr();
-    if (text.find_first_of(".eE") == std::string::npos)
-      return value.getInt<int64_t>();
-    int64_t units;
-    if (ParseFixedPoint(text, 0, &units))
-      return units;
+    if (text.find_first_of(".eE") == std::string::npos) {
+      if (auto units = ToIntegral<int64_t>(text); units && *units >= 0)
+        return *units;
+    } else {
+      int64_t units;
+      if (ParseFixedPoint(text, 0, &units) && units >= 0)
+        return units;
+    }
   }
-  throw JSONRPCError(RPC_INVALID_PARAMETER, "payment amount and fee must be whole units");
+  throw JSONRPCError(RPC_INVALID_PARAMETER, "payment amount or fee out of range: expected nonnegative whole units");
 }
 
 uint64_t required_base_fee(const WalletContext& w) {
@@ -125,6 +128,8 @@ Tx plan_tx(WalletContext& w,
   const UniValue& coinsP = params.size() > 2 ? params[2] : NullUniValue;
   const UniValue& feeP = params.size() > 3 ? params[3] : NullUniValue;
 
+  const auto fee = feeP.isNull() ? std::nullopt : std::optional<uint64_t>(payment_units(feeP));
+
   TxBuilder builder(*w.salts);
   std::optional<std::pair<uint32_t, uint32_t>> change_path;
   OwnerRoot change_owner;
@@ -144,8 +149,8 @@ Tx plan_tx(WalletContext& w,
     std::vector<Coin> selected;
     if (!coinsP.isNull() && coinsP.isArray() && coinsP.size() > 0) {
       selected = resolve_selection(w, coinsP, tip);
-    } else if (!feeP.isNull()) {
-      br.fee = uint64_t(payment_units(feeP));
+    } else if (fee) {
+      br.fee = *fee;
       Tx picked = builder.build(pool, br);
       for (const auto& in : picked.inputs)
         selected.push_back(in.coin);
@@ -155,8 +160,8 @@ Tx plan_tx(WalletContext& w,
         selected.push_back(in.coin);
     }
     const uint64_t min_ceiling = fee_ceiling_for(selected.size(), 2, base_fee);
-    br.fee = feeP.isNull() ? min_ceiling : uint64_t(payment_units(feeP));
-    if (!feeP.isNull() && br.fee < min_ceiling)
+    br.fee = fee.value_or(min_ceiling);
+    if (fee && br.fee < min_ceiling)
       throw JSONRPCError(
           RPC_INVALID_PARAMETER,
           "TIGHT_CEILING: the fee ceiling is below the minimum (" + std::to_string(min_ceiling) + " units for " +
