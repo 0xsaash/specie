@@ -292,4 +292,12 @@ RPCMethod decodeinvoice() {
                      return r;
                    }};
 }
+int64_t allocation_gap(const std::vector<Coin>& coins, const KeyManager& km, uint32_t active_index) {
+  int64_t highest_paid = -1;
+  for (const auto& c : coins)
+    if (auto p = km.locate_owner(c.owner); p && p->first == 0 && int64_t(p->second) > highest_paid)
+      highest_paid = int64_t(p->second);
+  return int64_t(active_index) - highest_paid;
+}
+
 }
