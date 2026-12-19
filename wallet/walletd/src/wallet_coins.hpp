@@ -15,6 +15,8 @@
 namespace specie::walletd {
 struct WalletContext;
 
+extern const char* const RECOVERY_WARNING;
+
 bool coin_pre_recovery(const WalletContext& w, uint64_t coin_height);
 int64_t settle_blocks_left(const WalletContext& w, uint64_t tip);
 bool coin_warns_withheld(const WalletContext& w, const wallet::Coin& c);

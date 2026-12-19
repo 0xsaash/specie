@@ -15,6 +15,8 @@ RPCMethod gethistory();
 RPCMethod getreceipt();
 RPCMethod listpending();
 RPCMethod rebroadcast();
+
+RPCMethod bridgelock();
 }
 
 #endif

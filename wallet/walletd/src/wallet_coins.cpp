@@ -18,6 +18,23 @@
 namespace specie::walletd {
 using namespace specie::wallet;
 
+const char* const RECOVERY_WARNING =
+    "RECOVERY_RISK (withheld-signature residual): one or more inputs predate this wallet's restore from a "
+    "recovery phrase and are NOT cleared by a binding vault (Tier-2 restore). If you ever spent such a coin "
+    "on a previous device and that spend did not confirm before you restored, re-spending it now supplies "
+    "the second signature that completes a forgery — theft. No check proves safety: a withheld signature is "
+    "not circulating, so its absence from mempools/history is not evidence of absence. Consolidating a "
+    "suspect coin after the cool-down is a bounded race, not a safe operation — use a generous fee at low "
+    "congestion, watch for a competing spend of the same input (its appearance CONFIRMS disclosure), and "
+    "know that once your consolidation confirms to depth the withheld material dies permanently. Importing "
+    "your binding vault (Tier-1) clears coins whose keys provably never signed. Coins received after the "
+    "restore are unaffected. "
+    "IMPORTANT — this all trusts your node's view of the chain: the fence, floor, and mempool checks come from "
+    "one node, so if that node is not showing you the real chain, spending a pre-restore coin can reuse an "
+    "already-consumed key. Before you arm a pre-restore spend on a high-value wallet, verify your node's chain "
+    "independently (the Reserve Verification page, or a block explorer for your balance/history at a recent "
+    "height). A wallet talking to your own trusted, fully-synced node is not exposed to this.";
+
 bool coin_pre_recovery(const WalletContext& w, uint64_t coin_height) {
   return w.recovered_height >= 0 && int64_t(coin_height) <= w.recovered_height;
 }
