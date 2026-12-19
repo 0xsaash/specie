@@ -18,6 +18,7 @@
 #include "specie/wallet/fee_model.h"
 #include "specie/wallet/kdf_derive.h"
 #include "specie/wallet/sweep.h"
+#include "specie/wallet/tx_builder.h"
 #include <algorithm>
 #include <map>
 #include <crypto/hex_base.h>
@@ -43,40 +44,29 @@ UniValue consolidation_status(WalletContext& w) {
   return r;
 }
 
-// Reserve enough outputs even if a later block charges the minimum realized fee.
-static uint32_t sweep_output_count(uint64_t value) {
-  return uint32_t(std::max<uint64_t>(1, (value + A_MAX - 1) / A_MAX));
-}
-
 static UniValue sweep_selected(WalletContext& w,
                                const std::vector<Coin>& sel,
                                size_t considered,
                                uint64_t tip,
                                uint64_t base_fee,
                                bool allow_risk) {
-  uint64_t sum = 0;
-  Tx tx;
-  for (const auto& c : sel) {
-    tx.inputs.push_back(TxIn{c});
-    sum += c.amount;
+  SweepAmounts amounts;
+  try {
+    amounts = plan_sweep_amounts(sel, tip, base_fee);
+  } catch (const BuildError& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
   }
-  const uint32_t outputs = sweep_output_count(sum);
-  if (outputs > MAX_OUTPUTS)
-    throw JSONRPCError(RPC_WALLET_ERROR, "TWIN_OUTPUT_LIMIT: sweep exceeds the available output capacity");
-  tx.fee = fee_ceiling_for(sel.size(), outputs, base_fee) + security_fee_ceiling(sum, tip);
+  Tx tx;
+  for (const auto& coin : sel)
+    tx.inputs.push_back(TxIn{coin});
+  tx.fee = amounts.fee;
   tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
   specie::walletd::stamp_signing_domain(tx, w.net, tip);
-  const uint64_t fixed = sum / outputs;
-  if (tx.fee > uint64_t(A_MAX) || fixed < tx.fee + uint64_t(FLOOR_UNITS))
-    throw JSONRPCError(RPC_WALLET_ERROR, "NOTHING_TO_SWEEP: swept value does not clear fee + FLOOR + security fee");
   const auto owner = w.km->peek_change().owner;
   const auto path = w.km->locate_owner(sel.front().owner);
-  for (uint32_t j = 0; j < outputs; ++j) {
-    // Give each fixed output one extra unit until the remainder is exhausted. This keeps
-    // every output within A_MAX even when the total fills every output to capacity.
-    const uint64_t share = fixed + (j < sum % outputs ? 1 : 0);
+  for (uint32_t j = 0; j < amounts.outputs.size(); ++j) {
     TxOut out;
-    out.amount = j + 1 == outputs ? share - tx.fee : share;
+    out.amount = amounts.outputs[j];
     out.owner = owner;
     if (path && w.signer)
       out.salt = derive_recipient_salt(w.km->derive_path_seed(path->first, path->second),
@@ -100,7 +90,7 @@ static UniValue sweep_selected(WalletContext& w,
   UniValue r(UniValue::VOBJ);
   r.pushKV("txid", HexStr(spend.txid()));
   r.pushKV("swept_coins", int64_t(sel.size()));
-  r.pushKV("swept_units", int64_t(sum));
+  r.pushKV("swept_units", int64_t(amounts.value));
   r.pushKV("stranded_coins", int64_t(considered - sel.size()));
   return r;
 }
@@ -272,13 +262,14 @@ RPCMethod sweepowner() {
           if (c.owner == *owner && !c.spent && c.height <= tip && !coin_committed(w, c))
             at.push_back(c);
         const uint64_t base_fee = required_base_fee(w);
-        uint32_t outputs = 1;
+        uint64_t outputs = 1;
         std::map<Hash, uint64_t> totals;
         for (const auto& coin : at) {
           totals[coin.commitment] += coin.amount;
           outputs = std::max(outputs, sweep_output_count(totals[coin.commitment]));
         }
-        const std::vector<Coin> sel = specie::wallet::select_sweep(at, tip, outputs, base_fee);
+        const std::vector<Coin> sel =
+            specie::wallet::select_sweep(at, tip, int(std::min<uint64_t>(outputs, MAX_OUTPUTS)), base_fee);
         if (sel.empty())
           throw JSONRPCError(RPC_WALLET_ERROR,
                              "NOTHING_TO_SWEEP: no coins at this address clear the confirmation gate at a value worth "

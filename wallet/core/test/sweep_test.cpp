@@ -13,6 +13,7 @@
 #include "specie/wallet/consts.h"
 #include "specie/wallet/fee_model.h"
 #include "specie/wallet/sweep.h"
+#include "specie/wallet/tx_builder.h"
 
 using namespace specie::wallet;
 
@@ -128,6 +129,19 @@ int main() {
     CHECK(swept.size() == 2 && total(swept) == 2000000);
     b.height = SHALLOW;
     CHECK(select_sweep({a, b}, TIP, 1).empty());
+  }
+  {
+    auto plan = plan_sweep_amounts({mkcoin(AM, DEEP, 1), mkcoin(AM - 1, DEEP, 2)}, TIP, 0);
+    CHECK(plan.outputs.size() == 2 && plan.value == 2 * AM - 1);
+    CHECK(plan.fee == fee_ceiling_for(2, 2, 0) + security_fee_ceiling(plan.value, TIP));
+    CHECK(plan.outputs[0] == AM && plan.outputs[1] == AM - 1 - plan.fee);
+    bool refused = false;
+    try {
+      (void)plan_sweep_amounts({mkcoin(FLOOR_UNITS, DEEP, 1)}, TIP, 0);
+    } catch (const BuildError&) {
+      refused = true;
+    }
+    CHECK_MSG(refused, "an uneconomic sweep cannot produce a quote");
   }
   TU_DONE();
 }
