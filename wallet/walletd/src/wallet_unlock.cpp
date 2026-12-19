@@ -218,9 +218,13 @@ size_t load_watchonly(WalletContext& w) {
          "watchonly.dat is malformed or contains a non-canonical owner root — refusing to load");
     return 0;
   }
+  if (m->net != w.net || m->account != w.account) {
+    wlog(LogLevel::Info, "watchonly", "public manifest belongs to a different wallet network or account");
+    return 0;
+  }
   for (const auto& r : m->roots) {
     w.tracker->watch_owner(r.owner);
-    if (r.index == m->active_index)
+    if (r.change == 0 && r.index == m->active_index)
       w.pub_active_root = r.owner;
   }
   return m->roots.size();

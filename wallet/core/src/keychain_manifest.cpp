@@ -2,7 +2,7 @@
 // Distributed under the MIT software license.
 // Binary codec for the keychain manifest: network, account, active index, leaf range and owner roots.
 // Layout is magic, version, network byte, account, active index, range bounds, root count, the roots
-// (index and 48-byte owner each), then a SHA-256 checksum over everything before it.
+// (branch, index and 48-byte owner each), then a SHA-256 checksum over everything before it.
 // Decoding rejects a bad magic, version, checksum, unknown network byte, length overrun or trailing
 // bytes, so a corrupt manifest never silently selects a network.
 
@@ -12,15 +12,16 @@
 #include "specie/wallet/sha256.h"
 
 #include <cstring>
+#include <set>
 
 namespace specie::wallet {
 
 namespace {
 
 constexpr uint8_t MAGIC[8] = {'u', 'c', 'm', 'a', 'n', 'i', 'f', '1'};
-constexpr uint8_t VER = 1;
+constexpr uint8_t VER = 2;
 constexpr size_t HDR = 8 + 1 + 1 + 4 + 4 + 8 + 8 + 4;
-constexpr size_t ROOT_LEN = 4 + 48;
+constexpr size_t ROOT_LEN = 1 + 4 + 48;
 constexpr size_t CK_LEN = 32;
 
 void put_u32(std::vector<uint8_t>& v, uint32_t x) {
@@ -82,6 +83,7 @@ std::vector<uint8_t> serialize_manifest(const KeychainManifest& m) {
   put_u64(v, m.range_hi);
   put_u32(v, uint32_t(m.roots.size()));
   for (const auto& r : m.roots) {
+    v.push_back(r.change);
     put_u32(v, r.index);
     v.insert(v.end(), r.owner.begin(), r.owner.end());
   }
@@ -121,11 +123,15 @@ std::optional<KeychainManifest> deserialize_manifest(const std::vector<uint8_t>&
   p += 4;
 
   const uint8_t* const end = v.data() + v.size() - CK_LEN;
-  for (uint32_t i = 0; i < n; i++) {
-    if (p + ROOT_LEN > end)
-      return std::nullopt;
+  if (size_t(end - p) != uint64_t(n) * ROOT_LEN)
+    return std::nullopt;
+  std::set<std::pair<uint8_t, uint32_t>> paths;
+  for (uint32_t i = 0; i < n; ++i) {
     ManifestRoot r;
+    r.change = *p++;
     r.index = get_u32(p);
+    if (r.change > 1 || !paths.emplace(r.change, r.index).second)
+      return std::nullopt;
     p += 4;
     std::memcpy(r.owner.data(), p, 48);
     p += 48;

@@ -88,3 +88,13 @@ operation because its account and network cannot be established.
 Recovery height, applied fence, fresh origin and vault checkpoints use version-2 marker
 frames. The MAC covers the marker type, the network byte and the payload. On unlock,
 older unscoped markers cannot establish provenance or authorize a recovery checkpoint.
+
+
+## Public watch-only manifest
+
+The public manifest identifies its network and wallet account. Each root in
+the current layout (version 2) includes a one-byte branch, a little-endian
+32-bit address index and a 48-byte owner. Branch 0 receives payments and
+branch 1 receives change. The active index selects a receiving address.
+A locked reader checks the scope and the checksum before loading the roots.
+Unlock the originating wallet to regenerate an older development manifest.

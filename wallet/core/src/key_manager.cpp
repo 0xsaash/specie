@@ -464,18 +464,15 @@ void KeyManager::adopt_recovered(const RecoveryResult& r) {
 // Exports the roots and active index as a manifest covering the whole leaf range.
 KeychainManifest KeyManager::export_manifest(Network net) const {
   KeychainManifest m;
-  m.version = 1;
   m.net = net;
   m.account = account_;
   m.active_index = active_;
   m.range_lo = 0;
   m.range_hi = (1ull << 16);
-  for (const auto& [idx, owner] : roots_) {
-    ManifestRoot r;
-    r.index = idx;
-    r.owner = owner;
-    m.roots.push_back(r);
-  }
+  for (const auto& [index, owner] : roots_)
+    m.roots.push_back({index, owner, 0});
+  for (const auto& [index, owner] : change_roots_)
+    m.roots.push_back({index, owner, 1});
   return m;
 }
 

@@ -267,7 +267,7 @@ export interface WatchOnlyExport {
   active_index: number;
   range_lo: number;
   range_hi: number;
-  roots: { index: number; owner: string }[];
+  roots: { change: number; index: number; owner: string }[];
   manifest_hex: string;
 }
 

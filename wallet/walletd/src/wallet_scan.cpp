@@ -146,6 +146,7 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
     }
     checkpoint_highwater(w, std::move(next));
     w.km->adopt_recovered(rr);
+    persist_watchonly(w);
   } catch (...) {
     wallet_lock(w);
     throw;

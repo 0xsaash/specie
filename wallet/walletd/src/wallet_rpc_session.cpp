@@ -201,7 +201,9 @@ RPCMethod exportwatchonly() {
                                   {{RPCResult::Type::OBJ,
                                     "",
                                     "",
-                                    {{RPCResult::Type::NUM, "index", ""}, {RPCResult::Type::STR_HEX, "owner", ""}}}}},
+                                    {{RPCResult::Type::NUM, "change", "0 for receive, 1 for change"},
+                                     {RPCResult::Type::NUM, "index", ""},
+                                     {RPCResult::Type::STR_HEX, "owner", ""}}}}},
                                  {RPCResult::Type::STR_HEX, "manifest_hex", "the serialized, checksummed manifest"},
                              }},
                    RPCExamples{HelpExampleCli("exportwatchonly", "")},
@@ -214,6 +216,7 @@ RPCMethod exportwatchonly() {
                      UniValue roots(UniValue::VARR);
                      for (const auto& rt : m.roots) {
                        UniValue o(UniValue::VOBJ);
+                       o.pushKV("change", int64_t(rt.change));
                        o.pushKV("index", int64_t(rt.index));
                        o.pushKV("owner", HexStr(rt.owner));
                        roots.push_back(o);

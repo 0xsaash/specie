@@ -196,8 +196,8 @@ export function fixtureCall(method: string, params: Record<string, unknown>): un
         account: 0,
         active_index: 0,
         range_lo: 0,
-        range_hi: 1048576,
-        roots: [{ index: 0, owner: OWNER_ROOT }],
+        range_hi: 65536,
+        roots: [{ change: 0, index: 0, owner: OWNER_ROOT }],
         manifest_hex: fakeHex(160),
       };
 

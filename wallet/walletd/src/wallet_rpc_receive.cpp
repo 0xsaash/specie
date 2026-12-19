@@ -38,7 +38,10 @@ static OwnerRoot receive_address(WalletContext& w, bool request_rotation = false
                        "ADDRESS_NOT_RECEIVED: wait for a payment to the current address to appear on chain "
                        "before requesting a new address.");
   };
+  const auto previous = w.km->active_index();
   const auto owner = w.km->active_receive_address(require_receipt, request_rotation);
+  if (w.km->active_index() != previous)
+    persist_watchonly(w);
   if (w.tracker)
     w.tracker->watch_owner(owner);
   return owner;

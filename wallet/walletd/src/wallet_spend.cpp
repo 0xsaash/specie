@@ -179,8 +179,11 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
     // Make its change discoverable before creating that replayable binding.
     if (tx.outputs.empty() || tx.outputs.back().owner != w.km->peek_change().owner)
       throw JSONRPCError(RPC_WALLET_ERROR, "CHANGE_OWNER_MISMATCH: build the payment again");
+    const bool new_root = !w.km->locate_owner(tx.outputs.back().owner);
     const auto owner = w.km->commit_change_address();
     w.tracker->watch_owner(owner);
+    if (new_root)
+      persist_watchonly(w);
   } else if (kind != SpendKind::BridgeLock) {
     throw JSONRPCError(RPC_WALLET_ERROR, "only a bridge lock may specify an external change address");
   }
