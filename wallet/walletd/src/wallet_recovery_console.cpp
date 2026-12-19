@@ -3,6 +3,7 @@
 // Present the daemon's own recovery quote and collect one decision outside the RPC channel.
 #include "wallet_recovery_review.hpp"
 #include "real_chain_client.hpp"
+#include "specie/wallet/leaf_cursor.h"
 
 #include <crypto/hex_base.h>
 #include <sodium.h>
@@ -163,20 +164,34 @@ wallet::RecoveryApproval RecoveryConsole::confirm_spend(const wallet::BindOnceSi
                                                         uint64_t session) {
   if (use == wallet::RecoveryUse::Unverified)
     throw std::runtime_error(
-        "RECOVERY_BLIND_REPEAT_REFUSED: replay recorded batches or resume from a retired recovery handoff");
-  const auto action = use == wallet::RecoveryUse::First ? "FIRST" : "RESUME";
+        "RECOVERY_JOURNAL_UNVERIFIED: replay recorded batches or restore an intact recovery journal");
+  const bool blind = use == wallet::RecoveryUse::BlindRepeat;
+  const auto action = blind ? "REPEAT" : (use == wallet::RecoveryUse::First ? "FIRST" : "RESUME");
+  const int64_t known = quote["known_recovery_leaves"].isNum() ? quote["known_recovery_leaves"].getInt<int64_t>() : 0;
+  const int64_t band = int64_t(wallet::LEAF_CAPACITY - wallet::DISASTER_LEAF_BEGIN);
+  const int64_t remaining = std::max<int64_t>(0, band - known);
   std::string message =
       "\nSign and broadcast this recovery sweep\n" + quote.write(2) + "\nTransaction " + HexStr(digest) + "\n";
   message += "Verify each destination and amount on the independent receiving wallet.\n";
-  message +=
-      use == wallet::RecoveryUse::First
-          ? "Confirm FIRST only if this seed has had no previous or concurrent disaster recovery.\n"
-          : "RESUME continues this installation's verified reservation journal. Review the recorded payments first.\n";
-  message +=
-      "If a recovery device was lost mid-sweep, choose REPEAT. Unseen reservations can overlap; fresh blind signing is refused.\n";
-  if (prompt(message, action, "REPEAT", session) == "REPEAT")
-    throw std::runtime_error("RECOVERY_BLIND_REPEAT_REFUSED: use exact replay for a known batch");
-  return confirmed(signer, use, tx, digest, tip, request);
+  if (blind) {
+    message += "WARNING: prior disaster-recovery evidence exists without a matching local recovery journal.\n"
+               "Review recorded payments first and cancel to replay any eligible batch with rebroadcast.\n"
+               "Drawing a fresh random leaf from the remaining " +
+               std::to_string(remaining) +
+               " disaster leaves carries collision risk against any unpublished leaf from a lost recovery device.\n"
+               "Choose REPEAT only to acknowledge that risk and sign a fresh batch; any other answer cancels.\n";
+  } else {
+    message +=
+        use == wallet::RecoveryUse::First
+            ? "Confirm FIRST only if this seed has had no previous or concurrent disaster recovery.\n"
+            : "RESUME continues this installation's verified reservation journal. Review the recorded payments first.\n";
+    message += "If a prior recovery device was lost mid-sweep, choose REPEAT to acknowledge unseen-leaf collision risk "
+               "(drawing uniformly from " +
+               std::to_string(remaining) + " remaining disaster leaves).\n";
+  }
+  const auto chosen = prompt(message, action, blind ? "" : "REPEAT", session);
+  const auto approved = chosen == "REPEAT" ? wallet::RecoveryUse::BlindRepeat : use;
+  return confirmed(signer, approved, tx, digest, tip, request);
 }
 
 void RecoveryConsole::confirm_destination(const std::string& network,

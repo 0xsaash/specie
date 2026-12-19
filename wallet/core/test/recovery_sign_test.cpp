@@ -187,13 +187,24 @@ void check_journal(const fs::path& dir) {
   passive[{0, 0}].set(unknown - DISASTER_LEAF_BEGIN);
   signer->adopt_bindings({}, passive);
   signer = open();
-  CHECK(signer->recovery_use() == RecoveryUse::Unverified && signer->resign(path) == signed_tx.sigs.front());
+  CHECK(signer->recovery_use() == RecoveryUse::BlindRepeat && signer->resign(path) == signed_tx.sigs.front());
   for (auto use : {RecoveryUse::First, RecoveryUse::Resume}) {
     const auto third = batch(20);
     CHECK(
-        refuses([&] { sign(third, TestOperator::approve(*signer, use, third, 6)); }, "RECOVERY_BLIND_REPEAT_REFUSED"));
+        refuses([&] { sign(third, TestOperator::approve(*signer, use, third, 6)); }, "RECOVERY_BLIND_REPEAT_REQUIRED"));
   }
   CHECK(signer->size() == 3 && signer->recovery_records_for(0, 0).leaves.count() == 4);
+  const auto third = batch(20);
+  const auto repeated = sign(third, TestOperator::approve(*signer, RecoveryUse::BlindRepeat, third, 6));
+  CHECK(repeated.sigs.size() == 2 && signer->size() == 4 && signer->recovery_records_for(0, 0).leaves.count() == 5);
+  CHECK(signer->recovery_use() == RecoveryUse::BlindRepeat);
+  signer = open();
+  CHECK(signer->recovery_use() == RecoveryUse::BlindRepeat);
+  for (auto use : {RecoveryUse::First, RecoveryUse::Resume}) {
+    const auto fourth = batch(25);
+    CHECK(refuses([&] { sign(fourth, TestOperator::approve(*signer, use, fourth, 7)); },
+                  "RECOVERY_BLIND_REPEAT_REQUIRED"));
+  }
 }
 }
 

@@ -21,7 +21,10 @@ public:
   RecoveryJournal(std::filesystem::path head, OwnerRoot destination, JournalSeed seed_for);
   void reconcile(const std::string& store);
   void verify(const std::string& store) const;
-  void commit(const std::string& store, const std::vector<uint8_t>& bytes, std::optional<RecoveryHash> new_coverage);
+  void commit(const std::string& store,
+              const std::vector<uint8_t>& bytes,
+              std::optional<RecoveryHash> new_coverage,
+              bool clear_coverage = false);
   const std::optional<RecoveryHash>& coverage() const { return state_.coverage; }
 
 private:

@@ -108,7 +108,7 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
   }
   if (state.recovery_destination) {
     const auto use = w.signer->recovery_use();
-    if (use == RecoveryUse::Unverified ||
+    if ((use != RecoveryUse::First && use != RecoveryUse::Resume) ||
         original_coverage != recovery_coverage(journal.recovery_leaves, journal.bindings))
       throw std::runtime_error("RECOVERY_JOURNAL_UNVERIFIED: handoff requires coverage of the last reservation");
     if (w.km->locate_owner(*state.recovery_destination))

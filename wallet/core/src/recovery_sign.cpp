@@ -70,7 +70,7 @@ RecoveryApproval RecoveryOperator::confirmed(const BindOnceSigner* signer,
                                              uint64_t tip,
                                              const RecoveryHash& request) {
   if (use == RecoveryUse::Unverified)
-    throw std::runtime_error("RECOVERY_BLIND_REPEAT_REFUSED: fresh signing requires verified coverage or first use");
+    throw std::runtime_error("RECOVERY_JOURNAL_UNVERIFIED: a durable recovery journal is required");
   return RecoveryApproval(signer, use, review_terms(tx, digest, tip), request);
 }
 
@@ -80,8 +80,8 @@ RecoveryUse BindOnceSigner::recovery_use() const {
     return RecoveryUse::Unverified;
   recovery_journal_->verify(store_path_);
   if (const auto& previous = recovery_journal_->coverage())
-    return *previous == recovery_coverage(recovery_leaves_, map_) ? RecoveryUse::Resume : RecoveryUse::Unverified;
-  return recovery_leaves_.empty() ? RecoveryUse::First : RecoveryUse::Unverified;
+    return *previous == recovery_coverage(recovery_leaves_, map_) ? RecoveryUse::Resume : RecoveryUse::BlindRepeat;
+  return recovery_leaves_.empty() ? RecoveryUse::First : RecoveryUse::BlindRepeat;
 }
 
 std::vector<uint8_t> BindOnceSigner::sign_bound_recovery(const Path& path) const {
@@ -130,8 +130,10 @@ SignedTx BindOnceSigner::sign_recovery_leaf(const Tx& tx,
   if (!recovery_destination_)
     throw std::runtime_error("RECOVERY_ONLY_REQUIRED: open a recovery-only wallet");
   const auto use = recovery_use();
-  if (use == RecoveryUse::Unverified || approval.use_ != use)
-    throw std::runtime_error("RECOVERY_BLIND_REPEAT_REFUSED: the last recovery reservation is not covered");
+  if (use == RecoveryUse::Unverified)
+    throw std::runtime_error("RECOVERY_JOURNAL_UNVERIFIED: a durable recovery journal is required");
+  if (approval.use_ != use && approval.use_ != RecoveryUse::BlindRepeat)
+    throw std::runtime_error("RECOVERY_BLIND_REPEAT_REQUIRED: confirm blind repeat on the operator terminal");
   if (km.locate_owner(*recovery_destination_))
     throw std::runtime_error("RECOVERY_DESTINATION_OWNED: choose an independent recovery destination");
   if (tx.version != 1 || tx.inputs.empty() || tx.inputs.size() > MAX_INPUTS || tx.outputs.empty() ||
@@ -202,9 +204,11 @@ SignedTx BindOnceSigner::sign_recovery_leaf(const Tx& tx,
     next_bindings.emplace(path, binding);
   }
   // From here an ambiguous failure disables this instance. The installation head selects the complete journal on reopen.
-  const auto coverage = recovery_coverage(next_leaves, next_bindings);
+  const bool blind_repeat = approval.use_ == RecoveryUse::BlindRepeat || use == RecoveryUse::BlindRepeat;
+  const std::optional<RecoveryHash> coverage =
+      blind_repeat ? std::nullopt : std::optional<RecoveryHash>(recovery_coverage(next_leaves, next_bindings));
   storage_failed_ = true;
-  persist_records(next_bindings, next_leaves, coverage);
+  persist_records(next_bindings, next_leaves, coverage, blind_repeat);
   map_.swap(next_bindings);
   recovery_leaves_.swap(next_leaves);
   storage_failed_ = false;

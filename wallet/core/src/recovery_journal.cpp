@@ -134,10 +134,13 @@ void RecoveryJournal::verify(const std::string& store) const {
     unverified();
 }
 
-void RecoveryJournal::commit(const std::string& store, const Bytes& bytes, std::optional<RecoveryHash> coverage) {
+void RecoveryJournal::commit(const std::string& store,
+                             const Bytes& bytes,
+                             std::optional<RecoveryHash> coverage,
+                             bool clear_coverage) {
   JournalLock lock(head_);
   verify(store);
-  Head next{sha256(bytes), coverage ? coverage : state_.coverage};
+  Head next{sha256(bytes), clear_coverage ? std::nullopt : (coverage ? coverage : state_.coverage)};
   atomic_write(store + ".next", bytes);
   write(next);
   publish_candidate(store);

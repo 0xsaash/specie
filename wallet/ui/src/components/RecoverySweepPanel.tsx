@@ -39,9 +39,9 @@ export function RecoverySweepPanel() {
         Quote an unsigned evacuation batch from a scanned wallet address to an <b>independently controlled receiving
         address</b> (from a fresh wallet with its own backed-up seed). Quoting allocates no one-time leaves and
         authorizes no spend. Signing requires running <span className="mono">specie-walletd --recovery-console</span> on
-        the operator terminal; if the latest recovery journal was lost, fresh signing is refused
-        (<span className="mono">RECOVERY_BLIND_REPEAT_REFUSED</span>) while recorded batches can still be replayed from
-        a passive backup.
+        the operator terminal. If an earlier recovery journal was lost, check recorded batches for exact replay first;
+        the console requires an explicit <span className="mono">REPEAT</span> confirmation acknowledging unseen-leaf
+        collision risk before drawing a fresh leaf from the remaining disaster band.
       </p>
 
       <div className="k" style={{ marginBottom: 6 }}>Source wallet address</div>

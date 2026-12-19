@@ -7,7 +7,7 @@
 
 namespace specie::wallet {
 class BindOnceSigner;
-enum class RecoveryUse { First, Resume, Unverified };
+enum class RecoveryUse { First, Resume, BlindRepeat, Unverified };
 
 // Only the bind-once signer can construct this after checking a durable recovery binding.
 // A native backend can build the authentication path directly for this exact digest and leaf.

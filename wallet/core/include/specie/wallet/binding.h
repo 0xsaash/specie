@@ -291,7 +291,8 @@ private:
   void persist() const;
   void persist_records(const std::map<Path, Binding>& bindings,
                        const RecoveryLeafMap& leaves,
-                       std::optional<RecoveryHash> coverage) const;
+                       std::optional<RecoveryHash> coverage,
+                       bool clear_coverage = false) const;
   void require_reconciled_recovery() const;
   const std::vector<uint8_t>* checked_cached_signature(const Path& path,
                                                        const Msg& digest,

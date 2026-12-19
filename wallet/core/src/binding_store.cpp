@@ -401,7 +401,8 @@ void BindOnceSigner::persist() const {
 
 void BindOnceSigner::persist_records(const std::map<Path, Binding>& bindings,
                                      const RecoveryLeafMap& leaves,
-                                     std::optional<RecoveryHash> new_coverage) const {
+                                     std::optional<RecoveryHash> new_coverage,
+                                     bool clear_coverage) const {
   if (store_path_.empty())
     return;
   std::vector<uint8_t> header(MAGIC, MAGIC + sizeof(MAGIC));
@@ -414,7 +415,7 @@ void BindOnceSigner::persist_records(const std::map<Path, Binding>& bindings,
   header.insert(header.end(), sealed.begin(), sealed.end());
   wallet_mac_append(header, seed_for_);
   if (recovery_journal_)
-    recovery_journal_->commit(store_path_, header, new_coverage);
+    recovery_journal_->commit(store_path_, header, new_coverage, clear_coverage);
   else
     atomic_write(store_path_, header);
 }

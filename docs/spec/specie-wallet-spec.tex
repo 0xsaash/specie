@@ -814,8 +814,8 @@ uniformly among the remaining indices, and durably commit the used bit, digest, 
 unsigned replay intent together before signing. This allocation MUST leave the ordinary cursor unchanged.
 Only an operator may confirm the first recovery of a seed. Verified resumption requires the original
 replacement installation's current write-ahead journal or a destination-bound transfer from a recovery
-installation that durably retired before exporting activation authority. A passive journal can supply exclusions and exact replay. It cannot establish complete coverage of the
-last reservation; fresh recovery signing after loss of the latest recovery journal MUST be refused.
+installation that durably retired before exporting activation authority. A passive journal can supply exclusions and exact replay, but cannot establish complete coverage of the
+last reservation. When the local recovery journal is missing or unusable, fresh recovery signing MUST be refused and only exact replay of recorded batches permitted. When a usable local recovery journal exists with incomplete prior recovery history, \texttt{FIRST} and \texttt{RESUME} MUST be refused; fresh recovery signing MAY proceed only after explicit operator confirmation (\texttt{REPEAT}) on the foreground recovery console acknowledging unseen-leaf collision risk over the remaining disaster band, and the installation MUST durably retain its unverified-history status across subsequent batches, restarts, and handoff checks (refusing verified recovery handoff).
 \end{walletrule}
 
 \begin{walletrule}[Single active signer per seed]\label{wr:multidevice}
@@ -874,8 +874,11 @@ follows three distinct paths:
   independently controlled destination on a fresh seed, keeping ordinary and end-of-life signing disabled.
   Import any passive backup for exact replay of recorded batches, exclusions and conflict freezes, and
   evacuate remaining funds strictly through the disaster-recovery band (Rule~\ref{wr:cursor}). If the
-  recovery installation's latest reservation journal is lost, refuse fresh recovery signing and permit
-  only exact replay of backed-up batches.
+  local recovery journal is missing or unusable, refuse fresh recovery signing and permit only exact
+  replay of backed-up batches. If prior recovery history exists without verified journal coverage,
+  refuse \texttt{FIRST}, \texttt{RESUME}, and verified recovery handoff; fresh draws require explicit
+  operator \texttt{REPEAT} confirmation on the foreground recovery console and preserve unverified-history
+  status durably.
 \item \emph{Explicit sole-device reclaim (Tier 2).} When no active sibling installation or foreign range
   claim exists and the operator explicitly confirms sole ownership, treat ordinary restore as hazardous:
   \begin{enumerate}[label=(\roman*),nosep,leftmargin=2.0em]

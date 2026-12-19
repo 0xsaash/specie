@@ -379,7 +379,10 @@ batch. Use the code shown on that terminal to record your decision.
 - Choose `REPEAT` in the review if an earlier recovery may have been
   interrupted. It acknowledges a potentially missing reservation. When
   `account_recovery_observed` is true, the review requires that answer even
-  if this source's count is zero. The signing command refuses a blind repeat.
+  if this source's count is zero. On `signrecoverysweep`, `FIRST` and `RESUME`
+  are refused without verified local journal coverage; fresh signing requires
+  explicit `REPEAT` confirmation on `--recovery-console` and durably retains
+  blind-repeat status across later batches, restarts, and handoff checks.
 
 Any other answer cancels. The wallet also cancels on lock or after 90 seconds.
 After confirmation it checks the quote again. A changed batch requires a new
@@ -409,11 +412,19 @@ reservation exists and delivery still needs checking. Retrying the same
 source, destination and quote ID returns that receipt. Check the transaction in `recorded_payments` with `previewrecoverysweep`.
 Use `rebroadcast` for eligible exact replay.
 
-If a recovery device dies mid-sweep and its latest journal is lost, the
-wallet refuses fresh signing with `RECOVERY_BLIND_REPEAT_REFUSED`. Choose
-`REPEAT` if the signing prompt asks for the device's history. A passive
-copy can supply known batches for exact replay. It cannot establish the
-latest reservation.
+If the local recovery journal itself is missing or unusable, the wallet refuses
+all fresh signing with `RECOVERY_JOURNAL_UNVERIFIED` and permits only exact
+replay of recorded batches. If a usable recovery-only installation has prior
+disaster-recovery evidence without matching local coverage (for example after an
+earlier recovery device died mid-sweep), the wallet refuses `FIRST` and `RESUME`
+with `RECOVERY_BLIND_REPEAT_REQUIRED`. Import any surviving passive backup and
+replay eligible recorded batches with `rebroadcast` first. To sweep remaining
+unbatched coins, confirm `REPEAT` on the `--recovery-console` foreground
+terminal after reviewing the remaining disaster-band leaf count and collision
+warning; the signer excludes every known on-chain, mempool, and backup disaster
+leaf, draws uniformly from the remaining disaster band, records the new
+reservation before signing, and durably preserves blind-repeat status so later
+batches also require `REPEAT` and verified recovery handoff stays refused.
 Restoring both the operating system's installation record and the wallet
 directory from an old snapshot also loses that evidence. Treat that situation
 as an interrupted recovery.

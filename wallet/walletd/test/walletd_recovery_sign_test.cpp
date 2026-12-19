@@ -126,9 +126,15 @@ void exercise(const sfs::path& base) {
     return args({sources[index], destination, q["quote_id"]});
   };
   const auto first = quoted(b, 0);
-  Check(refusal([&] { prompt(b, "signrecoverysweep", first, "REPEAT", check_destination); },
-                "RECOVERY_BLIND_REPEAT_REFUSED"),
-        "explicit blind repeat is refused");
+  Check(refusal(
+            [&] {
+              auto task = std::async(std::launch::async, [&] { return invoke(b, "signrecoverysweep", first); });
+              check_destination(tty.prompt());
+              tty.answer("cancel\n");
+              return task.get();
+            },
+            "RECOVERY_REVIEW_DECLINED"),
+        "declining the recovery terminal prompt cancels without signing");
   Check(
       refusal(
           [&] { prompt(b, "signrecoverysweep", first, "FIRST", [&](const std::string&) { chain.rate = 4'000'000; }); },
@@ -258,10 +264,21 @@ void exercise(const sfs::path& base) {
     ++*observed.inputs[0].leaf_index;
   chain.pending = {observed};
   const auto last = quoted(c, 3);
-  Check(refusal([&] { invoke(c, "signrecoverysweep", last); }, "RECOVERY_BLIND_REPEAT_REFUSED"),
-        "an unexplained disaster index on another account address prevents a fresh draw");
-  Check(c.ctx.signer->size() == 3 && c.ctx.signer->recovery_use() == RecoveryUse::Unverified,
-        "mempool evidence is durably excluded");
+  Check(c.ctx.signer->size() == 3 && c.ctx.signer->recovery_use() == RecoveryUse::BlindRepeat,
+        "an unexplained disaster index on another address requires explicit blind-repeat confirmation");
+  Check(refusal([&] { prompt(c, "signrecoverysweep", last, "RESUME", check_destination); }, "RECOVERY_REVIEW_DECLINED"),
+        "RESUME is refused once unexplained disaster-band evidence appears");
+  const auto repeated = prompt(c, "signrecoverysweep", last, "REPEAT", [&](const std::string& text) {
+    check_destination(text);
+    Check(text.find("WARNING: prior disaster-recovery evidence exists") != std::string::npos &&
+              text.find("collision risk") != std::string::npos,
+          "blind-repeat prompt displays the unseen-leaf collision warning");
+  });
+  Check(repeated["status"].get_str() == "broadcast" && c.ctx.signer->size() == 4 &&
+            c.ctx.signer->recovery_use() == RecoveryUse::BlindRepeat,
+        "explicit REPEAT on the operator console signs a fresh batch and preserves blind-repeat status");
+  Check(refusal([&] { invoke(c, "previewhandoff", args({std::string(32, '8')})); }, "RECOVERY_JOURNAL_UNVERIFIED"),
+        "a blind-repeat installation cannot hand off as a verified recovery journal");
   chain.pending.clear();
   const auto head = c.ctx.installation_device->recovery_head;
   const auto leaves = c.ctx.signer->recovery_records_for(0, 1).leaves;
@@ -277,8 +294,11 @@ void exercise(const sfs::path& base) {
   c.tracker.disconnect_block(disconnected.height);
   if (!c.unlock())
     throw std::runtime_error("could not reopen with a locked-time observation");
-  Check(c.ctx.signer->recovery_records_for(0, 1).leaves.test(index),
-        "unlock persists an observed leaf even after its block was disconnected while locked");
+  Check(c.ctx.signer->recovery_use() == RecoveryUse::BlindRepeat &&
+            c.ctx.signer->recovery_records_for(0, 1).leaves.test(index),
+        "restart preserves blind-repeat status and persists an observed leaf after block disconnect");
+  Check(refusal([&] { invoke(c, "previewhandoff", args({std::string(32, '8')})); }, "RECOVERY_JOURNAL_UNVERIFIED"),
+        "handoff stays refused across restart after a blind-repeat draw");
 
   c.lock();
   Check(sfs::remove(head), "removed the activated receiver's recovery head");
