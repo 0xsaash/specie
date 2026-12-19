@@ -213,6 +213,7 @@ add_library(
   ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/util/hasher.cpp
   ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/merkleblock.cpp
   ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/node/warnings.cpp
+  ${PROJECT_SOURCE_DIR}/node/src/bitcoin_shell/validationinterface.cpp
   ${PROJECT_SOURCE_DIR}/node/src/p2p/shim/net_feature_stubs.cpp
   ${PROJECT_SOURCE_DIR}/node/src/p2p/shim/node/txreconciliation_shim.cpp
   ${PROJECT_SOURCE_DIR}/node/src/chainstate/translation_shim.cpp)

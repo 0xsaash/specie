@@ -49,6 +49,7 @@
 #include <mempool/release_mempool.hpp>
 #include <mempool/release_admission.hpp>
 #include <node/fee_assembly.hpp>
+#include <node/frontier_follower.hpp>
 
 #include <span>
 
@@ -301,6 +302,14 @@ public:
   bool Proving() const { return m_prove; }
   void SetServeMembership(bool v) { m_serve_membership = v; }
   FrontierFollower* Frontier() { return m_frontier.get(); }
+  // Serves a frontier membership proof and the active-chain block hash at that height under one
+  // cs_main acquisition (outer cs_main -> inner FrontierFollower::m_mtx, matching DriveFrontier),
+  // so a concurrent reorg cannot pair a proof from one branch with a blockhash from another.
+  bool ServeMembershipProof(const uint8_t* commitment48,
+                            FrontierFollower::ProofOutcome& outcome_out,
+                            specie::ledger::MembershipProof& proof_out,
+                            int64_t& height_out,
+                            std::string& blockhash_hex_out) const;
   void SetServeHistory(bool v) { m_serve_history = v; }
   HistoryService* History() { return m_history.get(); }
   int32_t VerifyHistoryReceiptForTip(specie::consensus::fold::HistoryReceiptVerifier& v,
@@ -735,22 +744,33 @@ public:
     std::array<uint8_t, 32> anchored_id{};
     std::array<uint8_t, 32> btc_txid{};
   };
-  struct ClearOutcome {
-    bool cleared;
-    bool had_conflict;
-    uint64_t latched_height;
-    bool storage_error;
-    size_t remaining{0};
+  enum class ConflictRecordResult {
+    Recorded,
+    Duplicate,
+    PersistFailed,
+    CapacityFull,
+    NotConflicting,
   };
-  void RecordAnchorConflict(const AnchorConflict& c);
-  bool RecordAnchorConflictIfStillConflicting(uint64_t height,
-                                              const specie::anchor::AnchorId& anchored_id,
-                                              const uint256& btc_txid,
-                                              const uint256& btc_block_hash,
-                                              int min_confs);
+  struct ClearOutcome {
+    bool cleared{false};
+    bool had_conflict{false};
+    uint64_t latched_height{0};
+    bool storage_error{false};
+    size_t remaining{0};
+    bool multiple_conflicts{false};
+  };
+  ConflictRecordResult RecordAnchorConflict(const AnchorConflict& c);
+  ConflictRecordResult RecordAnchorConflictIfStillConflicting(uint64_t height,
+                                                              const specie::anchor::AnchorId& anchored_id,
+                                                              const uint256& btc_txid,
+                                                              const uint256& btc_block_hash,
+                                                              int min_confs);
+  bool HasUnpersistedAnchorConflict() const;
   std::optional<AnchorConflict> GetAnchorConflict() const;
   std::vector<AnchorConflict> GetAnchorConflicts() const;
-  ClearOutcome ClearAnchorConflict(std::optional<uint64_t> only_if_height = std::nullopt);
+  ClearOutcome ClearAnchorConflict(std::optional<uint64_t> only_if_height = std::nullopt,
+                                   std::optional<std::array<uint8_t, 32>> only_if_btc_txid = std::nullopt,
+                                   std::optional<std::array<uint8_t, 32>> only_if_anchored_id = std::nullopt);
 
   void ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoint,
                                int64_t checkpoint_height,
@@ -781,14 +801,14 @@ private:
   friend struct BridgePositionTestAccess;
 
   uint64_t BaseFeeTarget() const;
-  void RestorePersistedBtcSpvLocked();
+  bool RestorePersistedBtcSpvLocked() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void UpdateFloorBackingLocked();
   FloorRaiseResult RaiseFinalityFloorLocked(uint64_t height,
                                             const specie::anchor::AnchorId& expected_id,
                                             const std::optional<int64_t>& btc_block_height,
                                             const std::optional<uint256>& btc_block_hash,
                                             const std::optional<uint256>& btc_txid,
-                                            int min_confs);
+                                            int min_confs) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   std::unique_ptr<specie::chainstate::ChainParams> m_owned_params;
   const specie::chainstate::ChainParams& m_params;
@@ -903,6 +923,7 @@ private:
   std::unique_ptr<specie::storage::BlockDB> m_db;
   mutable std::mutex m_anchor_conflict_mu;
   std::vector<AnchorConflict> m_anchor_conflicts;
+  bool m_anchor_conflict_unpersisted{false};
   bool m_floor_has_btc_anchor{false};
   int64_t m_floor_btc_block_height{0};
   uint256 m_floor_btc_block_hash{};
@@ -969,7 +990,8 @@ private:
                                          const CoinbaseSplit& split = {}) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   // spec: rule:aggproof
-  AggVerdict AggproofVerdict(const ::CBlockIndex* block, bool erase_bad = false) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  AggVerdict AggproofVerdict(const ::CBlockIndex* block, bool erase_bad = false, bool adopt = true)
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   const ::CBlockIndex* m_agg_active GUARDED_BY(::cs_main){nullptr};
   const ::CBlockIndex* m_agg_acquiring GUARDED_BY(::cs_main){nullptr};

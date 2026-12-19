@@ -42,6 +42,8 @@
 #include <storage/block_db.hpp>
 #include "util/mempool_fixture.hpp"
 #include <consensus/mmr.hpp>
+#include <consensus/state_tree.hpp>
+#include <crypto/sha256.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -3095,6 +3097,416 @@ BOOST_AUTO_TEST_CASE(failed_tip_rollback_refuses_to_disconnect_at_or_below_final
                         "ActivateBestChain must refuse rolling back a FAILED tip at/below finality floor");
     BOOST_CHECK_MESSAGE(node.Chainstate().HadFatalError(), "refusal must latch fatal error");
     BOOST_CHECK_EQUAL(node.Chainstate().GetChainHeight(), 3);
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(corrupt_ancestor_body_on_disk_does_not_condemn_valid_descendant) {
+  using Outcome = specie::chainstate::BlockSubmitOutcome;
+  const sfs::path dir = sfs::temp_directory_path() / "specie-corrupt-ancestor-ring";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 0x55;
+
+  std::vector<uint8_t> b3_bytes;
+  uint256 b3_hash;
+  FlatFilePos b1_pos;
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE(node.Startup());
+    WITH_LOCK(::cs_main, node.Chainstate().TestSetSkipPoWChecks(true));
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(1), owner}}));
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(2), owner}}));
+    BOOST_REQUIRE_EQUAL(node.Height(), 2);
+
+    const auto tmpl = node.AssembleTemplateBlockBytes(owner);
+    BOOST_REQUIRE(tmpl.has_value());
+    b3_bytes = *tmpl;
+    CBlockHeader h3;
+    BOOST_REQUIRE(h3.Deserialize(b3_bytes.data(), CBlockHeader::HEADER_SIZE));
+    b3_hash = h3.GetHash();
+
+    LOCK(::cs_main);
+    const ::CBlockIndex* b1 = node.Chainstate().GetBlockAtHeight(1);
+    BOOST_REQUIRE(b1 != nullptr);
+    b1_pos = b1->GetBlockPos();
+    BOOST_REQUIRE(!b1_pos.IsNull());
+  }
+
+  // Forge block 1's stored body in-place while recomputing BodyStore's trailing SHA-256 frame
+  // hash so ReadBody and DeserializeBlockBody both succeed, leaving only payloadRoot mismatched.
+  {
+    const sfs::path blk = dir / "blocks" / "blk00000.dat";
+    std::fstream f(blk, std::ios::in | std::ios::out | std::ios::binary);
+    BOOST_REQUIRE(f.is_open());
+    f.seekg(static_cast<std::streamoff>(b1_pos.nPos));
+    uint8_t hdr[8]{};
+    f.read(reinterpret_cast<char*>(hdr), 8);
+    BOOST_REQUIRE(f.good());
+    const uint32_t len = static_cast<uint32_t>(hdr[4]) | (static_cast<uint32_t>(hdr[5]) << 8) |
+                         (static_cast<uint32_t>(hdr[6]) << 16) | (static_cast<uint32_t>(hdr[7]) << 24);
+    std::vector<uint8_t> payload(len);
+    f.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(len));
+    BOOST_REQUIRE(f.good());
+    specie::tx::BlockBody bb;
+    BOOST_REQUIRE(specie::tx::DeserializeBlockBody(payload, bb));
+    BOOST_REQUIRE(!bb.coinbase.empty());
+    bb.coinbase[0].owner[0] ^= 0x01;
+    const std::vector<uint8_t> forged = specie::tx::SerializeBlockBody(bb);
+    BOOST_REQUIRE_EQUAL(forged.size(), payload.size());
+    std::array<uint8_t, 32> trailing{};
+    CSHA256().Write(forged.data(), forged.size()).Finalize(trailing.data());
+    f.seekp(static_cast<std::streamoff>(b1_pos.nPos + 8));
+    f.write(reinterpret_cast<const char*>(forged.data()), static_cast<std::streamsize>(forged.size()));
+    f.write(reinterpret_cast<const char*>(trailing.data()), static_cast<std::streamsize>(trailing.size()));
+    f.flush();
+    BOOST_REQUIRE(f.good());
+  }
+
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE(node.Startup());
+    WITH_LOCK(::cs_main, node.Chainstate().TestSetSkipPoWChecks(true));
+    const Outcome out = node.SubmitBlock(b3_bytes);
+    BOOST_CHECK_MESSAGE(out == Outcome::SYSTEM_ERROR,
+                        "corrupt ancestor body must fail as SYSTEM_ERROR, not INVALID; got " << static_cast<int>(out));
+    LOCK(::cs_main);
+    BOOST_CHECK_MESSAGE(!node.Chainstate().IsPreIndexRejected(b3_hash),
+                        "valid descendant must not be durably rejected due to local ancestor corruption");
+    const ::CBlockIndex* b3i = node.Chainstate().LookupBlockIndex(b3_hash);
+    BOOST_CHECK_MESSAGE(!b3i || !(b3i->nStatus & (BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD)),
+                        "valid descendant must not be marked FAILED");
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(serve_membership_proof_pairs_proof_and_blockhash_atomically) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-atomic-membership-serve";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+  const int MAT = params->GetConsensus().nCoinbaseMaturity;
+  const int TIP_H = MAT + LAG + 2;
+
+  specie::node::NodeContext node(*params, dir);
+  node.SetServeMembership(true);
+  BOOST_REQUIRE(node.Startup());
+
+  std::vector<specie::tx::Word> coinbase_commits;
+  for (int h = 1; h <= TIP_H; ++h) {
+    specie::tx::Word owner{};
+    owner[0] = static_cast<uint8_t>(h);
+    const uint64_t amt = specie::tx::Emission(static_cast<uint64_t>(h));
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{amt, owner}}));
+    specie::tx::Word c{};
+    BOOST_REQUIRE(specie::tx::CoinbaseCommitment(static_cast<uint64_t>(h), 0, amt, owner, c));
+    coinbase_commits.push_back(c);
+  }
+  BOOST_REQUIRE_EQUAL(node.Height(), TIP_H);
+  BOOST_REQUIRE(node.Frontier() != nullptr);
+  BOOST_REQUIRE_EQUAL(node.Frontier()->Height(), MAT + 2);
+
+  auto fold_proof = [](const specie::ledger::MembershipProof& p) {
+    specie_core::W12 cur = specie::ledger::WordFromBytes(p.leaf.data());
+    for (size_t l = 0; l < p.siblings.size(); ++l) {
+      const specie_core::W12 s = specie::ledger::WordFromBytes(p.siblings[l].data());
+      cur = ((p.index >> l) & 1u) ? specie_core::h2(s, cur) : specie_core::h2(cur, s);
+    }
+    return cur;
+  };
+
+  // Single-threaded baseline: height-1 coinbase matures at height 1 + MAT and is live at frontier MAT + 2.
+  {
+    specie::node::FrontierFollower::ProofOutcome outcome{};
+    specie::ledger::MembershipProof proof;
+    int64_t height = -1;
+    std::string bh;
+    BOOST_REQUIRE(node.ServeMembershipProof(coinbase_commits[0].data(), outcome, proof, height, bh));
+    BOOST_REQUIRE(outcome == specie::node::FrontierFollower::ProofOutcome::Ok);
+    BOOST_REQUIRE_EQUAL(height, MAT + 2);
+    BOOST_REQUIRE(proof.present);
+    const auto parsed = uint256::FromHex(bh);
+    BOOST_REQUIRE(parsed.has_value());
+    specie_core::W12 hdr_root{};
+    {
+      LOCK(::cs_main);
+      const ::CBlockIndex* bi = node.Chainstate().LookupBlockIndex(*parsed);
+      BOOST_REQUIRE(bi != nullptr);
+      BOOST_CHECK_EQUAL(bi->nHeight, height);
+      hdr_root = specie::ledger::WordFromBytes(bi->stateRoot.begin());
+    }
+    BOOST_CHECK(fold_proof(proof) == hdr_root);
+  }
+
+  // Concurrent flap: while one thread invalidates and reconsiders tips above the frontier, every
+  // served (proof, height, blockhash) must fold to that exact blockhash's stateRoot.
+  const auto tip_hex = node.BestBlockHashHex();
+  const auto tip_hash = uint256::FromHex(tip_hex);
+  BOOST_REQUIRE(tip_hash.has_value());
+  std::atomic<bool> stop{false};
+  std::atomic<int> mismatches{0};
+  std::atomic<int> ok_reads{0};
+  std::thread reader([&] {
+    while (!stop.load(std::memory_order_relaxed)) {
+      specie::node::FrontierFollower::ProofOutcome outcome{};
+      specie::ledger::MembershipProof proof;
+      int64_t height = -1;
+      std::string bh;
+      if (!node.ServeMembershipProof(coinbase_commits[0].data(), outcome, proof, height, bh))
+        continue;
+      if (outcome != specie::node::FrontierFollower::ProofOutcome::Ok)
+        continue;
+      const auto parsed = uint256::FromHex(bh);
+      if (!parsed.has_value()) {
+        ++mismatches;
+        continue;
+      }
+      specie_core::W12 hdr_root{};
+      bool found = false;
+      int bh_height = -1;
+      {
+        LOCK(::cs_main);
+        const ::CBlockIndex* bi = node.Chainstate().LookupBlockIndex(*parsed);
+        if (bi) {
+          found = true;
+          bh_height = bi->nHeight;
+          hdr_root = specie::ledger::WordFromBytes(bi->stateRoot.begin());
+        }
+      }
+      if (!found || bh_height != height || (proof.present && !(fold_proof(proof) == hdr_root))) {
+        ++mismatches;
+      }
+      ++ok_reads;
+    }
+  });
+  for (int i = 0; i < 20; ++i) {
+    BOOST_REQUIRE(node.InvalidateBlock(*tip_hash));
+    BOOST_REQUIRE(node.ReconsiderBlock(*tip_hash));
+  }
+  stop.store(true, std::memory_order_relaxed);
+  reader.join();
+
+  BOOST_CHECK_GT(ok_reads.load(), 0);
+  BOOST_CHECK_EQUAL(mismatches.load(), 0);
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(detected_coin_state_tear_persists_marker_and_refuses_plain_restart) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-torn-marker-restart";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::tx::Word owner{};
+  owner[0] = 0x61;
+
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE(node.Startup());
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(1), owner}}));
+    BOOST_REQUIRE(node.ConnectCoinbaseBlock({{specie::tx::Emission(2), owner}}));
+    BOOST_REQUIRE(node.Db().WriteCoinStateTorn("state-root mismatch"));
+    BOOST_CHECK(node.Db().HasCoinStateTorn());
+  }
+
+  // A plain restart (without -checkstatedb) must refuse once a coin-state tear was recorded.
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_CHECK_MESSAGE(!node.Startup(),
+                        "plain restart must refuse to resume when a coin-state tear marker is persisted");
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(spv_header_reload_refuses_iterator_error_and_malformed_record) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-spv-reload-errors";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+
+  const uint32_t kEasyBits = 0x2000ffff;
+  arith_uint256 t;
+  t.SetCompact(kEasyBits);
+  const uint256 pl = ArithToUint256(t);
+  auto mine_btc = [&](const uint256& prev, uint32_t tm, uint64_t salt) {
+    specie::spv::BtcHeader h;
+    h.version = 0x20000000;
+    h.hashPrev = prev;
+    h.merkleRoot = ArithToUint256(arith_uint256{salt});
+    h.time = tm;
+    h.bits = kEasyBits;
+    while (!specie::spv::CheckHeaderPoW(h, pl))
+      ++h.nonce;
+    return h;
+  };
+  const auto cp = mine_btc(uint256{}, 1000000, 1);
+  const auto b1 = mine_btc(cp.Hash(), 1000600, 2);
+
+  // Subcase 1: iterator read error sets complete=false and makes ConfigureBtcAnchorChain refuse.
+  {
+    const sfs::path d1 = dir / "iter_err";
+    specie::node::NodeContext node(*params, d1);
+    BOOST_REQUIRE(node.Startup());
+    node.ConfigureBtcAnchorChain(cp, 0, specie::spv::SpvChainParams{pl, 2016});
+    BOOST_REQUIRE_EQUAL(node.SubmitBtcHeaders({b1}), 1);
+
+    node.Db().TestSetIteratorReadFail(true);
+    std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> recs;
+    bool complete = true;
+    node.Db().ReadBtcSpvHeaders(recs, &complete);
+    BOOST_CHECK_MESSAGE(!complete, "ReadBtcSpvHeaders must report complete=false on iterator error");
+    BOOST_CHECK_THROW(node.ConfigureBtcAnchorChain(cp, 0, specie::spv::SpvChainParams{pl, 2016}), std::runtime_error);
+    BOOST_CHECK(!node.BtcAnchorChainConfigured());
+    node.Db().TestSetIteratorReadFail(false);
+  }
+
+  // Subcase 2: hash-mismatched persisted SPV header causes Startup() with configured chain to fail.
+  {
+    const sfs::path d2 = dir / "bad_rec";
+    {
+      specie::node::NodeContext node(*params, d2);
+      BOOST_REQUIRE(node.Startup());
+      specie::storage::BlockDB::BtcSpvHeaderRecord bad;
+      bad.height = 1;
+      bad.hash.fill(0xee);  // does not match b1.Hash()
+      const auto raw = specie::spv::BtcHeaderToBytes(b1);
+      BOOST_REQUIRE_EQUAL(raw.size(), 80u);
+      std::memcpy(bad.header.data(), raw.data(), 80);
+      BOOST_REQUIRE(node.Db().WriteBtcSpvHeaders({bad}));
+    }
+    {
+      specie::node::NodeContext node(*params, d2);
+      node.ConfigureBtcAnchorChain(cp, 0, specie::spv::SpvChainParams{pl, 2016});
+      BOOST_CHECK_MESSAGE(!node.Startup(), "Startup must refuse when persisted SPV header fails hash binding");
+    }
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(anchor_conflict_persist_retry_and_deterministic_cap) {
+  using CR = specie::node::NodeContext::ConflictRecordResult;
+  const sfs::path dir = sfs::temp_directory_path() / "specie-conflict-cap-and-persist";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+
+  // 1. Persist failure returns PersistFailed, sets unpersisted flag, and retries on duplicate submit.
+  {
+    specie::node::NodeContext node(*params, dir / "persist_retry");
+    BOOST_REQUIRE(node.Startup());
+    specie::node::NodeContext::AnchorConflict c;
+    c.height = 12;
+    c.our_id.fill(0x11);
+    c.anchored_id.fill(0x22);
+    c.btc_txid.fill(0x33);
+
+    node.Db().TestSetFailWrites(true);
+    BOOST_CHECK(node.RecordAnchorConflict(c) == CR::PersistFailed);
+    BOOST_CHECK(node.HasUnpersistedAnchorConflict());
+    node.Db().TestSetFailWrites(false);
+
+    BOOST_CHECK(node.RecordAnchorConflict(c) == CR::Duplicate);
+    BOOST_CHECK(!node.HasUnpersistedAnchorConflict());
+    std::vector<specie::storage::BlockDB::AnchorConflictRecord> stored;
+    BOOST_REQUIRE(node.Db().ReadAnchorConflicts(stored));
+    BOOST_REQUIRE_EQUAL(stored.size(), 1u);
+    BOOST_CHECK_EQUAL(stored[0].height, 12u);
+  }
+
+  // 2. Bounded 256-entry set: kept in canonical order, never evicts a latched alert, and reports
+  //    CapacityFull for any conflict past the cap.
+  {
+    specie::node::NodeContext asc(*params, dir / "cap_asc");
+    specie::node::NodeContext desc(*params, dir / "cap_desc");
+    BOOST_REQUIRE(asc.Startup());
+    BOOST_REQUIRE(desc.Startup());
+
+    auto make_c = [](uint64_t h) {
+      specie::node::NodeContext::AnchorConflict c;
+      c.height = h;
+      c.our_id.fill(0x01);
+      c.anchored_id.fill(0x02);
+      c.btc_txid[0] = static_cast<uint8_t>(h & 0xff);
+      c.btc_txid[1] = static_cast<uint8_t>((h >> 8) & 0xff);
+      return c;
+    };
+    for (uint64_t h = 100; h < 360; ++h)
+      (void)asc.RecordAnchorConflict(make_c(h));
+    for (uint64_t h = 359; h >= 100; --h)
+      (void)desc.RecordAnchorConflict(make_c(h));
+
+    const auto va = asc.GetAnchorConflicts();
+    const auto vd = desc.GetAnchorConflicts();
+    BOOST_REQUIRE_EQUAL(va.size(), 256u);
+    BOOST_REQUIRE_EQUAL(vd.size(), 256u);
+    for (size_t i = 0; i < 256u; ++i) {
+      BOOST_CHECK_EQUAL(va[i].height, 100u + i);  // first 256 arrivals: 100..355
+      BOOST_CHECK_EQUAL(vd[i].height, 104u + i);  // first 256 arrivals: 359..104, sorted
+    }
+
+    // Higher-height conflict past the cap must report CapacityFull and not enter the set.
+    BOOST_CHECK(asc.RecordAnchorConflict(make_c(999)) == CR::CapacityFull);
+    BOOST_CHECK_EQUAL(asc.GetAnchorConflicts().back().height, 355u);
+
+    // A lower-height conflict is refused too: no latched alert is dropped without an ack.
+    BOOST_CHECK(asc.RecordAnchorConflict(make_c(5)) == CR::CapacityFull);
+    BOOST_CHECK_EQUAL(asc.GetAnchorConflicts().front().height, 100u);
+    BOOST_CHECK_EQUAL(asc.GetAnchorConflicts().back().height, 355u);
+  }
+  sfs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(clear_anchor_conflict_refuses_ambiguity_and_disambiguates_by_txid_and_id) {
+  const sfs::path dir = sfs::temp_directory_path() / "specie-clear-disambiguate";
+  sfs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  specie::node::NodeContext node(*params, dir);
+  BOOST_REQUIRE(node.Startup());
+
+  auto make_c = [](uint64_t h, uint8_t tx_tag, uint8_t id_tag) {
+    specie::node::NodeContext::AnchorConflict c;
+    c.height = h;
+    c.our_id.fill(0x10);
+    c.anchored_id.fill(id_tag);
+    c.btc_txid.fill(tx_tag);
+    return c;
+  };
+  const auto c1 = make_c(4, 0xaa, 0x21);
+  const auto c2a = make_c(4, 0xbb, 0x22);
+  const auto c2b = make_c(4, 0xbb, 0x23);
+  BOOST_REQUIRE(node.RecordAnchorConflict(c1) == specie::node::NodeContext::ConflictRecordResult::Recorded);
+  BOOST_REQUIRE(node.RecordAnchorConflict(c2a) == specie::node::NodeContext::ConflictRecordResult::Recorded);
+  BOOST_REQUIRE(node.RecordAnchorConflict(c2b) == specie::node::NodeContext::ConflictRecordResult::Recorded);
+  BOOST_REQUIRE_EQUAL(node.GetAnchorConflicts().size(), 3u);
+
+  // Bare clear and height-only clear must refuse atomically while multiple conflicts match.
+  {
+    const auto oc = node.ClearAnchorConflict();
+    BOOST_CHECK(!oc.cleared && oc.multiple_conflicts && oc.remaining == 3u);
+  }
+  {
+    const auto oc = node.ClearAnchorConflict(4);
+    BOOST_CHECK(!oc.cleared && oc.multiple_conflicts && oc.remaining == 3u);
+  }
+  // Height + btc_txid still ambiguous when two outputs in the same tx conflict at height 4.
+  {
+    const auto oc = node.ClearAnchorConflict(4, c2a.btc_txid);
+    BOOST_CHECK(!oc.cleared && oc.multiple_conflicts && oc.remaining == 3u);
+  }
+  // Unique (height, btc_txid) clears only c1.
+  {
+    const auto oc = node.ClearAnchorConflict(4, c1.btc_txid);
+    BOOST_CHECK(oc.cleared && !oc.multiple_conflicts && oc.remaining == 2u);
+  }
+  // Unique (height, btc_txid, anchored_id) clears only c2b, leaving c2a latched.
+  {
+    const auto oc = node.ClearAnchorConflict(4, c2b.btc_txid, c2b.anchored_id);
+    BOOST_CHECK(oc.cleared && !oc.multiple_conflicts && oc.remaining == 1u);
+    const auto rem = node.GetAnchorConflict();
+    BOOST_REQUIRE(rem.has_value());
+    BOOST_CHECK(rem->anchored_id == c2a.anchored_id);
+  }
+  // With exactly one conflict left, bare clear succeeds.
+  {
+    const auto oc = node.ClearAnchorConflict();
+    BOOST_CHECK(oc.cleared && !oc.multiple_conflicts && oc.remaining == 0u);
   }
   sfs::remove_all(dir);
 }

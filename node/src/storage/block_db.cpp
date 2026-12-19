@@ -42,6 +42,9 @@ std::string FinalityFloorKey() {
 std::string AnchorConflictKey() {
   return std::string("AC");
 }
+std::string CoinStateTornKey() {
+  return std::string("CT");
+}
 std::string BtcSpvHeaderKey(uint64_t height, std::span<const uint8_t> hash32) {
   std::string k(1, 'S');
   for (int i = 7; i >= 0; --i)
@@ -549,6 +552,35 @@ bool BlockDB::EraseAnchorConflict() {
   return true;
 }
 
+bool BlockDB::WriteCoinStateTorn(const std::string& reason) {
+  Bytes v(reason.begin(), reason.end());
+  if (v.empty())
+    v.push_back(0x01);
+  try {
+    if (m_test_fail_writes)
+      throw dbwrapper_error("BlockDB: injected coin-state-torn write failure (test)");
+    m_impl->db.Write(CoinStateTornKey(), v, true);
+  } catch (const dbwrapper_error&) {
+    return false;
+  }
+  return true;
+}
+
+bool BlockDB::HasCoinStateTorn() const {
+  return m_impl->db.Exists(CoinStateTornKey());
+}
+
+bool BlockDB::ReadCoinStateTorn(std::string& reason_out) const {
+  reason_out.clear();
+  if (!m_impl->db.Exists(CoinStateTornKey()))
+    return false;
+  Bytes v;
+  if (m_impl->db.Read(CoinStateTornKey(), v) && !(v.size() == 1 && v[0] == 0x01)) {
+    reason_out.assign(reinterpret_cast<const char*>(v.data()), v.size());
+  }
+  return true;
+}
+
 bool BlockDB::WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers) {
   if (headers.empty())
     return true;
@@ -568,21 +600,29 @@ bool BlockDB::WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers)
   return true;
 }
 
-void BlockDB::ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const {
+void BlockDB::ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out, bool* complete) const {
   out.clear();
+  if (complete)
+    *complete = true;
   std::unique_ptr<CDBIterator> it(m_impl->db.NewIterator());
   std::string start(1, 'S');
   start.append(8 + 32, '\0');
   it->Seek(start);
   for (; it->Valid(); it->Next()) {
     std::string k;
-    if (!it->GetKey(k))
+    if (!it->GetKey(k)) {
+      if (complete)
+        *complete = false;
       continue;
+    }
     if (k.size() != 1 + 8 + 32 || k[0] != 'S')
       break;
     Bytes v;
-    if (!it->GetValue(v) || v.size() != 80)
+    if (!it->GetValue(v) || v.size() != 80) {
+      if (complete)
+        *complete = false;
       continue;
+    }
     BtcSpvHeaderRecord rec;
     uint64_t h = 0;
     for (int i = 0; i < 8; ++i)
@@ -591,6 +631,10 @@ void BlockDB::ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const {
     std::memcpy(rec.hash.data(), k.data() + 9, 32);
     std::memcpy(rec.header.data(), v.data(), 80);
     out.push_back(rec);
+  }
+  if (m_test_iter_read_fail || it->HasError()) {
+    if (complete)
+      *complete = false;
   }
 }
 

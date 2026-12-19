@@ -102,6 +102,10 @@ public:
   // Sets the clean-halt handler for failures inside callbacks that return nothing.
   void SetFatalHandler(FatalHandler fn) { m_fatal = std::move(fn); }
 
+  using TornHandler = std::function<void(const std::string&)>;
+  // Sets the durable-marker handler invoked when a deep coin-state self-check detects corruption.
+  void SetTornHandler(TornHandler fn) { m_on_torn = std::move(fn); }
+
   using BridgeRebuilder = std::function<bool(const ::CBlockIndex& target)>;
   // Sets the hook that rebuilds the bridge to a block from the chain when a snapshot is missing.
   void SetBridgeRebuilder(BridgeRebuilder fn) { m_rebuild_bridge = std::move(fn); }
@@ -122,14 +126,16 @@ public:
 protected:
   virtual void GetPayload(const ::CBlockIndex& index, std::vector<uint8_t>& body, std::vector<uint8_t>& effects);
   // Persists m_bridge after a durable commit; virtual so tests can inject post-commit throws.
-  virtual bool PersistBridge(uint64_t height, std::span<const uint8_t> hash) const;
+  virtual bool PersistBridge(uint64_t height, std::span<const uint8_t> hash) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
 private:
-  void PersistBridgeBestEffort(uint64_t height, std::span<const uint8_t> hash, const char* op) const noexcept;
+  void PersistBridgeBestEffort(uint64_t height, std::span<const uint8_t> hash, const char* op) const noexcept
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void RecoverCoinState();
   void EmitFatalError(const std::string& what);
   bool OurStateProvenSoundBeforeCondemn(const char* trigger);
-  bool OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger);
+  bool OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger)
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   struct PendingEntry {
     std::vector<uint8_t> body;
@@ -156,7 +162,6 @@ private:
   std::size_t m_max_pending_bytes{kMaxPendingPayloadBytes};
   std::chrono::seconds m_pending_ttl{kDefaultPendingPayloadTtl};
   std::function<std::chrono::steady_clock::time_point()> m_pending_now;
-  bool m_state_self_checked{false};
   bool m_payload_reconstruct_failed{false};
   bool m_pending_verify_failed{false};
   PayloadOutcome m_payload_outcome{PayloadOutcome::Unavailable};
@@ -165,6 +170,7 @@ private:
   AdmissionVerifier m_verify_admission;
   BridgeState* m_bridge GUARDED_BY(::cs_main){nullptr};
   FatalHandler m_fatal;
+  TornHandler m_on_torn;
   BridgeRebuilder m_rebuild_bridge;
   BridgeRootVerifier m_verify_bridge_root;
 };
