@@ -184,30 +184,13 @@ static std::set<std::string> settled_spend_txids(WalletContext& w, uint64_t tip)
   std::set<std::string> out;
   if (!w.signer || !w.tracker)
     return out;
-  std::map<Hash, std::vector<Coin>> by_commit;
-  for (const auto& c : w.tracker->coins())
-    by_commit[c.commitment].push_back(c);
-  std::set<std::string> seen;
-  for (const auto& [path, b] : w.signer->bindings()) {
-    (void)path;
-    const std::string txid = HexStr(b.dig);
-    if (!seen.insert(txid).second)
-      continue;
-    const ReplayBlob& rb = b.replay;
-    if ((rb.version != 1 && rb.version != 2) || rb.inputs.empty())
-      continue;
-    bool all_deep = true;
-    for (const auto& cin : rb.inputs) {
-      auto it = by_commit.find(cin);
-      if (it == by_commit.end() || !std::all_of(it->second.begin(), it->second.end(), [&](const Coin& c) {
-            return c.spent && tip >= c.spent_height && tip - c.spent_height >= CONFIRM_DEPTH_D;
-          })) {
-        all_deep = false;
-        break;
-      }
-    }
-    if (all_deep)
-      out.insert(txid);
+  std::set<Hash> confirmed;
+  for (const auto& coin : w.tracker->coins())
+    if (coin.spent && tip >= coin.spent_height && tip - coin.spent_height >= CONFIRM_DEPTH_D)
+      confirmed.insert(coin.spent_txid);
+  for (const auto& [path, binding] : w.signer->bindings()) {
+    if (!binding.replay.inputs.empty() && confirmed.contains(binding.dig))
+      out.insert(HexStr(binding.dig));
   }
   return out;
 }

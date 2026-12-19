@@ -401,6 +401,17 @@ int main(int argc, char** argv) {
       t.inputs = {in};
       bs.txs = {t};
     }
+    WTx twin = b5.txs.front();
+    twin.txid[0] = 88;
+    twin.outputs[0].slot = 99;
+    bs.txs.push_back(twin);
+    auto alternative = bs;
+    alternative.txs.front().txid[0] ^= 1;
+    tracker.process_block(alternative);
+    chain.count = h_inc + 1;
+    Check(row_for(hist(), txid)["status"].get_str() == "replaced",
+          "a different live slot cannot hide the replacement of the original input");
+    tracker.disconnect_block(h_inc);
     tracker.process_block(bs);
     chain.count = h_inc + 1;
   }

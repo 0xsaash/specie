@@ -196,7 +196,6 @@ void guard_output_collisions(const WalletContext& w, const Tx& tx) {
 }
 
 static PaymentStatus classify_payment(const Binding& b,
-                                      const CoinTracker& tracker,
                                       const std::map<Hash, std::vector<Coin>>& by_commit,
                                       const std::optional<std::set<std::string>>& mempool_txids,
                                       uint64_t tip,
@@ -211,25 +210,27 @@ static PaymentStatus classify_payment(const Binding& b,
   }
   bool by_this = false, by_other = false;
   uint64_t h = 0;
-  for (const auto& cin : rb.inputs) {
-    auto it = by_commit.find(cin);
+  for (size_t i = 0; i < rb.inputs.size(); ++i) {
+    auto it = by_commit.find(rb.inputs[i]);
     if (it == by_commit.end())
       continue;
+    bool spent_elsewhere = false, live = false;
     for (const Coin& coin : it->second) {
-      if (!coin.spent)
-        continue;
-      if (HexStr(coin.spent_txid) == txid) {
+      if (coin.spent && coin.spent_txid == b.dig) {
+        h = by_this ? std::min(h, coin.spent_height) : coin.spent_height;
         by_this = true;
-        h = h ? std::min(h, coin.spent_height) : coin.spent_height;
-      } else if (tracker.live_count(cin) == 0) {
-        by_other = true;
       }
+      if (!b.input_slots.empty() && coin.slot.value_or(0) != b.input_slots.at(i))
+        continue;
+      spent_elsewhere |= coin.spent && coin.spent_txid != b.dig;
+      live |= !coin.spent;
     }
+    by_other |= spent_elsewhere && !live;
   }
   if (by_this) {
     ps.height = h;
     ps.depth = tip >= h ? tip - h : 0;
-    ps.status = (tip >= h + CONFIRM_DEPTH_D) ? "settled" : "confirming";
+    ps.status = (ps.depth >= CONFIRM_DEPTH_D) ? "settled" : "confirming";
   } else if (by_other) {
     ps.status = "replaced";
   } else if (rb.expiry_height != 0 && tip >= rb.expiry_height) {
@@ -284,7 +285,7 @@ PaymentStatus observe_payment(const WalletContext& w, const Binding& binding) {
     const auto mempool = mempool_ids(*w.chain);
     if (w.chain->get_block_count() != tip + 1 || snapshot.scanned_hash_at(tip) != w.chain->get_block_hash(tip))
       return recorded;
-    auto ps = classify_payment(binding, snapshot, group_coins(snapshot), mempool, tip, false);
+    auto ps = classify_payment(binding, group_coins(snapshot), mempool, tip, false);
     if (ps.status == "pending" && !mempool)
       return recorded;
     if (ps.status == "dropped")
@@ -314,7 +315,7 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
     const std::string txid = HexStr(b.dig);
     if (!seen.insert(txid).second)
       continue;
-    out[txid] = classify_payment(b, *w.tracker, by_commit, mempool_txids, tip, wires.count(txid));
+    out[txid] = classify_payment(b, by_commit, mempool_txids, tip, wires.count(txid));
   }
   return out;
 }
