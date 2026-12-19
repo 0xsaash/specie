@@ -470,6 +470,15 @@ bool NodeContext::Startup() {
       return false;
     }
   }
+  if (m_db->HasCoinStateTorn()) {
+    std::string torn_reason;
+    (void)m_db->ReadCoinStateTorn(torn_reason);
+    LOG_ERROR("FATAL: coin-state store was previously marked TORN ({}) — refusing to resume on a "
+              "known-corrupt store; delete the derived stores and resync: "
+              "<datadir>/{{coinstate,blockdb,blocks,bridge,frontierstate}}.",
+              torn_reason.empty() ? "runtime self-check" : torn_reason);
+    return false;
+  }
   m_state = std::make_unique<specie::ledger::CoinState>(m_state_dir);
   m_commit = std::make_unique<specie::chainstate::BlockCommit>(*m_bodies, *m_db, *m_state);
   m_commit->SetBridge(m_bridge.get());
@@ -486,6 +495,10 @@ bool NodeContext::Startup() {
   m_sink = std::make_unique<specie::chainstate::CoinStateCommitSink>(*m_commit, *m_state);
   m_sink->SetBridge(m_bridge.get());
   m_sink->SetFatalHandler([this](const std::string& what) { EmitFatalError(what); });
+  m_sink->SetTornHandler([this](const std::string& reason) {
+    if (m_db)
+      (void)m_db->WriteCoinStateTorn(reason);
+  });
   m_sink->SetBridgeRebuilder([this](const ::CBlockIndex& target)
                                  NO_THREAD_SAFETY_ANALYSIS { return RebuildBridgeTo(&target, true); });
   m_sink->SetBridgeRootVerifier([this](const ::CBlockIndex& target)
@@ -538,9 +551,11 @@ bool NodeContext::Startup() {
       static_assert(std::size(kName) == static_cast<size_t>(specie::ledger::ICoinState::Consistency::Count),
                     "kName[] out of sync with ICoinState::Consistency — add the new verdict's string");
       const size_t ci = static_cast<size_t>(cons);
+      const char* cname = ci < std::size(kName) ? kName[ci] : "?";
+      (void)m_db->WriteCoinStateTorn(std::string("startup:") + cname);
       LOG_ERROR("FATAL: state DB torn ({}{}) — refusing to serve a possibly-corrupt root; rebuild: delete "
                 "the derived stores and resync: <datadir>/{{coinstate,blockdb,blocks,bridge,frontierstate}}.",
-                ci < std::size(kName) ? kName[ci] : "?",
+                cname,
                 deep ? " [deep fsck]" : " [cheap]");
       return false;
     }
@@ -705,6 +720,16 @@ bool NodeContext::Startup() {
         for (const auto& rec : stored) {
           m_anchor_conflicts.push_back(AnchorConflict{rec.height, rec.our_id, rec.anchored_id, rec.btc_txid});
         }
+        std::sort(m_anchor_conflicts.begin(),
+                  m_anchor_conflicts.end(),
+                  [](const AnchorConflict& a, const AnchorConflict& b) {
+                    if (a.height != b.height)
+                      return a.height < b.height;
+                    if (a.anchored_id != b.anchored_id)
+                      return a.anchored_id < b.anchored_id;
+                    return a.btc_txid < b.btc_txid;
+                  });
+        m_anchor_conflict_unpersisted = false;
       }
     }
     {
@@ -715,7 +740,8 @@ bool NodeContext::Startup() {
         std::memcpy(m_floor_btc_txid.begin(), persisted_rec.btc_txid.data(), 32);
         m_floor_btc_min_confs = IsRegtest() ? 1 : 6;
       }
-      RestorePersistedBtcSpvLocked();
+      if (!RestorePersistedBtcSpvLocked())
+        return false;
       UpdateFloorBackingLocked();
     }
     const uint64_t ws_floor = m_params.GetConsensus().nAnchorFloorHeight;
@@ -1386,60 +1412,94 @@ bool NodeContext::RaiseFinalityFloorForBtcAnchor(uint64_t height,
          FloorRaiseResult::Raised;
 }
 
-void NodeContext::RecordAnchorConflict(const AnchorConflict& c) {
+NodeContext::ConflictRecordResult NodeContext::RecordAnchorConflict(const AnchorConflict& c) {
   static constexpr size_t kMaxConflicts = 256;
-  std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
-  for (const auto& existing : m_anchor_conflicts) {
-    if (existing.height == c.height && existing.anchored_id == c.anchored_id && existing.btc_txid == c.btc_txid)
-      return;
-  }
-  if (m_anchor_conflicts.size() >= kMaxConflicts)
-    return;
-  m_anchor_conflicts.push_back(c);
-  if (m_db) {
+  const auto conflict_less = [](const AnchorConflict& a, const AnchorConflict& b) {
+    if (a.height != b.height)
+      return a.height < b.height;
+    if (a.anchored_id != b.anchored_id)
+      return a.anchored_id < b.anchored_id;
+    return a.btc_txid < b.btc_txid;
+  };
+  const auto persist_list = [&](const char* op) -> bool {
+    if (!m_db) {
+      m_anchor_conflict_unpersisted = false;
+      return true;
+    }
     std::vector<specie::storage::BlockDB::AnchorConflictRecord> to_write;
     to_write.reserve(m_anchor_conflicts.size());
     for (const auto& e : m_anchor_conflicts)
       to_write.push_back({e.height, e.our_id, e.anchored_id, e.btc_txid});
     if (!m_db->WriteAnchorConflicts(to_write)) {
-      LOG_ERROR("ANCHOR CONFLICT at Specie height {}: durable persist FAILED — the alert is retained in "
-                "memory for this session but would be LOST on restart; investigate storage.",
-                c.height);
+      m_anchor_conflict_unpersisted = true;
+      LOG_ERROR("ANCHOR CONFLICT at Specie height {}: durable persist FAILED ({}) — the alert is retained "
+                "in memory for this session but would be LOST on restart; investigate storage.",
+                c.height,
+                op);
+      return false;
+    }
+    m_anchor_conflict_unpersisted = false;
+    return true;
+  };
+
+  std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
+  for (const auto& existing : m_anchor_conflicts) {
+    if (existing.height == c.height && existing.anchored_id == c.anchored_id && existing.btc_txid == c.btc_txid) {
+      if (m_anchor_conflict_unpersisted) {
+        return persist_list("retry") ? ConflictRecordResult::Duplicate : ConflictRecordResult::PersistFailed;
+      }
+      return ConflictRecordResult::Duplicate;
     }
   }
+  if (m_anchor_conflicts.size() >= kMaxConflicts) {
+    // A latched alert leaves only by an operator ack, so a full set refuses the new entry.
+    LOG_WARN("ANCHOR CONFLICT at Specie height {}: latch cap ({}) reached — not latching this entry until "
+             "existing conflicts are acknowledged.",
+             c.height,
+             kMaxConflicts);
+    return ConflictRecordResult::CapacityFull;
+  }
+  m_anchor_conflicts.push_back(c);
+  std::sort(m_anchor_conflicts.begin(), m_anchor_conflicts.end(), conflict_less);
+  return persist_list("record") ? ConflictRecordResult::Recorded : ConflictRecordResult::PersistFailed;
 }
 
-bool NodeContext::RecordAnchorConflictIfStillConflicting(uint64_t height,
-                                                         const specie::anchor::AnchorId& anchored_id,
-                                                         const uint256& btc_txid,
-                                                         const uint256& btc_block_hash,
-                                                         int min_confs) {
+NodeContext::ConflictRecordResult NodeContext::RecordAnchorConflictIfStillConflicting(
+    uint64_t height,
+    const specie::anchor::AnchorId& anchored_id,
+    const uint256& btc_txid,
+    const uint256& btc_block_hash,
+    int min_confs) {
   if (!m_chainstate)
-    return false;
+    return ConflictRecordResult::NotConflicting;
   LOCK(::cs_main);
   if (!m_btc_spv)
-    return false;
+    return ConflictRecordResult::NotConflicting;
   const auto depth = m_btc_spv->Depth(btc_block_hash);
   if (!depth || *depth < static_cast<int64_t>(min_confs))
-    return false;
+    return ConflictRecordResult::NotConflicting;
   const ::CBlockIndex* tip = m_chainstate->ActiveTip();
   if (!tip || tip->nHeight < 0 || height > static_cast<uint64_t>(tip->nHeight))
-    return false;
+    return ConflictRecordResult::NotConflicting;
   const ::CBlockIndex* idx = m_chainstate->GetBlockAtHeight(static_cast<int>(height));
   if (!idx)
-    return false;
+    return ConflictRecordResult::NotConflicting;
   specie::anchor::AnchorId cur_id{};
   std::memcpy(cur_id.data(), idx->GetBlockHash().data(), 32);
   if (cur_id == anchored_id)
-    return false;
+    return ConflictRecordResult::NotConflicting;
 
   AnchorConflict c;
   c.height = height;
   c.our_id = cur_id;
   c.anchored_id = anchored_id;
   std::memcpy(c.btc_txid.data(), btc_txid.begin(), 32);
-  RecordAnchorConflict(c);
-  return true;
+  return RecordAnchorConflict(c);
+}
+
+bool NodeContext::HasUnpersistedAnchorConflict() const {
+  std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
+  return m_anchor_conflict_unpersisted;
 }
 
 std::optional<NodeContext::AnchorConflict> NodeContext::GetAnchorConflict() const {
@@ -1454,22 +1514,29 @@ std::vector<NodeContext::AnchorConflict> NodeContext::GetAnchorConflicts() const
   return m_anchor_conflicts;
 }
 
-NodeContext::ClearOutcome NodeContext::ClearAnchorConflict(std::optional<uint64_t> only_if_height) {
+NodeContext::ClearOutcome NodeContext::ClearAnchorConflict(std::optional<uint64_t> only_if_height,
+                                                           std::optional<std::array<uint8_t, 32>> only_if_btc_txid,
+                                                           std::optional<std::array<uint8_t, 32>> only_if_anchored_id) {
   std::lock_guard<std::mutex> acl(m_anchor_conflict_mu);
   if (m_anchor_conflicts.empty())
-    return {false, false, 0, false, 0};
+    return {false, false, 0, false, 0, false};
   const uint64_t first_h = m_anchor_conflicts.front().height;
   std::vector<AnchorConflict> remaining;
-  bool removed_any = false;
+  size_t matched_count = 0;
   for (const auto& c : m_anchor_conflicts) {
-    if (!only_if_height || c.height == *only_if_height) {
-      removed_any = true;
+    const bool match_h = !only_if_height || c.height == *only_if_height;
+    const bool match_tx = !only_if_btc_txid || c.btc_txid == *only_if_btc_txid;
+    const bool match_id = !only_if_anchored_id || c.anchored_id == *only_if_anchored_id;
+    if (match_h && match_tx && match_id) {
+      ++matched_count;
     } else {
       remaining.push_back(c);
     }
   }
-  if (!removed_any)
-    return {false, true, first_h, false, m_anchor_conflicts.size()};
+  if (matched_count == 0)
+    return {false, true, first_h, false, m_anchor_conflicts.size(), false};
+  if (matched_count > 1)
+    return {false, true, first_h, false, m_anchor_conflicts.size(), true};
 
   if (m_db) {
     std::vector<specie::storage::BlockDB::AnchorConflictRecord> to_write;
@@ -1477,10 +1544,11 @@ NodeContext::ClearOutcome NodeContext::ClearAnchorConflict(std::optional<uint64_
     for (const auto& e : remaining)
       to_write.push_back({e.height, e.our_id, e.anchored_id, e.btc_txid});
     if (!m_db->WriteAnchorConflicts(to_write))
-      return {false, true, first_h, true, m_anchor_conflicts.size()};
+      return {false, true, first_h, true, m_anchor_conflicts.size(), false};
   }
+  m_anchor_conflict_unpersisted = false;
   m_anchor_conflicts = std::move(remaining);
-  return {true, true, only_if_height.value_or(first_h), false, m_anchor_conflicts.size()};
+  return {true, true, only_if_height.value_or(first_h), false, m_anchor_conflicts.size(), false};
 }
 
 void NodeContext::UpdateFloorBackingLocked() {
@@ -1508,20 +1576,30 @@ void NodeContext::UpdateFloorBackingLocked() {
   }
 }
 
-void NodeContext::RestorePersistedBtcSpvLocked() {
+bool NodeContext::RestorePersistedBtcSpvLocked() {
   if (!m_btc_spv || !m_db)
-    return;
+    return true;
   std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> persisted;
-  m_db->ReadBtcSpvHeaders(persisted);
+  bool complete = true;
+  m_db->ReadBtcSpvHeaders(persisted, &complete);
+  if (!complete) {
+    LOG_ERROR("FATAL: persisted Bitcoin SPV header reload encountered an iterator error or malformed record — "
+              "refusing to silently drop SPV headers; inspect storage or resync.");
+    return false;
+  }
   if (persisted.empty())
-    return;
+    return true;
   const int64_t now = GetTime<std::chrono::seconds>().count();
   size_t replayed = 0;
   for (const auto& rec : persisted) {
-    if (rec.height <= m_btc_spv->CheckpointHeight())
-      continue;
     const auto hdr = specie::spv::BtcHeaderFromBytes(rec.header);
-    if (!hdr)
+    if (!hdr || std::memcmp(hdr->Hash().begin(), rec.hash.data(), 32) != 0) {
+      LOG_ERROR("FATAL: persisted Bitcoin SPV header at height {} is malformed or hash-mismatched — "
+                "refusing to silently skip corrupt SPV records.",
+                rec.height);
+      return false;
+    }
+    if (rec.height <= m_btc_spv->CheckpointHeight())
       continue;
     if (m_btc_spv->AddHeader(*hdr, now) == specie::spv::SpvHeaderChain::Accept::Accepted)
       ++replayed;
@@ -1529,6 +1607,7 @@ void NodeContext::RestorePersistedBtcSpvLocked() {
   if (replayed > 0) {
     LOG_INFO("Bitcoin-anchoring: restored {} persisted SPV header(s); tip height {}", replayed, m_btc_spv->TipHeight());
   }
+  return true;
 }
 
 void NodeContext::ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoint,
@@ -1537,7 +1616,10 @@ void NodeContext::ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoi
   LOCK(::cs_main);
   m_btc_spv = std::make_unique<specie::spv::SpvHeaderChain>(checkpoint, checkpoint_height, params);
   m_btc_anchor_powlimit = params.pow_limit;
-  RestorePersistedBtcSpvLocked();
+  if (!RestorePersistedBtcSpvLocked()) {
+    m_btc_spv.reset();
+    throw std::runtime_error("persisted Bitcoin SPV header store is corrupt or unreadable");
+  }
   UpdateFloorBackingLocked();
 }
 

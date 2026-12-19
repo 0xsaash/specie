@@ -1040,4 +1040,73 @@ BOOST_AUTO_TEST_CASE(apply_placed_bad_alloc_poisons_engine_and_returns_coinstate
 }
 #endif
 
+BOOST_AUTO_TEST_CASE(sound_check_is_not_memoized_across_later_tear_and_fires_torn_handler) {
+  using Result = specie::chainstate::IStateCommitSink::Result;
+  // First condemn sees Ok; second condemn sees BadNodeHash (store tore later in the process
+  // lifetime). Must re-run CheckConsistency(true) instead of relying on stale memoization.
+  const auto o = RunTwoStateMismatchAttempts(false,
+                                             specie::ledger::ICoinState::Consistency::Ok,
+                                             false,
+                                             specie::ledger::ICoinState::Consistency::BadNodeHash,
+                                             "ok-then-torn");
+  BOOST_CHECK_MESSAGE(o.r1 == Result::REJECT_INVALID,
+                      "first attempt with sound state condemns lying block; got " << static_cast<int>(o.r1));
+  BOOST_CHECK_MESSAGE(o.r2 == Result::ENGINE_POISONED,
+                      "second attempt after a later tear must poison instead of trusting a memoized Ok; got "
+                          << static_cast<int>(o.r2));
+  BOOST_CHECK_EQUAL(o.checks, 2);
+
+  // Verify SetTornHandler fires on a detected tear and persists the durable marker into BlockDB.
+  const sfs::path tmp = sfs::temp_directory_path() / "specie-torn-handler-persist";
+  sfs::remove_all(tmp);
+  sfs::create_directories(tmp);
+  LOCK(::cs_main);
+  specie::chainstate::BodyStore bodies(tmp / "blocks");
+  specie::storage::BlockDB db(tmp / "blockdb", false, true);
+  ValueGateState eng;
+  eng.consistency = specie::ledger::ICoinState::Consistency::BadNodeHash;
+  specie::chainstate::BlockCommit commit(bodies, db, eng);
+  specie::chainstate::CoinStateCommitSink sink(commit, eng);
+  std::string recorded;
+  sink.SetTornHandler([&](const std::string& reason) {
+    recorded = reason;
+    (void)db.WriteCoinStateTorn(reason);
+  });
+
+  const auto rgen = specie::consensus::RGenesisStateRootBytes();
+  ::CBlockIndex genesis;
+  uint256 gh = PatU(0x01);
+  genesis.phashBlock = &gh;
+  genesis.nHeight = 0;
+  genesis.stateRoot = U384(rgen);
+  specie::ledger::Word nonzero{};
+  nonzero.fill(0x41);
+  ::CBlockIndex blk1;
+  uint256 h1 = PatU(0x11);
+  blk1.phashBlock = &h1;
+  blk1.pprev = &genesis;
+  blk1.nHeight = 1;
+  blk1.stateRoot = U384(nonzero);
+
+  specie::tx::BlockBody cbb;
+  cbb.coinbase.push_back({specie::tx::Emission(1), specie::tx::Word{}});
+  const std::vector<uint8_t> body = specie::tx::SerializeBlockBody(cbb);
+  const std::vector<uint8_t> effects(4, 0x00);
+  std::array<uint8_t, 32> key{};
+  std::memcpy(key.data(), h1.begin(), 32);
+  sink.SetPendingVerifier([&](const ::CBlockIndex&, const std::vector<uint8_t>&, std::vector<uint8_t>& fx) {
+    fx = effects;
+    return specie::chainstate::PayloadOutcome::Ok;
+  });
+  sink.SetPendingPayload(key, body, effects);
+
+  BOOST_CHECK(sink.OnConnect(blk1) == Result::ENGINE_POISONED);
+  BOOST_CHECK(!recorded.empty());
+  BOOST_CHECK(db.HasCoinStateTorn());
+  std::string stored;
+  BOOST_CHECK(db.ReadCoinStateTorn(stored));
+  BOOST_CHECK_EQUAL(stored, recorded);
+  sfs::remove_all(tmp);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

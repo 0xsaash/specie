@@ -744,22 +744,33 @@ public:
     std::array<uint8_t, 32> anchored_id{};
     std::array<uint8_t, 32> btc_txid{};
   };
-  struct ClearOutcome {
-    bool cleared;
-    bool had_conflict;
-    uint64_t latched_height;
-    bool storage_error;
-    size_t remaining{0};
+  enum class ConflictRecordResult {
+    Recorded,
+    Duplicate,
+    PersistFailed,
+    CapacityFull,
+    NotConflicting,
   };
-  void RecordAnchorConflict(const AnchorConflict& c);
-  bool RecordAnchorConflictIfStillConflicting(uint64_t height,
-                                              const specie::anchor::AnchorId& anchored_id,
-                                              const uint256& btc_txid,
-                                              const uint256& btc_block_hash,
-                                              int min_confs);
+  struct ClearOutcome {
+    bool cleared{false};
+    bool had_conflict{false};
+    uint64_t latched_height{0};
+    bool storage_error{false};
+    size_t remaining{0};
+    bool multiple_conflicts{false};
+  };
+  ConflictRecordResult RecordAnchorConflict(const AnchorConflict& c);
+  ConflictRecordResult RecordAnchorConflictIfStillConflicting(uint64_t height,
+                                                              const specie::anchor::AnchorId& anchored_id,
+                                                              const uint256& btc_txid,
+                                                              const uint256& btc_block_hash,
+                                                              int min_confs);
+  bool HasUnpersistedAnchorConflict() const;
   std::optional<AnchorConflict> GetAnchorConflict() const;
   std::vector<AnchorConflict> GetAnchorConflicts() const;
-  ClearOutcome ClearAnchorConflict(std::optional<uint64_t> only_if_height = std::nullopt);
+  ClearOutcome ClearAnchorConflict(std::optional<uint64_t> only_if_height = std::nullopt,
+                                   std::optional<std::array<uint8_t, 32>> only_if_btc_txid = std::nullopt,
+                                   std::optional<std::array<uint8_t, 32>> only_if_anchored_id = std::nullopt);
 
   void ConfigureBtcAnchorChain(const specie::spv::BtcHeader& checkpoint,
                                int64_t checkpoint_height,
@@ -790,7 +801,7 @@ private:
   friend struct BridgePositionTestAccess;
 
   uint64_t BaseFeeTarget() const;
-  void RestorePersistedBtcSpvLocked();
+  bool RestorePersistedBtcSpvLocked() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void UpdateFloorBackingLocked();
   FloorRaiseResult RaiseFinalityFloorLocked(uint64_t height,
                                             const specie::anchor::AnchorId& expected_id,
@@ -912,6 +923,7 @@ private:
   std::unique_ptr<specie::storage::BlockDB> m_db;
   mutable std::mutex m_anchor_conflict_mu;
   std::vector<AnchorConflict> m_anchor_conflicts;
+  bool m_anchor_conflict_unpersisted{false};
   bool m_floor_has_btc_anchor{false};
   int64_t m_floor_btc_block_height{0};
   uint256 m_floor_btc_block_hash{};

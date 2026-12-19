@@ -102,6 +102,10 @@ public:
   // Sets the clean-halt handler for failures inside callbacks that return nothing.
   void SetFatalHandler(FatalHandler fn) { m_fatal = std::move(fn); }
 
+  using TornHandler = std::function<void(const std::string&)>;
+  // Sets the durable-marker handler invoked when a deep coin-state self-check detects corruption.
+  void SetTornHandler(TornHandler fn) { m_on_torn = std::move(fn); }
+
   using BridgeRebuilder = std::function<bool(const ::CBlockIndex& target)>;
   // Sets the hook that rebuilds the bridge to a block from the chain when a snapshot is missing.
   void SetBridgeRebuilder(BridgeRebuilder fn) { m_rebuild_bridge = std::move(fn); }
@@ -158,7 +162,6 @@ private:
   std::size_t m_max_pending_bytes{kMaxPendingPayloadBytes};
   std::chrono::seconds m_pending_ttl{kDefaultPendingPayloadTtl};
   std::function<std::chrono::steady_clock::time_point()> m_pending_now;
-  bool m_state_self_checked{false};
   bool m_payload_reconstruct_failed{false};
   bool m_pending_verify_failed{false};
   PayloadOutcome m_payload_outcome{PayloadOutcome::Unavailable};
@@ -167,6 +170,7 @@ private:
   AdmissionVerifier m_verify_admission;
   BridgeState* m_bridge GUARDED_BY(::cs_main){nullptr};
   FatalHandler m_fatal;
+  TornHandler m_on_torn;
   BridgeRebuilder m_rebuild_bridge;
   BridgeRootVerifier m_verify_bridge_root;
 };

@@ -131,6 +131,12 @@ public:
                           std::array<uint8_t, 32>& btc_txid) const;
   [[nodiscard]] bool EraseAnchorConflict();
 
+  // Durably marks the local coin-state store as torn once runtime or startup self-checks detect
+  // corruption, so a plain restart refuses to resume until the derived stores are rebuilt.
+  [[nodiscard]] bool WriteCoinStateTorn(const std::string& reason);
+  bool HasCoinStateTorn() const;
+  bool ReadCoinStateTorn(std::string& reason_out) const;
+
   // Durably persists verified Bitcoin SPV headers so restarts resume from the prior best-work tip.
   struct BtcSpvHeaderRecord {
     int64_t height{0};
@@ -138,7 +144,7 @@ public:
     std::array<uint8_t, 80> header{};
   };
   [[nodiscard]] bool WriteBtcSpvHeaders(const std::vector<BtcSpvHeaderRecord>& headers);
-  void ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out) const;
+  void ReadBtcSpvHeaders(std::vector<BtcSpvHeaderRecord>& out, bool* complete = nullptr) const;
 
   // Encodes the journal key for a height and block hash.
   static std::string JournalKey(uint64_t height, std::span<const uint8_t> hash32);

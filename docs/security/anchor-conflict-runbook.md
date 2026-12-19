@@ -24,6 +24,11 @@ local data**:
   for the price of one Bitcoin transaction — so the node deliberately does not.)
 - It **latched a durable alert** (survives restart) and exposes `finality_contested` so cautious downstream
   consumers can pause by their own policy. Nothing clears it except your explicit ack.
+- If `anchor_conflict_unpersisted` is `true`, a latched conflict could not be written to disk and would be
+  lost on restart. Fix storage before restarting; resubmitting the anchor retries the write. `submitanchor`
+  then reports `storage-error`.
+- At most 256 conflicts stay latched. Past that, `submitanchor` reports `conflict-cap-reached` and the new
+  conflict is not latched; no latched alert is ever dropped without your ack.
 
 **Your job: decide which case you are in using evidence the node cannot see, then act.**
 
@@ -47,8 +52,9 @@ The system did its job: the floor held, the attacker merely burned Bitcoin fees 
 1. Confirm via Step 1 that the honest network is on your branch.
 2. Do **nothing** to fork choice. Optionally note the `btc_txid` / source for the network.
 3. **Acknowledge the alert:** `clearanchoralert <H>` (pass the conflict height to confirm you are clearing the
-   one you investigated, not a newer one). This does not touch fork choice or the floor — it only dismisses the
-   alert.
+   one you investigated, not a newer one). If more than one latched conflict matches, the call refuses; add
+   `btc_txid` and, if needed, `anchored_id` (both as shown by `getfinalityinfo`) to name exactly one. This does
+   not touch fork choice or the floor — it only dismisses the alert.
 
 ## Step 2b — You are on the dead / minority fork (the serious case)
 

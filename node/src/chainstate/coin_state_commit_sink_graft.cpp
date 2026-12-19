@@ -183,12 +183,9 @@ void CoinStateCommitSink::PersistBridgeBestEffort(uint64_t height,
 
 void CoinStateCommitSink::RecoverCoinState() {
   m_state.Reopen();
-  m_state_self_checked = false;
 }
 
 bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) {
-  if (m_state_self_checked)
-    return true;
   bool ok = false;
   try {
     ok = (m_state.CheckConsistency(true) == specie::ledger::ICoinState::Consistency::Ok);
@@ -209,6 +206,12 @@ bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) 
     return false;
   }
   if (!ok) {
+    if (m_on_torn) {
+      try {
+        m_on_torn(trigger ? std::string(trigger) : std::string("coin-state consistency failure"));
+      } catch (...) {
+      }
+    }
     std::fprintf(stderr,
                  "FATAL: %s WITH a torn local coin state — this is OUR corruption, not the block's. "
                  "Refusing to condemn the chain; halting. Rebuild: delete the derived stores and resync: "
@@ -216,7 +219,6 @@ bool CoinStateCommitSink::OurStateProvenSoundBeforeCondemn(const char* trigger) 
                  trigger);
     return false;
   }
-  m_state_self_checked = true;
   return true;
 }
 

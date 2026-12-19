@@ -2613,17 +2613,19 @@ RPCMethod submitanchor() {
 
         const specie::anchor::IntakeResult* primary = &results.front();
         const specie::anchor::IntakeResult* first_conflict = nullptr;
+        const specie::anchor::IntakeResult* first_unlatched_conflict = nullptr;
         const specie::anchor::IntakeResult* best_advanced = nullptr;
         bool any_advanced = false;
         bool any_awaiting_sync = false;
         bool any_storage_error = false;
+        bool any_conflict_storage_error = false;
+        bool any_conflict_cap_full = false;
         for (const auto& r : results) {
           if (r.status == specie::anchor::IntakeStatus::Conflict) {
-            if (node.RecordAnchorConflictIfStillConflicting(r.anchor.height,
-                                                            r.anchor.id,
-                                                            txid,
-                                                            hdr->Hash(),
-                                                            min_confs)) {
+            using CR = specie::node::NodeContext::ConflictRecordResult;
+            const CR cr =
+                node.RecordAnchorConflictIfStillConflicting(r.anchor.height, r.anchor.id, txid, hdr->Hash(), min_confs);
+            if (cr == CR::Recorded || cr == CR::Duplicate) {
               if (!first_conflict)
                 first_conflict = &r;
               LOG_ERROR_RL("ANCHOR CONFLICT at Specie height {}: a Bitcoin-confirmed anchor commits id {} "
@@ -2633,6 +2635,14 @@ RPCMethod submitanchor() {
                            static_cast<uint64_t>(r.anchor.height),
                            HexStr(r.anchor.id),
                            txid.GetHex());
+            } else if (cr == CR::PersistFailed) {
+              any_conflict_storage_error = true;
+              if (!first_unlatched_conflict)
+                first_unlatched_conflict = &r;
+            } else if (cr == CR::CapacityFull) {
+              any_conflict_cap_full = true;
+              if (!first_unlatched_conflict)
+                first_unlatched_conflict = &r;
             }
           } else if (r.status == specie::anchor::IntakeStatus::Advanced) {
             using FR = specie::node::NodeContext::FloorRaiseResult;
@@ -2651,6 +2661,8 @@ RPCMethod submitanchor() {
         }
         if (first_conflict) {
           primary = first_conflict;
+        } else if (first_unlatched_conflict) {
+          primary = first_unlatched_conflict;
         } else if (best_advanced) {
           primary = best_advanced;
         } else {
@@ -2694,7 +2706,14 @@ RPCMethod submitanchor() {
           status = "not-yet-validated";
           break;
         case S::Conflict:
-          status = first_conflict ? "conflict" : "reorg-raced";
+          if (any_conflict_storage_error)
+            status = "storage-error";
+          else if (first_conflict)
+            status = "conflict";
+          else if (any_conflict_cap_full)
+            status = "conflict-cap-reached";
+          else
+            status = "reorg-raced";
           break;
         case S::AwaitingSpecieDepth:
           status = "awaiting-specie-depth";
@@ -2954,6 +2973,9 @@ RPCMethod getfinalityinfo() {
               {RPCResult::Type::BOOL,
                "finality_contested",
                "true iff an unacknowledged anchor conflict is latched (clear with clearanchoralert)"},
+              {RPCResult::Type::BOOL,
+               "anchor_conflict_unpersisted",
+               "true iff at least one latched conflict failed durable persistence and is RAM-only until retried"},
               {RPCResult::Type::OBJ,
                "anchor_conflict",
                true,
@@ -3019,6 +3041,7 @@ RPCMethod getfinalityinfo() {
         o.pushKV("height", node.Height());
         const auto conflicts = node.GetAnchorConflicts();
         o.pushKV("finality_contested", !conflicts.empty());
+        o.pushKV("anchor_conflict_unpersisted", node.HasUnpersistedAnchorConflict());
         auto make_conflict_obj = [](const specie::node::NodeContext::AnchorConflict& item) -> UniValue {
           UniValue c(UniValue::VOBJ);
           c.pushKV("height", item.height);
@@ -3064,13 +3087,21 @@ RPCMethod clearanchoralert() {
       "Acknowledge and clear a latched Bitcoin-anchor CONFLICT alert after investigating it (see the\n"
       "anchor-conflict runbook). The conflict is a security signal with no automatic recovery, so it clears\n"
       "ONLY via this explicit operator ack. This does NOT change fork choice or the finality floor — it only\n"
-      "dismisses the alert. Pass the conflict's height to clear conflicts at that height (required when\n"
-      "more than one conflict is latched so an unrelated conflict is never cleared blindly).\n",
+      "dismisses the alert. Atomically refuses whenever more than one latched conflict matches the selector\n"
+      "(pass height, and btc_txid / anchored_id when multiple conflicts exist at the same height).\n",
       {
           {"height",
            RPCArg::Type::NUM,
            RPCArg::Optional::OMITTED,
            "Specie height to clear (required if multiple conflicts are latched)"},
+          {"btc_txid",
+           RPCArg::Type::STR_HEX,
+           RPCArg::Optional::OMITTED,
+           "64-hex Bitcoin txid (display order, as shown by getfinalityinfo) when multiple conflicts share a height"},
+          {"anchored_id",
+           RPCArg::Type::STR_HEX,
+           RPCArg::Optional::OMITTED,
+           "64-hex anchored Specie block id (as shown by getfinalityinfo) when one Bitcoin tx has multiple conflicts at a height"},
       },
       RPCResult{RPCResult::Type::OBJ,
                 "",
@@ -3083,26 +3114,47 @@ RPCMethod clearanchoralert() {
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         auto& node = EnsureNodeContext(req.context);
         std::optional<uint64_t> only_h;
+        std::optional<std::array<uint8_t, 32>> only_txid;
+        std::optional<std::array<uint8_t, 32>> only_anchored;
         if (!req.params[0].isNull()) {
           const int64_t raw_h = req.params[0].getInt<int64_t>();
           if (raw_h < 0)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "height must be >= 0");
           only_h = static_cast<uint64_t>(raw_h);
-        } else if (node.GetAnchorConflicts().size() > 1) {
-          throw JSONRPCError(
-              RPC_INVALID_PARAMETER,
-              "multiple anchor conflicts are latched; pass height to clear one without dismissing others");
         }
-        const auto oc = node.ClearAnchorConflict(only_h);
+        if (!req.params[1].isNull()) {
+          const std::string tx_hex = req.params[1].get_str();
+          const auto parsed = uint256::FromHex(tx_hex);
+          if (!parsed)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "btc_txid must be a 64-character hex string");
+          std::array<uint8_t, 32> raw{};
+          std::memcpy(raw.data(), parsed->begin(), 32);
+          only_txid = raw;
+        }
+        if (!req.params[2].isNull()) {
+          const std::string id_hex = req.params[2].get_str();
+          const auto bytes = ParseHex(id_hex);
+          if (id_hex.size() != 64 || bytes.size() != 32)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "anchored_id must be a 64-character hex string");
+          std::array<uint8_t, 32> raw{};
+          std::memcpy(raw.data(), bytes.data(), 32);
+          only_anchored = raw;
+        }
+        const auto oc = node.ClearAnchorConflict(only_h, only_txid, only_anchored);
         if (oc.storage_error) {
           throw JSONRPCError(RPC_DATABASE_ERROR,
                              "could not erase the conflict record (storage error); the alert is PRESERVED — resolve "
                              "storage and retry the acknowledgement");
         }
-        if (!oc.cleared && oc.had_conflict && only_h) {
+        if (oc.multiple_conflicts) {
           throw JSONRPCError(RPC_INVALID_PARAMETER,
-                             "no latched conflict at height " + std::to_string(*only_h) +
-                                 " (oldest latched conflict is at height " + std::to_string(oc.latched_height) + ")");
+                             "multiple latched anchor conflicts match the selector; pass height, btc_txid, and/or "
+                             "anchored_id to clear one without dismissing others");
+        }
+        if (!oc.cleared && oc.had_conflict && (only_h || only_txid || only_anchored)) {
+          throw JSONRPCError(RPC_INVALID_PARAMETER,
+                             "no latched conflict matches the given selector (lowest latched conflict is at height " +
+                                 std::to_string(oc.latched_height) + ")");
         }
         UniValue o(UniValue::VOBJ);
         o.pushKV("cleared", oc.cleared);
