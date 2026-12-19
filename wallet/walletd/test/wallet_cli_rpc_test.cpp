@@ -142,6 +142,60 @@ int main() {
         "createwallet with an empty passphrase is refused");
   Check(empty_pass.out.find("mnemonic") == std::string::npos, "an empty passphrase prints no mnemonic");
 
+  const CliRun vloc_pos = RunCli({"vaultsetlocation", "/tmp", "secretpass"}, "");
+  Check(vloc_pos.code != 0 && vloc_pos.err.find("refuses a passphrase") != std::string::npos &&
+            vloc_pos.err.find("secretpass") == std::string::npos,
+        "vaultsetlocation refuses a positional passphrase without echoing it");
+
+  const CliRun vloc_named = RunCli({"--named", "vaultsetlocation", "dir=/tmp", "passphrase=secretpass"}, "");
+  Check(vloc_named.code != 0 && vloc_named.err.find("refuses") != std::string::npos &&
+            vloc_named.err.find("secretpass") == std::string::npos,
+        "vaultsetlocation refuses a named passphrase without echoing it");
+
+  const CliRun retire_pos = RunCli({"retirehandoff", "secretpass", "dest", "req", "tid"}, "");
+  Check(retire_pos.code != 0 && retire_pos.err.find("refuses a passphrase") != std::string::npos &&
+            retire_pos.err.find("secretpass") == std::string::npos,
+        "retirehandoff refuses a positional passphrase without echoing it");
+
+  const CliRun retire_named = RunCli({"--named",
+                                      "retirehandoff",
+                                      "passphrase=secretpass",
+                                      "destination_id=dest",
+                                      "receiver_request=req",
+                                      "transfer_id=tid"},
+                                     "");
+  Check(retire_named.code != 0 && retire_named.err.find("refuses") != std::string::npos &&
+            retire_named.err.find("secretpass") == std::string::npos,
+        "retirehandoff refuses a named passphrase without echoing it");
+
+  const CliRun act_pos = RunCli({"activatehandoff", "secretpass", "{}"}, "");
+  Check(act_pos.code != 0 && act_pos.err.find("refuses a passphrase") != std::string::npos &&
+            act_pos.err.find("secretpass") == std::string::npos,
+        "activatehandoff refuses a positional passphrase without echoing it");
+
+  const CliRun act_bare = RunCli({"activatehandoff", "secretpass"}, "");
+  Check(act_bare.code != 0 && act_bare.err.find("refuses a passphrase") != std::string::npos &&
+            act_bare.err.find("secretpass") == std::string::npos,
+        "activatehandoff refuses a non-JSON argument as a passphrase");
+
+  const CliRun act_named = RunCli({"--named", "activatehandoff", "passphrase=secretpass", "handoff={}"}, "");
+  Check(act_named.code != 0 && act_named.err.find("refuses") != std::string::npos &&
+            act_named.err.find("secretpass") == std::string::npos,
+        "activatehandoff refuses a named passphrase without echoing it");
+
+  const CliRun retire_empty = RunCli({"retirehandoff", "dest", "req", "tid"}, "\n");
+  Check(retire_empty.code != 0 && retire_empty.err.find("passphrase must not be empty") != std::string::npos,
+        "retirehandoff refuses an empty passphrase on stdin");
+
+  const CliRun act_empty = RunCli({"activatehandoff", "{}"}, "\n");
+  Check(act_empty.code != 0 && act_empty.err.find("passphrase must not be empty") != std::string::npos,
+        "activatehandoff refuses an empty passphrase on stdin");
+
+  const CliRun bad_opt = RunCli({"--passphrase=supersecretvalue", "walletunlock"}, "");
+  Check(bad_opt.code != 0 && bad_opt.err.find("unknown option --passphrase") != std::string::npos &&
+            bad_opt.err.find("supersecretvalue") == std::string::npos,
+        "an unknown --option=value diagnostic redacts the option value");
+
   FakeChain chain;
   CoinTracker tracker;
   UrandomSalt salts;
@@ -211,6 +265,40 @@ int main() {
   const CliRun help = RunCli({dd, rp, "help", "getbalance"}, "");
   Check(help.code == 0 && help.out.find("getbalance") != std::string::npos,
         "help getbalance lists the method from the server");
+
+  const fs::path custom_backup = dir / "custom-backup";
+  fs::create_directories(custom_backup);
+  const CliRun vloc_no_pw = RunCli({dd, rp, "vaultsetlocation", custom_backup.string()}, "");
+  Check(vloc_no_pw.code != 0 && vloc_no_pw.err.find("requires the wallet passphrase") != std::string::npos,
+        "vaultsetlocation to a custom dir without stdin passphrase is rejected by the daemon");
+  const CliRun vloc_ok = RunCli({dd, rp, "vaultsetlocation", custom_backup.string()}, "testpass1\n");
+  Check(vloc_ok.code == 0 && vloc_ok.out.find("custom-backup") != std::string::npos &&
+            vloc_ok.out.find("testpass1") == std::string::npos,
+        "vaultsetlocation to a custom dir reads passphrase from stdin and succeeds");
+  const CliRun vloc_approved = RunCli({dd, rp, "vaultsetlocation", dir.string()}, "");
+  Check(vloc_approved.code == 0 && vloc_approved.out.find(dir.string()) != std::string::npos,
+        "vaultsetlocation to the wallet datadir succeeds with empty stdin");
+  const CliRun vloc_named_ok =
+      RunCli({dd, rp, "--named", "vaultsetlocation", "dir=" + custom_backup.string()}, "testpass1\n");
+  Check(vloc_named_ok.code == 0 && vloc_named_ok.out.find("custom-backup") != std::string::npos &&
+            vloc_named_ok.out.find("testpass1") == std::string::npos,
+        "vaultsetlocation --named reads passphrase from stdin and succeeds");
+
+  const CliRun retire_bad_pw = RunCli({dd, rp, "retirehandoff", "dest", "00", "00"}, "wrongpass\n");
+  Check(retire_bad_pw.code != 0 && retire_bad_pw.err.find("cannot authenticate") != std::string::npos &&
+            retire_bad_pw.err.find("wrongpass") == std::string::npos,
+        "retirehandoff sends stdin passphrase for daemon authentication");
+  const CliRun retire_auth_ok = RunCli({dd, rp, "retirehandoff", "dest", "00", "00"}, "testpass1\n");
+  Check(retire_auth_ok.code != 0 && retire_auth_ok.err.find("HANDOFF_DESTINATION_INVALID") != std::string::npos &&
+            retire_auth_ok.err.find("testpass1") == std::string::npos,
+        "retirehandoff authenticates with stdin passphrase and forwards destination arguments");
+
+  const std::string pkg =
+      R"({"source_id":"s","destination_id":"d","transfer_id":"00","blob_hex":"","authority_hex":""})";
+  const CliRun act_auth_ok = RunCli({dd, rp, "activatehandoff", pkg}, "testpass1\n");
+  Check(act_auth_ok.code != 0 && act_auth_ok.err.find("HANDOFF_DESTINATION_MISMATCH") != std::string::npos &&
+            act_auth_ok.err.find("testpass1") == std::string::npos,
+        "activatehandoff authenticates with stdin passphrase and forwards the handoff object");
 
   specie::walletd::StopWalletRpcServer();
   fs::remove_all(dir);

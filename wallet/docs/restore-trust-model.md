@@ -272,7 +272,9 @@ state or a different verified receiver replaces the previous package.
 Staging leaves the original signer active. After verifying the destination and
 transfer ID, the operator re-authenticates with `retirehandoff` on the source
 and delivers the complete result to `activatehandoff` on the prepared receiver.
-Use a trusted client that accepts the passphrase privately for both calls.
+`specie-wallet-cli` prompts for the passphrase without echo for both calls (and
+for `vaultsetlocation` when targeting a custom directory) and refuses a
+passphrase on the command line.
 The source durably retires before returning the activation authority. If
 delivery is interrupted, repeat the same retirement request to retrieve it.
 On the receiver, exact redelivery preserves later payments. Unlock the
