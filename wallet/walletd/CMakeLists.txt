@@ -130,13 +130,6 @@ if(BUILD_TESTING)
   add_test(NAME walletd_sign_gate_test COMMAND walletd_sign_gate_test)
   set_tests_properties(walletd_sign_gate_test PROPERTIES LABELS "slow")
 
-  add_executable(walletd_delegated_payment_test test/walletd_delegated_payment_test.cpp)
-  target_link_libraries(walletd_delegated_payment_test PRIVATE specie_walletd)
-  add_test(NAME walletd_delegated_payment_test COMMAND walletd_delegated_payment_test)
-  if(TARGET check-fast)
-    add_dependencies(check-fast walletd_delegated_payment_test)
-  endif()
-
   add_executable(walletd_receive_gap_test test/walletd_receive_gap_test.cpp)
   target_link_libraries(walletd_receive_gap_test PRIVATE specie_walletd)
   target_compile_definitions(walletd_receive_gap_test PRIVATE
@@ -176,50 +169,25 @@ if(BUILD_TESTING)
   target_compile_options(walletd_expiry_unfreeze_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_expiry_unfreeze_test
            COMMAND walletd_expiry_unfreeze_test)
-  add_executable(walletd_recovery_leaf_journal_test test/walletd_recovery_leaf_journal_test.cpp)
-  target_link_libraries(walletd_recovery_leaf_journal_test PRIVATE specie_walletd)
-  add_test(NAME walletd_recovery_leaf_journal_test COMMAND walletd_recovery_leaf_journal_test)
-
-  add_executable(walletd_vault_freeze_transfer_test test/walletd_vault_freeze_transfer_test.cpp)
-  target_link_libraries(walletd_vault_freeze_transfer_test PRIVATE specie_walletd)
-  add_test(NAME walletd_vault_freeze_transfer_test COMMAND walletd_vault_freeze_transfer_test)
-
-  add_executable(walletd_recovery_preview_test test/walletd_recovery_preview_test.cpp)
-  target_link_libraries(walletd_recovery_preview_test PRIVATE specie_walletd)
-  add_test(NAME walletd_recovery_preview_test COMMAND walletd_recovery_preview_test)
-  add_executable(walletd_recovery_sign_test test/walletd_recovery_sign_test.cpp)
-  target_link_libraries(walletd_recovery_sign_test PRIVATE specie_walletd)
-  add_test(NAME walletd_recovery_sign_test COMMAND walletd_recovery_sign_test)
+  foreach(test IN ITEMS
+      walletd_delegated_payment_test
+      walletd_recovery_leaf_journal_test
+      walletd_vault_freeze_transfer_test
+      walletd_recovery_preview_test
+      walletd_recovery_sign_test
+      walletd_recovery_review_test
+      walletd_handoff_move_test
+      walletd_handoff_retirement_test
+      walletd_handoff_state_test
+      walletd_handoff_receiver_test
+      walletd_reservation_restart_test
+      walletd_slotless_payment_test)
+    add_executable(${test} test/${test}.cpp)
+    target_link_libraries(${test} PRIVATE specie_walletd)
+    add_test(NAME ${test} COMMAND ${test})
+  endforeach()
   set_tests_properties(walletd_recovery_sign_test PROPERTIES TIMEOUT 270)
-
-  add_executable(walletd_recovery_review_test test/walletd_recovery_review_test.cpp)
-  target_link_libraries(walletd_recovery_review_test PRIVATE specie_walletd)
-  add_test(NAME walletd_recovery_review_test COMMAND walletd_recovery_review_test)
   set_tests_properties(walletd_recovery_review_test PROPERTIES TIMEOUT 360)
-
-  add_executable(walletd_handoff_move_test test/walletd_handoff_move_test.cpp)
-  target_link_libraries(walletd_handoff_move_test PRIVATE specie_walletd)
-  add_test(NAME walletd_handoff_move_test COMMAND walletd_handoff_move_test)
-
-  add_executable(walletd_handoff_retirement_test test/walletd_handoff_retirement_test.cpp)
-  target_link_libraries(walletd_handoff_retirement_test PRIVATE specie_walletd)
-  add_test(NAME walletd_handoff_retirement_test COMMAND walletd_handoff_retirement_test)
-
-  add_executable(walletd_handoff_state_test test/walletd_handoff_state_test.cpp)
-  target_link_libraries(walletd_handoff_state_test PRIVATE specie_walletd)
-  add_test(NAME walletd_handoff_state_test COMMAND walletd_handoff_state_test)
-
-  add_executable(walletd_handoff_receiver_test test/walletd_handoff_receiver_test.cpp)
-  target_link_libraries(walletd_handoff_receiver_test PRIVATE specie_walletd)
-  add_test(NAME walletd_handoff_receiver_test COMMAND walletd_handoff_receiver_test)
-
-  add_executable(walletd_reservation_restart_test test/walletd_reservation_restart_test.cpp)
-  target_link_libraries(walletd_reservation_restart_test PRIVATE specie_walletd)
-  add_test(NAME walletd_reservation_restart_test COMMAND walletd_reservation_restart_test)
-
-  add_executable(walletd_slotless_payment_test test/walletd_slotless_payment_test.cpp)
-  target_link_libraries(walletd_slotless_payment_test PRIVATE specie_walletd)
-  add_test(NAME walletd_slotless_payment_test COMMAND walletd_slotless_payment_test)
 
   add_executable(walletd_payment_status_test
                  test/walletd_payment_status_test.cpp)
