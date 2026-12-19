@@ -130,7 +130,7 @@ The real defences are an independent source (a second node) or an informed decis
 
 1. **It refuses to spend pre-restore coins by default.** A coin from before the restore that the
    vault has not cleared is refused unless the user passes `allow_recovery_risk=true`
-   (`guard_withheld_risk` in `wallet_rpc.cpp`). This applies after the cool-down too, so the
+   (`guard_withheld_risk` in `wallet_coins.cpp`). This applies after the cool-down too, so the
    node's reported tip cannot get around it.
 2. **It says why.** `RECOVERY_WARNING` and the `RECOVERY_RISK_NOT_ARMED` refusal state that the
    fence, floor, tip and quarantine all trust the node, and ask the user to verify independently
@@ -139,8 +139,49 @@ The real defences are an independent source (a second node) or an informed decis
    trust, or compare the recent chain and spend history with another source before spending
    pre-restore coins. A block explorer gives a second view, but not a proof.
 
-A wallet connected to your own fully synced node is not exposed. The risk applies only to spending
-a pre-restore coin after a phrase-only restore against a node you do not control.
+Running your own fully synced node gives you an independently validated active chain.
+Even that node can lack an unpublished payment or a payment from a discarded fork.
+Keep the signing journal and authenticated backups when you replace a device.
+
+### Looking up a payment after a timeout
+
+On a single signing wallet, assign a unique `payment_id` before the first `send`.
+Keep it with the approved recipient, amount, fee, selected coins, invoice salt, and
+`expected_txid` from the reviewed preview. Reuse the same arguments on every retry.
+The wallet records the ID and those terms when it reserves the inputs, before signing.
+Reusing the ID with different terms returns `PAYMENT_ID_CONFLICT`.
+
+For example, an operator or agent can look up an order after a timeout with
+`specie-wallet-cli getpaymentstatus invoice-42`. The wallet must be unlocked.
+The response gives the original transaction ID even if the node is offline.
+
+| Status | What the caller can conclude |
+|---|---|
+| `recorded` | The wallet reserved the payment. Current network evidence is unavailable. |
+| `unobserved` | The connected node’s current chain and mempool do not show the reserved transaction. |
+| `pending` | The connected node reports the transaction in its mempool. |
+| `confirming`, `settled` | The wallet observed inclusion. A reorg can change the reported status. |
+| `expired`, `replaced` | The wallet observed expiry or a conflicting confirmed spend. Keep the ID with the original transaction. |
+
+For a known ID, retrying `send` retrieves its reservation without submitting another payment.
+Use `rebroadcast` with the original transaction ID when exact replay is appropriate.
+A timeout or an unobserved payment is a reason to check that reservation again.
+Issuing a fresh ID would describe a separate payment.
+
+A restored wallet can look up IDs present in its authenticated records. If an ID is
+missing, `PAYMENT_ID_HISTORY_INCOMPLETE` means an older backup may have omitted it.
+Check the original payment records before deciding what happened. An agent should
+return this result to its operator. On an intact wallet, `PAYMENT_ID_UNKNOWN` means
+there is no local reservation for the supplied ID.
+
+### Reading recovery observations
+
+The `rescan` result includes `observed_recovery_leaves`, the number of distinct
+recovery-band indices found on this wallet’s addresses in the scanned chain and
+mempool. The signing journal retains earlier observations when a later scan
+returns zero. Encrypted vault exports include these reservations, and import takes
+the union with local observations. An observed index can rule out a future leaf
+choice. Only a complete payment binding can support exact replay.
 
 ## Receiving
 
