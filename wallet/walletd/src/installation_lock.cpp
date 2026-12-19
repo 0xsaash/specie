@@ -44,6 +44,9 @@ void SigningLease::admit_account() {
     if (sha256(current) != expected)
       throw std::runtime_error("SIGNER_BUSY: signing accounts changed during unlock; retry unlock");
     atomic_write(record_path.string(), proposed);
+  } else {
+    // An earlier admission may have renamed the record without syncing its directory.
+    sync_directory(directory.string());
   }
   expected = sha256(proposed);
   proposed.clear();

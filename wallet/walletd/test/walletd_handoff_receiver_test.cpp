@@ -338,6 +338,24 @@ static void check_overlapping_registration(const sfs::path& base) {
   }
   Check(retry, "a concurrent account admission cannot overwrite an intervening record");
   second = register_wallet_device(registry, keys, seed, Network::Regtest, 2);
+  auto interrupt_admission = [&](std::string_view phase) {
+    set_crash_hook([&](const char* point) {
+      if (point == phase)
+        throw std::runtime_error("admission interrupted");
+    });
+    bool interrupted = false;
+    try {
+      admit_signing_account(second);
+    } catch (const std::runtime_error& e) {
+      interrupted = std::string_view(e.what()) == "admission interrupted";
+    }
+    clear_crash_hook();
+    return interrupted;
+  };
+  Check(interrupt_admission("post_rename"), "interrupt account admission before its directory sync");
+  second = register_wallet_device(registry, keys, seed, Network::Regtest, 2);
+  Check(interrupt_admission("pre_dirsync"), "a reopened admission must sync even when the record already matches");
+  second = register_wallet_device(registry, keys, seed, Network::Regtest, 2);
   admit_signing_account(second);
   first.lease.reset();
   bool refused = false;

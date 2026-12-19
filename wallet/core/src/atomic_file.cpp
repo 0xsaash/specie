@@ -93,6 +93,7 @@ void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes) {
 }
 
 void sync_directory(const std::string& path) {
+  fire("pre_dirsync");
   int dfd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (dfd < 0)
     fail("open dir");
