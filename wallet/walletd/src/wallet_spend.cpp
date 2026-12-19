@@ -5,6 +5,7 @@
 
 #include "wallet_rpc.hpp"
 #include "wallet_replay.hpp"
+#include "wallet_payments.hpp"
 #include "wallet_state_files.hpp"
 
 #include <crypto/hex_base.h>
@@ -173,6 +174,17 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
   return PreparedSpend(w, std::move(st));
 }
 
+PreparedSpend PreparedSpend::recovery(WalletContext& w, const Tx& tx, uint64_t tip, RecoveryApproval&& approval) {
+  guard_inputs_unused(w, tx);
+  guard_inputs_no_pending_spend(w, tx);
+  guard_output_collisions(w, tx);
+  auto signed_tx = w.signer->sign_recovery_leaf(tx, *w.km, w.digest, tip, std::move(approval));
+  for (const auto& input : tx.inputs)
+    w.used_coins.insert(input.coin.commitment);
+  persist_used(w);
+  return PreparedSpend(w, std::move(signed_tx));
+}
+
 PreparedSpend::PreparedSpend(WalletContext& w, SignedTx tx) : wallet_(w), signed_tx_(std::move(tx)) {
   if (w.serialize_signed)
     wire_ = w.serialize_signed(signed_tx_);
@@ -181,7 +193,8 @@ PreparedSpend::PreparedSpend(WalletContext& w, SignedTx tx) : wallet_(w), signed
 bool PreparedSpend::broadcast() const {
   if (!wire_)
     return false;
-  persist_wire(wallet_, HexStr(txid()), *wire_);
+  if (!wallet_.signer || !wallet_.signer->recovery_destination())
+    persist_wire(wallet_, HexStr(txid()), *wire_);
   wallet_.chain->broadcast(*wire_);
   for (const auto& input : signed_tx_.tx.inputs)
     wallet_.pending_spends.insert(input.coin.commitment);

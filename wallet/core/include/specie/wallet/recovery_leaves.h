@@ -12,6 +12,8 @@ namespace specie::wallet {
 using RecoveryLeafSet = std::bitset<LEAF_CAPACITY - DISASTER_LEAF_BEGIN>;
 
 using RecoveryLeafMap = std::map<std::pair<uint32_t, uint32_t>, RecoveryLeafSet>;
+// Select a uniformly random unset index in the disaster band; fail when none remain.
+uint32_t sample_recovery_leaf(const RecoveryLeafSet& used);
 // Merge without clearing previously observed leaves. Return whether the destination grew.
 bool merge_recovery_leaves(RecoveryLeafMap& into, const RecoveryLeafMap& incoming);
 }

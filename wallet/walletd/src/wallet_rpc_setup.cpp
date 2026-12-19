@@ -315,7 +315,8 @@ RPCMethod exportmnemonic() {
         note_passphrase_ok(w);
         std::string mnemonic;
         if (!blob->empty() && w.installation_device &&
-            ((blob->front() == 'H' && w.installation_device->primary) ||
+            ((blob->front() == 'H' &&
+              (w.installation_device->primary || w.installation_device->recovery_destination)) ||
              (blob->front() == 'R' && w.installation_device->recovery_destination)))
           blob->front() = 'M';
         auto seed_opt = seed_from_blob(*blob, &mnemonic);

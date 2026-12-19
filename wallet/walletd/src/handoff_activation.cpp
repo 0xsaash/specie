@@ -2,7 +2,7 @@
 // Distributed under the MIT software license.
 // Materialize a retired transfer with the receiver closed to all signing until publication.
 #include "handoff_activation.hpp"
-#include "installation_lock.hpp"
+#include "installation_storage.hpp"
 #include "wallet_replay.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_state_files.hpp"
@@ -48,6 +48,9 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
     throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: a locked receiver with local signing storage is required");
   const auto vault = receiver_vault_path(w);
   require_synced_chain(w);
+  const auto transferred_coverage =
+      state.recovery_started ? std::optional{recovery_coverage(state.journal.recovery_leaves, state.journal.bindings)}
+                             : std::nullopt;
   auto& floors = state.floors;
   const ScanRecoveryView view(*w.chain, floors.last_scanned_height);
   if (view.tip_height() < floors.last_scanned_height)
@@ -66,7 +69,8 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
     for (const auto& [index, owner] : state.roots[branch]) {
       if (!floors.hw.contains({branch, index}) || view.spent_without_leaf_index(owner))
         throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: cannot establish the cursor floor for an address");
-      if (auto leaf = view.highest_leaf_used(owner))
+      if (auto leaf = view.highest_leaf_used(owner);
+          leaf && (!state.recovery_destination || *leaf < DISASTER_LEAF_BEGIN))
         floors.raise(branch, index, *leaf + 1);
       for (auto leaf : view.recovery_leaves(owner))
         state.journal.recovery_leaves[{branch, index}].set(leaf - DISASTER_LEAF_BEGIN);
@@ -82,10 +86,22 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
   floors.last_scanned_hash = view.tip_hash();
   highwater_store(w.highwater_path, floors, seed_for);
   km.adopt_handoff_addresses(state.roots, state.active_receive, state.active_change);
-  BindOnceSigner signer(seed_for, w.binding_path);
+  const auto head = state.recovery_destination
+                        ? installation::recovery_head_path(w.signing_installation(), state.destination)
+                        : fs::path{};
+  BindOnceSigner signer(seed_for, w.binding_path, state.recovery_destination, head);
   signer.adopt_bindings(state.journal.bindings, state.journal.recovery_leaves);
   signer.freeze_conflicts(state.journal.freezes.branches, state.journal.freezes.owners);
   signer.checkpoint_journal();
+  if (transferred_coverage) {
+    // Only the pinned retirement supplies authority for this exact source reservation history.
+    RecoveryJournal control(head, *state.recovery_destination, seed_for);
+    control.reconcile(w.binding_path);
+    std::vector<uint8_t> bytes;
+    if (!read_file(w.binding_path, bytes))
+      throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: cannot verify the installed journal");
+    control.commit(w.binding_path, bytes, transferred_coverage);
+  }
   // Use the ordinary authenticated file writers without installing a live signer in the RPC context.
   WalletContext local;
   local.net = w.net;
@@ -97,21 +113,33 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
   local.origin_fresh_path = w.origin_fresh_path;
   local.highwater = floors;
   local.device_id = state.destination;
-  local.ranges = {{state.destination, 0, {0, LEAF_CAPACITY}}, {state.destination, 1, {0, LEAF_CAPACITY}}};
-  local.vault_sequences.emplace(state.destination, 1);
+  if (!state.recovery_destination) {
+    local.ranges = {{state.destination, 0, {0, LEAF_CAPACITY}}, {state.destination, 1, {0, LEAF_CAPACITY}}};
+    local.vault_sequences.emplace(state.destination, 1);
+  }
   store_ranges(local);
   local.paid_invoices = state.paid_invoices;
   persist_invoices(local);
   persist_used(local, state.used_coins);
   for (const auto& [id, wire] : state.cached_wires)
     persist_wire(w, HexStr(id), wire);
-  const auto journal = signer.journal_snapshot();
-  const VaultWriter writer{state.destination, 1, int64_t(view.tip_height()), view.tip_hash()};
-  const VaultContent backup{journal.bindings, {}, local.ranges, writer, journal.recovery_leaves, journal.freezes};
-  auto vault_key = derive_vault_key(seed);
-  ScopeWipe wipe_key(vault_key);
-  atomic_write(vault.string(), Vault::seal(vault_key, state.scope, backup));
-  persist_origin_fresh(local, false);
+  if (state.recovery_destination) {
+    if (w.recovered_path.empty() || w.fence_applied_path.empty())
+      throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: the receiver requires recovery markers");
+    local.recovered_path = w.recovered_path;
+    local.fence_applied_path = w.fence_applied_path;
+    local.recovered_height = view.tip_height();
+    persist_recovered(local);
+    persist_fence_applied(local);
+  } else {
+    const auto journal = signer.journal_snapshot();
+    const VaultWriter writer{state.destination, 1, int64_t(view.tip_height()), view.tip_hash()};
+    const VaultContent backup{journal.bindings, {}, local.ranges, writer, journal.recovery_leaves, journal.freezes};
+    auto vault_key = derive_vault_key(seed);
+    ScopeWipe wipe_key(vault_key);
+    atomic_write(vault.string(), Vault::seal(vault_key, state.scope, backup));
+    persist_origin_fresh(local, false);
+  }
   sync_directory(fs::absolute(vault).parent_path().string());
   require_synced_chain(w);
   if (w.chain->get_block_count() - 1 != view.tip_height() ||
@@ -142,6 +170,7 @@ bool activate_handoff(WalletContext& w, const Bip39Seed& seed, const RetiredHand
       source,
       destination,
       transfer.id,
+      state.recovery_destination,
       [&] { require_empty_handoff_receiver(w); },
       [&] { materialize(w, seed, state); });
 }

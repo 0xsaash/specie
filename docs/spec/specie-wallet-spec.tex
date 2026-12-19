@@ -199,7 +199,7 @@ modulo $p$ discards approximately $1$ bit per $32$-bit limb ($\approx 16$ of $51
 $372$-bit canonical Word $\mathit{master}$.
 
 Each address index selects a distinct XMSS tree of $2^{H}$ leaves ($H = \valXMSSHEIGHT$). The signing leaf
-$\ell \in [0, 2^{H})$ is not a derivation-path axis; it is selected at signing time by the leaf cursor
+$\ell \in [0, 2^{H})$ is selected at signing time under the allocation rule for its band
 (Wallet Rule~\ref{wr:cursor}). A full signing coordinate is $(\mathit{account}, \mathit{change},
 \mathit{index}, \ell)$.
 
@@ -408,12 +408,12 @@ map} is a write-once set of immutable records $(\mathit{path}, \dig, \mathit{rep
 most one record per signing path.
 \end{definition}
 
-The binding map is the single authoritative record of used leaves; implementations SHOULD NOT maintain a
-separate independent cursor table that can diverge from it. The binding map records only what the signer
+The binding map records the signer's reservations. In the disaster band an authenticated per-address
+bitmap additionally excludes observed leaves without a local binding (Rule~\ref{wr:cursor}). The binding map records only what the signer
 produced, not broadcast or confirmation status; implementations MUST NOT treat it as a transaction ledger.
 
 \paragraph{Next-leaf selection.}
-Within a device's active leaf range $[\mathit{lo}, \mathit{hi})$ (\S\ref{sec:vault}), the next leaf for a
+For ordinary and end-of-life signing within a device's active leaf range $[\mathit{lo}, \mathit{hi})$ (\S\ref{sec:vault}), the next leaf for a
 new binding is
 \[
 \ell_{\mathrm{next}} = \max\Bigl\{\ \text{handle cursor},\ 1 + \max(\text{leaves bound in }[\mathit{lo}, \mathit{hi})),\ \mathit{lo},\ \text{anti-rollback floor}\ \Bigr\},
@@ -429,7 +429,7 @@ bindings for that address until the scan can establish its floor. The wallet MUS
 floors and applied restore fences in the authenticated high-water record. A disconnect MUST NOT
 lower a recorded floor. The wallet MUST also raise the high-water cursor before releasing a new signature.
 
-Reconciliation with the handle cursor obeys two asymmetric rules for any new binding:
+For these bands, reconciliation with the handle cursor obeys two rules for a new binding:
 \begin{itemize}[nosep,leftmargin=1.4em]
 \item If $\ell_{\mathrm{next}}$ is ahead of the handle cursor, the signer MUST advance the handle via
   \texttt{specie\_xmss\_skip\_to} to $\ell_{\mathrm{next}}$ before signing.
@@ -810,9 +810,20 @@ $\dig(tx)$ and MAY share one leaf without additional key disclosure.
 \end{walletrule}
 
 \begin{walletrule}[Monotonic leaf cursor]\label{wr:cursor}
-A wallet MUST maintain a strictly monotonic next-unused-leaf cursor per address. It MUST advance the cursor
-durably before releasing a signature, MUST NOT move the cursor backward, MUST fail closed when cursor state
-is unavailable, and MUST apply the lower bounds of \S\ref{sec:binding} on restore or merge.
+For ordinary payments (leaves $0$ through $48\,127$) and end-of-life sweeps
+($48\,128$ through $49\,151$), a wallet MUST maintain a strictly monotonic cursor per address.
+It MUST advance the cursor durably before releasing a signature, MUST NOT move it backward, MUST fail closed
+when cursor state is unavailable, and MUST apply the lower bounds of \S\ref{sec:binding} on restore or merge.
+
+Leaves $49\,152$ through $65\,535$ are reserved exclusively for a recovery-only sweep to an
+independently controlled destination. For a fresh batch the recovery signer MUST exclude the union of
+durable reservations, authenticated imports and observed chain and mempool leaves. It MUST choose
+uniformly among the remaining indices, and durably commit the used bit, digest, input slots and exact
+unsigned replay intent together before signing. This allocation MUST leave the ordinary cursor unchanged.
+Only an operator may confirm the first recovery of a seed. Verified resumption requires the original
+replacement installation's current write-ahead journal or a destination-bound transfer from a recovery
+installation that durably retired before exporting activation authority. A passive journal can supply
+exclusions and exact replay. It cannot establish complete coverage of the last reservation.
 \end{walletrule}
 
 \begin{walletrule}[Multi-device seed use]\label{wr:multidevice}
@@ -834,7 +845,8 @@ exhaustion are permanently unspendable. A wallet MUST:
 \item Stop handing out an address for new receipts while a reserve of at least $R$ unused leaves remains.
 \item Size $R \ge \lceil n / \valMAXINPUTS \rceil$ plus headroom for $n$ live coins at the address (fixed
   $R = 1024$ RECOMMENDED).
-\item Restrict the final $R$ leaves exclusively to sweeping funds out to a fresh address.
+\item Restrict the end-of-life reserve to sweeps, keeping the disaster band of Rule~\ref{wr:cursor}
+  unavailable to the ordinary signer.
 \end{enumerate}
 \end{walletrule}
 
@@ -862,7 +874,7 @@ tracking alone is non-conforming.
 \end{walletrule}
 
 \begin{walletrule}[Two-tier restore safety]\label{wr:restore}
-On any restore, a wallet MUST fence each address's cursor to at least the maximum of any surviving local or
+Before resuming ordinary or end-of-life signing on restore, a wallet MUST fence each address's cursor to at least the maximum of any surviving local or
 vault cursor and $1 + \max(\text{observed on-chain leaf indices } \ell)$, refusing any lower cursor.
 Because chain scanning cannot detect unconfirmed, orphaned, expired or cross-domain signatures, recovery
 operates in two tiers:

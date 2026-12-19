@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // Initialize local bindings, enrollment, replica freshness, and leaf floors at unlock.
 #include "wallet_rpc.hpp"
+#include "wallet_recovery_native.hpp"
 #include "wallet_coins.hpp"
 #include "wallet_enrollment.hpp"
 #include "wallet_scan.hpp"
@@ -48,7 +49,12 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     }
   }
   const auto destination = w.installation_device ? w.installation_device->recovery_destination : std::nullopt;
-  w.signer = std::make_unique<specie::wallet::BindOnceSigner>(seed_for, w.binding_path, destination);
+  w.signer = std::make_unique<specie::wallet::BindOnceSigner>(
+      seed_for,
+      w.binding_path,
+      destination,
+      w.installation_device ? w.installation_device->recovery_head : std::filesystem::path{},
+      destination ? wallet::native_recovery_signature : nullptr);
   w.signer->set_tree_provider(
       [kmp](uint32_t change, uint32_t index) -> specie::wallet::XmssTree& { return kmp->tree_for(change, index); },
       [kmp, wp](uint32_t change, uint32_t index, const std::vector<uint8_t>& st) {

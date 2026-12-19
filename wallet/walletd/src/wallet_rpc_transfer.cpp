@@ -23,7 +23,7 @@ Bip39Seed authenticate_transfer(WalletContext& w, const std::string& passphrase,
   }
   ScopeWipe wipe_blob(*blob);
   note_passphrase_ok(w);
-  if (!blob->empty() && blob->front() == 'H')
+  if (!blob->empty() && (blob->front() == 'H' || (!receiver && blob->front() == 'R')))
     blob->front() = 'M';
   else if (receiver)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_MISMATCH: expected a sealed handoff receiver");

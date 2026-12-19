@@ -23,11 +23,24 @@ enum Bootstrap : uint8_t {
   Retired,
   Installing,
   Activated,
-  RecoveryOnly
+  RecoveryOnly,
+  InstallingRecovery,
+  ActivatedRecovery
 };
 constexpr size_t identity_header = 2 + 2 * id_size;
 constexpr size_t retirement_tail = 32 + 64;
 
+fs::path recovery_head_path(const fs::path& directory, const std::string& id);
+void initialize_recovery_head(const fs::path& directory,
+                              const std::string& id,
+                              const Bip39Seed& seed,
+                              uint32_t account,
+                              const OwnerRoot& destination);
+void identify_recovery_source(InstallationRecord& record,
+                              const fs::path& keys,
+                              const SeedFor& seed_for,
+                              Network network,
+                              uint32_t account);
 std::string hex_id(const uint8_t* bytes, size_t size);
 SeedFor installation_seed(const Bip39Seed& seed);
 fs::path installation_record_path(const fs::path& dir, const SeedFor& seed_for);

@@ -13,7 +13,8 @@ current implementation, not a cross-wallet interchange format.
 | `keys/ranges.dat` | `SPCRNGE2` | Network, backup directory selection, range claims and the highest sequence issued or observed for each vault writer, protected by a seed-keyed MAC. |
 | Installation seed record | `SPCINST2` | A length-prefixed identity (network, bootstrap state, installation salt and primary ticket ID), a history-complete flag and sorted pairs of account number and signing ticket ID. A prepared receiver appends its 32-byte placement hash. A reclaimed record appends the range owner's ID so existing signing records remain usable. Reclaim rotates the salt. A retired record retains its placement salt and primary ticket and pins the destination ID and the staged package's SHA-256 digest. The seed-keyed MAC and filename use account zero. Opening an assigned `SPCINST1` record preserves ordinary signing and marks its earlier account history unknown. |
 | `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap or awaiting-handoff role, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
-| `handoff.stage` | `SPCHNDST` | Encrypted account snapshot. The authenticated context includes the seed fingerprint, network, account and both installation IDs. The package carries no activation authority. |
+| Recovery installation journal head | `SPCRECHD` | Seed-keyed MAC over the ticket-scoped filename, fixed destination, optional SHA-256 of the encrypted local journal and optional digest of its covered disaster reservations. |
+| `handoff.stage` | `SPCHNDST` or `SPCHNDRS` | Encrypted account snapshot. The authenticated context includes the seed fingerprint, network, account and both installation IDs. The package carries no activation authority. |
 | Vault plaintext | `SPCVLTW3` | Writer checkpoint followed by bindings, pending allocations, leaf-range claims, signing freezes and known recovery leaves. |
 | Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
 
@@ -104,6 +105,21 @@ Recovery height, applied fence, fresh origin and vault checkpoints use version-2
 frames. The MAC covers the marker type, the network byte and the payload. On unlock,
 older unscoped markers cannot establish provenance or authorize a recovery checkpoint.
 
+
+## Recovery journal publication
+
+A recovery installation writes the complete encrypted journal to
+`bindings.dat.next`. It then durably replaces its per-ticket head in the
+installation directory before promoting the candidate to `bindings.dat`.
+A stable per-head lock serializes publication. On restart, the head selects
+the exact bytes of the committed reservation. A mismatch prevents fresh
+signing. An authenticated passive import contributes exclusions and replay
+records without extending verified coverage.
+
+A recovery handoff authenticates its distinct package magic, fixed output
+address and whether the source has begun signing. The receiver can inherit
+coverage only from the retirement that pins this exact package. Receiving
+the package again after activation preserves subsequent reservations.
 
 ## Public watch-only manifest
 

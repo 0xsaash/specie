@@ -23,6 +23,7 @@ struct SigningIdentity {
   std::string range_owner;
   std::shared_ptr<SigningLease> lease;
   std::optional<wallet::OwnerRoot> recovery_destination{};
+  std::filesystem::path recovery_head{};
 };
 
 struct SigningLeaseLost : std::runtime_error {

@@ -83,7 +83,10 @@ InstallationRecord network_record(const fs::path& dir, Network net, const SeedFo
   if (data.front() != static_cast<uint8_t>(net))
     throw std::runtime_error("SEED_NETWORK_MISMATCH: this installation already uses this seed on another network");
   const auto state = data[1];
-  if (state > RecoveryOnly ||
+  if (state > ActivatedRecovery ||
+      ((state == InstallingRecovery || state == ActivatedRecovery) &&
+       (data.size() != header + placement_size + retirement_tail + OwnerRoot{}.size() || !record.known_history ||
+        record.accounts.size() != 1)) ||
       (state == RecoveryOnly &&
        (data.size() != header + OwnerRoot{}.size() || !record.known_history || record.accounts.empty())) ||
       ((state == Installing || state == Activated) && (data.size() != header + placement_size + retirement_tail ||
@@ -137,8 +140,9 @@ InstallationRecord active_network_record(const fs::path& directory,
     throw std::runtime_error("RECOVERY_ONLY: ordinary signing is disabled for this seed on this installation");
   if (record.data[1] == Retired)
     throw std::runtime_error("HANDOFF_SOURCE_RETIRED: the source has permanently transferred signing authority");
-  if (record.data[1] == AwaitingHandoff || record.data[1] == Installing || (receiver && record.data[1] != Activated) ||
-      (!receiver && record.data[1] == Activated))
+  if (record.data[1] == AwaitingHandoff || record.data[1] == Installing || record.data[1] == InstallingRecovery ||
+      (receiver && record.data[1] != Activated && record.data[1] != ActivatedRecovery) ||
+      (!receiver && (record.data[1] == Activated || record.data[1] == ActivatedRecovery)))
     throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
   return record;
 }

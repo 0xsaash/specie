@@ -17,22 +17,33 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 constexpr std::array<uint8_t, 8> MAGIC{'S', 'P', 'C', 'H', 'N', 'D', 'S', 'T'};
 
-Bytes scope_header(const VaultScope& scope, const std::string& source, const std::string& destination) {
+constexpr std::array<uint8_t, 8> RECOVERY_MAGIC{'S', 'P', 'C', 'H', 'N', 'D', 'R', 'S'};
+
+Bytes scope_header(const VaultScope& scope, const std::string& source, const std::string& destination, bool recovery) {
   if (!valid_destination_id(source) || !valid_destination_id(destination) || source == destination)
     throw std::invalid_argument("invalid handoff participants");
   Bytes header;
-  VectorWriter(header, 0, MAGIC, scope.fingerprint, uint8_t(scope.network), scope.account, source, destination);
+  VectorWriter(header,
+               0,
+               recovery ? RECOVERY_MAGIC : MAGIC,
+               scope.fingerprint,
+               uint8_t(scope.network),
+               scope.account,
+               source,
+               destination);
   return header;
 }
 
 std::optional<Bytes> open_body(const Bytes& file, const Bytes& header, const MarkerSeedFor& seed_for) {
-  if (file.size() < MAGIC.size() || !std::equal(MAGIC.begin(), MAGIC.end(), file.begin()))
+  if (file.size() < MAGIC.size() || !std::equal(header.begin(), header.begin() + MAGIC.size(), file.begin()))
     return std::nullopt;
   return wallet_open(Bytes(file.begin() + MAGIC.size(), file.end()), seed_for, header);
 }
 
 void encode_snapshot(Bytes& body, const HandoffAccountState& s) {
   VectorWriter out(body, 0);
+  if (s.recovery_destination)
+    out << *s.recovery_destination << uint8_t(s.recovery_started);
   out << s.active_receive << s.active_change << s.roots[0] << s.roots[1] << s.floors.birthday
       << s.floors.last_scanned_height << s.floors.last_scanned_hash << s.floors.hw << s.used_coins << s.pending_spends
       << s.paid_invoices << s.cached_wires;
@@ -55,7 +66,9 @@ HandoffAccountState open_staged_handoff(const Bytes& file,
                                         const std::string& source,
                                         const std::string& destination,
                                         const MarkerSeedFor& seed_for) {
-  auto body = open_body(file, scope_header(scope, source, destination), seed_for);
+  const bool recovery =
+      file.size() >= RECOVERY_MAGIC.size() && std::equal(RECOVERY_MAGIC.begin(), RECOVERY_MAGIC.end(), file.begin());
+  auto body = open_body(file, scope_header(scope, source, destination, recovery), seed_for);
   if (!body)
     throw std::runtime_error("HANDOFF_STAGE_MISMATCH: the saved transfer does not match the requested handoff");
   ScopeWipe wipe(*body);
@@ -65,6 +78,13 @@ HandoffAccountState open_staged_handoff(const Bytes& file,
   s.destination = destination;
   s.receiver_verified = true;
   SpanReader in{std::span<const uint8_t>(*body)};
+  if (recovery) {
+    uint8_t started{};
+    in >> s.recovery_destination.emplace() >> started;
+    if (!canonical_word(*s.recovery_destination) || started > 1)
+      throw std::runtime_error("HANDOFF_STAGE_MISMATCH: invalid recovery role");
+    s.recovery_started = started != 0;
+  }
   in >> s.active_receive >> s.active_change >> s.roots[0] >> s.roots[1] >> s.floors.birthday >>
       s.floors.last_scanned_height >> s.floors.last_scanned_hash >> s.floors.hw >> s.used_coins >> s.pending_spends >>
       s.paid_invoices >> s.cached_wires;
@@ -85,7 +105,10 @@ StagedHandoff read_pinned_handoff(const std::filesystem::path& keys, const std::
 
 void require_current_stage(const WalletContext& w, const HandoffAccountState& state, const std::string& id) {
   const auto saved = read_pinned_handoff(w.keys_dir, id);
-  auto prior = open_body(saved.bytes, scope_header(state.scope, state.source, state.destination), marker_seed_for(w));
+  auto prior =
+      open_body(saved.bytes,
+                scope_header(state.scope, state.source, state.destination, state.recovery_destination.has_value()),
+                marker_seed_for(w));
   if (!prior)
     throw std::runtime_error("HANDOFF_STAGE_MISMATCH: package scope differs");
   ScopeWipe wipe_prior(*prior);
@@ -113,7 +136,7 @@ StagedHandoff stage_handoff(WalletContext& w,
     return saved;
   }
   with_handoff_source(w, destination, request, [&](HandoffAccountState state, const ExclusiveSource&) {
-    const auto header = scope_header(state.scope, state.source, destination);
+    const auto header = scope_header(state.scope, state.source, destination, state.recovery_destination.has_value());
     const auto seed_for = marker_seed_for(w);
     Bytes body;
     ScopeWipe wipe(body);
@@ -130,7 +153,7 @@ StagedHandoff stage_handoff(WalletContext& w,
       }
     }
     const auto sealed = wallet_seal(body, seed_for, header);
-    Bytes package(MAGIC.begin(), MAGIC.end());
+    Bytes package(header.begin(), header.begin() + MAGIC.size());
     package.insert(package.end(), sealed.begin(), sealed.end());
     atomic_write(path.string(), package);
     result = {HexStr(sha256(package)), std::move(package)};

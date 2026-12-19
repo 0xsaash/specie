@@ -55,7 +55,10 @@ void ExclusiveSource::retire(const fs::path& keys,
   check_selection(destination, transfer_id);
   const auto seed_for = installation_seed(seed);
   auto record = network_record(identity.lease->directory, network, seed_for, false);
-  if ((record.data[1] != Assigned && record.data[1] != Reclaimed && record.data[1] != Activated) ||
+  if (record.data[1] == RecoveryOnly)
+    identify_recovery_source(record, keys, seed_for, network, account);
+  if ((record.data[1] != Assigned && record.data[1] != Reclaimed && record.data[1] != Activated &&
+       record.data[1] != RecoveryOnly && record.data[1] != ActivatedRecovery) ||
       primary_at(record, keys, network, seed_for, account) != identity.id || destination == identity.id)
     throw std::runtime_error("HANDOFF_SOURCE_REQUIRED: expected the current primary");
   record.data.resize(identity_header);
@@ -147,6 +150,7 @@ bool install_retired_handoff(const fs::path& directory,
                              const std::string& source,
                              const std::string& destination,
                              const std::string& transfer_id,
+                             const std::optional<OwnerRoot>& recovery_destination,
                              const std::function<void()>& check_empty,
                              const std::function<void()>& install) {
   DirectoryLock control(directory);
@@ -156,7 +160,9 @@ bool install_retired_handoff(const fs::path& directory,
   auto record = network_record(directory, network, seed_for, false);
   const auto here = placement(keys.parent_path(), record.data);
   const auto state = record.data[1];
-  if ((state != AwaitingHandoff && state != Installing && state != Activated) || !record_ticket ||
+  const auto installing = recovery_destination ? InstallingRecovery : Installing;
+  const auto activated = recovery_destination ? ActivatedRecovery : Activated;
+  if ((state != AwaitingHandoff && state != installing && state != activated) || !record_ticket ||
       (*record_ticket)[1] != receiver_ticket ||
       !std::equal(here.begin(), here.end(), record.data.begin() + identity_header) ||
       !std::equal(here.begin(), here.end(), record_ticket->begin() + 2) ||
@@ -165,12 +171,15 @@ bool install_retired_handoff(const fs::path& directory,
     throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: the original prepared destination is required");
   SigningAccount scope{account, {}};
   std::copy_n(record_ticket->end() - id_size, id_size, scope.second.begin());
-  const auto pin = source + transfer_id;
+  const auto selection = source + transfer_id;
+  Bytes pin(selection.begin(), selection.end());
+  if (recovery_destination)
+    pin.insert(pin.end(), recovery_destination->begin(), recovery_destination->end());
   if (state == AwaitingHandoff) {
     check_empty();
     record.accounts.insert(scope);
     record.data.insert(record.data.end(), pin.begin(), pin.end());
-    record.data[1] = Installing;
+    record.data[1] = installing;
     record.save(seed_for);
   } else if (!record.accounts.contains(scope) || !std::equal(pin.begin(),
                                                              pin.end(),
@@ -179,10 +188,12 @@ bool install_retired_handoff(const fs::path& directory,
     throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: this installation already selected another transfer");
   }
   sync_directory(directory.string());
-  if (state == Activated)
+  if (state == activated)
     return false;
+  if (recovery_destination)
+    initialize_recovery_head(directory, destination, seed, account, *recovery_destination);
   install();
-  record.data[1] = Activated;
+  record.data[1] = activated;
   record.save(seed_for);
   return true;
 }
@@ -216,13 +227,23 @@ SigningIdentity register_wallet_device(const fs::path& directory,
   auto record = active_network_record(directory, network, seed_for, ticket);
   const auto here = placement(keys.parent_path(), record.data);
   const auto primary = record.data.begin() + 2 + id_size;
-  if (record.data[1] == Activated) {
+  if (record.data[1] == Activated || record.data[1] == ActivatedRecovery) {
     if (mode != DeviceRegistration::Receiver ||
         !std::equal(here.begin(), here.end(), record.data.begin() + identity_header) ||
         !std::equal(here.begin(), here.end(), ticket->begin() + 2) ||
         !std::equal(primary, primary + id_size, ticket->end() - id_size) || record.accounts.begin()->first != account)
       throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: a different receiver owns this transfer");
     sync_directory(directory.string());
+    if (record.data[1] == ActivatedRecovery) {
+      OwnerRoot to{};
+      std::copy(record.data.end() - to.size(), record.data.end(), to.begin());
+      if (!canonical_word(to))
+        throw std::runtime_error("invalid handoff recovery destination");
+      const auto id = hex_id(&*primary, id_size);
+      auto lease = std::make_shared<SigningLease>(record.path, false);
+      lease->observe_recovery_account(record, account);
+      return {id, false, false, {}, std::move(lease), to, recovery_head_path(directory, id)};
+    }
   }
   const bool unclaimed = record.data[1] == Unclaimed;
   if (!ticket || !std::equal(here.begin(), here.end(), ticket->begin() + 2)) {

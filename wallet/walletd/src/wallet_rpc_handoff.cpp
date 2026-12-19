@@ -23,6 +23,8 @@ UniValue preview_result(const HandoffAccountState& state) {
   out.pushKV("source_id", state.source);
   out.pushKV("destination_id", state.destination);
   out.pushKV("receiver_verified", state.receiver_verified);
+  if (state.recovery_destination)
+    out.pushKV("recovery_destination", encode_address(state.scope.network, *state.recovery_destination));
   out.pushKV("receive_addresses", uint64_t(state.roots[0].size()));
   out.pushKV("change_addresses", uint64_t(state.roots[1].size()));
   UniValue floors(UniValue::VARR);
@@ -45,40 +47,41 @@ UniValue preview_result(const HandoffAccountState& state) {
 RPCMethod previewhandoff() {
   return RPCMethod{
       "previewhandoff",
-      "Review the source and destination of a planned normal signing handoff. The source checks seed-wide access for "
-      "this call, its recorded signing grants and the saved cursor floors for all allocated addresses. It remains active. A preview grants no "
-      "authority to the destination and cannot be used to activate it.",
+      "Review a signing handoff. The source checks seed-wide account coverage, its signing journal and address floors. "
+      "A recovery-only source also identifies the fixed receiving address for future sweeps. The source remains active.",
       {{"destination_id", RPCArg::Type::STR, RPCArg::Optional::NO, "destination ID confirmed on the receiving device"},
        {"receiver_request",
         RPCArg::Type::STR_HEX,
         RPCArg::Optional::OMITTED,
         "authenticate the prepared receiver for this account and network"}},
-      RPCResult{RPCResult::Type::OBJ,
-                "",
-                "",
-                {{RPCResult::Type::STR, "network", "wallet network"},
-                 {RPCResult::Type::NUM, "account", "wallet account"},
-                 {RPCResult::Type::STR, "source_id", "active source installation"},
-                 {RPCResult::Type::STR, "destination_id", "operator-selected receiver"},
-                 {RPCResult::Type::BOOL,
-                  "receiver_verified",
-                  "a supplied request matched the selected destination, wallet account and network"},
-                 {RPCResult::Type::NUM, "receive_addresses", "allocated receive addresses"},
-                 {RPCResult::Type::NUM, "change_addresses", "allocated change addresses"},
-                 {RPCResult::Type::ARR,
-                  "address_floors",
-                  "lower bounds on the monotonic cursor for this source",
-                  {{RPCResult::Type::OBJ,
-                    "",
-                    "",
-                    {{RPCResult::Type::NUM, "branch", "receive (0) or change (1)"},
-                     {RPCResult::Type::NUM, "index", "address index"},
-                     {RPCResult::Type::NUM, "cursor_floor", "lower bound in leaves"}}}}},
-                 {RPCResult::Type::NUM, "cached_payments", "saved payment wires checked against the journal"},
-                 {RPCResult::Type::NUM, "paid_invoices", "known paid output commitments"},
-                 {RPCResult::Type::NUM, "bound_leaves", "local leaf reservations including historical transactions"},
-                 {RPCResult::Type::NUM, "frozen_branches", "known frozen branches"},
-                 {RPCResult::Type::NUM, "frozen_addresses", "known individually frozen addresses"}}},
+      RPCResult{
+          RPCResult::Type::OBJ,
+          "",
+          "",
+          {{RPCResult::Type::STR, "network", "wallet network"},
+           {RPCResult::Type::NUM, "account", "wallet account"},
+           {RPCResult::Type::STR, "source_id", "active source installation"},
+           {RPCResult::Type::STR, "destination_id", "operator-selected receiver"},
+           {RPCResult::Type::BOOL,
+            "receiver_verified",
+            "a supplied request matched the selected destination, wallet account and network"},
+           {RPCResult::Type::STR, "recovery_destination", true, "fixed evacuation address for recovery-only handoff"},
+           {RPCResult::Type::NUM, "receive_addresses", "allocated receive addresses"},
+           {RPCResult::Type::NUM, "change_addresses", "allocated change addresses"},
+           {RPCResult::Type::ARR,
+            "address_floors",
+            "lower bounds on the monotonic cursor for this source",
+            {{RPCResult::Type::OBJ,
+              "",
+              "",
+              {{RPCResult::Type::NUM, "branch", "receive (0) or change (1)"},
+               {RPCResult::Type::NUM, "index", "address index"},
+               {RPCResult::Type::NUM, "cursor_floor", "lower bound in leaves"}}}}},
+           {RPCResult::Type::NUM, "cached_payments", "saved payment wires checked against the journal"},
+           {RPCResult::Type::NUM, "paid_invoices", "known paid output commitments"},
+           {RPCResult::Type::NUM, "bound_leaves", "local leaf reservations including historical transactions"},
+           {RPCResult::Type::NUM, "frozen_branches", "known frozen branches"},
+           {RPCResult::Type::NUM, "frozen_addresses", "known individually frozen addresses"}}},
       RPCExamples{HelpExampleCli("previewhandoff", "\"destination_id\" \"receiver_request\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) {
         RpcTrace trace{req};

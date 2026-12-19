@@ -33,7 +33,7 @@ bool collect_observed_leaves(const WalletContext& w,
       if (const auto bits = tracker.observed_recovery_leaves(owner))
         observed[{change, index}] |= *bits;
       const auto floor = tracker.observed_leaf_floor(owner, ranges);
-      if (floor)
+      if (floor && !(w.signer && w.signer->recovery_destination()))
         raised |= next.raise(change, index, floor);
     }
   }
@@ -129,6 +129,11 @@ RecoveryResult apply_wallet_scan(WalletContext& w, bool is_restore, const ScanRe
   RecoveryLeafMap observed;
   collect_observed_leaves(w, scanned, next, observed);
   for (auto& [key, fence] : rr.leaf_fence) {
+    if (w.signer && w.signer->recovery_destination()) {
+      // This role discovers addresses and records used bits; it cannot advance an ordinary signer.
+      fence = 0;
+      continue;
+    }
     if (!whole_tree_owned) {
       const auto& owner = w.km->tree_for(key.change, key.index).root();
       const auto ranges = effective_ranges(w.ranges, w.device_id, key.change);

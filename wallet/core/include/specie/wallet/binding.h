@@ -26,6 +26,7 @@
 
 #include "specie/wallet/signer.h"
 #include "specie/wallet/recovery_leaves.h"
+#include "specie/wallet/recovery_approval.h"
 #include "specie/wallet/xmss_tree.h"
 #include "specie/wallet/tx.h"
 
@@ -116,6 +117,9 @@ struct SigningJournalSnapshot {
   void append_to(std::vector<uint8_t>& bytes) const;
 };
 
+// Fingerprint all known disaster indices and their recorded digests independently of ordinary signing state.
+RecoveryHash recovery_coverage(const RecoveryLeafMap& leaves, const std::map<Path, Binding>& bindings);
+
 // Decode an authenticated journal body using the local signing-store format.
 SigningJournalSnapshot decode_signing_journal(std::span<const uint8_t> body);
 
@@ -159,9 +163,17 @@ public:
   // Takes a per-path seed function and the map file (empty means in-memory); loads existing bindings.
   BindOnceSigner(std::function<Seed(const Path&)> seed_for,
                  std::string store_path,
-                 std::optional<OwnerRoot> recovery_destination = std::nullopt);
+                 std::optional<OwnerRoot> recovery_destination = std::nullopt,
+                 std::filesystem::path recovery_head = {},
+                 RecoveryBackend recovery_backend = nullptr);
   const std::optional<OwnerRoot>& recovery_destination() const { return recovery_destination_; }
 
+  RecoveryUse recovery_use() const;
+  SignedTx sign_recovery_leaf(const Tx& tx,
+                              KeyManager& km,
+                              const std::function<Msg(const Tx&)>& digest,
+                              uint64_t tip,
+                              RecoveryApproval&& approval);
   bool permits_replay(const Path& path, const ReplayBlob& replay) const;
 
   // Enables static-address mode: signs leaf p.leaf of an address tree and persists its state.
@@ -251,7 +263,10 @@ private:
   RecoveryLeafMap recovery_leaves_;
   bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
-  void persist() const;
+  void persist(std::optional<RecoveryHash> new_coverage = std::nullopt) const;
+  std::unique_ptr<RecoveryJournal> recovery_journal_;
+  const RecoveryBackend recovery_backend_;
+  std::vector<uint8_t> sign_bound_recovery(const Path& path) const;
   void load();
 
   void require_unfrozen(uint32_t change, uint32_t index) const;

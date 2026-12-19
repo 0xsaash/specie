@@ -1,6 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 #include "installation_storage.hpp"
+#include "specie/wallet/abi.h"
 #include "specie/wallet/atomic_file.h"
 #include <algorithm>
 
@@ -36,6 +37,40 @@ OwnerRoot destination_of(const InstallationRecord& record) {
 }
 }
 
+fs::path installation::recovery_head_path(const fs::path& directory, const std::string& id) {
+  return directory / ("recovery-" + id + ".head");
+}
+void installation::initialize_recovery_head(const fs::path& directory,
+                                            const std::string& id,
+                                            const Bip39Seed& seed,
+                                            uint32_t account,
+                                            const OwnerRoot& destination) {
+  RecoveryJournal::initialize(recovery_head_path(directory, id), destination, [&](const Path& p) {
+    SecretSeed derived;
+    if (specie_derive_seed(seed.data(), account, p.change, p.index, derived.data()) != SPECIE_SIG_VALID)
+      throw std::runtime_error("cannot derive recovery account key");
+    return derived.array();
+  });
+}
+
+void installation::identify_recovery_source(InstallationRecord& record,
+                                            const fs::path& keys,
+                                            const SeedFor& seed_for,
+                                            Network network,
+                                            uint32_t account) {
+  const auto here = placement(keys.parent_path(), record.data);
+  const auto scope = recovery_account(account, here);
+  const auto expected = recovery_ticket_bytes(network, here, scope);
+  if (!record.known_history || record.accounts.size() != 1 || !record.accounts.contains(scope) ||
+      read_ticket(keys, seed_for, network) != expected)
+    throw std::runtime_error("HANDOFF_ACCOUNT_COVERAGE: the account is not the exclusive recovery source");
+  // Convert the verified placement inventory into the ticket inventory used for retirement and redelivery.
+  SigningAccount retired{account, {}};
+  std::copy_n(expected.end() - id_size, id_size, retired.second.begin());
+  std::copy(retired.second.begin(), retired.second.end(), record.data.begin() + 2 + id_size);
+  record.accounts = {retired};
+}
+
 void prepare_disaster_recovery(const fs::path& directory,
                                const fs::path& keys,
                                const Bip39Seed& seed,
@@ -68,6 +103,11 @@ void prepare_disaster_recovery(const fs::path& directory,
           return entry.first == account || entry.second == scope.second;
         }))
       throw std::runtime_error("RECOVERY_INSTALLATION_MISMATCH: prepare a separate wallet directory for each account");
+    initialize_recovery_head(directory,
+                             hex_id(expected.data() + expected.size() - id_size, id_size),
+                             seed,
+                             account,
+                             destination);
     record.accounts.insert(scope);
     record.save(seed_for);
   } else {
@@ -89,6 +129,8 @@ SigningIdentity open_disaster_recovery(const fs::path& directory,
   require_separate_installation(directory, keys);
   const auto seed_for = installation_seed(seed);
   const auto record = network_record(directory, network, seed_for, false);
+  if (record.data[1] == Retired)
+    throw std::runtime_error("HANDOFF_SOURCE_RETIRED: the recovery installation permanently transferred authority");
   const auto destination = destination_of(record);
   const auto here = placement(keys.parent_path(), record.data);
   const auto scope = recovery_account(account, here);
@@ -97,11 +139,13 @@ SigningIdentity open_disaster_recovery(const fs::path& directory,
     throw std::runtime_error("RECOVERY_INSTALLATION_MISMATCH: this recovery wallet or account has no matching ticket");
   sync_directory(directory.string());
   sync_directory(keys.string());
-  return {hex_id(expected.data() + expected.size() - id_size, id_size),
-          false,
-          false,
-          {},
-          std::make_shared<SigningLease>(record.path, false),
-          destination};
+  const auto id = hex_id(expected.data() + expected.size() - id_size, id_size);
+  auto lease = std::make_shared<SigningLease>(record.path, false);
+  lease->observe_recovery_account(record, account);
+  auto head = recovery_head_path(directory, id);
+  // A pre-signing installation or a lost head can still inspect evidence and replay existing records.
+  if (fs::symlink_status(head).type() == fs::file_type::not_found)
+    head.clear();
+  return {id, false, false, {}, std::move(lease), destination, head};
 }
 }

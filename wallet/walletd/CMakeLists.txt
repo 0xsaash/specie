@@ -35,6 +35,7 @@ add_library(
   src/wallet_request.cpp
   src/wallet_rpc_recovery_preview.cpp
   src/wallet_recovery_console.cpp
+  src/wallet_recovery_native.cpp
   src/wallet_disaster_restore.cpp
   src/wallet_rpc_recovery_review.cpp
   src/wallet_rpc.cpp
@@ -179,6 +180,11 @@ if(BUILD_TESTING)
   add_executable(walletd_recovery_preview_test test/walletd_recovery_preview_test.cpp)
   target_link_libraries(walletd_recovery_preview_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_preview_test COMMAND walletd_recovery_preview_test)
+  add_executable(walletd_recovery_sign_test test/walletd_recovery_sign_test.cpp)
+  target_link_libraries(walletd_recovery_sign_test PRIVATE specie_walletd)
+  add_test(NAME walletd_recovery_sign_test COMMAND walletd_recovery_sign_test)
+  set_tests_properties(walletd_recovery_sign_test PROPERTIES TIMEOUT 270)
+
   add_executable(walletd_recovery_review_test test/walletd_recovery_review_test.cpp)
   target_link_libraries(walletd_recovery_review_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_review_test COMMAND walletd_recovery_review_test)

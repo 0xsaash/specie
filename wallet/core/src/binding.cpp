@@ -11,8 +11,17 @@
 namespace specie::wallet {
 BindOnceSigner::BindOnceSigner(std::function<Seed(const Path&)> seed_for,
                                std::string store_path,
-                               std::optional<OwnerRoot> recovery_destination)
-    : recovery_destination_(recovery_destination), seed_for_(std::move(seed_for)), store_path_(std::move(store_path)) {
+                               std::optional<OwnerRoot> recovery_destination,
+                               std::filesystem::path recovery_head,
+                               RecoveryBackend recovery_backend)
+    : recovery_destination_(recovery_destination), recovery_backend_(recovery_backend), seed_for_(std::move(seed_for)),
+      store_path_(std::move(store_path)) {
+  if (!recovery_head.empty()) {
+    if (!recovery_destination_ || store_path_.empty())
+      throw std::invalid_argument("recovery journal requires an installation destination and local store");
+    recovery_journal_ = std::make_unique<RecoveryJournal>(std::move(recovery_head), *recovery_destination_, seed_for_);
+    recovery_journal_->reconcile(store_path_);
+  }
   load();
 }
 
@@ -207,6 +216,11 @@ std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) 
       throw;
     }
     return cached->second;
+  }
+  if (recovery_destination_ && recovery_backend_) {
+    auto signature = sign_bound_recovery(p);
+    sig_cache_[p] = signature;
+    return signature;
   }
   Seed rseed = seed_for_(Path{p.change, p.index, 0});
   ScopeWipe _r(rseed);

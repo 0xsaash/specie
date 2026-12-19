@@ -37,7 +37,8 @@ std::string recovery_quote_id(const UniValue& fields, const RecoveryLeafSet& kno
 UniValue current_recovery_quote(WalletContext& w,
                                 const std::string& source,
                                 const std::string& destination,
-                                const UniValue& expected) {
+                                const UniValue& expected,
+                                Tx* reviewed) {
   require_unlocked(w);
   if (!expected.isNull() && (!expected.isStr() || expected.get_str().size() != 64 || !IsHex(expected.get_str())))
     throw JSONRPCError(RPC_INVALID_PARAMETER, "RECOVERY_QUOTE_ID_INVALID: supply a 64-digit hexadecimal quote ID");
@@ -60,6 +61,8 @@ UniValue current_recovery_quote(WalletContext& w,
   require_wallet_network(w);
   if (!w.chain->node_network_synced())
     throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: wait for the recovery node to sync");
+  if (w.signer->recovery_destination() && w.chain->node_prune_height() > 0)
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_SCAN_REQUIRED: use a synced node with full block history");
   const auto count = w.chain->get_block_count();
   if (!count || w.tracker->last_scanned() < 0 || uint64_t(w.tracker->last_scanned()) != count - 1)
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_SCAN_REQUIRED: the wallet has not scanned the node tip");
@@ -69,6 +72,16 @@ UniValue current_recovery_quote(WalletContext& w,
   auto bits = w.tracker->observed_recovery_leaves(*owner).value_or(RecoveryLeafSet{});
   bits |= records.leaves;
   RecoveryLeafMap observations;
+  for (uint32_t branch : {0u, 1u}) {
+    for (const auto& [index, root] : w.km->allocated_roots(branch)) {
+      if (root == *owner)
+        continue;
+      missing_index |= w.tracker->has_unindexed_spend(root);
+      if (const auto seen = w.tracker->observed_recovery_leaves(root);
+          seen && (*seen & ~w.signer->recovery_records_for(branch, index).leaves).any())
+        observations[{branch, index}] = *seen;
+    }
+  }
   std::set<Hash> pending;
   const auto mempool = recovery_mempool(*w.chain);
   for (const auto& tx : mempool)
@@ -180,6 +193,19 @@ UniValue current_recovery_quote(WalletContext& w,
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_QUOTE_CHANGED: request a fresh quote and review the current batch");
   if (placed)
     out.pushKV("quote_id", id);
+  if (reviewed) {
+    if (!placed || expected.isNull() || !w.salts)
+      throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_BATCH_UNAVAILABLE: obtain a placed recovery quote");
+    Tx batch;
+    batch.fee = amounts.fee;
+    batch.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
+    stamp_signing_domain(batch, w.net, tip);
+    for (const auto& coin : selected)
+      batch.inputs.push_back({coin});
+    for (const auto amount : amounts.outputs)
+      batch.outputs.push_back({amount, *to, w.salts->next()});
+    *reviewed = std::move(batch);
+  }
   return out;
 }
 RPCMethod previewrecoverysweep() {

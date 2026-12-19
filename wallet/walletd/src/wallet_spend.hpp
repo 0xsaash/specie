@@ -25,6 +25,10 @@ public:
                             bool allow_recovery_risk,
                             ChangeTarget change = ChangeTarget::Wallet,
                             const std::optional<wallet::PaymentRequest>& request = std::nullopt);
+  static PreparedSpend recovery(WalletContext& w,
+                                const wallet::Tx& tx,
+                                uint64_t tip,
+                                wallet::RecoveryApproval&& approval);
   // Returns false if this wallet has no serializer. Storage and node failures propagate.
   bool broadcast() const;
   const wallet::Hash& txid() const { return signed_tx_.txid; }

@@ -139,6 +139,32 @@ std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
                                                                                                 : "blind_repeat";
 }
 
+wallet::RecoveryApproval RecoveryConsole::confirm_spend(const wallet::BindOnceSigner* signer,
+                                                        wallet::RecoveryUse use,
+                                                        const UniValue& quote,
+                                                        const wallet::Tx& tx,
+                                                        const wallet::Hash& digest,
+                                                        uint64_t tip,
+                                                        const wallet::RecoveryHash& request,
+                                                        uint64_t session) {
+  if (use == wallet::RecoveryUse::Unverified)
+    throw std::runtime_error(
+        "RECOVERY_BLIND_REPEAT_REFUSED: replay recorded batches or resume from a retired recovery handoff");
+  const auto action = use == wallet::RecoveryUse::First ? "FIRST" : "RESUME";
+  std::string message =
+      "\nSign and broadcast this recovery sweep\n" + quote.write(2) + "\nTransaction " + HexStr(digest) + "\n";
+  message += "Verify each destination and amount on the independent receiving wallet.\n";
+  message +=
+      use == wallet::RecoveryUse::First
+          ? "Confirm FIRST only if this seed has had no previous or concurrent disaster recovery.\n"
+          : "RESUME continues this installation's verified reservation journal. Review the recorded payments first.\n";
+  message +=
+      "If a recovery device was lost mid-sweep, choose REPEAT. Unseen reservations can overlap; fresh blind signing is refused.\n";
+  if (prompt(message, action, "REPEAT", session) == "REPEAT")
+    throw std::runtime_error("RECOVERY_BLIND_REPEAT_REFUSED: use exact replay for a known batch");
+  return confirmed(signer, use, tx, digest, tip, request);
+}
+
 void RecoveryConsole::confirm_destination(const std::string& network,
                                           uint32_t account,
                                           const std::string& address,

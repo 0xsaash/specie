@@ -62,6 +62,8 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
   state.scope = w.vault_scope();
   state.source = w.installation_device->id;
   state.destination = destination;
+  state.recovery_destination = w.signer->recovery_destination();
+  const auto original_coverage = recovery_coverage(journal.recovery_leaves, journal.bindings);
   state.active_receive = w.km->active_index();
   state.active_change = w.km->change_active_index();
   state.floors = w.highwater;
@@ -79,7 +81,8 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
   auto& floors = state.floors.hw;
   for (const auto& [path, binding] : journal.bindings) {
     auto& floor = floors[{path.change, path.index}];
-    floor = std::max(floor, uint64_t(path.leaf) + 1);
+    if (!state.recovery_destination || path.leaf < DISASTER_LEAF_BEGIN)
+      floor = std::max(floor, uint64_t(path.leaf) + 1);
   }
   for (const auto& [address, leaves] : journal.recovery_leaves)
     floors.try_emplace(address, 0);
@@ -95,10 +98,22 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
         throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: a confirmed spend has no valid leaf index");
       auto& floor = floors[{change, index}];
       floor = std::max(
-          {floor, w.km->durable_cursor(change, index), w.tracker->observed_leaf_floor(owner, {{0, LEAF_CAPACITY}})});
+          {floor,
+           w.km->durable_cursor(change, index),
+           w.tracker->observed_leaf_floor(owner,
+                                          {{0, state.recovery_destination ? DISASTER_LEAF_BEGIN : LEAF_CAPACITY}})});
       if (const auto observed = w.tracker->observed_recovery_leaves(owner))
         journal.recovery_leaves[{change, index}] |= *observed;
     }
+  }
+  if (state.recovery_destination) {
+    const auto use = w.signer->recovery_use();
+    if (use == RecoveryUse::Unverified ||
+        original_coverage != recovery_coverage(journal.recovery_leaves, journal.bindings))
+      throw std::runtime_error("RECOVERY_JOURNAL_UNVERIFIED: handoff requires coverage of the last reservation");
+    if (w.km->locate_owner(*state.recovery_destination))
+      throw std::runtime_error("RECOVERY_DESTINATION_OWNED: the recovery destination belongs to this seed");
+    state.recovery_started = use == RecoveryUse::Resume;
   }
   journal.freezes.branches = frozen_branches_of(w);
   state.used_coins = read_used_coins(w);
@@ -119,7 +134,8 @@ void require_handoff_participants(WalletContext& w,
                                   const std::string& destination,
                                   const std::optional<std::string>& request) {
   require_keys(w);
-  if (!w.signer || !w.installation_device || !w.installation_device->primary || !w.installation_device->lease)
+  if (!w.signer || !w.installation_device || (!w.installation_device->primary && !w.signer->recovery_destination()) ||
+      !w.installation_device->lease)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_REQUIRED: open the original primary signing installation");
   if (!valid_destination_id(destination) || destination == w.installation_device->id)
     throw JSONRPCError(RPC_INVALID_PARAMETER,
@@ -135,10 +151,17 @@ void with_handoff_source(WalletContext& w,
                          const std::optional<std::string>& request,
                          const std::function<void(HandoffAccountState, const ExclusiveSource&)>& consume) {
   require_handoff_participants(w, destination, request);
-  if (has_restore_history_gap(w) || !w.vault_key_ready || !w.vault_replica_expected)
+  if (!w.signer->recovery_destination() &&
+      (has_restore_history_gap(w) || !w.vault_key_ready || !w.vault_replica_expected))
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the original signing history is required");
   try {
     with_exclusive_source(*w.installation_device, w.account, [&](const ExclusiveSource& lease) {
+      if (w.signer->recovery_destination()) {
+        auto state = collect_handoff_state(w, destination, w.signer->journal_snapshot());
+        state.receiver_verified = request.has_value();
+        consume(std::move(state), lease);
+        return;
+      }
       if (w.vault_sequences.size() != 1 || !w.vault_sequences.contains(w.device_id))
         throw JSONRPCError(
             RPC_WALLET_ERROR,

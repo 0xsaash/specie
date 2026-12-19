@@ -63,6 +63,11 @@ public:
     proposed = record.encode(seed_for);
     fully_covered = record.known_history && record.accounts.size() == 1;
   }
+  void observe_recovery_account(const InstallationRecord& record, uint32_t account) {
+    selected = account;
+    expected = wallet::sha256(record.authenticated);
+    fully_covered = record.known_history && record.accounts.size() == 1 && record.accounts.begin()->first == account;
+  }
   void admit_account();
   void require_account(uint32_t account) const;
   void saved_reclaim(const InstallationRecord& record) { expected = wallet::sha256(record.authenticated); }
@@ -85,6 +90,7 @@ bool install_retired_handoff(const fs::path& directory,
                              const std::string& source,
                              const std::string& destination,
                              const std::string& transfer_id,
+                             const std::optional<wallet::OwnerRoot>& recovery_destination,
                              const std::function<void()>& check_empty,
                              const std::function<void()>& install);
 }

@@ -16,6 +16,8 @@ struct HandoffAccountState {
   wallet::VaultScope scope;
   std::string source, destination;
   bool receiver_verified;
+  std::optional<wallet::OwnerRoot> recovery_destination;
+  bool recovery_started = false;
   uint32_t active_receive, active_change;
   std::array<std::map<uint32_t, wallet::OwnerRoot>, 2> roots;
   wallet::HighWater floors;

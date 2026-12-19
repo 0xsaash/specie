@@ -230,8 +230,8 @@ std::vector<ReplayResult> replay_payments(WalletContext& w, uint64_t tip, std::o
     if (coin.spent)
       included.insert(HexStr(coin.spent_txid));
   }
-  if (!w.signer && has_recovery_ticket(w.keys_dir))
-    throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Open the recovery wallet to verify the recorded batch");
+  if (!w.signer && (has_recovery_ticket(w.keys_dir) || has_handoff_receiver_ticket(w.keys_dir)))
+    throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Open the wallet to verify its signing role and the recorded batch");
   // A loose signed wire cannot establish its journal paths or the fixed destination.
   const bool recovering = w.signer && w.signer->recovery_destination();
   auto targets = recovering ? decltype(load_pending_wires(w)){} : load_pending_wires(w);
@@ -289,7 +289,7 @@ std::vector<ReplayResult> replay_payments(WalletContext& w, uint64_t tip, std::o
       results.push_back({txid, local_status, wire.size(), std::nullopt});
       continue;
     }
-    if (w.signer)
+    if (w.signer && !recovering)
       autosave_vault(w, false, true);
     bool threw = false;
     std::string msg;

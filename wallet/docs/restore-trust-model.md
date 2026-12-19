@@ -328,10 +328,7 @@ a new quote. Copying that directory does not transfer its authority.
 Ordinary payments, end-of-life sweeps and device enrolment are disabled.
 
 Use `vaultimport` to add records from an authenticated passive backup. It can
-supply an eligible exact replay or identify previously reserved leaves. Each
-new batch still needs its own review. The current recovery-only wallet supports
-discovery, preview, review and eligible exact replay. Fresh disaster-sweep
-signing is pending.
+supply an eligible exact replay or identify previously reserved leaves. A new reservation requires a separate terminal confirmation.
 
 ### Confirming a recovery review on the operator terminal
 
@@ -362,6 +359,43 @@ Any other answer cancels. The wallet also cancels on lock or after 90 seconds.
 After confirmation it checks the quote again. A changed batch requires a new
 review. A successful response identifies the quote and the operator's decision
 for this call. It creates no reusable approval, leaf reservation or payment.
+
+### Signing a recovery sweep
+
+After checking the preview, request the exact batch from the operator CLI.
+
+```sh
+specie-wallet-cli signrecoverysweep "$source_address" "$destination_address" "$quote_id"
+```
+
+The foreground terminal displays the transaction ID, source, destination,
+amounts, fee ceiling and expiry. Enter the displayed `FIRST` challenge only
+if you know this seed has had no previous or concurrent disaster recovery.
+For later batches, `RESUME` requires this installation's intact signing journal
+or a destination-bound handoff from a recovery installation that has retired.
+Check the full destination on the independently backed-up receiving wallet
+each time. The daemon rechecks the quote after you answer.
+
+A new batch reserves one leaf per input address and records its original
+transaction and slots before signing. Keep the returned transaction ID.
+`broadcast` means the node acknowledged submission. `recorded` means the
+reservation exists and delivery still needs checking. Retrying the same
+source, destination and quote ID returns that receipt. Check the transaction in `recorded_payments` with `previewrecoverysweep`.
+Use `rebroadcast` for eligible exact replay.
+
+If a recovery device dies mid-sweep, choose `REPEAT` on the signing prompt.
+The wallet returns `RECOVERY_BLIND_REPEAT_REFUSED`. A passive copy can supply
+known batches for exact replay. It cannot establish the latest reservation.
+Restoring both the operating system's installation record and the wallet
+directory from an old snapshot also loses that evidence. Treat that situation
+as an interrupted recovery.
+
+For a planned move, prepare a receiver, stage the recovery handoff and retire
+the source before activating the receiver. Check the pinned sweep destination
+in `previewhandoff`. The receiver retains that destination and recovery-only
+role. Unlock a handoff receiver before exact replay so it can authenticate its role.
+As with ordinary handoff, the transfer must cover the seed's admitted
+signing accounts.
 
 ### Reading recovery observations
 

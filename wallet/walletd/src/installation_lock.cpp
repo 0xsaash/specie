@@ -68,7 +68,7 @@ void admit_signing_account(const SigningIdentity& identity) {
 void with_exclusive_source(const SigningIdentity& identity,
                            uint32_t account,
                            const std::function<void(const ExclusiveSource&)>& inspect) {
-  if (!identity.primary || identity.reclaiming || !identity.lease)
+  if ((!identity.primary && !identity.recovery_destination) || identity.reclaiming || !identity.lease)
     throw std::runtime_error("HANDOFF_SOURCE_REQUIRED: no primary signing lease");
   identity.lease->exclusive([&] {
     identity.lease->require_account(account);

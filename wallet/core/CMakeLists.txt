@@ -47,6 +47,8 @@ add_library(
   src/binding.cpp
   src/binding_merge.cpp
   src/binding_sign.cpp
+  src/recovery_journal.cpp
+  src/recovery_sign.cpp
   src/binding_store.cpp
   src/leaf_cursor.cpp
   src/xmss_tree.cpp
@@ -100,6 +102,7 @@ if(BUILD_TESTING)
       recovery_scan_test
       leaf_cursor_test
       leaf_bands_test
+      recovery_sign_test
       highwater_test
       wallet_mac_test
       atomic_file_test
