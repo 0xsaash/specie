@@ -9,21 +9,36 @@
 #include "wallet_scan.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/recovery_scan.h"
+#include "specie/wallet/sha256.h"
 #include "specie/wallet/sweep.h"
 #include "specie/wallet/tx_builder.h"
 #include <algorithm>
 #include <crypto/hex_base.h>
 #include <numeric>
+#include <set>
+#include <span>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <rpc/util.h>
+#include <util/strencodings.h>
 #include <univalue.h>
 
 namespace specie::walletd {
 using namespace specie::wallet;
 namespace {
-UniValue preview(WalletContext& w, const std::string& source, const std::string& destination) {
+std::string recovery_quote_id(const UniValue& fields, const RecoveryLeafSet& known) {
+  // Two passive journals can show the same count for different recovery indices.
+  const std::string review = "Specie wallet recovery quote\n" + fields.write() + "\n" + known.to_string();
+  return HexStr(sha256(reinterpret_cast<const uint8_t*>(review.data()), review.size()));
+}
+
+UniValue preview(WalletContext& w,
+                 const std::string& source,
+                 const std::string& destination,
+                 const UniValue& expected) {
   require_unlocked(w);
+  if (!expected.isNull() && (!expected.isStr() || expected.get_str().size() != 64 || !IsHex(expected.get_str())))
+    throw JSONRPCError(RPC_INVALID_PARAMETER, "RECOVERY_QUOTE_ID_INVALID: supply a 64-digit hexadecimal quote ID");
   const auto owner = decode_address(w.net, source);
   const auto to = decode_address(w.net, destination);
   const auto path = owner ? w.km->locate_owner(*owner) : std::nullopt;
@@ -102,21 +117,35 @@ UniValue preview(WalletContext& w, const std::string& source, const std::string&
       throw JSONRPCError(RPC_WALLET_ERROR, e.what());
     }
   }
-  if (w.chain->get_block_count() != count || w.tracker->scanned_hash_at(tip) != w.chain->get_block_hash(tip))
+  const auto tip_hash = w.tracker->scanned_hash_at(tip);
+  if (!tip_hash || w.chain->get_block_count() != count || *tip_hash != w.chain->get_block_hash(tip))
     throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: refresh the wallet scan before quoting");
-  UniValue out(UniValue::VOBJ), inputs(UniValue::VARR), outputs(UniValue::VARR);
-  for (const auto& coin : selected)
+  UniValue out(UniValue::VOBJ), inputs(UniValue::VARR), slots(UniValue::VARR), outputs(UniValue::VARR);
+  std::set<uint32_t> distinct_slots;
+  for (const auto& coin : selected) {
     inputs.push_back(coin_selector(*w.tracker, coin));
+    if (coin.slot && distinct_slots.insert(*coin.slot).second)
+      slots.push_back(uint64_t(*coin.slot));
+  }
+  const bool placed = !selected.empty() && slots.size() == selected.size();
+  const auto receiving_address = encode_address(w.net, *to);
   for (uint64_t amount : amounts.outputs) {
     UniValue part(UniValue::VOBJ);
-    part.pushKV("address", destination);
+    part.pushKV("address", receiving_address);
     part.pushKV("minimum_units", int64_t(amount));
     outputs.push_back(std::move(part));
   }
   out.pushKV("network", std::string(node_chain_name(w.net)));
+  out.pushKV("account", uint64_t(w.account));
+  out.pushKV("source", encode_address(w.net, *owner));
   out.pushKV("tip", int64_t(tip));
-  out.pushKV("inputs", inputs);
-  out.pushKV("outputs", outputs);
+  out.pushKV("tip_hash", HexStr(std::span{*tip_hash}.first<32>()));
+  if (!selected.empty())
+    out.pushKV("expiry_height", tip + EXPIRY_DELTA_BLOCKS);
+  out.pushKV("inputs", std::move(inputs));
+  if (placed)
+    out.pushKV("input_slots", std::move(slots));
+  out.pushKV("outputs", std::move(outputs));
   out.pushKV("fee_ceiling_units", int64_t(amounts.fee));
   out.pushKV("remaining_inputs", int64_t(live - selected.size()));
   out.pushKV("pending_inputs", int64_t(contested));
@@ -134,6 +163,11 @@ UniValue preview(WalletContext& w, const std::string& source, const std::string&
     payments.push_back(std::move(row));
   }
   out.pushKV("recorded_payments", std::move(payments));
+  const std::string id = placed ? recovery_quote_id(out, bits) : std::string{};
+  if (!expected.isNull() && id != ToLower(expected.get_str()))
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_QUOTE_CHANGED: request a fresh quote and review the current batch");
+  if (placed)
+    out.pushKV("quote_id", id);
   return out;
 }
 }
@@ -143,12 +177,26 @@ RPCMethod previewrecoverysweep() {
       "Quote one unsigned evacuation batch for a scanned source address. Verify independent control of the destination. "
       "The wallet retains observed recovery indices. Zero known indices cannot establish first use. This quote allocates no leaves and authorizes no spend.",
       {{"source", RPCArg::Type::STR, RPCArg::Optional::NO, "scanned source address"},
-       {"destination", RPCArg::Type::STR, RPCArg::Optional::NO, "independently controlled receiving address"}},
+       {"destination", RPCArg::Type::STR, RPCArg::Optional::NO, "independently controlled receiving address"},
+       {"expected_quote_id",
+        RPCArg::Type::STR_HEX,
+        RPCArg::Optional::OMITTED,
+        "recheck the complete previously reviewed quote"}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
                 {{RPCResult::Type::STR, "network", "wallet network"},
+                 {RPCResult::Type::NUM, "account", "wallet account"},
+                 {RPCResult::Type::STR, "source", "scanned source address"},
                  {RPCResult::Type::NUM, "tip", "quoted block height"},
+                 {RPCResult::Type::STR_HEX, "tip_hash", "node block hash at the quoted height"},
+                 {RPCResult::Type::NUM, "expiry_height", true, "last eligible inclusion height"},
+                 {RPCResult::Type::STR_HEX, "quote_id", true, "ID of the fully placed batch"},
+                 {RPCResult::Type::ARR,
+                  "input_slots",
+                  true,
+                  "distinct original slots in input order",
+                  {{RPCResult::Type::NUM, "", "slot"}}},
                  {RPCResult::Type::ARR, "inputs", "selected wallet coin IDs", {{RPCResult::Type::STR, "", "coin"}}},
                  {RPCResult::Type::ARR,
                   "outputs",
@@ -178,10 +226,14 @@ RPCMethod previewrecoverysweep() {
                      {RPCResult::Type::STR,
                       "status",
                       "recorded | unobserved | pending | confirming | settled | expired | replaced"}}}}}}},
-      RPCExamples{HelpExampleCli("previewrecoverysweep", "\"source\" \"destination\"")},
+      RPCExamples{HelpExampleCli("previewrecoverysweep", "\"source\" \"destination\"") +
+                  HelpExampleCli("previewrecoverysweep", "\"source\" \"destination\" \"quote_id\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) {
         RpcTrace trace{req};
-        return preview(EnsureWalletContext(req.context), req.params[0].get_str(), req.params[1].get_str());
+        return preview(EnsureWalletContext(req.context),
+                       req.params[0].get_str(),
+                       req.params[1].get_str(),
+                       req.params[2]);
       }};
 }
 }

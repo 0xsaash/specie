@@ -87,7 +87,7 @@ static void check_preview(const sfs::path& dir, Rpc& rpc) {
   const auto held = quote(to);
   Check(held.isObject() && held["inputs"].empty() && held["pending_inputs"].getInt<int64_t>() == 2 &&
             held["known_recovery_leaves"].getInt<int64_t>() == 1 && held["recorded_payments"].isArray() &&
-            held["recorded_payments"].empty(),
+            held["recorded_payments"].empty() && !held.exists("quote_id"),
         "a pending spend holds the entire twin group and records the recovery index");
   chain.pending.clear();
   const auto later = quote(to);
@@ -131,6 +131,137 @@ static void check_preview(const sfs::path& dir, Rpc& rpc) {
   Check(chain.broadcasts == 0 && device.ctx.used_coins.empty() && device.ctx.signer->size() == 0 &&
             device.ctx.signer->next_leaf_for(0, 0) == before,
         "quoting does not pay, freeze inputs or allocate signing leaves");
+}
+
+static void check_quote_review(const sfs::path& dir, Rpc& rpc) {
+  QuoteChain chain;
+  const auto tip = chain.count - 1;
+  auto& tip_block = chain.later_receipts[tip];
+  tip_block.height = tip;
+  tip_block.hash[0] = 0x12;
+  tip_block.hash[31] = 0xab;
+  Bip39Seed seed{};
+  seed.fill(0x5a);
+  Device first;
+  first.setup("review", dir, seed, chain, rpc, "primary");
+  if (!first.unlock()) {
+    Check(false, "open a wallet to compare recovery quotes");
+    return;
+  }
+  const auto owner = first.ctx.km->active_root();
+  const auto source = encode_address(Network::Regtest, owner);
+  const auto to = encode_address(Network::Regtest, mksalt(47));
+  WTx fund;
+  fund.txid = mksalt(51);
+  fund.outputs = {{1'000'000'000, owner, mksalt(5), 0}};
+  chain.receipt.height = 5;
+  chain.receipt.txs = {fund};
+  auto rescan = [](Device& d) {
+    d.tracker.rewind_scan();
+    sync_logged(d.ctx);
+  };
+  std::string err;
+  auto quote = [&](Device& d, const std::string& dest, const std::optional<std::string>& expected = std::nullopt) {
+    UniValue p(UniValue::VARR);
+    p.push_back(source);
+    p.push_back(dest);
+    if (expected)
+      p.push_back(*expected);
+    return rpc.call(d.ctx, "previewrecoverysweep", p, err);
+  };
+  rescan(first);
+  const auto initial = quote(first, to);
+  if (!initial["quote_id"].isStr()) {
+    Check(false, "a fully placed recovery batch returns a review ID");
+    return;
+  }
+  const auto id = initial["quote_id"].get_str();
+  Check(id.size() == 64 && initial["source"].get_str() == source && initial["account"].getInt<int>() == 0 &&
+            initial["tip_hash"].get_str() == "12" + std::string(60, '0') + "ab" &&
+            initial["expiry_height"].getInt<uint64_t>() == tip + EXPIRY_DELTA_BLOCKS &&
+            initial["input_slots"].write() == "[0]",
+        "the quote identifies the account, node block, expiry and original slot zero");
+  first.lock();
+  Device reopened;
+  reopened.reopen("reopened", dir, chain, rpc, "primary");
+  if (!reopened.unlock()) {
+    Check(false, "reopen the wallet for quote verification");
+    return;
+  }
+  sync_logged(reopened.ctx);
+  Check(quote(reopened, to, id).write() == initial.write(), "the same review survives a wallet restart");
+  const auto cursor = reopened.ctx.signer->next_leaf_for(0, 0);
+  auto refused = [&](const std::string& dest) {
+    return quote(reopened, dest, id).isNull() && err.starts_with("RECOVERY_QUOTE_CHANGED:");
+  };
+  Check(refused(encode_address(Network::Regtest, mksalt(48))), "reject the old review for a different destination");
+  const auto reads = chain.mempool_reads;
+  for (const auto& malformed : {std::string{}, std::string(63, 'a'), std::string(64, 'z')})
+    Check(quote(reopened, to, malformed).isNull() && err.starts_with("RECOVERY_QUOTE_ID_INVALID:"),
+          "refuse a malformed quote ID");
+  Check(chain.mempool_reads == reads, "malformed quote IDs fail before querying the mempool");
+
+  auto& outputs = chain.receipt.txs.front().outputs;
+  outputs[0].slot = 7;
+  rescan(reopened);
+  const auto moved = quote(reopened, to);
+  Check(moved["inputs"].write() == initial["inputs"].write() && moved["input_slots"].write() == "[7]" && refused(to),
+        "a moved singleton has the same coin selector but invalidates the review");
+  outputs[0].slot = 0;
+  tip_block.hash[31] ^= 1;
+  rescan(reopened);
+  Check(refused(to), "a different block at the same height invalidates the review");
+  tip_block.hash[31] ^= 1;
+  rescan(reopened);
+  chain.base_fee = 4'000'000;
+  Check(quote(reopened, to)["fee_ceiling_units"].write() != initial["fee_ceiling_units"].write() && refused(to),
+        "a changed fee ceiling invalidates the review");
+  chain.base_fee = 0;
+  Check(quote(reopened, to, id).write() == initial.write(), "restoring the reviewed batch restores its ID");
+
+  outputs[0].slot.reset();
+  rescan(reopened);
+  const auto missing = quote(reopened, to);
+  Check(missing["inputs"].size() == 1 && !missing.exists("input_slots") && !missing.exists("quote_id") && refused(to),
+        "a missing slot permits an estimate and prevents reuse of the earlier review");
+  outputs[0].slot = 0;
+  outputs.push_back({900'000'000, owner, mksalt(6), 0});
+  rescan(reopened);
+  const auto duplicate = quote(reopened, to);
+  Check(duplicate["inputs"].size() == 2 && !duplicate.exists("quote_id") && refused(to),
+        "two inputs at the same slot cannot produce a review ID");
+  outputs.pop_back();
+  rescan(reopened);
+
+  WTx observed;
+  observed.inputs = {{mksalt(55), owner, DISASTER_LEAF_BEGIN + 8, 17}};
+  chain.pending = {observed};
+  const auto known = quote(reopened, to);
+  Check(known["known_recovery_leaves"].getInt<int>() == 1 && refused(to),
+        "learning a recovery leaf invalidates an otherwise unchanged batch");
+  chain.pending.clear();
+  Check(quote(reopened, to, known["quote_id"].get_str()).write() == known.write(),
+        "the review retains the observed recovery leaf after mempool eviction");
+  Check(chain.broadcasts == 0 && reopened.ctx.used_coins.empty() && reopened.ctx.signer->size() == 0 &&
+            reopened.ctx.signer->next_leaf_for(0, 0) == cursor,
+        "review and recheck preserve the signing cursor, payment bindings and coins");
+  reopened.lock();
+
+  Device other;
+  other.setup("different journal", dir / "independent", seed, chain, rpc, "primary");
+  if (!other.unlock()) {
+    Check(false, "open an independent journal to compare recovery observations");
+    return;
+  }
+  rescan(other);
+  observed.inputs[0].leaf_index = DISASTER_LEAF_BEGIN + 9;
+  chain.pending = {observed};
+  const auto different = quote(other, to);
+  Check(different["known_recovery_leaves"].write() == known["known_recovery_leaves"].write() &&
+            different["inputs"].write() == known["inputs"].write() &&
+            different["outputs"].write() == known["outputs"].write() &&
+            quote(other, to, known["quote_id"].get_str()).isNull() && err.starts_with("RECOVERY_QUOTE_CHANGED:"),
+        "journals with equal counts but different observed leaves require separate reviews");
 }
 
 static void check_recorded_payments(const sfs::path& dir, Rpc& rpc) {
@@ -258,6 +389,7 @@ int main() {
   Rpc rpc;
   check_preview(dir, rpc);
   check_recorded_payments(dir / "journal", rpc);
+  check_quote_review(dir / "review", rpc);
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;
 }

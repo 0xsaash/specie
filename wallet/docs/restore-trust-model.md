@@ -268,15 +268,32 @@ destination.
 specie-wallet-cli previewrecoverysweep "$source_address" "$destination_address"
 ```
 
-Check the network and every entry in `outputs`. Each `minimum_units` is the
-receiving amount at the quoted maximum fee. `fee_ceiling_units` is the total fee
-ceiling for this batch. The wallet rejects destinations it recognizes as its own.
+Check the network, account, source address and every entry in `outputs`.
+Each `minimum_units` is the receiving amount at the quoted maximum fee.
+`fee_ceiling_units` is the total fee ceiling for this batch.
+The wallet rejects destinations it recognizes as its own.
 The operator still needs to verify control of the independent destination.
 
 `inputs` lists the selected coin instances. `remaining_inputs` counts all live
 instances outside this batch, including `pending_inputs`. A mempool spend
 against a member of an equal-commitment group holds the whole group. If a node
 read fails or the quoted tip changes, refresh the scan before using the quote.
+
+When every selected input has a distinct known slot, the result includes a
+`quote_id` and lists the original `input_slots` in input order. Save the ID
+with the batch you reviewed. Pass it as the third argument to check the review
+again.
+
+```sh
+specie-wallet-cli previewrecoverysweep "$source_address" "$destination_address" "$quote_id"
+```
+
+The ID covers the scanned block hash and height, the proposed expiry, coins and
+slots, receiving outputs, fee ceiling, and recovery observations and payments
+for this source. A new block or a change to any of those details requires a
+fresh review. On `RECOVERY_QUOTE_CHANGED`, request a new quote and compare it
+before proceeding. An empty batch or one with missing or duplicate slots gives
+an estimate without a review ID. Rechecking an ID grants no spending authority.
 
 The quote records newly observed recovery indices. It allocates no new leaf and
 broadcasts no transaction. A positive `known_recovery_leaves` count is evidence
