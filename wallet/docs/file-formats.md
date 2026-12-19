@@ -11,8 +11,8 @@ current implementation, not a cross-wallet interchange format.
 | `keychain` | `SPCKEYCH` | Seed fingerprint, owner roots, active indices and seed-keyed MAC. |
 | `keys/highwater` | `SPCHWTR1` | Wallet birthday, last scanned height and hash, per-address leaf floors and seed-keyed MAC. |
 | `keys/ranges.dat` | `SPCRNGE2` | Network, backup directory selection, range claims and the highest sequence issued or observed for each vault writer, protected by a seed-keyed MAC. |
-| Installation seed record | `SPCINST1` | Network, bootstrap state, installation salt and primary ticket ID. A reclaimed record appends the range owner's ID so existing signing records remain usable. Reclaim rotates the salt. The seed-keyed MAC and filename use account zero. |
-| `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap eligibility, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
+| Installation seed record | `SPCINST1` | Network, bootstrap state, installation salt and primary ticket ID. A prepared receiver appends its 32-byte placement hash. A reclaimed record appends the range owner's ID so existing signing records remain usable. Reclaim rotates the salt. The seed-keyed MAC and filename use account zero. |
+| `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap or awaiting-handoff role, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
 | Vault plaintext | `SPCVLTW3` | Writer checkpoint followed by bindings, pending allocations, leaf-range claims, signing freezes and known recovery leaves. |
 | Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
 
@@ -44,6 +44,10 @@ MAC. `keys/highwater` uses the keyed MAC without a separate fingerprint. The
 loaders reject a wrong magic, bad authentication or malformed records. A MAC
 cannot distinguish a current file from an older authentic copy; the wallet
 specification defines the signing and restore obligations across rollback.
+
+A prepared receiver's passphrase-encrypted `seed.enc` payload starts with `H`
+and contains its canonical recovery phrase. Ordinary wallet unlock refuses this
+role, including when a backup contains only the sealed file.
 
 The separate `keys/seed.fp` used during mnemonic import is SHA-256 of the nine ASCII
 bytes `SPCSEEDFP` followed by all 64 BIP39 seed bytes. Wallet unlock refreshes the

@@ -174,6 +174,49 @@ Check the original payment records before deciding what happened. An agent shoul
 return this result to its operator. On an intact wallet, `PAYMENT_ID_UNKNOWN` means
 there is no local reservation for the supplied ID.
 
+### Preparing the receiving installation for a planned move
+
+Keep the original signer available. On a separate installation, start the wallet
+daemon with a fresh data directory on the same network and use its setup mode.
+Run the following command against that receiving daemon.
+
+```sh
+specie-wallet-cli --named importmnemonic prepare_handoff=true
+```
+
+The CLI prompts the operator for the phrase and a new local passphrase. Keep
+both out of agent prompts and command arguments. Record the returned network
+and `destination_id`. Repeating preparation in the same directory returns the
+same ID. The encrypted receiver stays locked across restart, including if its
+directory is copied. The source retains its authority at this stage. Keep the
+original until a complete handoff has been activated and checked on the receiver.
+
+### Reviewing an evacuation batch
+
+After the wallet has scanned the synced node, an operator or agent can request
+an unsigned quote for one funded source address and one independently controlled
+destination.
+
+```sh
+specie-wallet-cli previewrecoverysweep "$source_address" "$destination_address"
+```
+
+Check the network and every entry in `outputs`. Each `minimum_units` is the
+receiving amount at the quoted maximum fee. `fee_ceiling_units` is the total fee
+ceiling for this batch. The wallet rejects destinations it recognizes as its own.
+The operator still needs to verify control of the independent destination.
+
+`inputs` lists the selected coin instances. `remaining_inputs` counts all live
+instances outside this batch, including `pending_inputs`. A mempool spend
+against a member of an equal-commitment group holds the whole group. If a node
+read fails or the quoted tip changes, refresh the scan before using the quote.
+
+The quote records newly observed recovery indices. It allocates no new leaf and
+broadcasts no transaction. A positive `known_recovery_leaves` count is evidence
+of prior recovery use or reservation for that source. A zero count leaves first
+use unverified. An ordinary backup can carry a known freeze even when it contains
+only one side of the conflicting payment history. Import retains that freeze.
+
 ### Reading recovery observations
 
 The `rescan` result includes `observed_recovery_leaves`, the number of distinct
