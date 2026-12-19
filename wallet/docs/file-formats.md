@@ -6,7 +6,7 @@ current implementation, not a cross-wallet interchange format.
 
 | File | Eight-byte magic | Current contents |
 |---|---|---|
-| `bindings.dat` | `SPCBINDP` | Seed fingerprint, immutable signing records, frozen branches and addresses from vault conflicts (usually empty) and seed-keyed MAC. |
+| `bindings.dat` | `SPCBINDE` | Seed fingerprint, AEAD-sealed journal of payment bindings, frozen paths and observed recovery indices, and seed-keyed MAC. |
 | XMSS tree cursor | `SPCTREEF` | Seed fingerprint, AEAD-sealed tree state and seed-keyed MAC. The seal binds the address path as associated data. |
 | `keychain` | `SPCKEYCH` | Seed fingerprint, owner roots, active indices and seed-keyed MAC. |
 | `keys/highwater` | `SPCHWTR1` | Wallet birthday, last scanned height and hash, per-address leaf floors and seed-keyed MAC. |
@@ -15,6 +15,12 @@ current implementation, not a cross-wallet interchange format.
 | `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap or awaiting-handoff role, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
 | Vault plaintext | `SPCVLTW3` | Writer checkpoint followed by bindings, pending allocations, leaf-range claims, signing freezes and known recovery leaves. |
 | Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
+
+The local journal uses the wallet's XChaCha20-Poly1305 seal. The eight-byte
+magic and 32-byte fingerprint form its associated data. A fresh 24-byte nonce
+precedes the ciphertext and authentication tag. The outer seed-keyed MAC lets
+mnemonic import identify the file before opening the journal. Previous
+plaintext development journals are refused and preserved.
 
 Both the local journal and writer snapshots store original input placement alongside each
 portable replay blob. The low seven bits of the placement byte give the number of ledger slots, followed by their

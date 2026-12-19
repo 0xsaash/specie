@@ -6,6 +6,7 @@
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/sha256.h"
 #include "specie/wallet/wallet_mac.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -13,6 +14,30 @@
 namespace fs = std::filesystem;
 using namespace specie::wallet;
 using namespace specie::wallet::test;
+
+namespace {
+// Tests that change the plaintext must reseal it so they exercise the decoder.
+struct JournalFixture {
+  std::vector<uint8_t> header;
+  std::vector<uint8_t> body;
+  explicit JournalFixture(std::vector<uint8_t> bytes) {
+    if (!wallet_mac_verify_strip(bytes, seed_for) || bytes.size() < 40)
+      throw std::runtime_error("invalid fixture journal");
+    header.assign(bytes.begin(), bytes.begin() + 40);
+    auto opened = wallet_open({bytes.begin() + 40, bytes.end()}, seed_for, header);
+    if (!opened)
+      throw std::runtime_error("cannot open fixture journal");
+    body = std::move(*opened);
+  }
+  std::vector<uint8_t> seal(const std::vector<uint8_t>& content) const {
+    const auto ciphertext = wallet_seal(content, seed_for, header);
+    auto bytes = header;
+    bytes.insert(bytes.end(), ciphertext.begin(), ciphertext.end());
+    wallet_mac_append(bytes, seed_for);
+    return bytes;
+  }
+};
+}
 
 int main() {
   const fs::path dir = fs::temp_directory_path() / ("specie-binding-store-" + std::to_string(::getpid()));
@@ -27,17 +52,17 @@ int main() {
     BindOnceSigner reopened(seed_for, file);
     CHECK(reopened.frozen_branches().contains(0) && reopened.owner_conflicted(1, 7));
     std::vector<uint8_t> good;
-    CHECK(read_file(file, good) && wallet_mac_verify_strip(good, seed_for));
+    CHECK(read_file(file, good));
+    const JournalFixture fixture(good);
     for (bool duplicate : {false, true}) {
-      auto bytes = good;
+      auto bytes = fixture.body;
       if (duplicate) {
         bytes[bytes.size() - 12] = 2;
-        bytes.insert(bytes.end(), good.end() - 8, good.end());
+        bytes.insert(bytes.end(), fixture.body.end() - 8, fixture.body.end());
       } else {
         bytes[bytes.size() - 8] = 2;
       }
-      wallet_mac_append(bytes, seed_for);
-      atomic_write(file, bytes);
+      atomic_write(file, fixture.seal(bytes));
       bool refused = false;
       try {
         BindOnceSigner bad(seed_for, file);
@@ -82,7 +107,7 @@ int main() {
       char magic[8] = {};
       std::ifstream rf(fpstore, std::ios::binary);
       rf.read(magic, 8);
-      CHECK_MSG(std::string(magic, 8) == "SPCBINDP", "a fresh persist writes the fingerprinted magic");
+      CHECK_MSG(std::string(magic, 8) == "SPCBINDE", "a fresh persist writes the fingerprinted magic");
     }
     {
       BindOnceSigner ok(seed_for, fpstore);
@@ -118,6 +143,13 @@ int main() {
       CHECK_MSG(ok.is_bound(Path{0, 0, 7}).has_value(), "control: untampered store loads");
     }
 
+    const auto replay_bytes = rb.serialize();
+    CHECK_MSG(std::search(good.begin(), good.end(), replay_bytes.begin(), replay_bytes.end()) == good.end(),
+              "payment replay details are encrypted on disk");
+    const JournalFixture vector(good);
+    const auto second = vector.seal(vector.body);
+    CHECK_MSG(second != good && JournalFixture(second).body == vector.body,
+              "a fresh nonce changes the ciphertext for identical state");
     auto rejects = [&](std::vector<uint8_t> v, const char* what) {
       spew(v);
       bool threw = false;
@@ -144,23 +176,20 @@ int main() {
       rejects(v, "truncated store is REJECTED");
     }
     {
-      auto body = good;
-      CHECK(wallet_mac_verify_strip(body, seed_for));
+      const JournalFixture fixture(good);
+      const auto& body = fixture.body;
       auto trailing = body;
       trailing.push_back(1);
-      wallet_mac_append(trailing, seed_for);
-      rejects(trailing, "an authenticated store must end after its records");
-
-      const size_t count_offset = 8 + 32;
+      rejects(fixture.seal(trailing), "an authenticated store must end after its records");
+      const size_t count_offset = 0;
       const size_t record_offset = count_offset + 4;
       auto duplicate = body;
       duplicate[count_offset] = 2;
-      const size_t record_length = 12 + 48 + 4 + rb.serialize().size();
+      const size_t record_length = 12 + 48 + 4 + rb.serialize().size() + 1;
       duplicate.insert(duplicate.begin() + record_offset,
                        body.begin() + record_offset,
                        body.begin() + record_offset + record_length);
-      wallet_mac_append(duplicate, seed_for);
-      rejects(duplicate, "an authenticated store contains each signing path only once");
+      rejects(fixture.seal(duplicate), "an authenticated store contains each signing path only once");
     }
     spew(good);
   }

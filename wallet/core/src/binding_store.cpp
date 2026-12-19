@@ -16,7 +16,7 @@
 namespace specie::wallet {
 namespace {
 
-constexpr char MAGIC[8] = {'S', 'P', 'C', 'B', 'I', 'N', 'D', 'P'};
+constexpr char MAGIC[8] = {'S', 'P', 'C', 'B', 'I', 'N', 'D', 'E'};
 
 std::array<uint8_t, 32> store_fingerprint(const std::function<Seed(const Path&)>& seed_for) {
   Seed s = seed_for(Path{0, 0, 0});
@@ -314,9 +314,11 @@ std::optional<SigningFreezes> read_signing_freezes(const uint8_t*& cursor, const
 void BindOnceSigner::persist() const {
   if (store_path_.empty())
     return;
-  std::vector<uint8_t> v(MAGIC, MAGIC + 8);
+  std::vector<uint8_t> header(MAGIC, MAGIC + sizeof(MAGIC));
   const auto fp = store_fingerprint(seed_for_);
-  v.insert(v.end(), fp.begin(), fp.end());
+  header.insert(header.end(), fp.begin(), fp.end());
+  std::vector<uint8_t> v;
+  ScopeWipe wipe(v);
   put_u32(v, uint32_t(map_.size()));
   for (const auto& [path, b] : map_) {
     put_u32(v, path.change);
@@ -326,8 +328,10 @@ void BindOnceSigner::persist() const {
   }
   append_signing_freezes(v, freezes_);
   append_recovery_leaves(v, recovery_leaves_);
-  wallet_mac_append(v, seed_for_);
-  atomic_write(store_path_, v);
+  const auto sealed = wallet_seal(v, seed_for_, header);
+  header.insert(header.end(), sealed.begin(), sealed.end());
+  wallet_mac_append(header, seed_for_);
+  atomic_write(store_path_, header);
 }
 
 void BindOnceSigner::load() {
@@ -355,6 +359,14 @@ void BindOnceSigner::load() {
                              "bindings.dat belongs to a different seed (or is corrupt); refusing to load it as this "
                              "wallet's one-time-key freeze");
   p += 32;
+  const std::vector<uint8_t> header(raw.cbegin(), raw.cbegin() + (p - raw.data()));
+  const std::vector<uint8_t> sealed(p, end);
+  auto body = wallet_open(sealed, seed_for_, header);
+  if (!body || body->size() < 4)
+    throw std::runtime_error("BindOnceSigner: cannot open encrypted signing journal");
+  ScopeWipe wipe(*body);
+  p = body->data();
+  end = p + body->size();
   uint32_t n = get_u32(p);
   p += 4;
   for (uint32_t i = 0; i < n; i++) {
