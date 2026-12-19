@@ -216,6 +216,7 @@ void load_vault_synced(WalletContext& w);
 void load_fence_applied(WalletContext& w);
 
 void persist_recovered(const WalletContext& w);
+void store_vault_checkpoint(WalletContext& w, int64_t height);
 // Writes the Tier-1 marker; advance_clock stamps the tip only on evidence of newer peer writes.
 void persist_vault_synced(WalletContext& w, bool advance_clock = true);
 void persist_fence_applied(WalletContext& w);
