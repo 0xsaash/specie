@@ -29,6 +29,7 @@ add_library(
   src/wallet_request.cpp
   src/wallet_rpc_recovery_preview.cpp
   src/wallet_rpc.cpp
+  src/wallet_rpc_handoff.cpp
   src/wallet_rpc_balances.cpp
   src/wallet_rpc_bridge.cpp
   src/wallet_rpc_context.cpp

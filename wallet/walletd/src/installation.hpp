@@ -6,6 +6,8 @@
 #include "specie/wallet/address.h"
 #include "specie/wallet/key_manager.h"
 #include <filesystem>
+#include <functional>
+#include <stdexcept>
 #include <memory>
 #include <string>
 
@@ -20,6 +22,12 @@ struct SigningIdentity {
   std::shared_ptr<SigningLease> lease;
 };
 
+struct SigningLeaseLost : std::runtime_error {
+  SigningLeaseLost() : std::runtime_error("SIGNING_LEASE_LOST: lock and reopen the wallet") {}
+};
+
+// Serialize all conversions against device registration. The callback must not register another device.
+void with_exclusive_source(const SigningIdentity& identity, const std::function<void()>& inspect);
 std::filesystem::path installation_directory();
 
 // Reserve the seed's network before creating or replacing signing state.

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <exception>
 #include <fcntl.h>
 #include <sodium.h>
 #include <string_view>
@@ -39,6 +40,7 @@ public:
     if (flock(fd, LOCK_SH) != 0)
       throw std::runtime_error("cannot retain wallet signing lock");
   }
+  void exclusive(const std::function<void()>& inspect);
   const fs::path directory;
 
 private:
@@ -178,6 +180,40 @@ void require_separate_installation(const fs::path& directory, const fs::path& ke
   if (!relative.empty() && *relative.begin() != "..")
     throw std::runtime_error("wallet installation directory must be outside the wallet data directory");
 }
+}
+
+void SigningLease::exclusive(const std::function<void()>& inspect) {
+  // flock conversion may release our shared lock even when the upgrade fails.
+  // All other opens and conversions take this directory lock first.
+  DirectoryLock control(directory);
+  auto change = [&](int type) {
+    int rc;
+    do {
+      rc = ::flock(fd, type | LOCK_NB);
+    } while (rc < 0 && errno == EINTR);
+    return rc == 0;
+  };
+  if (!change(LOCK_EX)) {
+    if (!change(LOCK_SH))
+      throw SigningLeaseLost();
+    throw std::runtime_error("SIGNER_BUSY: close other wallets using this seed before the handoff");
+  }
+  std::exception_ptr failure;
+  try {
+    inspect();
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  if (!change(LOCK_SH))
+    throw SigningLeaseLost();
+  if (failure)
+    std::rethrow_exception(failure);
+}
+
+void with_exclusive_source(const SigningIdentity& identity, const std::function<void()>& inspect) {
+  if (!identity.primary || identity.reclaiming || !identity.lease)
+    throw std::runtime_error("HANDOFF_SOURCE_REQUIRED: no primary signing lease");
+  identity.lease->exclusive(inspect);
 }
 
 // This tag only denies replacement. The authenticated record and placement are

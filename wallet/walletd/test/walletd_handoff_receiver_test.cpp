@@ -104,6 +104,48 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
     Check(false, "the original remains independently active");
     return;
   }
+  auto preview = [&](const std::string& destination) {
+    UniValue params(UniValue::VARR);
+    params.push_back(destination);
+    return rpc.call(source.ctx, "previewhandoff", params, error);
+  };
+  const auto source_id = source.ctx.installation_device->id;
+  const auto source_backup = source.own_blob();
+  const auto before = source.ctx.signer->next_leaf_for(0, 0);
+  Check(!preview(source_id).isObject() && error.find("HANDOFF_DESTINATION_INVALID") != std::string::npos,
+        "a normal handoff requires a separate destination");
+  const auto peer_dir = base / "second-account";
+  sfs::create_directories(peer_dir / "keys");
+  {
+    auto peer = register_wallet_device(source.ctx.installation_dir, peer_dir / "keys", seed, Network::Regtest);
+    Check(!preview(id).isObject() && error.find("SIGNER_BUSY") != std::string::npos && source.ctx.signer,
+          "another open account on the seed prevents exclusive source inspection");
+  }
+  const auto review = preview(id);
+  Check(review.isObject() && review["source_id"].get_str() == source_id && review["destination_id"].get_str() == id &&
+            review["network"].get_str() == "regtest" && review["receive_addresses"].getInt<int64_t>() == 1 &&
+            source.ctx.signer->next_leaf_for(0, 0) == before && source.own_blob() == source_backup,
+        "an exclusive source preview leaves its backup and signing state untouched");
+  auto disk = Vault::open(source.ctx.vault_key, source.ctx.vault_scope(), source_backup);
+  if (!disk) {
+    Check(false, "open the source backup to exercise exact coverage");
+    return;
+  }
+  disk->recovery_leaves[{0, 0}].set(9);
+  atomic_write(source.ctx.vault_path, Vault::seal(source.ctx.vault_key, source.ctx.vault_scope(), *disk));
+  Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos,
+        "an authenticated reservation missing locally prevents a handoff preview");
+  atomic_write(source.ctx.vault_path, source_backup);
+  const auto saved_ranges = source.ctx.ranges;
+  source.ctx.ranges.push_back({"another-device", 0, {5, 6}});
+  Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_SHARED") != std::string::npos,
+        "a recorded grant to another writer prevents a normal move");
+  source.ctx.ranges = saved_ranges;
+  source.ctx.provenance_unknown = true;
+  Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos,
+        "an ordinary or uncertain recovery cannot claim a complete original signing store");
+  source.ctx.provenance_unknown = false;
+  Check(preview(id).isObject(), "a refusal inside the exclusive section releases the lease");
   Device other;
   open_context(other, base / "other", source.ctx.installation_dir);
   Check(!prepare(other, phrase, error).isObject() && error.find("HANDOFF_DESTINATION_IN_USE") != std::string::npos &&
