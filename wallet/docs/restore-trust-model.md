@@ -14,8 +14,9 @@ If you copy or move an enrolled wallet directory, opening it can report
 `DEVICE_ENROLMENT_REQUIRED` with a new device ID and a vault path. The path, filesystem and
 directory inode identify the local directory. The old device keeps its grants.
 
-1. On an active enrolled wallet, run `enroldevice` with the **new** ID and the number of leaves
-   to grant on each branch.
+1. On an active enrolled wallet, run `enroldevice` with the **new** ID and the number of normal-payment
+   leaves to grant on each branch. The uppermost grant also receives any end-of-life sweep
+   leaves held above that slice.
 2. Place the resulting authenticated vault at the exact path in the unlock message.
 3. Retry unlock on the copy. It can select leaves in its new ranges. The ID in the refusal stays
    the same across retries at that location.
@@ -72,6 +73,14 @@ wallet. Before sending a newly signed transaction to the node, the wallet requir
 save of the binding to its configured replica. If the save fails, the inputs remain bound.
 Restore access to the folder and use exact rebroadcast once the binding has been backed up.
 A successful save confirms a local write. Your sync client determines when other devices see it.
+
+## Signing limits per address
+
+Payments use leaves 0–48,127. A sweep to the wallet's change address can also
+use leaves 48,128–49,151. Leaves 49,152–65,535 are reserved for disaster
+recovery. Reaching that band stops fresh payment and end-of-life signatures.
+An existing grant keeps its recorded indices. Its usable leaves depend on the
+purpose of the transaction.
 
 ## Spending after a restore
 

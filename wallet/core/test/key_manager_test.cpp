@@ -188,8 +188,9 @@ int main() {
     CHECK_MSG(km.active_receive_address() == a0 && km.active_index() == 0,
               "a non-exhausted address is STABLE across calls (reusable)");
 
-    CHECK(km.apply_leaf_fence(0, 0, LEAF_CAPACITY - LEAF_RESERVE_R));
-    CHECK_MSG(km.leaves_remaining_at(0, 0) == LEAF_RESERVE_R, "address 0 is now at its reserve boundary");
+    CHECK(km.apply_leaf_fence(0, 0, SWEEP_LEAF_BEGIN));
+    CHECK_MSG(km.leaves_remaining_at(0, 0) == LEAF_CAPACITY - SWEEP_LEAF_BEGIN,
+              "address 0 is now at its reserve boundary");
 
     bool checked_receipt = false;
     const OwnerRoot a1 = km.active_receive_address([&] { checked_receipt = true; });
@@ -199,7 +200,7 @@ int main() {
     CHECK_MSG(km.active_receive_address() == a1 && km.active_index() == 1,
               "the fresh address is stable (full capacity -> no immediate re-retire)");
     CHECK_MSG(km.leaves_remaining_at(0, 1) == LEAF_CAPACITY, "the fresh tree has all 2^16 leaves");
-    CHECK_MSG(km.leaves_remaining_at(0, 0) == LEAF_RESERVE_R,
+    CHECK_MSG(km.leaves_remaining_at(0, 0) == LEAF_CAPACITY - SWEEP_LEAF_BEGIN,
               "the retired address keeps its reserve leaves (for sweeping its own coins out)");
 
     KeyManager km2 = KeyManager::open(d3.string(), SEED, 0);
@@ -215,7 +216,7 @@ int main() {
     const OwnerRoot c0 = km.commit_change_address();
     CHECK_MSG(km.change_active_index() == 0, "fresh wallet: change active index is 0");
     CHECK_MSG(km.peek_change_address() == c0, "peek == commit while the change address is not exhausted");
-    CHECK(km.apply_leaf_fence(1, 0, LEAF_CAPACITY - LEAF_RESERVE_R));
+    CHECK(km.apply_leaf_fence(1, 0, SWEEP_LEAF_BEGIN));
     const OwnerRoot c1 = km.commit_change_address();
     CHECK_MSG(km.change_active_index() == 1, "the change branch RETIRES at the reserve (was: terminal)");
     CHECK_MSG(c1 != c0, "the retired change address is replaced by a fresh one");

@@ -216,7 +216,7 @@ int main() {
                            [&km](uint32_t change, uint32_t index, const std::vector<uint8_t>& s) {
                              km.persist_tree_state(change, index, s);
                            });
-    km.tree_for(0, 1).skip_to(LEAF_CAPACITY - LEAF_RESERVE_R);
+    km.tree_for(0, 1).skip_to(SWEEP_LEAF_BEGIN);
 
     Tx tx2;
     tx2.inputs.push_back(TxIn{mkcoin(2000000, 30, o0)});
@@ -256,7 +256,7 @@ int main() {
     CHECK_MSG(invalid_sweep && asig.size() == 0, "every sweep output must pay the wallet's change address");
     tx2.outputs.pop_back();
     auto sweep = sign_tx(tx2, km, mock::digest_tx, &asig, true);
-    CHECK_MSG(sweep.sigs.size() == 2 && asig.is_bound({0, 1, LEAF_CAPACITY - LEAF_RESERVE_R}) == sweep.txid,
+    CHECK_MSG(sweep.sigs.size() == 2 && asig.is_bound({0, 1, SWEEP_LEAF_BEGIN}) == sweep.txid,
               "a sweep into wallet change may use the reserve");
   }
 

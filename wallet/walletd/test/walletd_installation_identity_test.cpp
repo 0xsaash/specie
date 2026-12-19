@@ -257,8 +257,8 @@ static void check_phrase_enrolment(const sfs::path& base, const std::string& phr
   if (!retry.ctx.signer)
     return;
   for (uint32_t branch : {0U, 1U}) {
-    Check(retry.ctx.signer->next_leaf_for(branch, 0) == LEAF_CAPACITY - 2048 &&
-              first.ctx.signer->next_leaf_for(branch, 0) < LEAF_CAPACITY - 2048,
+    Check(retry.ctx.signer->next_leaf_for(branch, 0) == SWEEP_LEAF_BEGIN - 2048 &&
+              first.ctx.signer->next_leaf_for(branch, 0) < SWEEP_LEAF_BEGIN - 2048,
           "restart preserves disjoint leaves on branch " + std::to_string(branch));
   }
   retry.lock();

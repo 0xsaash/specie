@@ -348,6 +348,13 @@ void BindOnceSigner::require_fresh() const {
     throw StaleFreshness();
 }
 
+static void require_spend_leaf(uint64_t leaf, bool sweeping_out) {
+  if (leaf >= DISASTER_LEAF_BEGIN)
+    throw DisasterLeafReserved();
+  if (leaf >= SWEEP_LEAF_BEGIN && !sweeping_out)
+    throw AddressSweepOnly();
+}
+
 std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p, const Msg& dig, const ReplayBlob& replay) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   require_unfrozen(p.change, p.index);
@@ -362,8 +369,7 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p, const Msg& dig
     throw LeafBehindCursor(p.leaf, leaf);
   if (p.leaf != leaf)
     throw std::runtime_error("requested leaf differs from the next assigned leaf");
-  if (leaf_in_reserve(leaf))
-    throw AddressSweepOnly();
+  require_spend_leaf(leaf, false);
   require_fresh();
   validate_replay(replay);
   return sign_new(p, dig, replay);
@@ -392,8 +398,7 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
       continue;
     const auto [change, index] = address;
     const auto leaf = next_leaf_for(change, index);
-    if (leaf_in_reserve(leaf) && (!sweep_change_index || (change == 1 && index == *sweep_change_index)))
-      throw AddressSweepOnly();
+    require_spend_leaf(leaf, sweep_change_index && !(change == 1 && index == *sweep_change_index));
     paths.emplace(address, Path{change, index, uint32_t(leaf)});
   }
   if (!paths.empty())

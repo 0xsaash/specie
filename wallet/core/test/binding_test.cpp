@@ -307,7 +307,7 @@ int main() {
     CHECK(refused && signer.size() == 0);
     signer.set_freshness([] { return true; });
     CHECK(!signer.bind_and_sign({0, 0, 8}, dig1, rb).empty());
-    const uint32_t reserve = LEAF_CAPACITY - LEAF_RESERVE_R;
+    const uint32_t reserve = SWEEP_LEAF_BEGIN;
     signer.set_device("local", [reserve] { return std::vector<RangeRecord>{{"local", 0, {reserve, LEAF_CAPACITY}}}; });
     refused = false;
     try {

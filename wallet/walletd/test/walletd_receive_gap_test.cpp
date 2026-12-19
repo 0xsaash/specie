@@ -71,7 +71,7 @@ static void check_reserve(const sfs::path& dir, Rpc& rpc) {
           message);
   };
   check_display(false, "above the reserve, display returns the current address");
-  wallet.ctx.km->apply_leaf_fence(0, 0, LEAF_CAPACITY - LEAF_RESERVE_R);
+  wallet.ctx.km->apply_leaf_fence(0, 0, SWEEP_LEAF_BEGIN);
   wallet.ctx.chain = nullptr;
   check_display(true, "at the reserve, display works offline");
   wallet.ctx.chain = &chain;

@@ -1935,7 +1935,10 @@ RPCMethod enroldevice() {
            RPCArg::Type::STR,
            RPCArg::Optional::NO,
            "the new device ID reported by importmnemonic or unlock"},
-          {"leaves", RPCArg::Type::NUM, RPCArg::Default{16384}, "leaves to grant per branch"},
+          {"leaves",
+           RPCArg::Type::NUM,
+           RPCArg::Default{16384},
+           "normal-payment leaves to grant per branch; the uppermost grant also receives the available sweep tail"},
       },
       RPCResult{RPCResult::Type::OBJ,
                 "",
@@ -3817,6 +3820,8 @@ UniValue sweep_selected(WalletContext& w,
   SignedTx st;
   try {
     st = sign_tx(tx, *w.km, w.digest, w.signer.get(), true);
+  } catch (const DisasterLeafReserved& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
   } catch (const AlreadyBoundToOther&) {
     throw JSONRPCError(
         RPC_WALLET_ERROR,

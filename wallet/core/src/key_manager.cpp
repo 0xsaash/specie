@@ -207,11 +207,11 @@ uint64_t KeyManager::leaves_remaining_at(uint32_t change, uint32_t index) {
 
 bool KeyManager::active_receive_at_reserve() {
   const auto* tree = load_tree(0, active_, false);
-  return tree && tree->cursor() >= LEAF_CAPACITY - LEAF_RESERVE_R;
+  return tree && tree->cursor() >= SWEEP_LEAF_BEGIN;
 }
 
 OwnerRoot KeyManager::active_receive_address(const std::function<void()>& require_receipt, bool request_rotation) {
-  while (request_rotation || leaves_remaining_at(0, active_) <= LEAF_RESERVE_R) {
+  while (request_rotation || tree_for(0, active_).cursor() >= SWEEP_LEAF_BEGIN) {
     if (!require_receipt)
       throw std::runtime_error("receive address retirement requires an on-chain receipt");
     require_receipt();
@@ -351,7 +351,7 @@ OwnerRoot KeyManager::generate_change(uint32_t change_index) {
 
 uint32_t KeyManager::active_change_index() {
   uint32_t idx = change_active_;
-  if (leaves_remaining_at(1, idx) <= LEAF_RESERVE_R)
+  if (tree_for(1, idx).cursor() >= SWEEP_LEAF_BEGIN)
     idx += 1;
   return idx;
 }

@@ -6,7 +6,7 @@
 // bbox_harness Device and its outcome class is compared with the model's.
 // The model is exhaustive within its bound but abstract; hand-written scenarios are concrete but few.
 // A disagreement is either a model bug or a wallet bug.
-// Mapping: a model leaf unit is UNIT_LEAVES real leaves (the top unit runs to LEAF_CAPACITY); a model
+// Mapping: a model leaf unit is UNIT_LEAVES real leaves (the top unit runs to SWEEP_LEAF_BEGIN); a model
 // time unit is W/W_model blocks, so k units are fresh iff k <= W_model; the copy bring-up ritual
 // (sync, recovery scan, a post-restore coin, cool-down) is one time unit.
 #include "bbox_harness.hpp"
@@ -208,7 +208,8 @@ int main(int argc, char** argv) {
               if (!st["iv"].isNull()) {
                 const int64_t lo_u = st["iv"][0].getInt<int64_t>(), hi_u = st["iv"][1].getInt<int64_t>();
                 const int64_t real_lo = lo_u * int64_t(UNIT_LEAVES);
-                const int64_t real_hi = hi_u >= int64_t(K_MODEL) ? int64_t(LEAF_CAPACITY) : hi_u * int64_t(UNIT_LEAVES);
+                const int64_t real_hi =
+                    hi_u >= int64_t(K_MODEL) ? int64_t(SWEEP_LEAF_BEGIN) : hi_u * int64_t(UNIT_LEAVES);
                 if (signed_leaf < real_lo || signed_leaf >= real_hi)
                   got = "OTHER(signed leaf " + std::to_string(signed_leaf) + " outside the model's interval [" +
                         std::to_string(real_lo) + "," + std::to_string(real_hi) + "))";

@@ -35,7 +35,7 @@ int main() {
   writer.setup("writer", dir / "writer", seed, chain, rpc, "writer");
   if (!writer.unlock())
     return 1;
-  enroll_device(writer.ctx, "receiver", LEAF_CAPACITY - 4);
+  enroll_device(writer.ctx, "receiver", SWEEP_LEAF_BEGIN - 4);
   receiver.setup("receiver", dir / "receiver", seed, chain, rpc, "receiver");
   sfs::copy_file(writer.ctx.vault_path, receiver.ctx.vault_path);
   if (!receiver.unlock())

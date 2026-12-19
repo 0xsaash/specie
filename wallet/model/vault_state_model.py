@@ -22,9 +22,9 @@ K_DEFAULT = 4
 W_DEFAULT = 2
 SETTLE = 1
 UNIT_LEAVES = 64
-LEAF_CAPACITY_REAL = 65536
+NORMAL_LEAF_COUNT_REAL = 48128
 W_REAL = 2016
-def real_leaf(u: int, K: int) -> int: return LEAF_CAPACITY_REAL if u >= K else UNIT_LEAVES * u
+def real_leaf(u: int, K: int) -> int: return NORMAL_LEAF_COUNT_REAL if u >= K else UNIT_LEAVES * u
 def real_blocks(units: int) -> int: return units * (W_REAL // W_DEFAULT)
 BRANCHES = (0, 1)
 DEVICES = ("A", "B", "C")

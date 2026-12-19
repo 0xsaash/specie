@@ -112,7 +112,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -196,7 +196,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -296,7 +296,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -323,7 +323,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -495,7 +495,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -753,7 +753,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -867,7 +867,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -1260,7 +1260,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -1526,7 +1526,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -1641,7 +1641,7 @@
 1
 ],
 "outcome": "REFUSED_FROZEN",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -1729,7 +1729,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -1780,7 +1780,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -1921,7 +1921,7 @@
 1
 ],
 "outcome": "REFUSED_FROZEN",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -2021,7 +2021,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -2156,7 +2156,7 @@
 1
 ],
 "outcome": "REFUSED_FROZEN",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 }
@@ -2183,7 +2183,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -2241,7 +2241,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -2299,7 +2299,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -2370,7 +2370,7 @@
 2
 ],
 "outcome": "OK",
-"real_leaves": 65408,
+"real_leaves": 48000,
 "leaf": null,
 "iv": null
 },
@@ -2516,7 +2516,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -2622,7 +2622,7 @@
 3
 ],
 "outcome": "OK",
-"real_leaves": 65472,
+"real_leaves": 48064,
 "leaf": null,
 "iv": null
 },
@@ -2733,7 +2733,7 @@
 2
 ],
 "outcome": "OK",
-"real_leaves": 65408,
+"real_leaves": 48000,
 "leaf": null,
 "iv": null
 },
@@ -2827,7 +2827,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -2934,7 +2934,7 @@
 2
 ],
 "outcome": "OK",
-"real_leaves": 65408,
+"real_leaves": 48000,
 "leaf": null,
 "iv": null
 },
@@ -3048,7 +3048,7 @@
 1
 ],
 "outcome": "OK",
-"real_leaves": 65344,
+"real_leaves": 47936,
 "leaf": null,
 "iv": null
 },
@@ -3095,7 +3095,7 @@
 2
 ],
 "outcome": "OK",
-"real_leaves": 65408,
+"real_leaves": 48000,
 "leaf": null,
 "iv": null
 },
@@ -3194,7 +3194,7 @@
 3
 ],
 "outcome": "OK",
-"real_leaves": 65472,
+"real_leaves": 48064,
 "leaf": null,
 "iv": null
 },

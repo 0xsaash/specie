@@ -925,7 +925,7 @@ int main() {
           "enroll setup: index 0 fresh (<5000), retired index 1 cursor >= 5000");
     bool refused = false;
     try {
-      specie::walletd::enroll_device(w, "device-C", LEAF_CAPACITY - 2536);
+      specie::walletd::enroll_device(w, "device-C", SWEEP_LEAF_BEGIN - 2536);
     } catch (...) {
       refused = true;
     }
@@ -973,7 +973,7 @@ int main() {
     for (const auto& g : grants)
       Check(stale.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
             "the stale replica cannot widen or erase B's assignment");
-    const LeafRange slice{LEAF_CAPACITY - 50, LEAF_CAPACITY};
+    const LeafRange slice{SWEEP_LEAF_BEGIN - 50, DISASTER_LEAF_BEGIN};
     VaultContent concurrent;
     concurrent.writer = VaultWriter{"test-writer", 1};
     concurrent.ranges = stale.ranges;

@@ -91,6 +91,7 @@ if(BUILD_TESTING)
       at_rest_test
       recovery_scan_test
       leaf_cursor_test
+      leaf_bands_test
       highwater_test
       wallet_mac_test
       atomic_file_test

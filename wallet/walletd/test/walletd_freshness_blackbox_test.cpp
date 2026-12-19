@@ -63,7 +63,7 @@ int main() {
   Check(A.pay(why), "A pays after W+1 more blocks AND a restart");
 
   std::printf("\nenrol a peer from A (production RPC) — A now has a peer and a durable clock from its last payment\n");
-  const int64_t kGrant = int64_t(LEAF_CAPACITY) - 256;
+  const int64_t kGrant = int64_t(SWEEP_LEAF_BEGIN) - 256;
   {
     UniValue p(UniValue::VARR);
     p.push_back("phoneB");
@@ -185,7 +185,7 @@ int main() {
   Device C;
   C.setup("C", base / "C", seed, chain, rpc, "deviceC");
   Check(C.unlock(), "C: first unlock with no replica — the sole-device self-enrolment");
-  Check(C.whole_tree_claim(), "C claims the whole tree (overlaps A's [0,256) and B's [256,2^H) on both branches)");
+  Check(C.whole_tree_claim(), "C claims the whole tree (overlaps A's [0,256) and B's [256,49152) on both branches)");
   {
     std::string e;
     chain.receipt.height = chain.count++;
@@ -295,7 +295,7 @@ int main() {
     p.push_back(kGrant);
     std::string e;
     (void)rpc.call(D.ctx, "enroldevice", std::move(p), e);
-    Check(e.empty(), "D enrols E: D keeps [0,256), E holds [256,2^H)");
+    Check(e.empty(), "D enrols E: D keeps [0,256), E holds [256,49152)");
   }
   E.setup("E", base / "E", seed, chain, rpc, "phoneE");
   sfs::copy_file(D.ctx.vault_path, E.ctx.vault_path, sfs::copy_options::overwrite_existing);
@@ -377,7 +377,7 @@ int main() {
     p.push_back(kGrant);
     std::string e;
     (void)rpc.call(G.ctx, "enroldevice", std::move(p), e);
-    Check(e.empty(), "G enrols H: H holds [256,2^H)");
+    Check(e.empty(), "G enrols H: H holds [256,49152)");
   }
   H.setup("H", base / "H", seed, chain, rpc, "phoneH");
   sfs::copy_file(G.ctx.vault_path, H.ctx.vault_path, sfs::copy_options::overwrite_existing);
@@ -385,10 +385,10 @@ int main() {
   {
     UniValue p(UniValue::VARR);
     p.push_back("phoneI");
-    p.push_back(int64_t(LEAF_CAPACITY - 512));
+    p.push_back(int64_t(SWEEP_LEAF_BEGIN - 512));
     std::string e;
     (void)rpc.call(H.ctx, "enroldevice", std::move(p), e);
-    Check(e.empty(), "H enrols I from its own slice: I holds [512,2^H)" + (e.empty() ? std::string() : " — " + e));
+    Check(e.empty(), "H enrols I from its own slice: I holds [512,49152)" + (e.empty() ? std::string() : " — " + e));
   }
   I.setup("I", base / "I", seed, chain, rpc, "phoneI");
   sfs::copy_file(H.ctx.vault_path, I.ctx.vault_path, sfs::copy_options::overwrite_existing);
@@ -413,7 +413,7 @@ int main() {
   }
   chain.count += RECOVERY_SETTLE_BLOCKS + CONFIRM_DEPTH_D + 2;
   Check(I.pay(why, I.clean_coin_id()),
-        "I pays from its grant [512,2^H) (cursor now past 512)" + (why.empty() ? "" : " — " + why.substr(0, 100)));
+        "I pays from its grant [512,49152) (cursor now past 512)" + (why.empty() ? "" : " — " + why.substr(0, 100)));
   {
     UniValue p(UniValue::VARR);
     p.push_back("phoneI");
@@ -519,8 +519,8 @@ int main() {
   sfs::remove(cold.ctx.vault_path);
   sfs::rename(saved_vault, cold.ctx.vault_path);
   const auto repaired = import(next_export);
-  Check(err.empty() && cold.ctx.provenance_unknown && !repaired["tier1_enabled"].get_bool() &&
-            !cold.ctx.vault_synced && repaired["note"].get_str().find("last signing reservation") != std::string::npos,
+  Check(err.empty() && cold.ctx.provenance_unknown && !repaired["tier1_enabled"].get_bool() && !cold.ctx.vault_synced &&
+            repaired["note"].get_str().find("last signing reservation") != std::string::npos,
         "after replica repair, import succeeds while a receiver with unknown provenance stays fenced");
 
   const auto before_restart = Vault::open(cold.ctx.vault_key, cold.ctx.vault_scope(), current_export(cold));

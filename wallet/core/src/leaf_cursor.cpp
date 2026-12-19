@@ -55,17 +55,19 @@ RangeGrant carve_range(const std::vector<RangeRecord>& claims,
       throw UngrantableRange("the grantee already holds a range on this branch (intervals are write-once)");
 
   const LeafRange mine = signing_range(claims, granter, change, cursor);
-  if (leaves >= mine.hi - mine.lo)
-    throw UngrantableRange("grant would consume the granter's whole range");
-  const uint64_t split = mine.hi - leaves;
+  const uint64_t normal_end = std::min(mine.hi, SWEEP_LEAF_BEGIN);
+  if (mine.lo >= normal_end)
+    throw UngrantableRange("normal-payment range exhausted");
+  if (leaves >= normal_end - mine.lo)
+    throw UngrantableRange("grant would consume the granter's whole range of normal-payment leaves");
+  const uint64_t split = normal_end - leaves;
 
-  if (cursor >= mine.hi)
-    throw UngrantableRange("the granter's range is already exhausted");
   if (split <= cursor)
     throw UngrantableRange("grant would hand out leaves at or below the granter's cursor — those may "
                            "already be spent, and two devices signing one leaf forfeits the address");
 
-  const LeafRange gift{split, mine.hi};
+  // The uppermost grant also owns the available end-of-life tail.
+  const LeafRange gift{split, std::min(mine.hi, DISASTER_LEAF_BEGIN)};
   for (const auto& r : claims) {
     if (r.change != change || r.device_id == granter)
       continue;
