@@ -148,6 +148,13 @@ VaultReplicas read_replicas(const WalletContext& w, const sfs::path& own) {
   return result;
 }
 
+static size_t adopt_vault_payments(WalletContext& w, const VaultContent& merged) {
+  const size_t added = w.signer->adopt_bindings(merged.bindings, merged.recovery_leaves);
+  if (added)
+    recover_paid_from_bindings(w);
+  return added;
+}
+
 static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow_checkpoint) {
   const bool verified = allow_checkpoint && vault_checkpoint_issue(w, disk).empty();
   VaultContent local;
@@ -157,7 +164,7 @@ static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow
   std::vector<RangeConflict> range_conflicts;
   const auto conflicts = Vault::merge(local, disk, &range_conflicts);
   w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
-  const auto added = w.signer->adopt_bindings(local.bindings, local.recovery_leaves);
+  const auto added = adopt_vault_payments(w, local);
   const bool ranges_changed = w.ranges.size() != local.ranges.size();
   if (ranges_changed) {
     w.ranges = std::move(local.ranges);
@@ -315,7 +322,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
   res.conflicts = Vault::merge(local, *incoming, &rconf);
   w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
-  res.added = w.signer->adopt_bindings(local.bindings, local.recovery_leaves);
+  res.added = adopt_vault_payments(w, local);
   w.ranges = local.ranges;
   const bool ranges_changed = w.ranges.size() != ranges_before;
   if (ranges_changed)

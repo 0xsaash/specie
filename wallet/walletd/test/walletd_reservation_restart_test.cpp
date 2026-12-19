@@ -319,6 +319,55 @@ static void check_lost_reply(const sfs::path& dir, Rpc& rpc) {
         "a restarted wallet recognizes change from a payment whose node reply was lost");
 }
 
+static void check_imported_invoice(const sfs::path& dir, Rpc& rpc, bool manual) {
+  FundingChain chain;
+  Device wallet;
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  wallet.setup("wallet", dir, seed, chain, rpc, "primary");
+  if (!wallet.unlock()) {
+    Check(false, "open a wallet to receive an authenticated payment record");
+    return;
+  }
+  fund(wallet, chain);
+  // A prior client paid this invoice with a different input. There is still a
+  // spendable coin in this wallet, and the node has no live invoice output.
+  auto saved = Vault::open(wallet.ctx.vault_key, wallet.ctx.vault_scope(), wallet.own_blob());
+  if (!saved) {
+    Check(false, "read the configured writer snapshot");
+    return;
+  }
+  OwnerRoot recipient{};
+  recipient[0] = 0x99;
+  const auto salt = mksalt(28);
+  Binding old;
+  old.dig[0] = 7;
+  Hash input{};
+  input[0] = 8;
+  old.replay.inputs = {input};
+  old.replay.outputs = {{1'000'000, recipient, salt}, {5'000, recipient, mksalt(33)}};
+  old.replay.expiry_height = 30;
+  saved->bindings.emplace(Path{0, 0, 4}, old);
+  ++saved->writer->sequence;
+  const auto blob = Vault::seal(wallet.ctx.vault_key, wallet.ctx.vault_scope(), *saved);
+  std::string err;
+  if (manual) {
+    Check(wallet.import_blob(blob, err) == 1, "manual import added the paid invoice binding: " + err);
+  } else {
+    atomic_write(wallet.ctx.vault_path, blob);
+  }
+  UniValue args(UniValue::VARR);
+  args.push_back(encode_address(Network::Regtest, recipient));
+  args.push_back(int64_t(1'000'000));
+  while (args.size() < 6)
+    args.push_back(NullUniValue);
+  args.push_back(hex(std::vector<uint8_t>(salt.begin(), salt.end())));
+  (void)rpc.call(wallet.ctx, "send", args, err);
+  Check(err.find("INVOICE_ALREADY_PAID") != std::string::npos && wallet.ctx.signer->size() == 1 &&
+            chain.broadcasts == 0,
+        std::string(manual ? "manual import" : "replica refresh") + " protects the paid invoice before a restart");
+}
+
 int main() {
   const auto dir = sfs::temp_directory_path() / ("specie-reservation-restart-" + std::to_string(::getpid()));
   FundingChain chain;
@@ -326,6 +375,8 @@ int main() {
   check_restart(dir / "reservation", chain, rpc);
   check_lost_reply(dir / "reply", rpc);
   check_payment_requests(dir / "requests", rpc);
+  check_imported_invoice(dir / "manual-invoice", rpc, true);
+  check_imported_invoice(dir / "refresh-invoice", rpc, false);
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;
 }

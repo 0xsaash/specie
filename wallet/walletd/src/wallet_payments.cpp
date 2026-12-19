@@ -167,15 +167,19 @@ void record_paid_outputs(WalletContext& w, const std::vector<TxOut>& outs) {
 void recover_paid_from_bindings(WalletContext& w) {
   if (!w.signer)
     return;
-  std::set<specie::wallet::Hash> seen_digs;
-  for (const auto& [path, b] : w.signer->bindings()) {
-    (void)path;
-    if (!seen_digs.insert(b.dig).second)
+  // The committed binding is already durable. Rebuild the in-memory invoice
+  // index without making a second disk write for each recovered payment.
+  std::set<Hash> seen;
+  for (const auto& [path, binding] : w.signer->bindings()) {
+    if (!seen.insert(binding.dig).second)
       continue;
-    if (b.replay.outputs.size() < 2)
-      continue;
-    std::vector<TxOut> fixed(b.replay.outputs.begin(), b.replay.outputs.end() - 1);
-    record_paid_outputs(w, fixed);
+    const auto& outputs = binding.replay.outputs;
+    for (size_t i = 0; i + 1 < outputs.size(); ++i) {
+      const auto& output = outputs[i];
+      Hash commitment{};
+      if (specie_commit(output.amount, output.owner.data(), output.salt.data(), commitment.data()) == SPECIE_SIG_VALID)
+        w.paid_invoices.insert(commitment);
+    }
   }
 }
 void guard_duplicate_invoice(const WalletContext& w, const specie::wallet::Hash& commitment) {
