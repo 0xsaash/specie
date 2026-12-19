@@ -73,8 +73,10 @@ UniValue preview(WalletContext& w, const std::string& source, const std::string&
       ++contested;
       continue;
     }
-    eligible.push_back(coin);
+    if (coin.confirmed(tip, CONFIRM_DEPTH_D))
+      eligible.push_back(coin);
   }
+  // Incomplete twin groups must be removed before sizing the batch.
   eligible = exclude_pending(std::move(eligible), w);
   // At most the largest MAX_INPUTS coins can contribute to one batch.
   std::vector<uint64_t> values;

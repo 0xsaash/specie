@@ -3,15 +3,21 @@
 // Recovery quotes expose every destination output without creating a payment.
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
+#include "specie/wallet/fee_model.h"
 
 using namespace specie::walletd;
 
 struct QuoteChain : FakeChain {
   WBlock receipt;
+  std::map<uint64_t, WBlock> later_receipts;
+  uint64_t base_fee = 0;
+  uint64_t get_base_fee() override { return base_fee; }
   std::vector<WTx> pending;
   bool unavailable = false;
   bool changed = false;
   WBlock get_block(uint64_t height) override {
+    if (auto it = later_receipts.find(height); it != later_receipts.end())
+      return it->second;
     return height == receipt.height ? receipt : FakeChain::get_block(height);
   }
   Hash get_block_hash(uint64_t height) override {
@@ -90,6 +96,34 @@ static void check_preview(const sfs::path& dir, Rpc& rpc) {
   chain.changed = true;
   Check(!quote(to).isObject() && err.find("RESTORE_TIP_CHANGED") != std::string::npos,
         "reject a quote across a tip change");
+  chain.changed = false;
+  chain.base_fee = 4000000;
+  const auto tip = chain.count - 1;
+  const auto value = fee_ceiling_for(1, 1, chain.base_fee) + 2 * FLOOR_UNITS;
+  WOutput twin{uint64_t(A_MAX), owner, mksalt(51), 5};
+  fund.outputs = {{value, owner, mksalt(52), 3}, twin};
+  chain.receipt.txs = {fund};
+  WTx immature;
+  immature.coinbase = true;
+  immature.outputs = {{uint64_t(A_MAX), owner, mksalt(53)}};
+  auto& coinbase_block = chain.later_receipts[tip - CONFIRM_DEPTH_D];
+  coinbase_block.height = tip - CONFIRM_DEPTH_D;
+  coinbase_block.txs = {immature};
+  WTx shallow;
+  twin.slot = 9;
+  shallow.outputs = {twin};
+  auto& tip_block = chain.later_receipts[tip];
+  tip_block.height = tip;
+  tip_block.txs = {shallow};
+  device.tracker.rewind_scan();
+  sync_logged(device.ctx);
+  const auto confirmed_only = quote(to);
+  Check(confirmed_only.isObject() && confirmed_only["inputs"].size() == 1 && confirmed_only["outputs"].size() == 1 &&
+            confirmed_only["remaining_inputs"].getInt<int64_t>() == 3 &&
+            confirmed_only["outputs"][0]["minimum_units"].getInt<int64_t>() +
+                    confirmed_only["fee_ceiling_units"].getInt<int64_t>() ==
+                int64_t(value),
+        "only a complete confirmed group contributes to quoted batch capacity");
   Check(chain.broadcasts == 0 && device.ctx.used_coins.empty() && device.ctx.signer->size() == 0 &&
             device.ctx.signer->next_leaf_for(0, 0) == before,
         "quoting does not pay, freeze inputs or allocate signing leaves");
