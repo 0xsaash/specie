@@ -51,6 +51,13 @@ RPCMethod walletreconcile();
 RPCMethod noteactivity();
 RPCMethod rescan();
 RPCMethod exportwatchonly();
+
+RPCMethod enroldevice();
+RPCMethod vaultstatus();
+RPCMethod vaultexport();
+RPCMethod vaultimport();
+RPCMethod vaultlocation();
+RPCMethod vaultsetlocation();
 }
 
 #endif
