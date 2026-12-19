@@ -3,9 +3,11 @@
 // Restart after a durable binding but before the separate used-coin record is written.
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
+#include "wallet_state_files.hpp"
 #include "wallet_spend.hpp"
 #include <future>
 #include "specie/wallet/specie_wallet.h"
+#include "specie/wallet/wallet_mac.h"
 
 using namespace specie::walletd;
 
@@ -368,12 +370,54 @@ static void check_imported_invoice(const sfs::path& dir, Rpc& rpc, bool manual) 
         std::string(manual ? "manual import" : "replica refresh") + " protects the paid invoice before a restart");
 }
 
+static void check_invoice_file(const sfs::path& dir, Rpc& rpc) {
+  FundingChain chain;
+  Device wallet;
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  wallet.setup("wallet", dir, seed, chain, rpc, "primary");
+  if (!wallet.unlock()) {
+    Check(false, "open a wallet for the paid invoice record");
+    return;
+  }
+  auto& w = wallet.ctx;
+  Hash known{};
+  known[0] = 9;
+  w.paid_invoices.insert(known);
+  persist_invoices(w);
+  std::vector<uint8_t> raw;
+  if (!read_file(w.invoices_path, raw) || !wallet_mac_verify_strip(raw, marker_seed_for(w))) {
+    Check(false, "read the authenticated invoice record");
+    return;
+  }
+  for (bool duplicate : {false, true}) {
+    auto changed = raw;
+    if (duplicate) {
+      changed[8] = 2;
+      changed.insert(changed.end(), known.begin(), known.end());
+    } else {
+      changed.push_back(1);
+    }
+    wallet_mac_append(changed, marker_seed_for(w));
+    atomic_write(w.invoices_path, changed);
+    bool refused = false;
+    try {
+      load_invoices(w);
+    } catch (const std::runtime_error&) {
+      refused = true;
+    }
+    Check(refused && w.paid_invoices == std::set<Hash>{known},
+          "an ambiguous authenticated invoice file cannot replace the last known set");
+  }
+}
+
 int main() {
   const auto dir = sfs::temp_directory_path() / ("specie-reservation-restart-" + std::to_string(::getpid()));
   FundingChain chain;
   Rpc rpc;
   check_restart(dir / "reservation", chain, rpc);
   check_lost_reply(dir / "reply", rpc);
+  check_invoice_file(dir / "invoice-file", rpc);
   check_payment_requests(dir / "requests", rpc);
   check_imported_invoice(dir / "manual-invoice", rpc, true);
   check_imported_invoice(dir / "refresh-invoice", rpc, false);

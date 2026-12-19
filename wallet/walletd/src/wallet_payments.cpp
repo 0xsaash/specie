@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // Store payment history and paid commitments, and reconcile bindings with observed spends.
 #include "wallet_payments.hpp"
+#include "wallet_state_files.hpp"
 #include "node_tx.hpp"
 #include "wallet_scan.hpp"
 
@@ -104,55 +105,6 @@ void record_outbound(WalletContext& w,
   persist_outbound(w);
 }
 
-static constexpr char INVP_MAGIC[8] = {'S', 'P', 'C', 'I', 'N', 'V', 'P', '1'};
-void persist_invoices(const WalletContext& w) {
-  if (w.invoices_path.empty() || !w.km)
-    return;
-  std::vector<uint8_t> out(INVP_MAGIC, INVP_MAGIC + 8);
-  const uint32_t n = uint32_t(w.paid_invoices.size());
-  for (int i = 0; i < 4; i++)
-    out.push_back(uint8_t(n >> (8 * i)));
-  for (const auto& c : w.paid_invoices)
-    out.insert(out.end(), c.begin(), c.end());
-  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
-  specie::wallet::wallet_mac_append(out, seed_fn);
-  specie::wallet::atomic_write(w.invoices_path, out);
-}
-void load_invoices(WalletContext& w) {
-  w.paid_invoices.clear();
-  if (w.invoices_path.empty())
-    return;
-  std::vector<uint8_t> raw;
-  const specie::wallet::ReadStatus rs = specie::wallet::read_file_status(w.invoices_path, raw);
-  if (rs == specie::wallet::ReadStatus::Absent)
-    return;
-  if (rs == specie::wallet::ReadStatus::Unreadable)
-    throw std::runtime_error(
-        "invoices.dat exists but is UNREADABLE — refusing to load an EMPTY paid-invoice set over it "
-        "(a re-pay of an already-paid invoice strands the second payment). Restore the real file.");
-  if (!w.km)
-    return;
-  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
-  if (!specie::wallet::wallet_mac_verify_strip(raw, seed_fn))
-    throw std::runtime_error(
-        "invoices.dat failed its keyed MAC — tampered, corrupt, or written by a different seed; refusing to load the paid-invoice set.");
-  if (raw.size() < 8 + 4 || std::memcmp(raw.data(), INVP_MAGIC, 8) != 0)
-    throw std::runtime_error("invoices.dat: corrupt frame (magic/size)");
-  const uint8_t* p = raw.data() + 8;
-  const uint8_t* end = raw.data() + raw.size();
-  uint32_t n = 0;
-  for (int i = 0; i < 4; i++)
-    n |= uint32_t(p[i]) << (8 * i);
-  p += 4;
-  for (uint32_t i = 0; i < n; i++) {
-    if (size_t(end - p) < 48)
-      throw std::runtime_error("invoices.dat: truncated record");
-    specie::wallet::Hash c{};
-    std::copy(p, p + 48, c.begin());
-    p += 48;
-    w.paid_invoices.insert(c);
-  }
-}
 void record_paid_outputs(WalletContext& w, const std::vector<TxOut>& outs) {
   bool grew = false;
   for (const auto& o : outs) {

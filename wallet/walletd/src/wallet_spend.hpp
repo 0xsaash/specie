@@ -41,8 +41,6 @@ private:
 // Also checked during payment planning so a preview cannot select only part of a group.
 void guard_complete_inputs(const WalletContext& w, const wallet::Tx& tx);
 
-void load_used(WalletContext& w);
-void persist_used(const WalletContext& w);
 }
 
 #endif

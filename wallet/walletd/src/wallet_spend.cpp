@@ -5,78 +5,16 @@
 
 #include "wallet_rpc.hpp"
 #include "wallet_replay.hpp"
-#include "specie/wallet/atomic_file.h"
-#include "specie/wallet/wallet_mac.h"
+#include "wallet_state_files.hpp"
 
 #include <crypto/hex_base.h>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 
-#include <cstring>
 #include <utility>
 
 namespace specie::walletd {
 using namespace specie::wallet;
-
-static constexpr char USED_MAGIC[8] = {'S', 'P', 'C', 'U', 'S', 'E', 'D', '1'};
-
-void persist_used(const WalletContext& w) {
-  if (w.used_path.empty())
-    return;
-  if (!w.km)
-    throw std::runtime_error("cannot persist used coins while locked");
-  std::vector<uint8_t> out(USED_MAGIC, USED_MAGIC + 8);
-  const uint32_t n = uint32_t(w.used_coins.size());
-  for (int i = 0; i < 4; i++)
-    out.push_back(uint8_t(n >> (8 * i)));
-  for (const auto& c : w.used_coins)
-    out.insert(out.end(), c.begin(), c.end());
-  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
-  specie::wallet::wallet_mac_append(out, seed_fn);
-  specie::wallet::atomic_write(w.used_path, out);
-}
-
-void load_used(WalletContext& w) {
-  w.used_coins.clear();
-  if (w.used_path.empty())
-    return;
-  std::vector<uint8_t> raw;
-  const specie::wallet::ReadStatus rs = specie::wallet::read_file_status(w.used_path, raw);
-  if (rs == specie::wallet::ReadStatus::Absent)
-    return;
-  if (rs == specie::wallet::ReadStatus::Unreadable)
-    throw std::runtime_error(
-        "used.dat exists but is UNREADABLE (a symlink, a permission denial, or a non-file "
-        "at the path) — refusing to load an EMPTY one-time-key freeze set over it (that would unfreeze every "
-        "used key -> theft). Restore the real file or rescan to rebuild the freeze from the chain.");
-  if (!w.km)
-    return;
-  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
-  if (!specie::wallet::wallet_mac_verify_strip(raw, seed_fn))
-    throw std::runtime_error(
-        "used.dat failed its keyed MAC — tampered, corrupt, or written by a different "
-        "seed; refusing to load the one-time-key freeze set (a dropped entry would unfreeze a used key -> "
-        "theft). Restore from backup or rescan.");
-  if (raw.size() < 8 + 4 || std::memcmp(raw.data(), USED_MAGIC, 8) != 0)
-    throw std::runtime_error("used.dat: corrupt frame (magic/size)");
-  const uint8_t* p = raw.data() + 8;
-  const uint8_t* end = raw.data() + raw.size();
-  uint32_t n = 0;
-  for (int i = 0; i < 4; i++)
-    n |= uint32_t(p[i]) << (8 * i);
-  p += 4;
-  if (uint64_t(end - p) != uint64_t(n) * Hash{}.size())
-    throw std::runtime_error("used.dat: incorrect record count or trailing bytes");
-  std::set<Hash> used;
-  for (uint32_t i = 0; i < n; i++) {
-    Hash h{};
-    std::memcpy(h.data(), p, 48);
-    p += 48;
-    if (!used.insert(h).second)
-      throw std::runtime_error("used.dat: duplicate used coin");
-  }
-  w.used_coins.swap(used);
-}
 
 void require_sign_freshness(WalletContext& w, uint64_t tip) {
   if (w.provenance_unknown)

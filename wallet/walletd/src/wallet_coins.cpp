@@ -1,6 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Determine which coins the wallet can select and release expired input freezes.
+#include "wallet_state_files.hpp"
 #include "specie/wallet/recovery_scan.h"
 #include "wallet_scan.hpp"
 #include "wallet_coins.hpp"

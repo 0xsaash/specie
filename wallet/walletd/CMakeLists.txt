@@ -19,6 +19,7 @@ add_library(
   src/wallet_boot_secrets.cpp
   src/wallet_bridge_plan.cpp
   src/wallet_coins.cpp
+  src/wallet_commitment_store.cpp
   src/wallet_enrollment.cpp
   src/wallet_log.cpp
   src/wallet_payment_plan.cpp

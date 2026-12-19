@@ -41,8 +41,7 @@ void record_outbound(WalletContext& w,
                      const std::string& pay_salt = {});
 
 void record_paid_outputs(WalletContext& w, const std::vector<specie::wallet::TxOut>& outs);
-void persist_invoices(const WalletContext& w);
-void load_invoices(WalletContext& w);
+
 void recover_paid_from_bindings(WalletContext& w);
 void guard_duplicate_invoice(const WalletContext& w, const wallet::Hash& commitment);
 void guard_output_collisions(const WalletContext& w, const wallet::Tx& tx);
