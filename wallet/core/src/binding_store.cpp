@@ -70,6 +70,8 @@ SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::fu
 
 // Encodes the replay blob in the frozen wire order shared with the node transaction.
 std::vector<uint8_t> ReplayBlob::serialize() const {
+  if (inputs.size() > MAX_INPUTS || outputs.size() > MAX_OUTPUTS)
+    throw std::invalid_argument("replay exceeds the wallet transaction input or output limit");
   std::vector<uint8_t> v;
   v.push_back(version);
   put_u32(v, network_id);
@@ -141,6 +143,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
   if (!need(1))
     return std::nullopt;
   const uint8_t n_in = b[p];
+  if (n_in > MAX_INPUTS)
+    return std::nullopt;
   p += 1;
   for (uint8_t i = 0; i < n_in; i++) {
     if (!need(48))
@@ -155,6 +159,8 @@ std::optional<ReplayBlob> ReplayBlob::deserialize(const std::vector<uint8_t>& b)
   if (!need(1))
     return std::nullopt;
   const uint8_t n_out = b[p];
+  if (n_out > MAX_OUTPUTS)
+    return std::nullopt;
   p += 1;
   for (uint8_t j = 0; j < n_out; j++) {
     if (!need(48 + 48))

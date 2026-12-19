@@ -12,8 +12,7 @@ static void validate_replay(const ReplayBlob& replay) {
   if (replay.version != 1 && replay.version != 2)
     throw UnbindableVersion();
   // The binding must still be readable after restart, before this leaf is consumed.
-  if (replay.inputs.size() > UINT8_MAX || replay.outputs.size() > UINT8_MAX ||
-      !ReplayBlob::deserialize(replay.serialize()))
+  if (!ReplayBlob::deserialize(replay.serialize()))
     throw std::invalid_argument("bind_and_sign: invalid replay record");
 }
 

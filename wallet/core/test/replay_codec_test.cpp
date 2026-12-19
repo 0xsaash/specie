@@ -138,5 +138,32 @@ int main() {
   }
 #endif
 
+  {
+    ReplayBlob full = mkreplay(500);
+    full.inputs.resize(MAX_INPUTS);
+    full.outputs.resize(MAX_OUTPUTS);
+    const auto bytes = full.serialize();
+    CHECK(ReplayBlob::deserialize(bytes) == std::optional<ReplayBlob>{full});
+    for (bool inputs : {true, false}) {
+      auto over = full;
+      if (inputs)
+        over.inputs.emplace_back();
+      else
+        over.outputs.emplace_back();
+      bool refused = false;
+      try {
+        (void)over.serialize();
+      } catch (const std::invalid_argument&) {
+        refused = true;
+      }
+      CHECK_MSG(refused, "an oversized payment cannot be written into a signing journal or backup");
+      auto stored = bytes;
+      const size_t count = inputs ? 25 : 26 + MAX_INPUTS * Hash{}.size();
+      ++stored[count];
+      // A complete extra input or fixed output, so the count alone makes this record invalid.
+      stored.insert(stored.begin() + count + 1, inputs ? Hash{}.size() : 2 * Hash{}.size() + 8, 0);
+      CHECK_MSG(!ReplayBlob::deserialize(stored), "a complete oversized replay record is rejected on read");
+    }
+  }
   TU_DONE();
 }
