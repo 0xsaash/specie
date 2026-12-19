@@ -11,6 +11,7 @@ RPCMethod consolidationstatus();
 RPCMethod consolidate();
 RPCMethod sweepowner();
 RPCMethod previewrecoverysweep();
+RPCMethod reviewrecoverysweep();
 RPCMethod previewhandoff();
 RPCMethod stagehandoff();
 RPCMethod retirehandoff();

@@ -7,6 +7,7 @@
 #include <any>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -20,6 +21,8 @@ class RpcTrace {
 public:
   explicit RpcTrace(const JSONRPCRequest& req);
   ~RpcTrace();
+  // Release the wallet during human input. The caller must recheck the session and quote afterwards.
+  void wait_without_wallet_lock(const std::function<void()>& wait);
 
 private:
   std::unique_lock<std::mutex> lk_;

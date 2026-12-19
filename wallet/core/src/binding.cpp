@@ -220,6 +220,7 @@ AddressRecoveryRecords BindOnceSigner::recovery_records_for(uint32_t change, uin
   if (storage_failed_ || freezes_pending_)
     throw std::runtime_error("cannot read recovery records before the signing journal is durable");
   AddressRecoveryRecords records;
+  records.account_has_recovery_history = !recovery_leaves_.empty();
   if (const auto it = recovery_leaves_.find({change, index}); it != recovery_leaves_.end())
     records.leaves = it->second;
   const auto end = map_.upper_bound({change, index, LEAF_CAPACITY - 1});

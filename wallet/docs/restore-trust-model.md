@@ -310,6 +310,36 @@ Check them and the payment status before requesting an exact replay with
 An observation or standalone reservation contributes to `known_recovery_leaves`
 without adding a payment. A passive backup can omit later batches.
 
+### Confirming a recovery review on the operator terminal
+
+For a first recovery or a blind repeat after device loss, start
+`specie-walletd` in the foreground on a terminal you control, with
+`--recovery-console` in addition to your usual options. Keep that terminal
+and the operator cookie outside the agent's access. From a second terminal,
+use the operator cookie to request review of a saved quote.
+
+```sh
+specie-wallet-cli reviewrecoverysweep "$source_address" "$destination_address" "$quote_id"
+```
+
+The daemon displays the full quote on its own terminal. Verify independent
+control of every receiving address, the minimum amounts and the fee. Check
+the recorded payments for an eligible exact replay before considering another
+batch. Use the code shown on that terminal to record your decision.
+
+- Choose `FIRST` only if you know this seed has had no previous or concurrent
+  recovery. A quiet chain and a zero count cannot establish that history.
+- Choose `REPEAT` if an earlier recovery may have been interrupted. Its last
+  reservation may be absent from the backup and the chain. Another draw can
+  reuse that leaf and put funds at risk. When `account_recovery_observed` is
+  true, the wallet requires this acknowledgment even if the selected source's
+  own count is zero.
+
+Any other answer cancels. The wallet also cancels on lock or after 90 seconds.
+After confirmation it checks the quote again. A changed batch requires a new
+review. A successful response identifies the quote and the operator's decision
+for this call. It creates no reusable approval, leaf reservation or payment.
+
 ### Reading recovery observations
 
 The `rescan` result includes `observed_recovery_leaves`, the number of distinct

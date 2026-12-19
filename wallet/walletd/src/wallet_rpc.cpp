@@ -53,6 +53,7 @@ void RegisterWalletRpc(CRPCTable& t) {
       {"wallet", &vaultsetlocation},
       {"wallet", &getpaymentstatus},
       {"wallet", &previewrecoverysweep},
+      {"wallet", &reviewrecoverysweep},
       {"wallet", &previewhandoff},
       {"wallet", &stagehandoff},
       {"wallet", &retirehandoff},

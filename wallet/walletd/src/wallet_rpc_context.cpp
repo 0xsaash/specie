@@ -30,6 +30,16 @@ RpcTrace::~RpcTrace() {
   const bool failed = std::uncaught_exceptions() > 0;
   wlog(LogLevel::Debug, "rpc", method + (failed ? " FAILED (" : " ok (") + std::to_string(ms) + "ms)");
 }
+void RpcTrace::wait_without_wallet_lock(const std::function<void()>& wait) {
+  lk_.unlock();
+  try {
+    wait();
+  } catch (...) {
+    lk_.lock();
+    throw;
+  }
+  lk_.lock();
+}
 
 WalletContext& EnsureWalletContext(const std::any& context) {
   if (context.has_value()) {

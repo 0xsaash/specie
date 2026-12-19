@@ -1,0 +1,135 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Present the daemon's own recovery quote and collect one decision outside the RPC channel.
+#include "wallet_recovery_review.hpp"
+#include "real_chain_client.hpp"
+
+#include <crypto/hex_base.h>
+#include <sodium.h>
+#include <univalue.h>
+
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdexcept>
+#include <string_view>
+#include <termios.h>
+#include <unistd.h>
+
+namespace specie::walletd {
+namespace {
+bool foreground_terminal(int fd) {
+  termios settings{};
+  return tcgetpgrp(fd) == getpgrp() && tcgetattr(fd, &settings) == 0 && (settings.c_lflag & ICANON);
+}
+
+// Losing the foreground during a read or a flush must not suspend the wallet daemon.
+class JobControlMask {
+  sigset_t previous_;
+
+public:
+  JobControlMask() {
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGTTIN);
+    sigaddset(&blocked, SIGTTOU);
+    if (pthread_sigmask(SIG_BLOCK, &blocked, &previous_) != 0)
+      throw std::runtime_error("RECOVERY_CONSOLE_REQUIRED: cannot read the operator terminal");
+  }
+  ~JobControlMask() { pthread_sigmask(SIG_SETMASK, &previous_, nullptr); }
+};
+}
+
+RecoveryConsole::RecoveryConsole() : fd_(open("/dev/tty", O_RDWR | O_CLOEXEC | O_NOCTTY | O_NONBLOCK)) {
+  if (fd_ >= 0 && foreground_terminal(fd_))
+    return;
+  if (fd_ >= 0)
+    close(fd_);
+  throw std::runtime_error("RECOVERY_CONSOLE_REQUIRED: start walletd in the foreground on the operator's terminal");
+}
+
+RecoveryConsole::~RecoveryConsole() {
+  close(fd_);
+}
+
+void RecoveryConsole::require_current(uint64_t session) const {
+  if (session != this->session() || node_io_abort_requested())
+    throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: the wallet session ended");
+}
+
+std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
+  std::unique_lock lock(prompt_, std::try_to_lock);
+  if (!lock.owns_lock())
+    throw std::runtime_error("RECOVERY_REVIEW_BUSY: another recovery review is on the operator terminal");
+  JobControlMask mask;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+  auto wait_ready = [&](short events) {
+    for (;;) {
+      require_current(session);
+      if (!foreground_terminal(fd_))
+        throw std::runtime_error("RECOVERY_CONSOLE_REQUIRED: the operator terminal is no longer in the foreground");
+      if (std::chrono::steady_clock::now() >= deadline)
+        throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: the terminal review timed out");
+      pollfd descriptor{fd_, events, 0};
+      const auto n = poll(&descriptor, 1, 150);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n < 0 || descriptor.revents & (POLLERR | POLLHUP | POLLNVAL))
+        throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: the operator terminal disconnected");
+      if (descriptor.revents & events)
+        return;
+    }
+  };
+  auto display = [&](std::string_view text) {
+    while (!text.empty()) {
+      wait_ready(POLLOUT);
+      const auto n = write(fd_, text.data(), text.size());
+      if (n < 0 && (errno == EINTR || errno == EAGAIN))
+        continue;
+      if (n <= 0)
+        throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: could not display the full quote");
+      text.remove_prefix(size_t(n));
+    }
+  };
+
+  const bool prior = quote["account_recovery_observed"].get_bool();
+  display("\nRecovery sweep review\n" + quote.write(2) + "\n");
+  display("Verify independent control of every receiving address and check each minimum amount and the fee.\n"
+          "Review the recorded payments first. Cancel to replay an eligible original payment with rebroadcast.\n"
+          "A lost device may have reserved a recovery leaf that the chain and backup cannot show. "
+          "A blind repeat can reuse that leaf and put funds at risk.\n");
+  if (prior)
+    display("This account has evidence of earlier recovery. Only a warned repeat can be reviewed here.\n");
+  else
+    display("Choose FIRST only if you know this seed has had no previous or concurrent recovery.\n");
+  display("Choose REPEAT to acknowledge the risk after losing a recovery device. Any other answer cancels.\n");
+  // Discard queued input and use a new code even when repeating the same quote.
+  std::array<unsigned char, 4> nonce;
+  randombytes_buf(nonce.data(), nonce.size());
+  const auto code = HexStr(nonce);
+  wait_ready(POLLOUT);
+  if (tcflush(fd_, TCIFLUSH) != 0)
+    throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: could not clear queued terminal input");
+  const std::string choices = prior ? "REPEAT " + code : "FIRST " + code + " or REPEAT " + code;
+  display("Enter " + choices + "\nDecision> ");
+  std::array<char, 64> reply;
+  ssize_t n;
+  do {
+    wait_ready(POLLIN);
+    n = read(fd_, reply.data(), reply.size());
+  } while (n < 0 && (errno == EINTR || errno == EAGAIN));
+  require_current(session);
+  if (n > 0) {
+    const std::string_view line(reply.data(), size_t(n));
+    if (!prior && line == "FIRST " + code + "\n")
+      return "first_recovery";
+    if (line == "REPEAT " + code + "\n")
+      return "blind_repeat";
+  }
+  throw std::runtime_error("RECOVERY_REVIEW_DECLINED: the operator did not confirm this quote");
+}
+}

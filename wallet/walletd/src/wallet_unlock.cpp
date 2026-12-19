@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // Open and lock the wallet, restore local state, and maintain the watch-only manifest.
 #include "wallet_unlock.hpp"
+#include "wallet_recovery_review.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_state_files.hpp"
 #include "wallet_log.hpp"
@@ -246,6 +247,8 @@ size_t load_watchonly(WalletContext& w) {
 }
 
 void wallet_lock(WalletContext& w) {
+  if (w.recovery_console)
+    w.recovery_console->cancel();
   w.km = nullptr;
   w.km_store.reset();
   w.signer.reset();

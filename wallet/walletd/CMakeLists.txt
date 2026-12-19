@@ -32,6 +32,8 @@ add_library(
   src/wallet_restore.cpp
   src/wallet_request.cpp
   src/wallet_rpc_recovery_preview.cpp
+  src/wallet_recovery_console.cpp
+  src/wallet_rpc_recovery_review.cpp
   src/wallet_rpc.cpp
   src/handoff_retirement.cpp
   src/handoff_stage.cpp
@@ -174,6 +176,10 @@ if(BUILD_TESTING)
   add_executable(walletd_recovery_preview_test test/walletd_recovery_preview_test.cpp)
   target_link_libraries(walletd_recovery_preview_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_preview_test COMMAND walletd_recovery_preview_test)
+  add_executable(walletd_recovery_review_test test/walletd_recovery_review_test.cpp)
+  target_link_libraries(walletd_recovery_review_test PRIVATE specie_walletd)
+  add_test(NAME walletd_recovery_review_test COMMAND walletd_recovery_review_test)
+  set_tests_properties(walletd_recovery_review_test PROPERTIES TIMEOUT 60)
 
   add_executable(walletd_handoff_move_test test/walletd_handoff_move_test.cpp)
   target_link_libraries(walletd_handoff_move_test PRIVATE specie_walletd)

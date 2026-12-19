@@ -4,6 +4,7 @@
 #include "wallet_rpc_methods.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
+#include "wallet_recovery_review.hpp"
 #include "wallet_payment_plan.hpp"
 #include "wallet_payments.hpp"
 #include "wallet_scan.hpp"
@@ -31,11 +32,12 @@ std::string recovery_quote_id(const UniValue& fields, const RecoveryLeafSet& kno
   const std::string review = "Specie wallet recovery quote\n" + fields.write() + "\n" + known.to_string();
   return HexStr(sha256(reinterpret_cast<const uint8_t*>(review.data()), review.size()));
 }
+}
 
-UniValue preview(WalletContext& w,
-                 const std::string& source,
-                 const std::string& destination,
-                 const UniValue& expected) {
+UniValue current_recovery_quote(WalletContext& w,
+                                const std::string& source,
+                                const std::string& destination,
+                                const UniValue& expected) {
   require_unlocked(w);
   if (!expected.isNull() && (!expected.isStr() || expected.get_str().size() != 64 || !IsHex(expected.get_str())))
     throw JSONRPCError(RPC_INVALID_PARAMETER, "RECOVERY_QUOTE_ID_INVALID: supply a 64-digit hexadecimal quote ID");
@@ -63,23 +65,29 @@ UniValue preview(WalletContext& w,
   const auto records = w.signer->recovery_records_for(path->first, path->second);
   auto bits = w.tracker->observed_recovery_leaves(*owner).value_or(RecoveryLeafSet{});
   bits |= records.leaves;
+  RecoveryLeafMap observations;
   std::set<Hash> pending;
   const auto mempool = recovery_mempool(*w.chain);
   for (const auto& tx : mempool)
     for (const auto& input : tx.inputs) {
       pending.insert(input.commitment);
-      if (input.owner == *owner) {
-        if (!input.leaf_index || *input.leaf_index >= LEAF_CAPACITY)
+      if (!input.leaf_index || *input.leaf_index >= LEAF_CAPACITY) {
+        if (input.owner == *owner || w.km->locate_owner(input.owner))
           missing_index = true;
-        else if (*input.leaf_index >= DISASTER_LEAF_BEGIN)
+      } else if (*input.leaf_index >= DISASTER_LEAF_BEGIN) {
+        if (input.owner == *owner)
           bits.set(*input.leaf_index - DISASTER_LEAF_BEGIN);
+        else if (const auto other = w.km->locate_owner(input.owner))
+          observations[*other].set(*input.leaf_index - DISASTER_LEAF_BEGIN);
       }
     }
   // Mempool entries may disappear before the next scan. Keep observed indices before returning the quote.
   if (bits != records.leaves)
-    w.signer->adopt_bindings({}, {{*path, bits}});
+    observations[*path] = bits;
+  if (!observations.empty())
+    w.signer->adopt_bindings({}, observations);
   if (missing_index)
-    throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_UNFENCED: a spend of this owner has no valid signing index");
+    throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_UNFENCED: a wallet spend has no valid signing index");
   size_t live = 0, contested = 0;
   std::vector<Coin> eligible;
   for (const auto& coin : w.tracker->coins()) {
@@ -150,6 +158,7 @@ UniValue preview(WalletContext& w,
   out.pushKV("remaining_inputs", int64_t(live - selected.size()));
   out.pushKV("pending_inputs", int64_t(contested));
   out.pushKV("known_recovery_leaves", int64_t(bits.count()));
+  out.pushKV("account_recovery_observed", records.account_has_recovery_history || !observations.empty());
   UniValue payments(UniValue::VARR);
   for (const auto& payment : recorded_recovery_payments(w, records, mempool, tip)) {
     UniValue row(UniValue::VOBJ), destinations(UniValue::VARR);
@@ -169,7 +178,6 @@ UniValue preview(WalletContext& w,
   if (placed)
     out.pushKV("quote_id", id);
   return out;
-}
 }
 RPCMethod previewrecoverysweep() {
   return RPCMethod{
@@ -210,6 +218,7 @@ RPCMethod previewrecoverysweep() {
                  {RPCResult::Type::NUM, "remaining_inputs", "live inputs outside this batch, including pending inputs"},
                  {RPCResult::Type::NUM, "pending_inputs", "live inputs contested in the current mempool"},
                  {RPCResult::Type::NUM, "known_recovery_leaves", "distinct recovery indices seen for this source"},
+                 {RPCResult::Type::BOOL, "account_recovery_observed", "known recovery evidence in this account"},
                  {RPCResult::Type::ARR,
                   "recorded_payments",
                   "journaled v1 payments for this source's recovery leaves",
@@ -230,10 +239,10 @@ RPCMethod previewrecoverysweep() {
                   HelpExampleCli("previewrecoverysweep", "\"source\" \"destination\" \"quote_id\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) {
         RpcTrace trace{req};
-        return preview(EnsureWalletContext(req.context),
-                       req.params[0].get_str(),
-                       req.params[1].get_str(),
-                       req.params[2]);
+        return current_recovery_quote(EnsureWalletContext(req.context),
+                                      req.params[0].get_str(),
+                                      req.params[1].get_str(),
+                                      req.params[2]);
       }};
 }
 }

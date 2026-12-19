@@ -1,0 +1,39 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Compare a recovery quote and collect one decision on the operator's foreground terminal.
+#ifndef SPECIE_WALLETD_WALLET_RECOVERY_REVIEW_HPP
+#define SPECIE_WALLETD_WALLET_RECOVERY_REVIEW_HPP
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+class UniValue;
+namespace specie::walletd {
+struct WalletContext;
+
+UniValue current_recovery_quote(WalletContext& w,
+                                const std::string& source,
+                                const std::string& destination,
+                                const UniValue& expected);
+
+class RecoveryConsole {
+public:
+  RecoveryConsole();
+  ~RecoveryConsole();
+  RecoveryConsole(const RecoveryConsole&) = delete;
+  uint64_t session() const { return session_.load(); }
+  void cancel() { ++session_; }
+  void require_current(uint64_t session) const;
+  // Only terminal input can attest first recovery or acknowledge a blind repeat.
+  std::string review(const UniValue& quote, uint64_t session);
+
+private:
+  int fd_;
+  std::atomic<uint64_t> session_{0};
+  std::mutex prompt_;
+};
+}
+
+#endif

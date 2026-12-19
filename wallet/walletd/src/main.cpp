@@ -14,6 +14,7 @@
 #include "wallet_boot_secrets.hpp"
 #include "wallet_log.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_recovery_review.hpp"
 #include "wallet_server.hpp"
 
 #include "specie/wallet/address.h"
@@ -94,6 +95,7 @@ int main(int argc, char** argv) {
   bool debug = false;
   bool await_setup = false;
   bool observer_cookie = false;
+  bool recovery_console = false;
   int64_t idle_lock_s = 0;
   uint32_t account = 0;
   std::string passphrase;
@@ -113,6 +115,7 @@ int main(int argc, char** argv) {
           "  --datadir=<path>              walletd datadir (its .cookie lives here)\n"
           "  --rpcport=<n>                 walletd RPC listen port (default 18645)\n"
           "  --observer-cookie             issue a separate wallet observation credential in <datadir>/.observer.cookie\n"
+          "  --recovery-console            accept recovery reviews on this foreground terminal\n"
           "  --node-endpoint=<host:port>   specied RPC endpoint (default 127.0.0.1:29591)\n"
           "  --node-cookie=<path>          specied's .cookie (to reach the node)\n"
           "  --allow-insecure-node-rpc     permit plaintext RPC to a NON-loopback node (unsafe: the\n"
@@ -151,6 +154,8 @@ int main(int argc, char** argv) {
       }
     } else if (a == "--observer-cookie")
       observer_cookie = true;
+    else if (a == "--recovery-console")
+      recovery_console = true;
     else if (a.rfind("--node-endpoint=", 0) == 0)
       node_endpoint = val("--node-endpoint=");
     else if (a.rfind("--node-cookie=", 0) == 0)
@@ -303,6 +308,14 @@ int main(int argc, char** argv) {
       (net == specie::wallet::Network::Regtest) ? 8 : specie::wallet::COINBASE_MATURITY_BLOCKS;
 
   specie::walletd::WalletContext ctx;
+  if (recovery_console) {
+    try {
+      ctx.recovery_console = std::make_shared<specie::walletd::RecoveryConsole>();
+    } catch (const std::exception& e) {
+      Log(e.what());
+      return 1;
+    }
+  }
 
   try {
     ctx.installation_dir = specie::walletd::installation_directory();

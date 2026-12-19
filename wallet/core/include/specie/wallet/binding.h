@@ -81,6 +81,7 @@ struct Binding {
 struct AddressRecoveryRecords {
   RecoveryLeafSet leaves;
   std::map<uint32_t, Binding> bindings;
+  bool account_has_recovery_history = false;
 };
 
 // Same path bound to two different digests across replicas: a double-sign that discloses the key.

@@ -42,6 +42,8 @@ class UniValue;
 
 namespace specie::walletd {
 
+class RecoveryConsole;
+
 struct WalletContext {
   specie::wallet::Network net = specie::wallet::Network::Regtest;
   bool allow_insecure_seed = false;
@@ -121,6 +123,7 @@ struct WalletContext {
 
   std::string history_path;
   std::vector<OutboundTx> outbound;
+  std::shared_ptr<RecoveryConsole> recovery_console;
 };
 
 // Tells whether a vault replica synced at the given height is still within the freshness window.
