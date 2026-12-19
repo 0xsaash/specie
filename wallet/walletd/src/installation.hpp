@@ -28,6 +28,15 @@ void reserve_wallet_network(const std::filesystem::path& directory,
                             wallet::Network network,
                             const std::filesystem::path& existing_keys = {});
 
+bool has_handoff_receiver_ticket(const std::filesystem::path& keys);
+
+// Prepare a receiver without granting a signing lease. Retries return its original destination ID.
+std::string prepare_wallet_handoff(const std::filesystem::path& directory,
+                                   const std::filesystem::path& keys,
+                                   const wallet::Bip39Seed& seed,
+                                   wallet::Network network,
+                                   bool fresh);
+
 enum class DeviceRegistration { Open, Enrol, Reclaim };
 
 // The local ticket travels with backups. Its placement and the primary device ID

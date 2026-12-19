@@ -52,7 +52,8 @@ constexpr std::string_view ticket_magic = "SPCDEVC1";
 constexpr size_t id_size = 16;
 constexpr size_t placement_size = 32;
 constexpr size_t ticket_size = 2 + placement_size + id_size;
-enum Bootstrap : uint8_t { Unclaimed, Assigned, Closed, Reclaimed };
+constexpr uint8_t receiver_ticket = 2;
+enum Bootstrap : uint8_t { Unclaimed, Assigned, Closed, Reclaimed, AwaitingHandoff };
 
 std::string hex_id(const uint8_t* bytes, size_t size) {
   std::string hex(size * 2 + 1, '\0');
@@ -124,13 +125,15 @@ struct NetworkRecord {
   Bytes data;
 };
 
-NetworkRecord network_record(const fs::path& dir, Network net, const SeedFor& seed_for) {
+NetworkRecord network_record(const fs::path& dir, Network net, const SeedFor& seed_for, bool create = true) {
   Bytes index{'S', 'P', 'C', 'I', 'N', 'D', 'X', '1'};
   wallet_mac_append(index, seed_for);
   const auto path = dir / hex_id(index.data() + 8, WALLET_MAC_LEN);
   constexpr size_t header = 2 + 2 * id_size;
   auto data = read_record(path, network_magic, header, seed_for, 255);
   if (!data) {
+    if (!create)
+      throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: the receiving installation has no matching record");
     // Make the directory entry itself durable before depending on its contents.
     sync_directory(dir.parent_path().string());
     data.emplace(2 + 2 * id_size, 0);
@@ -140,7 +143,9 @@ NetworkRecord network_record(const fs::path& dir, Network net, const SeedFor& se
   }
   if (data->front() != static_cast<uint8_t>(net))
     throw std::runtime_error("SEED_NETWORK_MISMATCH: this installation already uses this seed on another network");
-  if ((*data)[1] > Reclaimed || (((*data)[1] == Reclaimed) != (data->size() > header)))
+  const auto state = (*data)[1];
+  if (state > AwaitingHandoff || (state == AwaitingHandoff && data->size() != header + placement_size) ||
+      (state == Reclaimed && data->size() == header) || (state < Reclaimed && data->size() != header))
     throw std::runtime_error("malformed wallet installation identity");
   return {path, std::move(*data)};
 }
@@ -160,8 +165,67 @@ std::optional<Bytes> read_ticket(const fs::path& keys, const SeedFor& seed_for, 
   auto ticket = read_record(keys / "device.ticket", ticket_magic, ticket_size, seed_for);
   if (ticket && ticket->front() != static_cast<uint8_t>(network))
     throw std::runtime_error("SEED_NETWORK_MISMATCH: this wallet directory was registered on another network");
+  if (ticket && (*ticket)[1] > receiver_ticket)
+    throw std::runtime_error("malformed wallet device ticket");
   return ticket;
 }
+void require_active_registration(const NetworkRecord& record, const std::optional<Bytes>& ticket) {
+  if (record.data[1] == AwaitingHandoff || (ticket && (*ticket)[1] == receiver_ticket))
+    throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
+}
+void require_separate_installation(const fs::path& directory, const fs::path& keys) {
+  const auto relative = fs::canonical(directory).lexically_relative(fs::canonical(keys.parent_path()));
+  if (!relative.empty() && *relative.begin() != "..")
+    throw std::runtime_error("wallet installation directory must be outside the wallet data directory");
+}
+}
+
+// This tag only denies replacement. The authenticated record and placement are
+// required when preparing the receiver or changing signing authority.
+bool has_handoff_receiver_ticket(const fs::path& keys) {
+  if (keys.empty())
+    return false;
+  Bytes bytes;
+  return read_file_status((keys / "device.ticket").string(), bytes) == ReadStatus::Ok &&
+         bytes.size() >= ticket_magic.size() + 2 &&
+         std::equal(ticket_magic.begin(), ticket_magic.end(), bytes.begin()) &&
+         bytes[ticket_magic.size() + 1] == receiver_ticket;
+}
+
+std::string prepare_wallet_handoff(const fs::path& directory,
+                                   const fs::path& keys,
+                                   const Bip39Seed& seed,
+                                   Network network,
+                                   bool fresh) {
+  DirectoryLock lock(directory);
+  require_separate_installation(directory, keys);
+  const auto seed_for = installation_seed(seed);
+  const auto ticket = read_ticket(keys, seed_for, network);
+  if (ticket && (*ticket)[1] != receiver_ticket)
+    throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: this wallet already has a device identity");
+  auto record = network_record(directory, network, seed_for, fresh && !ticket);
+  constexpr size_t id_offset = 2 + id_size;
+  constexpr size_t location_offset = id_offset + id_size;
+  const auto here = placement(keys.parent_path(), record.data);
+  if (record.data[1] == Unclaimed && fresh && !ticket) {
+    record.data[1] = AwaitingHandoff;
+    randombytes_buf(record.data.data() + id_offset, id_size);
+    record.data.insert(record.data.end(), here.begin(), here.end());
+    // Refuse all signer registration for this seed before publishing the portable ticket.
+    write_record(record.path, network_magic, record.data, seed_for);
+  }
+  if (record.data[1] != AwaitingHandoff)
+    throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: this installation already knows a signer for the seed");
+  if (!std::equal(here.begin(), here.end(), record.data.begin() + location_offset))
+    throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: the receiver is bound to another wallet directory");
+  Bytes expected{static_cast<uint8_t>(network), receiver_ticket};
+  expected.insert(expected.end(), here.begin(), here.end());
+  expected.insert(expected.end(), record.data.begin() + id_offset, record.data.begin() + location_offset);
+  if (ticket && *ticket != expected)
+    throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: the receiving ticket belongs to another installation");
+  if (!ticket)
+    write_record(keys / "device.ticket", ticket_magic, expected, seed_for);
+  return hex_id(record.data.data() + id_offset, id_size);
 }
 
 void reserve_wallet_network(const fs::path& directory,
@@ -170,9 +234,9 @@ void reserve_wallet_network(const fs::path& directory,
                             const fs::path& existing_keys) {
   DirectoryLock lock(directory);
   const auto seed_for = installation_seed(seed);
-  if (!existing_keys.empty())
-    (void)read_ticket(existing_keys, seed_for, network);
-  (void)network_record(directory, network, seed_for);
+  const auto ticket = existing_keys.empty() ? std::nullopt : read_ticket(existing_keys, seed_for, network);
+  const auto record = network_record(directory, network, seed_for);
+  require_active_registration(record, ticket);
 }
 
 SigningIdentity register_wallet_device(const fs::path& directory,
@@ -185,10 +249,9 @@ SigningIdentity register_wallet_device(const fs::path& directory,
   const auto ticket_path = keys / "device.ticket";
   // A ticket records the network even when the data directory arrives on a new installation.
   auto ticket = read_ticket(keys, seed_for, network);
-  const auto relative = fs::canonical(directory).lexically_relative(fs::canonical(keys.parent_path()));
-  if (!relative.empty() && *relative.begin() != "..")
-    throw std::runtime_error("wallet installation directory must be outside the wallet data directory");
+  require_separate_installation(directory, keys);
   auto record = network_record(directory, network, seed_for);
+  require_active_registration(record, ticket);
   const auto here = placement(keys.parent_path(), record.data);
   const auto primary = record.data.begin() + 2 + id_size;
   const bool unclaimed = record.data[1] == Unclaimed;

@@ -75,8 +75,9 @@ int main() {
 
   const UniValue n = specie::walletd::WalletCliConvertValues("createwallet", {"24"}, 1);
   Check(n[0].isNum() && n[0].getInt<int>() == 24, "createwallet words parses as a number");
-  const UniValue b = specie::walletd::WalletCliConvertValues("importmnemonic", {"true", "false"}, 2);
-  Check(b[0].isBool() && b[0].isTrue() && b[1].isBool() && b[1].isFalse(), "importmnemonic flags parse as booleans");
+  const UniValue b = specie::walletd::WalletCliConvertValues("importmnemonic", {"true", "false", "true"}, 2);
+  Check(b[0].isBool() && b[0].isTrue() && b[1].isBool() && b[1].isFalse() && b[2].isTrue(),
+        "importmnemonic flags, including handoff preparation, parse as booleans");
   bool threw = false;
   try {
     specie::walletd::WalletCliConvertValues("createwallet", {"twelve"}, 1);

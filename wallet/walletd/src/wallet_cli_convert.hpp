@@ -53,6 +53,7 @@ inline constexpr CliArgSpec kWalletCliArgs[] = {
     {"createwallet", 1, "words", CliArgKind::Number},
     {"importmnemonic", 2, "overwrite", CliArgKind::Bool},
     {"importmnemonic", 3, "sole_device", CliArgKind::Bool},
+    {"importmnemonic", 4, "prepare_handoff", CliArgKind::Bool},
 };
 
 inline const CliArgSpec* FindCliArg(std::string_view method, int index) {

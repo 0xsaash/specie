@@ -62,6 +62,11 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     err = "wrong passphrase or corrupt seed.enc";
     return false;
   }
+  if (!blob->empty() && blob->front() == 'H') {
+    secure_wipe(*blob);
+    err = "HANDOFF_AWAITING_ACTIVATION: this sealed receiver has no signing authority";
+    return false;
+  }
   auto seed_opt = seed_from_blob(*blob, nullptr);
   sodium_memzero(blob->data(), blob->size());
   if (!seed_opt) {

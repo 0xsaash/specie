@@ -148,6 +148,10 @@ if(BUILD_TESTING)
   target_link_libraries(walletd_recovery_leaf_journal_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_leaf_journal_test COMMAND walletd_recovery_leaf_journal_test)
 
+  add_executable(walletd_handoff_receiver_test test/walletd_handoff_receiver_test.cpp)
+  target_link_libraries(walletd_handoff_receiver_test PRIVATE specie_walletd)
+  add_test(NAME walletd_handoff_receiver_test COMMAND walletd_handoff_receiver_test)
+
   add_executable(walletd_reservation_restart_test test/walletd_reservation_restart_test.cpp)
   target_link_libraries(walletd_reservation_restart_test PRIVATE specie_walletd)
   add_test(NAME walletd_reservation_restart_test COMMAND walletd_reservation_restart_test)

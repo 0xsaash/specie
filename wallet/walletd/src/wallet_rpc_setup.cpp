@@ -5,6 +5,8 @@
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
 #include "wallet_scan.hpp"
+#include "wallet_state_files.hpp"
+#include "node_tx.hpp"
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <rpc/server.h>
@@ -165,6 +167,50 @@ RPCMethod createwallet() {
       }};
 }
 
+static UniValue prepare_receiver(WalletContext& w, const std::string& phrase, const std::string& passphrase) {
+  namespace fs = std::filesystem;
+  const auto installation = w.signing_installation();
+  if (installation.empty() || w.keys_dir.empty() || !datadir_in_creation_state(w) || has_state_file(w.watchonly_path) ||
+      has_state_file(w.vault_location_path) || has_state_file(w.invoices_path) ||
+      has_state_file(w.backup_pending_path) || has_state_file(created_pending_path(w)) ||
+      has_state_file(w.vault_fresh_path))
+    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: prepare a new wallet directory");
+  for (const auto& entry : fs::directory_iterator(w.keys_dir))
+    if (entry.path().filename() != "device.ticket")
+      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: existing wallet keys must be preserved");
+  auto seed = bip39_to_seed(phrase);
+  ScopeWipe wipe_seed(seed);
+  const bool sealed = has_state_file(w.seed_path);
+  if (sealed) {
+    auto blob = at_rest_read(w.seed_path, passphrase);
+    if (!blob)
+      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: cannot authenticate the existing seed");
+    ScopeWipe wipe_blob(*blob);
+    if (blob->empty() || blob->front() != 'H')
+      throw JSONRPCError(RPC_WALLET_ERROR,
+                         "HANDOFF_DESTINATION_IN_USE: this seed was not sealed by handoff preparation");
+    blob->front() = 'M';
+    auto existing = seed_from_blob(*blob, nullptr);
+    if (!existing)
+      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: invalid existing seed");
+    ScopeWipe wipe_existing(*existing);
+    if (*existing != seed)
+      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: the existing seed differs");
+  }
+  const auto id = prepare_wallet_handoff(installation, w.keys_dir, seed, w.net, !sealed);
+  if (!sealed) {
+    std::vector<uint8_t> payload{'H'};
+    payload.insert(payload.end(), phrase.begin(), phrase.end());
+    ScopeWipe wipe_payload(payload);
+    at_rest_write(w.seed_path, passphrase, payload);
+  }
+  UniValue result(UniValue::VOBJ);
+  result.pushKV("status", "awaiting_handoff");
+  result.pushKV("destination_id", id);
+  result.pushKV("network", std::string(node_chain_name(w.net)));
+  return result;
+}
+
 RPCMethod importmnemonic() {
   return RPCMethod{
       "importmnemonic",
@@ -183,11 +229,20 @@ RPCMethod importmnemonic() {
         "it, a restore that would claim the whole signing tree is refused (SECOND_DEVICE_UNCONFIRMED) to "
         "prevent two devices double-signing. For a second device, place the existing wallet's vault.bin in the "
         "new wallet directory and retry with its grants on both branches. On a moved sole wallet, this authorizes "
-        "reclaiming primary after a full recovery scan against a synced node. Retire all older copies."}},
+        "reclaiming primary after a full recovery scan against a synced node. Retire all older copies."},
+       {"prepare_handoff",
+        RPCArg::Type::BOOL,
+        RPCArg::Optional::OMITTED,
+        "Prepare a locked receiving installation in a fresh wallet directory. Returns the destination ID. "
+        "Requires overwrite and sole_device to be false."}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
-                {{RPCResult::Type::BOOL, "restored", ""}, {RPCResult::Type::STR, "address", "active address"}}},
+                {{RPCResult::Type::BOOL, "restored", true, "ordinary import completed"},
+                 {RPCResult::Type::STR, "address", true, "active address after ordinary import"},
+                 {RPCResult::Type::STR, "status", true, "awaiting_handoff for a prepared receiver"},
+                 {RPCResult::Type::STR, "destination_id", true, "prepared receiver ID"},
+                 {RPCResult::Type::STR, "network", true, "prepared receiver network"}}},
       RPCExamples{HelpExampleCli("importmnemonic", "\"word1 word2 … word24\" \"<passphrase>\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         RpcTrace _rpct{req};
@@ -196,13 +251,19 @@ RPCMethod importmnemonic() {
           throw JSONRPCError(RPC_WALLET_ALREADY_UNLOCKED, "lock the wallet before restoring");
         if (w.seed_path.empty())
           throw JSONRPCError(RPC_MISC_ERROR, "legacy --seed-hex mode: cannot restore");
-        std::string mnemonic = req.params[0].get_str();
+        std::string mnemonic = bip39_canonicalize(req.params[0].get_str());
+        ScopeWipe wipe_mnemonic(mnemonic);
         const std::string passphrase = req.params[1].get_str();
         const std::string pass_warning = vet_new_passphrase(passphrase);
         if (!specie::wallet::bip39_validate(mnemonic))
           throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid recovery phrase (unknown word or bad checksum)");
         const bool overwrite = req.params.size() > 2 && !req.params[2].isNull() && req.params[2].get_bool();
         const bool sole_device = req.params.size() > 3 && !req.params[3].isNull() && req.params[3].get_bool();
+        if (!req.params[4].isNull() && req.params[4].get_bool()) {
+          if (overwrite || sole_device)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "handoff preparation excludes overwrite and sole_device");
+          return prepare_receiver(w, mnemonic, passphrase);
+        }
         std::string err;
         const bool ok = restore_from_mnemonic(w, mnemonic, passphrase, err, overwrite, sole_device);
         sodium_memzero(mnemonic.data(), mnemonic.size());
