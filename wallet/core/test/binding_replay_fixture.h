@@ -4,7 +4,23 @@
 #define SPECIE_WALLET_TEST_BINDING_REPLAY_FIXTURE_H
 
 #include "specie/wallet/binding.h"
+#include "specie/wallet/abi.h"
 namespace specie::wallet::test {
+inline Seed seed_for(const Path& p) {
+  std::array<uint8_t, 64> bip39{};
+  bip39[0] = 0x42;
+  Seed s{};
+  specie_derive_seed(bip39.data(), 0, p.change, p.index, s.data());
+  return s;
+}
+
+inline Msg mkdig(uint8_t b) {
+  Msg m{};
+  m[0] = b;
+  m[1] = 0x11;
+  return m;
+}
+
 inline ReplayBlob mkreplay(uint64_t fee) {
   ReplayBlob r;
   r.version = 1;

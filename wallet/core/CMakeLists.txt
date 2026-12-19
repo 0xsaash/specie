@@ -82,6 +82,7 @@ if(BUILD_TESTING)
       coin_tracker_test
       bip39_test
       binding_test
+      binding_crash_test
       replay_codec_test
       vault_test
       tx_bind_test

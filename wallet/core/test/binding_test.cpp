@@ -15,7 +15,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,17 +30,12 @@
 #include "specie/wallet/wallet_mac.h"
 
 using specie::wallet::test::mkreplay;
+using specie::wallet::test::seed_for;
+using specie::wallet::test::mkdig;
 namespace fs = std::filesystem;
 using namespace specie::wallet;
 
 namespace {
-Seed seed_for(const Path& p) {
-  std::array<uint8_t, 64> bip39{};
-  bip39[0] = 0x42;
-  Seed s{};
-  specie_derive_seed(bip39.data(), 0, p.change, p.index, s.data());
-  return s;
-}
 Seed seed_for_other(const Path& p) {
   std::array<uint8_t, 64> bip39{};
   bip39[0] = 0x99;
@@ -49,12 +43,7 @@ Seed seed_for_other(const Path& p) {
   specie_derive_seed(bip39.data(), 0, p.change, p.index, s.data());
   return s;
 }
-Msg mkdig(uint8_t b) {
-  Msg m{};
-  m[0] = b;
-  m[1] = 0x11;
-  return m;
-}
+
 }
 
 int main() {
@@ -467,173 +456,5 @@ int main() {
   }
 
   fs::remove_all(dir);
-  {
-    const fs::path d = fs::temp_directory_path() / ("specie_bind_crashorder_" + std::to_string(::getpid()));
-    fs::remove_all(d);
-    fs::create_directories(d);
-    const std::string bstore = (d / "bindings.dat").string();
-    auto tpath = [d](uint32_t c, uint32_t i) {
-      return (d / ("tree_" + std::to_string(c) + "_" + std::to_string(i) + ".dat")).string();
-    };
-    auto make_tree_for = [&](std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>>& trees) {
-      return [&trees, tpath](uint32_t c, uint32_t i) -> XmssTree& {
-        const auto key = std::make_pair(c, i);
-        auto it = trees.find(key);
-        if (it == trees.end()) {
-          std::vector<uint8_t> st;
-          std::unique_ptr<XmssTree> t;
-          if (read_file(tpath(c, i), st)) {
-            auto loaded = XmssTree::from_state(st);
-            CHECK_MSG(loaded.has_value(), "the persisted tree state reloads");
-            t = std::make_unique<XmssTree>(std::move(*loaded));
-          } else {
-            t = std::make_unique<XmssTree>(seed_for(Path{c, i, 0}));
-          }
-          it = trees.emplace(key, std::move(t)).first;
-        }
-        return *it->second;
-      };
-    };
-    auto persist_state = [tpath](uint32_t c, uint32_t i, const std::vector<uint8_t>& s) {
-      atomic_write(tpath(c, i), s);
-    };
-
-    {
-      std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
-      auto tree_for = make_tree_for(trees);
-      BindOnceSigner s(seed_for, bstore);
-      s.set_freshness([] { return true; });
-      s.set_tree_provider(tree_for, persist_state);
-
-      const uint64_t leaf0 = s.next_leaf_for(0, 0);
-      CHECK_MSG(leaf0 == 0, "fresh address -> next leaf 0");
-      (void)s.bind_and_sign(Path{0, 0, uint32_t(leaf0)}, mkdig(0x71), mkreplay(10));
-      CHECK_MSG(s.next_leaf_for(0, 0) == 1, "after signing leaf 0 the cursor is 1");
-
-      const uint64_t leaf1 = s.next_leaf_for(0, 0);
-      int writes = 0;
-      set_crash_hook([&writes](const char* pt) {
-        if (std::string(pt) == "pre_rename" && ++writes == 2)
-          throw std::runtime_error("crash after bindings persisted, before tree cursor");
-      });
-      bool threw = false;
-      try {
-        (void)s.bind_and_sign(Path{0, 0, uint32_t(leaf1)}, mkdig(0x72), mkreplay(20));
-      } catch (...) {
-        threw = true;
-      }
-      clear_crash_hook();
-      CHECK_MSG(threw, "the injected tree-persist crash propagates out of bind_and_sign");
-      CHECK(s.is_bound({0, 0, uint32_t(leaf1)}) == mkdig(0x72));
-      s.adopt_bindings({{Path{1, 0, 0}, Binding{dig1, rb}}});
-      bool still_blocked = false;
-      try {
-        (void)s.next_leaf_for(0, 0);
-      } catch (const std::runtime_error& e) {
-        still_blocked = std::string(e.what()).find("storage write failed") != std::string::npos;
-      }
-      CHECK_MSG(still_blocked, "a successful reservation import cannot re-enable signing after a failed cursor write");
-    }
-
-    {
-      std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
-      auto tree_for = make_tree_for(trees);
-      BindOnceSigner s2(seed_for, bstore);
-      s2.set_freshness([] { return true; });
-      s2.set_tree_provider(tree_for, persist_state);
-
-      CHECK_MSG(tree_for(0, 0).cursor() == 1, "the tree cursor on disk is STALE at 1 (the crash lost the advance)");
-      CHECK_MSG(s2.is_bound(Path{0, 0, 1}).has_value(), "the leaf-1 binding is DURABLE across the crash");
-      CHECK_MSG(s2.next_leaf_for(0, 0) == 2,
-                "next_leaf = max(stale cursor, highest-bound+1) = 2 — the durable binding blocks leaf-1 REUSE");
-      bool refused = false;
-      try {
-        (void)s2.bind_and_sign(Path{0, 0, 1}, mkdig(0x99), mkreplay(30));
-      } catch (const AlreadyBoundToOther&) {
-        refused = true;
-      }
-      CHECK_MSG(refused, "a second, different dig at the crash-bound leaf 1 -> AlreadyBoundToOther (no disclosure)");
-    }
-    fs::remove_all(d);
-  }
-
-  {
-    const fs::path d2 = fs::temp_directory_path() / ("specie_bind_issue25_" + std::to_string(::getpid()));
-    fs::remove_all(d2);
-    fs::create_directories(d2);
-    const std::string bstore2 = (d2 / "bindings.dat").string();
-    auto tpath2 = [d2](uint32_t c, uint32_t i) {
-      return (d2 / ("tree_" + std::to_string(c) + "_" + std::to_string(i) + ".dat")).string();
-    };
-    auto make_tree_for2 = [&](std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>>& trees) {
-      return [&trees, tpath2](uint32_t c, uint32_t i) -> XmssTree& {
-        const auto key = std::make_pair(c, i);
-        auto it = trees.find(key);
-        if (it == trees.end()) {
-          std::vector<uint8_t> st;
-          std::unique_ptr<XmssTree> t;
-          if (read_file(tpath2(c, i), st)) {
-            auto loaded = XmssTree::from_state(st);
-            CHECK_MSG(loaded.has_value(), "persisted tree state reloads");
-            t = std::make_unique<XmssTree>(std::move(*loaded));
-          } else {
-            t = std::make_unique<XmssTree>(seed_for(Path{c, i, 0}));
-          }
-          it = trees.emplace(key, std::move(t)).first;
-        }
-        return *it->second;
-      };
-    };
-    auto persist_state2 = [tpath2](uint32_t c, uint32_t i, const std::vector<uint8_t>& s) {
-      atomic_write(tpath2(c, i), s);
-    };
-
-    {
-      std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
-      auto tree_for = make_tree_for2(trees);
-      BindOnceSigner s(seed_for, bstore2);
-      s.set_freshness([] { return true; });
-      s.set_tree_provider(tree_for, persist_state2);
-      (void)s.bind_and_sign(Path{0, 0, 0}, mkdig(0x71), mkreplay(10));
-      CHECK_MSG(s.next_leaf_for(0, 0) == 1, "cursor 1 after a clean leaf-0 sign");
-
-      int writes = 0;
-      set_crash_hook([&writes](const char* pt) {
-        if (std::string(pt) == "pre_rename" && ++writes == 1)
-          throw std::runtime_error("crash before the binding journal rename");
-      });
-      bool threw = false;
-      try {
-        (void)s.bind_and_sign(Path{0, 0, 1}, mkdig(0x72), mkreplay(20));
-      } catch (...) {
-        threw = true;
-      }
-      clear_crash_hook();
-      CHECK_MSG(threw, "the pre-persist crash propagates (no signature was ever returned)");
-    }
-
-    {
-      std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<XmssTree>> trees;
-      auto tree_for = make_tree_for2(trees);
-      BindOnceSigner s2(seed_for, bstore2);
-      s2.set_freshness([] { return true; });
-      s2.set_tree_provider(tree_for, persist_state2);
-      CHECK_MSG(!s2.is_bound(Path{0, 0, 1}).has_value(), "NO binding for leaf 1 (the crash persisted nothing)");
-      CHECK_MSG(tree_for(0, 0).cursor() == 1, "tree cursor still 1 (the RAM advance died with the process)");
-      CHECK_MSG(s2.next_leaf_for(0, 0) == 1, "leaf 1 is PRISTINE and re-offered (max(cursor 1, no bound) = 1)");
-      std::vector<uint8_t> sig;
-      bool ok = true;
-      try {
-        sig = s2.bind_and_sign(Path{0, 0, 1}, mkdig(0x73), mkreplay(30));
-      } catch (...) {
-        ok = false;
-      }
-      CHECK_MSG(ok && !sig.empty(),
-                "the retry signs leaf 1 as a clean FIRST use under a new digest (no reuse, no freeze)");
-      CHECK_MSG(s2.next_leaf_for(0, 0) == 2, "after the clean retry the cursor advances to 2");
-    }
-    fs::remove_all(d2);
-  }
-
   TU_DONE();
 }
