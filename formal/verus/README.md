@@ -21,7 +21,7 @@ These suites fall into **three distinct assurance tiers**, labeled explicitly in
 ## Caller & Enforcement Scope (Honest Boundary)
 
 - **Live Rust production paths:** `prover/fold/specie-fold/src/{encoding, canonicity, abi, screen, network_pins}.rs` and `relayer/src/{wire, journal}.rs`.
-- **Rust differential references / test oracles:** `prover/validity/src/{state_machine, header, difficulty, history_w24, nullifier_w24, ring_w24, bridge_release, indexed_tree_w24, signing_domain, tx_wire, digest_w24, wots_w24, xmss_w24, sig, xmss_sig}.rs` — consensus enforcement in the deployed system lives in the C++ node and the Plonky3/Plonky2 AIR circuits (proved in Lean where applicable).
+- **Shared validity-prover & reference modules:** `prover/validity/src/{state_machine, header, difficulty, history_w24, nullifier_w24, ring_w24, bridge_release, indexed_tree_w24, signing_domain, tx_wire, digest_w24, wots_w24, xmss_w24, sig, xmss_sig}.rs` — used by the Rust validity prover and fold crates (and as differential references); consensus enforcement in the deployed node lives in the C++ node and the Plonky3/Plonky2 circuits (proved in Lean where applicable).
 - **Model preconditions not enforced inside production callees:** Several verified models assume caller-enforced bounds (for example, `bridge_release::apply_releases_12` assumes `releases.len() <= 32` and `amount <= MAX_RELEASE_AMOUNT`, whereas production `apply_releases_12` in `bridge_release.rs` uses `checked_add(...).expect(...)`; `difficulty::asert_target` assumes bounded height/time deltas so `dt * 65536` fits in `i64`; `state_machine::realized_fee` and `vsize` assume bounded inputs). Each suite's README documents its exact preconditions.
 
 ## Suites

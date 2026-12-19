@@ -9,7 +9,9 @@ The [specification](../spec/specie-data-structures-spec.tex) defines the rules a
 reserved diagnostics. The [coverage registry](../../prover/validity/tests/consensus_coverage.rs)
 classifies the Rust `RejectReason` and `BlockReject` variants. The
 [channel check](../../ci/check_reject_channels.sh) checks that every variant is
-named here; it does not check the accuracy of the channel or explanation.
+named in the companion table [docs/reject-reasons.md](../reject-reasons.md)
+(which mirrors this page); it does not check the accuracy of the channel or
+explanation.
 
 **Channels:** `AIR` means a constraint in a proved component; `fold` means a
 constraint in the composed block proof; `proof verification` means checking a
@@ -71,22 +73,27 @@ signature claims depend on their stated cryptographic assumptions.
 
 ## Bridge release and registration
 
-These operations use separate error enums. The table lists the checks relevant
-to proof acceptance; a native error code does not by itself identify a proof
-constraint. Release proof verification, effect binding, and state updates are
-separate checks.
+Production releases and registrations use separate error enums: the fold release
+screen and node C ABI (`ReleaseScreenVerdict` in
+`prover/fold/specie-fold/src/screen.rs`), node release admission
+(`node/src/mempool/release_admission.cpp`), and node connect
+(`bridge_release_gate.hpp`, `bridge_state.hpp`). The table lists the checks
+relevant to proof acceptance; a native error code does not by itself identify a
+proof constraint. Release proof verification, effect binding, and state updates
+are separate checks.
 
 | Reason or check | Channel | Check |
 |---|---|---|
-| `BadProofOrVk`, `BadProof` | Proof verification and native | The supplied proof and verifier key must verify under the registered profile. |
-| `PiUnbound`, `CoinMismatch`, `StaleAnchor` | Fold and native | The verified statement binds the release amount, destination, nullifier, chain, anchor, and contract to the effect and registered parameters. |
-| `WeakConfig`, `UnknownVk`, register `EnvelopeViolation` | Native | The verifier profile and registration envelope must be supported. |
-| `BelowFee` | Fold and native | `net = gross − release_fee(gross, height) ≥ FLOOR`, where `release_fee = max(F_FEE, ⌊2 · r_bps · gross / 10^4⌋)`. |
-| `AmountRange`, `AboveMax` | AIR and native | Gross release amount fits the 32-bit amount domain. |
+| `ProofOrVkRejected`, `BadProofOrVk` | Proof verification and native | The supplied batch-burn proof and verifier key must verify under the registered profile and fixed `canonical_common`. |
+| `PiUnbound` | Fold and native | The verified statement binds the release amount, destination, nullifier, chain, anchor, and contract to the effect and registered parameters. |
+| `ParamMismatch`, register `EnvelopeViolation` | AIR, fold, native | The registration envelope version (`ENVELOPE_VERSION_V1`) is pinned in-circuit (`chain_id_fold24.rs`, `bridge_block24.rs`) and checked by the fold screen and node. |
+| `Malformed`, `MixedChainId`, `DuplicateNullifierInBatch` | Native | Canonical batch framing, single chain per batch, and distinct nullifiers within a batch. |
+| `BelowFloor`, `BelowFee` | Fold and native | `net = gross − release_fee(gross, height) ≥ FLOOR`, where `release_fee = max(F_FEE, ⌊2 · r_bps · gross / 10^4⌋)`. |
+| `AmountRange` | AIR and native | Gross release amount fits the 32-bit amount domain (`≤ A_MAX`). |
 | `AmountLimitExceeded` | AIR and native | Gross release amount is at most `MAX_RELEASE_AMOUNT`. |
 | `BridgeProofsOverLimit` | AIR, fold, native | Total bridge operations per block (`n_v2 + n_v3 + n_rel`) are at most `MAX_BRIDGE_PROOFS` (`32`), across at most `MAX_RELEASE_BATCHES` (`4`) batch release proofs. |
 | `Unregistered`, `NotRegistered` | Fold and native | The release chain has a registry entry. |
-| `ReserveUnderflow` | AIR, fold, native | The running reserve (after same-block registrations and locks) covers the gross debit `a`. |
+| `StateRejected`, `ReserveUnderflow` | AIR, fold, native | The running reserve (after same-block registrations and locks) covers the gross debit `a`. |
 | `ReplayedNullifier` | Fold and native | The nullifier is absent before insertion. |
 | register `Duplicate` | Fold and native | The new chain identifier is absent from the registry. |
 | register `FeeInsufficient` | AIR and native | Registration burns `REGISTRATION_FEE` in addition to transaction fees. |

@@ -22,9 +22,9 @@ Premise obligations
     python3 -I ci/lean/check_premise_obligations.py
 
   Exit 3 (CONDITIONAL).
-  - 68 assumption fields tracked; 1 declared externally owed standing obligation
-    (modpremises_supplied_by_production), 46 files binder-checked, 0 drift.
-  - AIR assumption surface: 48 fields assuming 1,345 gates, each identity-pinned
+  - 72 assumption fields tracked; 1 declared externally owed standing obligation
+    (modpremises_supplied_by_production), 48 files binder-checked, 0 drift.
+  - AIR assumption surface: 52 fields assuming 1,361 gates, each identity-pinned
     or golden-linted against the extracted circuit.
   - Bundle assumption surface: 5 bundle fields assuming 125 gates, each
     identity-pinned or golden-linted.
@@ -105,7 +105,8 @@ Consensus, signature, anchoring and admission parameters
   - MAX_RELEASE_AMOUNT = 1,000,000,000 units (1,000 coins gross).
   - REGISTRATION_FEE = 210,000 units (10 * FLOOR, burned).
   - F_FEE = 2 units; height-dependent release_fee = max(F_FEE,
-    floor(2 * sec_bps(h) * gross / 10000)) (40 to 1,000 bps, paid to coinbase).
+    floor(2 * sec_bps(h) * gross / 10000)) (8 to 40 bps, twice the 4 to 20 bps
+    security fee, paid to coinbase).
   - MAX_BRIDGE_PROOFS = 32, MAX_RELEASE_BATCHES = 4, AGG_LAG = 6.
   - TOP_SIG_CLASS = 512, MAX_PAYLOAD = 33,488,896 bytes.
   - Canonical < p bounds on both envelope_version and staleness_window enforced

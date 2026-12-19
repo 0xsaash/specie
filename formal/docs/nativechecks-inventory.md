@@ -19,8 +19,8 @@ This document does not claim that the C++ node is proved by Lean. The Lean theor
 ## 3. `version`
 
 - **Lean premise:** `hdr.formatVersion = Q.FORMAT_VERSION ∧ hdr.rulesVersion ∈ Q.ACCEPTED_RULES`.
-- **Production enforcement:** `CheckBlockHeaderFields` (`node/src/chainstate/validation.cpp`) enforces exact equality `header.rulesVersion == consensus::RULES_VERSION` (rejecting `"bad-rulesversion"` before PoW on every header path), and enforces a lower bound `header.nVersion >= MIN_BLOCK_VERSION` (rejecting `"bad-version"`).
-- **Evidence and limits:** The `rulesVersion` conjunct is natively enforced at least as tightly as Lean assumes. The `formatVersion` conjunct is natively a minimum check rather than exact equality; exact format-version equality relies on the proof's header-limb binding (`formal/Specie/Protocol/ValidBlock.lean`).
+- **Production enforcement:** `CheckBlockHeaderFields` (`node/src/chainstate/validation.cpp`) enforces exact equality `header.nVersion == BLOCK_FORMAT_VERSION` (rejecting `"bad-version"` before PoW on every header path) and exact equality `header.rulesVersion == consensus::RULES_VERSION` (rejecting `"bad-rulesversion"`).
+- **Evidence and limits:** Both conjuncts are natively enforced at least as tightly as Lean assumes (`node/test/unit/chainstate/csm_validation_tests.cpp` and `csm_header_reject_tests.cpp`), and the proof also binds `formatVersion` in the header limbs (`formal/Specie/Protocol/ValidBlock.lean`).
 
 ## 4. `pow`
 
@@ -61,7 +61,7 @@ This document does not claim that the C++ node is proved by Lean. The Lean theor
 ## 10. `capacity`
 
 - **Lean premise:** `H.blockCapacityLoad cb_len total_in total_out n_v2 n_v3 matured_len releases_len <= Q.MAX_BLOCK_LOAD`.
-- **Production enforcement:** `specie_core::block_capacity_load` and `specie_core::block_capacity_class` (`node/consensus/ledger.hpp`) compute proving capacity load against `TOP_SIG_CLASS = 512`, enforced at `NodeContext::SubmitBlock` (`node/src/node/node_context.cpp`) and inside ledger block validation (`BlockClassInvalid`).
+- **Production enforcement:** `specie_core::block_capacity_load` and `specie_core::block_capacity_class` (`node/consensus/ledger.hpp`) compute proving capacity load against `TOP_SIG_CLASS = 512`. The full premise (including `matured.size()`) is enforced in `NodeContext::DeriveV9Transition` (`node/src/node/node_context.cpp`), called from `DeriveCheckedEffects` and `VerifyBlockRootsForAdmission` before connect; `NodeContext::SubmitBlock` also runs an early check with `n_matured = 0`.
 - **Evidence and limits:** Constant parity (`MAX_BLOCK_LOAD = 512`) matches `TOP_SIG_CLASS` across `conformance/consensus_constants.json`, `node/consensus/ledger.hpp`, and `formal/instances/RefChainPrim.lean`. Shared vectors in `conformance/occupancy_kats.json` are checked by `node/test/consensus/reference/check_occupancy_kats.cpp`, `node/test/consensus/reference/check_capacity_class.cpp`, and `prover/validity/src/state_machine.rs`. Callers must distinguish `block_capacity_load` (proving-class bound) from `block_load` (base-fee steering).
 
 ## 11. `ring_root`
@@ -115,7 +115,7 @@ This document does not claim that the C++ node is proved by Lean. The Lean theor
 ## 19. `lock_chain`
 
 - **Lean premise:** `tx.kind = .lock a o mc → o.canonical ∧ mc = mintCommit Q H o`.
-- **Production enforcement:** Wire v2 lock transactions carry the mint opening `(chain_id, a_lock, mint_selector, dest, nonce)` rather than an opaque commitment; both `LockFields::mint_commitment` (`prover/validity/src/tx_wire.rs`) and C++ lock validation (`node/consensus/ledger.hpp`, `node/src/tx/transaction.hpp`) derive `mint_commitment` directly from the opening with canonical field-element checks (`Reject::BridgeLockChainIdMismatch` if inconsistent).
+- **Production enforcement:** Structural by construction. Wire v2 lock transactions carry the mint opening `(chain_id, a_lock, mint_selector, dest, nonce)` rather than a separate commitment; `LockFields::mint_commitment` (`prover/validity/src/tx_wire.rs`) and `Tx::derived_mint_commitment` (`node/src/tx/transaction.hpp`) derive `mc` directly from the opening, while wire parsing and `validate_bridge_lock` (`node/consensus/ledger.hpp`) enforce canonical field-element bounds (`mint_selector < p`).
 - **Evidence and limits:** Honest decoder-refinement assumption: closing it formally requires proving decoder correspondence between the wire opening and `Kind.lock`. Derivation vectors are checked by `conformance/bridge_mint_kats.json`, `node/test/consensus/reference/check_bridge_mint_kats.cpp`, and `formal/kat/BridgeKat.lean`.
 
 ## 20. `lock_amount`
@@ -127,15 +127,14 @@ This document does not claim that the C++ node is proved by Lean. The Lean theor
 ## 21. `register_chain`
 
 - **Lean premise:** `tx.kind = .register cid p → cid = chainIdFold Q H p`.
-- **Production enforcement:** Wire v3 registration transactions carry the `RegParams` blob, and `RegParams::chain_id` (`prover/validity/src/tx_wire.rs`) and `validate_bridge_register` (`node/consensus/ledger.hpp`) derive `chain_id` deterministically by folding the canonical parameter words with `DOM_CHAIN_ID` (`Reject::RegParamsChainId` on mismatch).
+- **Production enforcement:** Structural by construction. Wire v3 registration transactions carry only `RegParams` and never transmit `chain_id`; `RegParams::chain_id` (`prover/validity/src/tx_wire.rs`) and `RegParamsChainId` in `BuildLedgerBlockView` (`node/src/chainstate/ledger_block_view.cpp`) and `BridgeState::ApplyBlock` (`node/src/chainstate/bridge_state.cpp`) derive `chain_id` deterministically by folding the canonical parameter words with `DOM_CHAIN_ID`.
 - **Evidence and limits:** Checked by `conformance/registration_kats.json`, `node/test/consensus/reference/check_registration_kats.cpp`, `formal/kat/BridgeKat.lean`, and `formal/kat/AcceptKat.lean`.
 
 # Summary across all 21 fields
 
 | Category | Fields | Notes |
 |---|---|---|
-| Structural by construction | `height`, `prev` | Index-assigned height and parent-hash lookup; no separate wire height field |
+| Structural by construction | `height`, `prev`, `lock_chain`, `register_chain` | Index-assigned height/parent lookup and derived `mint_commitment`/`chain_id` (never transmitted) |
 | Shared-vector differential (C++, Rust, Lean) | `difficulty`, `payload`, `execution_root` | Same KAT family consumed across implementations |
-| Natively enforced with KAT / differential coverage | `time`, `size`, `capacity`, `ring_root`, `release_height`, `tx_nonempty`, `head_rules`, `lock_amount`, `register_chain` | Native node checks backed by unit tests, KATs, and RefChain fixtures |
-| Decoder-refinement or abstract-predicate premise | `parses`, `pow`, `wire_sig`, `lock_chain` | Wire-parser equivalence and abstract `SigVerify` / `PoWValid` (instantiated separately in `PowInstantiated.lean`) |
-| Natively weaker than Lean premise | `version` | `rulesVersion` is exact natively; `formatVersion` is a minimum natively and exact in-circuit |
+| Natively enforced with KAT / differential coverage | `version`, `time`, `size`, `capacity`, `ring_root`, `release_height`, `bridge_ops`, `release_amounts`, `tx_nonempty`, `head_rules`, `lock_amount` | Native node checks backed by unit tests, KATs, and RefChain fixtures |
+| Decoder-refinement or abstract-predicate premise | `parses`, `pow`, `wire_sig` | Wire-parser equivalence and abstract `SigVerify` / `PoWValid` (instantiated separately in `PowInstantiated.lean`) |

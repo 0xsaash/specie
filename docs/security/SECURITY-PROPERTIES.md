@@ -202,9 +202,12 @@ sixteen `u32` limbs of the two seed halves are each reduced modulo `p < 2^31`, l
 each, roughly 16 of 512 bits, which does not bound `master`, a 372-bit hash output. The
 `address_seed` round-trip through `ser` and `field` is exact (all limbs are canonical).
 The vault key `h2(field(bip39[32:64]), dw(DOM_VLT))` keys `h2` on the second seed half as a first
-argument; that half's only other use is as `master`'s second argument, so the pairing is fresh, and a
-collision with `master` would require the half to equal `dw(DOM_VLT)`, negligible for a PBKDF2 output.
-The first half would have been strictly worse: it already keys `h2` as `master`'s first argument.
+argument; its other uses are as `master`'s second argument and in the unsealed local seed
+fingerprint `keys/seed.fp` (`h2(field(bip39[0:48]), field(bip39[48:64] || 0^31 || 0x5D))`, used by
+`walletd` for same-seed re-import detection). All three pairings have distinct inputs (a collision
+between `vault_key` and `master` or `seed.fp` requires matching structured constants, negligible
+for a PBKDF2 output). The first half would have been strictly worse: it already keys `h2` as
+`master`'s first argument.
 
 The mnemonic and complete owner history recover funds because creating transactions publish
 each coin's opening. They do not prove that an apparently unspent one-time leaf never signed:

@@ -100,9 +100,14 @@ theorems. See the [soundness analysis](../../docs/papers/specie-soundness-analys
 The [rebake record][rebake] links the source snapshot, extraction fingerprint and hashes of both
 outer keys. The `fold_vk_pin` tests rebuild verifier data at the two ring depths and compare it
 with the pins. Neither a key digest nor the block-expression fingerprint proves that every
-accepted nested proof supplies the Lean trace. The remaining step is a checked argument for the
-wrapper's translation and the interpretation of its public inputs, fixed columns and witness rows
-as the trace on which Lean evaluates these gates.
+accepted nested proof supplies the Lean trace. The remaining steps are: (a) a checked argument for
+the wrapper's translation and the interpretation of its public inputs, fixed columns and witness
+rows as the trace on which Lean evaluates these gates; and (b) correspondence between the
+hand-written outer fold-step model (`AggInterface.lean`: `StepConstraints`, `StepComponents`,
+`WorkComponents`) and `build_cyclic_ivc_canonicity_classed` (note that the production classed fold
+checks coinbase-ring membership with an inline Plonky2 Merkle gadget rather than a separate
+`Ring24Air` wrap proof; `Gen/ExtractedRing.lean` models a stand-alone AIR that production does not
+verify).
 
 ### S4. Which extracted equations does Lean assume?
 
