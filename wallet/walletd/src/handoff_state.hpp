@@ -23,6 +23,15 @@ struct HandoffAccountState {
   std::map<wallet::Hash, std::vector<uint8_t>> cached_wires;
 };
 
+void require_handoff_participants(WalletContext& w,
+                                  const std::string& destination,
+                                  const std::optional<std::string>& request);
+// Complete the operation under the same seed-wide lease that verified the snapshot.
+void with_handoff_source(WalletContext& w,
+                         const std::string& destination,
+                         const std::optional<std::string>& request,
+                         const std::function<void(HandoffAccountState)>& consume);
+
 // The caller holds the daemon wallet lock. Inspect under an exclusive seed lease.
 // The returned account state describes this instant and grants no activation authority.
 HandoffAccountState inspect_handoff_source(WalletContext& w,

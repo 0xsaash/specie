@@ -115,9 +115,9 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
 }
 }
 
-HandoffAccountState inspect_handoff_source(WalletContext& w,
-                                           const std::string& destination,
-                                           const std::optional<std::string>& request) {
+void require_handoff_participants(WalletContext& w,
+                                  const std::string& destination,
+                                  const std::optional<std::string>& request) {
   require_keys(w);
   if (!w.signer || !w.installation_device || !w.installation_device->primary || !w.installation_device->lease)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_REQUIRED: open the original primary signing installation");
@@ -128,9 +128,15 @@ HandoffAccountState inspect_handoff_source(WalletContext& w,
     throw JSONRPCError(
         RPC_INVALID_PARAMETER,
         "HANDOFF_DESTINATION_INVALID: receiver request does not match the selected destination, wallet account or network");
+}
+
+void with_handoff_source(WalletContext& w,
+                         const std::string& destination,
+                         const std::optional<std::string>& request,
+                         const std::function<void(HandoffAccountState)>& consume) {
+  require_handoff_participants(w, destination, request);
   if (has_restore_history_gap(w) || !w.vault_key_ready || !w.vault_replica_expected)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the original signing history is required");
-  HandoffAccountState state{};
   try {
     with_exclusive_source(*w.installation_device, w.account, [&] {
       if (w.vault_sequences.size() != 1 || !w.vault_sequences.contains(w.device_id))
@@ -156,7 +162,9 @@ HandoffAccountState inspect_handoff_source(WalletContext& w,
             throw JSONRPCError(RPC_WALLET_ERROR,
                                "HANDOFF_SOURCE_INCOMPLETE: an address allocation is missing from the source keychain");
       }
-      state = collect_handoff_state(w, destination, std::move(journal));
+      auto state = collect_handoff_state(w, destination, std::move(journal));
+      state.receiver_verified = request.has_value();
+      consume(std::move(state));
     });
   } catch (const SigningLeaseLost& e) {
     wallet_lock(w);
@@ -164,7 +172,13 @@ HandoffAccountState inspect_handoff_source(WalletContext& w,
   } catch (const std::exception& e) {
     throw JSONRPCError(RPC_WALLET_ERROR, e.what());
   }
-  state.receiver_verified = request.has_value();
-  return state;
+}
+
+HandoffAccountState inspect_handoff_source(WalletContext& w,
+                                           const std::string& destination,
+                                           const std::optional<std::string>& request) {
+  HandoffAccountState result{};
+  with_handoff_source(w, destination, request, [&](HandoffAccountState state) { result = std::move(state); });
+  return result;
 }
 }

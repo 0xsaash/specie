@@ -3,6 +3,8 @@
 // A read-only move review retains the reservation and exact wire after a lost broadcast reply.
 #include "bbox_harness.hpp"
 #include "handoff_state.hpp"
+#include "handoff_stage.hpp"
+#include "specie/wallet/sha256.h"
 #include "handoff_request.hpp"
 #include "wallet_rpc_context.hpp"
 #include "wallet_request.hpp"
@@ -27,6 +29,89 @@ struct LostReplyChain : FakeChain {
     throw std::runtime_error("lost node reply");
   }
 };
+
+static void check_staging(Device& source, const Bip39Seed& seed, const std::string& destination) {
+  auto& w = source.ctx;
+  const auto path = source.dir / "handoff.stage";
+  const auto source_id = w.installation_device->id;
+  const auto request = make_handoff_request(seed, w.net, w.account, destination);
+  std::string err;
+  auto stage = [&](const std::string& dest, const std::string& auth, const std::string& id = {}) {
+    UniValue args(UniValue::VARR);
+    args.push_back(dest);
+    args.push_back(auth);
+    if (!id.empty())
+      args.push_back(id);
+    return source.rpc->call(w, "stagehandoff", args, err);
+  };
+  Check(stage(destination, "00").isNull() && !sfs::exists(path), "a bad receiver request cannot stage signing state");
+  const auto first = stage(destination, request);
+  if (!first.isObject()) {
+    Check(false, "stage the verified source account: " + err);
+    return;
+  }
+  std::vector<uint8_t> disk;
+  Check(read_file(path.string(), disk) && first["blob_hex"].get_str() == HexStr(disk) &&
+            first["status"].get_str() == "staged" && first["source_id"].get_str() == source_id &&
+            first["destination_id"].get_str() == destination,
+        "the returned package is the durable stage for the selected receiver");
+  const auto id = first["transfer_id"].get_str();
+  Check(id == HexStr(sha256(disk)) && stage(destination, request).write() == first.write(),
+        "retrying an unchanged snapshot returns the identical package and ID");
+  {
+    JSONRPCRequest req;
+    req.strMethod = "previewhandoff";
+    RpcTrace lock{req};
+    const auto expected = inspect_handoff_source(w, destination, request);
+    const auto got = open_staged_handoff(disk, w.vault_scope(), source_id, destination, marker_seed_for(w));
+    Check(got.active_receive == expected.active_receive && got.active_change == expected.active_change &&
+              got.roots == expected.roots && got.floors == expected.floors &&
+              got.journal.bindings == expected.journal.bindings &&
+              got.journal.freezes.owners == expected.journal.freezes.owners &&
+              got.journal.freezes.branches == expected.journal.freezes.branches &&
+              got.journal.recovery_leaves == expected.journal.recovery_leaves &&
+              got.cached_wires == expected.cached_wires && got.paid_invoices == expected.paid_invoices &&
+              got.pending_spends == expected.pending_spends && got.used_coins == expected.used_coins,
+          "opening the package reproduces addresses, floors, replay material, holds and freezes");
+    Check(!Vault::open(w.vault_key, w.vault_scope(), disk),
+          "an ordinary vault import cannot consume the staged transfer");
+  }
+  source.restart();
+  if (!w.signer)
+    return;
+  w.signer->freeze_conflicts({0}, {});
+  Check(stage(destination, request, id).write() == first.write(),
+        "redelivery after restart returns the saved state after a later freeze");
+  const auto other = std::string(32, '7');
+  Check(stage(other, make_handoff_request(seed, w.net, w.account, other), id).isNull() &&
+            err.find("HANDOFF_STAGE_MISMATCH") != std::string::npos,
+        "a different verified receiver cannot retrieve the staged package");
+
+  auto interrupt = [&](std::string point) {
+    set_crash_hook([&](const char* where) {
+      if (where == point)
+        throw std::runtime_error("stage interrupted");
+    });
+    const auto reply = stage(destination, request);
+    clear_crash_hook();
+    return reply.isNull() && err.find("stage interrupted") != std::string::npos;
+  };
+  Check(interrupt("pre_rename") && stage(destination, request, id).write() == first.write(),
+        "interruption before rename preserves the original stage");
+  Check(interrupt("post_rename"), "interruption after rename releases no response");
+  std::vector<uint8_t> replacement;
+  Check(read_file(path.string(), replacement) && replacement != disk,
+        "the newer signing state has a different transfer");
+  Check(stage(destination, request, id).isNull(), "an old transfer ID cannot select newer bytes");
+  const auto retry = stage(destination, request);
+  Check(retry.isObject() && retry["blob_hex"].get_str() == HexStr(replacement),
+        "retry after interrupted publication redelivers the installed package");
+  replacement.back() ^= 1;
+  atomic_write(path.string(), replacement);
+  Check(stage(destination, request, HexStr(sha256(replacement))).isNull() &&
+            err.find("HANDOFF_STAGE_MISMATCH") != std::string::npos && w.signer,
+        "a matching checksum cannot authenticate damaged staged bytes");
+}
 
 static void check_account(const sfs::path& base) {
   Rpc rpc;
@@ -155,6 +240,8 @@ static void check_account(const sfs::path& base) {
   Check(preview().isObject() && w.km->durable_cursor(0, 0) == floor && w.signer->bindings() == journal.bindings &&
             source.own_blob() == backup && chain.broadcasts == 1,
         "reviews preserve the source, backup and broadcast count");
+  check_staging(source, seed, id);
+  Check(w.signer && chain.broadcasts == 1, "staging and redelivery leave the source active and do not broadcast");
 }
 
 int main() {

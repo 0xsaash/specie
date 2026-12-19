@@ -54,6 +54,7 @@ void RegisterWalletRpc(CRPCTable& t) {
       {"wallet", &getpaymentstatus},
       {"wallet", &previewrecoverysweep},
       {"wallet", &previewhandoff},
+      {"wallet", &stagehandoff},
   };
   for (const auto& c : commands)
     t.appendCommand(c.name, &c);

@@ -219,7 +219,8 @@ void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
   const auto& slots = binding.input_slots;
   validate_input_slots(binding);
   out.insert(out.end(), binding.dig.begin(), binding.dig.end());
-  const auto encoded = binding.replay.serialize();
+  auto encoded = binding.replay.serialize();
+  ScopeWipe wipe_encoded(encoded);
   put_u32(out, uint32_t(encoded.size()));
   out.insert(out.end(), encoded.begin(), encoded.end());
   out.push_back(uint8_t(slots.size()) | (binding.request ? HAS_PAYMENT_REQUEST : 0));
@@ -314,6 +315,64 @@ std::optional<SigningFreezes> read_signing_freezes(const uint8_t*& cursor, const
   return freezes;
 }
 
+static void append_journal(std::vector<uint8_t>& v,
+                           const std::map<Path, Binding>& bindings,
+                           const SigningFreezes& freezes,
+                           const RecoveryLeafMap& leaves) {
+  if (bindings.size() > UINT32_MAX)
+    throw std::length_error("too many journal bindings");
+  put_u32(v, uint32_t(bindings.size()));
+  for (const auto& [path, b] : bindings) {
+    put_u32(v, path.change);
+    put_u32(v, path.index);
+    put_u32(v, path.leaf);
+    append_binding_record(v, b);
+  }
+  append_signing_freezes(v, freezes);
+  append_recovery_leaves(v, leaves);
+}
+
+void SigningJournalSnapshot::append_to(std::vector<uint8_t>& bytes) const {
+  append_journal(bytes, bindings, freezes, recovery_leaves);
+}
+
+SigningJournalSnapshot decode_signing_journal(std::span<const uint8_t> body) {
+  SigningJournalSnapshot journal;
+  if (body.size() < 4)
+    throw std::runtime_error("BindOnceSigner: cannot open encrypted signing journal");
+  auto p = body.data();
+  const auto end = p + body.size();
+  uint32_t n = get_u32(p);
+  p += 4;
+  for (uint32_t i = 0; i < n; i++) {
+    if (size_t(end - p) < 12 + 48 + 4)
+      throw std::runtime_error("BindOnceSigner: truncated binding store");
+    Path path;
+    path.change = get_u32(p);
+    p += 4;
+    path.index = get_u32(p);
+    p += 4;
+    path.leaf = get_u32(p);
+    p += 4;
+    auto binding = read_binding_record(p, end);
+    if (!path.valid() || !binding)
+      throw std::runtime_error("BindOnceSigner: malformed binding record");
+    if (!journal.bindings.emplace(path, std::move(*binding)).second)
+      throw std::runtime_error("BindOnceSigner: duplicate signing path");
+  }
+  auto freezes = read_signing_freezes(p, end);
+  if (!freezes)
+    throw std::runtime_error("BindOnceSigner: malformed vault conflict record");
+  journal.freezes = std::move(*freezes);
+  auto leaves = read_recovery_leaves(p, end);
+  if (!leaves)
+    throw std::runtime_error("BindOnceSigner: invalid recovery leaf records");
+  journal.recovery_leaves = std::move(*leaves);
+  for (const auto& entry : journal.bindings)
+    record_recovery_path(journal.recovery_leaves, entry.first);
+  return journal;
+}
+
 void BindOnceSigner::persist() const {
   if (store_path_.empty())
     return;
@@ -322,15 +381,7 @@ void BindOnceSigner::persist() const {
   header.insert(header.end(), fp.begin(), fp.end());
   std::vector<uint8_t> v;
   ScopeWipe wipe(v);
-  put_u32(v, uint32_t(map_.size()));
-  for (const auto& [path, b] : map_) {
-    put_u32(v, path.change);
-    put_u32(v, path.index);
-    put_u32(v, path.leaf);
-    append_binding_record(v, b);
-  }
-  append_signing_freezes(v, freezes_);
-  append_recovery_leaves(v, recovery_leaves_);
+  append_journal(v, map_, freezes_, recovery_leaves_);
   const auto sealed = wallet_seal(v, seed_for_, header);
   header.insert(header.end(), sealed.begin(), sealed.end());
   wallet_mac_append(header, seed_for_);
@@ -368,37 +419,9 @@ void BindOnceSigner::load() {
   if (!body)
     throw std::runtime_error("BindOnceSigner: cannot open encrypted signing journal");
   ScopeWipe wipe(*body);
-  if (body->size() < 4)
-    throw std::runtime_error("BindOnceSigner: cannot open encrypted signing journal");
-  p = body->data();
-  end = p + body->size();
-  uint32_t n = get_u32(p);
-  p += 4;
-  for (uint32_t i = 0; i < n; i++) {
-    if (size_t(end - p) < 12 + 48 + 4)
-      throw std::runtime_error("BindOnceSigner: truncated binding store");
-    Path path;
-    path.change = get_u32(p);
-    p += 4;
-    path.index = get_u32(p);
-    p += 4;
-    path.leaf = get_u32(p);
-    p += 4;
-    auto binding = read_binding_record(p, end);
-    if (!path.valid() || !binding)
-      throw std::runtime_error("BindOnceSigner: malformed binding record");
-    if (!map_.emplace(path, std::move(*binding)).second)
-      throw std::runtime_error("BindOnceSigner: duplicate signing path");
-  }
-  auto freezes = read_signing_freezes(p, end);
-  if (!freezes)
-    throw std::runtime_error("BindOnceSigner: malformed vault conflict record");
-  freezes_ = std::move(*freezes);
-  auto leaves = read_recovery_leaves(p, end);
-  if (!leaves)
-    throw std::runtime_error("BindOnceSigner: invalid recovery leaf records");
-  recovery_leaves_ = std::move(*leaves);
-  for (const auto& entry : map_)
-    record_recovery_path(recovery_leaves_, entry.first);
+  auto journal = decode_signing_journal(*body);
+  map_ = std::move(journal.bindings);
+  freezes_ = std::move(journal.freezes);
+  recovery_leaves_ = std::move(journal.recovery_leaves);
 }
 }

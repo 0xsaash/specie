@@ -18,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -105,7 +106,11 @@ struct SigningJournalSnapshot {
   std::map<Path, Binding> bindings;
   RecoveryLeafMap recovery_leaves;
   SigningFreezes freezes;
+  void append_to(std::vector<uint8_t>& bytes) const;
 };
+
+// Decode an authenticated journal body using the local signing-store format.
+SigningJournalSnapshot decode_signing_journal(std::span<const uint8_t> body);
 
 // Thrown when a path is already bound to a different digest; carries the prior digest.
 struct AlreadyBoundToOther : std::runtime_error {

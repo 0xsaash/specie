@@ -12,6 +12,7 @@ RPCMethod consolidate();
 RPCMethod sweepowner();
 RPCMethod previewrecoverysweep();
 RPCMethod previewhandoff();
+RPCMethod stagehandoff();
 
 RPCMethod gethistory();
 RPCMethod getpaymentstatus();

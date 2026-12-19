@@ -31,6 +31,7 @@ add_library(
   src/wallet_request.cpp
   src/wallet_rpc_recovery_preview.cpp
   src/wallet_rpc.cpp
+  src/handoff_stage.cpp
   src/handoff_state.cpp
   src/handoff_replay.cpp
   src/handoff_request.cpp

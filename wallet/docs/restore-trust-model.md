@@ -217,6 +217,20 @@ input slots nor its cached wire, preview requires a synced node to verify
 that payment has settled. The original remains the signer during review.
 Keep it until the replacement has been activated and checked.
 
+To stage the reviewed account on the original wallet, run the following command.
+
+```sh
+specie-wallet-cli stagehandoff "$destination_id" "$receiver_request"
+```
+
+The result contains the encrypted snapshot in `blob_hex` and its `transfer_id`.
+The original keeps one package in `handoff.stage`. To retrieve that exact
+package after a restart or a later payment, supply the ID as the third
+argument. With two arguments, the wallet stages its current state. Changed
+state or a different verified receiver replaces the previous package.
+Staging leaves the original signer active. The receiver still needs a
+separate activation following retirement of the source.
+
 ### Reviewing an evacuation batch
 
 After the wallet has scanned the synced node, an operator or agent can request

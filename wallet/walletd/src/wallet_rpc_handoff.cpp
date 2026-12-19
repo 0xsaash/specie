@@ -5,6 +5,8 @@
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
 #include "handoff_state.hpp"
+#include "handoff_stage.hpp"
+#include <crypto/hex_base.h>
 #include "node_tx.hpp"
 #include <rpc/protocol.h>
 #include <rpc/request.h>
@@ -85,6 +87,45 @@ RPCMethod previewhandoff() {
             inspect_handoff_source(EnsureWalletContext(req.context),
                                    req.params[0].get_str(),
                                    request.isNull() ? std::nullopt : std::optional{request.get_str()}));
+      }};
+}
+RPCMethod stagehandoff() {
+  return RPCMethod{
+      "stagehandoff",
+      "Save the current account snapshot for a verified receiver. The source remains active. "
+      "Supply a transfer ID to return the exact previously saved package. One package is retained in this wallet.",
+      {{"destination_id", RPCArg::Type::STR, RPCArg::Optional::NO, "receiver ID confirmed on the destination"},
+       {"receiver_request", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "authenticated receiver request"},
+       {"transfer_id", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "redeliver this exact staged package"}},
+      RPCResult{RPCResult::Type::OBJ,
+                "",
+                "",
+                {{RPCResult::Type::STR, "status", "staged"},
+                 {RPCResult::Type::STR, "source_id", "original installation"},
+                 {RPCResult::Type::STR, "destination_id", "selected receiver"},
+                 {RPCResult::Type::STR_HEX, "transfer_id", "SHA-256 of the encrypted package"},
+                 {RPCResult::Type::STR_HEX, "blob_hex", "encrypted snapshot without signing authority"}}},
+      RPCExamples{HelpExampleCli("stagehandoff", "\"destination_id\" \"receiver_request\"")},
+      [](const RPCMethod&, const JSONRPCRequest& req) {
+        RpcTrace trace{req};
+        auto& w = EnsureWalletContext(req.context);
+        const auto destination = req.params[0].get_str();
+        const auto& id = req.params[2];
+        try {
+          const auto saved = stage_handoff(w,
+                                           destination,
+                                           req.params[1].get_str(),
+                                           id.isNull() ? std::nullopt : std::optional{id.get_str()});
+          UniValue out(UniValue::VOBJ);
+          out.pushKV("status", "staged");
+          out.pushKV("source_id", w.installation_device->id);
+          out.pushKV("destination_id", destination);
+          out.pushKV("transfer_id", saved.id);
+          out.pushKV("blob_hex", HexStr(saved.bytes));
+          return out;
+        } catch (const std::exception& e) {
+          throw JSONRPCError(RPC_WALLET_ERROR, e.what());
+        }
       }};
 }
 }
