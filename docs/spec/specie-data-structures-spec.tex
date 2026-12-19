@@ -1031,7 +1031,7 @@ binds release effects but does not verify the spend-layer batch proof.
 name the signing-domain pair $(\texttt{network\_id},\texttt{fork\_id})$ computed
 from the network's schedule at the release height. Native validation and the composed
 block proof MUST enforce the equality; a batch naming any other pair is invalid
-(\texttt{BridgeReleaseDomainMismatch}).
+(\texttt{BridgeReleaseUnboundPI}).
 \item[\textbf{(3) No replay.}]Applied sequentially in block order, each release's key $v$ derived by
 Def.~\ref{def:nullifierset} from $(\mathit{chain\_id},\mathit{nf})$ is absent from the running nullifier tree
 and is inserted by that release. A release whose key already exists in the tree or repeats an earlier release

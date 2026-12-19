@@ -72,8 +72,8 @@ Designated proof-system parameters and soundness exponents
   prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/circuit_data.rs:
   - Base field: KoalaBear p = 2,130,706,433 (two-adicity 24).
   - Extension degree: 8 (inner and outer); hash output: 8 elements.
-  - Inner block FRI: log_blowup 4, num_queries 57, proof_of_work_bits 16.
-  - Aggregate FRI: rate_bits 4, num_query_rounds 54, proof_of_work_bits 22,
+  - Inner block FRI: log_blowup 4, num_queries 62, proof_of_work_bits 16.
+  - Aggregate FRI: rate_bits 4, num_query_rounds 59, proof_of_work_bits 22,
     cap_height 4.
   - Aggregate circuit: degree_bits 17 (2^17 rows), 587 public inputs,
     SPECIE_NUM_CHALLENGES = 21.
