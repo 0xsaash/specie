@@ -56,13 +56,14 @@ decided by the node and the circuit.
 
 ## Producer and body parser
 
-These stop before a block proof is produced. A release debits the reserve by the coin's net amount
-plus the release fee `F_FEE`.
+These stop before a block proof is produced. A release debits the reserve by its gross amount
+`gross`; the released coin receives `gross - release_fee(height, gross)`, where the fee is
+`max(F_FEE, floor(gross * 2 * sec_bps / 10000))`.
 
 | Rejected input | Check | Test |
 |---|---|---|
 | Replayed nullifier | producer returns `None` | `bridge_lock_roundtrip`, replay case |
-| Unbacked release (`net + F_FEE > reserve`) | producer returns `None` | `bridge_lock_roundtrip`, reserve case |
+| Unbacked release (`gross > reserve`) | producer returns `None` | `bridge_lock_roundtrip`, reserve case |
 | Release without a burn witness | body parser returns `None` | `tx_wire::producer_body_with_releases_roundtrips` |
 | Release with `net < FLOOR` | fold range check | `release_bridged_component`, floor case |
 
