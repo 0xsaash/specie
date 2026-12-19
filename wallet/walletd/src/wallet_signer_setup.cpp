@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // Initialize local bindings, enrollment, replica freshness, and leaf floors at unlock.
 #include "wallet_rpc.hpp"
+#include "wallet_coins.hpp"
 #include "wallet_enrollment.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_spend.hpp"
@@ -162,6 +163,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   load_vault_synced(w);
   load_vault_fresh(w);
   load_replica_set(w, replicas);
+  reconcile_conflicted_coins(w);
   const bool needs_grant = require_grants || (w.installation_device && !w.installation_device->primary && !reclaiming);
   // Enrolment checks every allocated signing tree before issuing the first ranges.
   // Make the initial receive root visible to that check after authenticating the vaults.

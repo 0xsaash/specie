@@ -270,16 +270,14 @@ std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t
 }
 
 void append_signing_freezes(std::vector<uint8_t>& out, const SigningFreezes& freezes) {
+  if (!freezes.valid())
+    throw std::invalid_argument("invalid frozen wallet branch or address");
   put_u32(out, uint32_t(freezes.branches.size()));
   for (auto branch : freezes.branches) {
-    if (branch > 1)
-      throw std::invalid_argument("invalid frozen wallet branch");
     put_u32(out, branch);
   }
   put_u32(out, uint32_t(freezes.owners.size()));
   for (const auto& [branch, index] : freezes.owners) {
-    if (branch > 1)
-      throw std::invalid_argument("invalid frozen wallet address");
     put_u32(out, branch);
     put_u32(out, index);
   }

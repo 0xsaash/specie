@@ -5,6 +5,7 @@
 #include "wallet_scan.hpp"
 
 #include "wallet_rpc.hpp"
+#include "wallet_coins.hpp"
 #include "wallet_log.hpp"
 #include "specie/wallet/recovery_scan.h"
 
@@ -158,6 +159,7 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
     throw;
   }
   *w.tracker = std::move(scanned);
+  reconcile_conflicted_coins(w);
   w.chain_diverged = false;
   w.chain_check_pending = false;
   if (is_restore) {
@@ -190,6 +192,7 @@ uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget) {
       if (c.spent)
         w.pending_spends.erase(c.commitment);
   maybe_mark_recovery_pending(w);
+  reconcile_conflicted_coins(w);
   release_expired_freezes(w, tip);
   if (w.chain && w.chain_check_pending) {
     try {

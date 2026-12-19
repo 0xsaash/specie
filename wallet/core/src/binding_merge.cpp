@@ -3,15 +3,15 @@
 // Merge authenticated replay details without losing known input placements or caller payment IDs.
 #include "binding_record.hpp"
 namespace specie::wallet {
-BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::map<Path, Binding>& incoming) {
+BindingMerge stage_binding_records(const std::map<Path, Binding>& local, const std::map<Path, Binding>& incoming) {
   BindingMerge result;
   bool inconsistent = false;
-  std::map<Path, Binding> updates;
   for (const auto& [path, record] : incoming) {
+    validate_replay(record.replay);
     validate_input_slots(record);
     auto it = local.find(path);
     if (it == local.end()) {
-      updates.emplace(path, record);
+      result.updates.emplace(path, record);
       ++result.added;
       continue;
     }
@@ -34,7 +34,7 @@ BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::ma
         complete.input_slots = record.input_slots;
       if (add_request)
         complete.request = record.request;
-      updates.emplace(path, std::move(complete));
+      result.updates.emplace(path, std::move(complete));
       ++result.completed;
     }
   }
@@ -45,9 +45,12 @@ BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::ma
       error.freezes.owners.emplace(conflict.path.change, conflict.path.index);
     throw error;
   }
+  return result;
+}
+
+void BindingMerge::apply_to(std::map<Path, Binding>& local) {
   local.merge(updates);
   for (auto& [path, record] : updates)
     local.at(path) = std::move(record);
-  return result;
 }
 }

@@ -2,11 +2,21 @@
 // Distributed under the MIT software license.
 // A passive backup carries a known freeze even when the conflicting input history is unavailable.
 #include "bbox_harness.hpp"
+#include "wallet_coins.hpp"
+#include "wallet_scan.hpp"
+#include "wallet_state_files.hpp"
 #include <crypto/hex_base.h>
+
+struct FundingChain : FakeChain {
+  WBlock funding;
+  WBlock get_block(uint64_t height) override {
+    return height == funding.height ? funding : FakeChain::get_block(height);
+  }
+};
 
 int main() {
   const auto base = sfs::temp_directory_path() / ("specie-freeze-transfer-" + std::to_string(::getpid()));
-  FakeChain chain;
+  FundingChain chain;
   Rpc rpc;
   std::array<uint8_t, 64> seed{};
   seed.fill(0x5A);
@@ -49,6 +59,18 @@ int main() {
   mixed.setup("mixed", base / "mixed", seed, chain, rpc, "primary");
   if (!mixed.unlock())
     return 1;
+  const auto healthy = mixed.ctx.km->active_receive_address();
+  const auto affected = mixed.ctx.km->generate(1);
+  mixed.tracker.watch_owner(affected);
+  WTx credit;
+  credit.outputs = {{5'000'000, healthy, mksalt(17)}, {6'000'000, affected, mksalt(18)}};
+  chain.funding.height = 5;
+  chain.funding.txs = {credit};
+  specie::walletd::sync_logged(mixed.ctx);
+  const auto coins = mixed.tracker.spendable(chain.count - 1);
+  if (coins.size() != 2)
+    return 1;
+  const auto frozen_coin = coins[0].owner == affected ? coins[0].commitment : coins[1].commitment;
   Binding bound;
   bound.replay.fee_max = 3;
   const Path metadata{0, 0, 1}, doubled{0, 1, 1}, extra{0, 2, 1};
@@ -61,14 +83,30 @@ int main() {
   const auto mixed_blob = Vault::seal(mixed.ctx.vault_key, mixed.ctx.vault_scope(), incoming);
   Check(mixed.import_blob(mixed_blob, err) == -1 && err.find("VAULT_REPLAY_CONFLICT") != std::string::npos,
         "an inconsistent replay rejects the imported batch");
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    Check(mixed.ctx.signer && mixed.ctx.signer->owner_conflicted(0, 1) &&
-              mixed.ctx.signer->frozen_branches().contains(1) && !mixed.ctx.signer->owner_conflicted(0, 0) &&
-              !mixed.ctx.signer->is_bound(extra),
+  const auto check_scope = [&](Device& device) {
+    const auto& ctx = device.ctx;
+    Check(ctx.signer && ctx.signer->owner_conflicted(0, 1) && ctx.signer->frozen_branches().contains(1) &&
+              !ctx.signer->owner_conflicted(0, 0) && !ctx.signer->is_bound(extra),
           "both independent signing alarms survive rejection without adopting other payments");
-    if (attempt == 0)
-      mixed.restart();
-  }
+    const auto available = specie::walletd::exclude_pending(device.tracker.spendable(chain.count - 1), ctx);
+    Check(available.size() == 1 && available.front().owner == healthy,
+          "only the unaffected owner's coin remains selectable");
+    Check(ctx.used_coins == std::set<Hash>{frozen_coin}, "the used-coin cache mirrors the affected owner");
+  };
+  mixed.ctx.used_coins.clear();
+  specie::walletd::load_used(mixed.ctx);
+  check_scope(mixed);
+  mixed.lock();
+  // A crash between the signer journal and cache writes leaves the previous cache on disk.
+  sfs::remove(mixed.ctx.used_path);
+  Device reopened;
+  reopened.reopen("reopened", mixed.dir, chain, rpc, "primary");
+  if (!reopened.unlock())
+    return 1;
+  specie::walletd::sync_logged(reopened.ctx);
+  reopened.ctx.used_coins.clear();
+  specie::walletd::load_used(reopened.ctx);
+  check_scope(reopened);
   sfs::remove_all(base);
   return g_fail ? 1 : 0;
 }

@@ -16,6 +16,7 @@
 #include <rpc/request.h>
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -105,6 +106,42 @@ bool coin_committed(const WalletContext& w, const Coin& c) {
          coin_bound_in_replay(w, c.commitment);
 }
 
+std::set<Hash> conflicted_owner_coins(const std::vector<Coin>& coins,
+                                      const KeyManager& km,
+                                      const std::set<std::pair<uint32_t, uint32_t>>& owners) {
+  std::set<Hash> matches;
+  for (const auto& coin : coins) {
+    const auto path = km.locate_owner(coin.owner);
+    if (path && owners.contains(*path))
+      matches.insert(coin.commitment);
+  }
+  return matches;
+}
+
+static std::set<Hash> conflicted_owner_coins(const WalletContext& w) {
+  if (!w.signer || !w.tracker || !w.km)
+    return {};
+  const auto owners = w.signer->frozen_owners();
+  return owners.empty() ? std::set<Hash>{} : conflicted_owner_coins(w.tracker->coins(), *w.km, owners);
+}
+
+std::vector<Hash> reconcile_conflicted_coins(WalletContext& w) {
+  const auto frozen = conflicted_owner_coins(w);
+  std::vector<Hash> added;
+  std::set_difference(frozen.begin(),
+                      frozen.end(),
+                      w.used_coins.begin(),
+                      w.used_coins.end(),
+                      std::back_inserter(added));
+  if (!added.empty()) {
+    auto updated = w.used_coins;
+    updated.insert(added.begin(), added.end());
+    persist_used(w, updated);
+    w.used_coins.swap(updated);
+  }
+  return added;
+}
+
 std::vector<Coin> exclude_pending(std::vector<Coin> coins, const WalletContext& w) {
   std::map<Hash, size_t> available;
   for (const auto& coin : coins)
@@ -133,7 +170,7 @@ size_t release_expired_freezes(WalletContext& w, uint64_t tip) {
   if (!w.signer || !w.tracker)
     return 0;
   std::map<Hash, uint64_t> latest_expiry;
-  std::set<Hash> unprovable;
+  auto unprovable = conflicted_owner_coins(w);
   std::set<std::string> dead_txids;
   for (const auto& [path, b] : w.signer->bindings()) {
     (void)path;

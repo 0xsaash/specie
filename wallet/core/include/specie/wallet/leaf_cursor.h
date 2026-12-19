@@ -69,6 +69,7 @@ struct RangeRecord {
   std::string device_id;
   uint32_t change = 0;
   LeafRange range;
+  bool valid() const { return !device_id.empty() && change <= 1 && range.valid(); }
 };
 
 // Thrown when the device has no enrolled range for the branch; it must not sign.

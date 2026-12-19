@@ -103,6 +103,11 @@ std::set<uint32_t> BindOnceSigner::frozen_branches() const {
   return freezes_.branches;
 }
 
+std::set<std::pair<uint32_t, uint32_t>> BindOnceSigner::frozen_owners() const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  return freezes_.owners;
+}
+
 SigningJournalSnapshot BindOnceSigner::journal_snapshot() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   if (storage_failed_ || freezes_pending_)
@@ -219,13 +224,17 @@ size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, c
     record_recovery_path(known, entry.first);
   BindingMerge merged;
   try {
-    merged = merge_binding_records(map_, incoming);
+    merged = stage_binding_records(map_, incoming);
   } catch (const VaultReplayConflict& error) {
     freeze_conflicts(error.freezes.branches, error.freezes.owners);
     throw;
   }
+  merged.apply_to(map_);
   const bool observations_changed = merge_recovery_leaves(recovery_leaves_, known);
-  if (merged.added || merged.completed || observations_changed) {
+  bool owners_changed = false;
+  for (const auto& conflict : merged.conflicts)
+    owners_changed |= freezes_.owners.emplace(conflict.path.change, conflict.path.index).second;
+  if (owners_changed || merged.added || merged.completed || observations_changed) {
     // A union can preserve more reservations after a failed write. It cannot repair the tree cursor.
     const bool require_reopen = storage_failed_;
     storage_failed_ = true;

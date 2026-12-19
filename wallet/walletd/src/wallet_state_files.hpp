@@ -8,6 +8,7 @@
 #include "specie/wallet/vault.h"
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@ inline constexpr char CRTD_MAGIC[8] = {'S', 'P', 'C', 'C', 'R', 'T', 'D', '1'};
 inline constexpr char RANGE_LOCATION_MAGIC[8] = {'S', 'P', 'C', 'R', 'N', 'G', 'E', '2'};
 
 using MarkerSeedFor = std::function<specie::wallet::Seed(const specie::wallet::Path&)>;
+void persist_used(const WalletContext& w, const std::set<wallet::Hash>& used);
 void persist_used(const WalletContext& w);
 void load_used(WalletContext& w);
 void persist_invoices(const WalletContext& w);

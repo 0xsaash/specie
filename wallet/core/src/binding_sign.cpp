@@ -8,7 +8,7 @@
 
 namespace specie::wallet {
 
-static void validate_replay(const ReplayBlob& replay) {
+void validate_replay(const ReplayBlob& replay) {
   if (replay.version != 1 && replay.version != 2)
     throw UnbindableVersion();
   // The binding must still be readable after restart, before this leaf is consumed.

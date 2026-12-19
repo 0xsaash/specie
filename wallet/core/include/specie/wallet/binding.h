@@ -87,6 +87,9 @@ struct MergeConflict {
 struct SigningFreezes {
   std::set<uint32_t> branches;
   std::set<std::pair<uint32_t, uint32_t>> owners;
+  bool valid() const {
+    return (branches.empty() || *branches.rbegin() <= 1) && (owners.empty() || owners.rbegin()->first <= 1);
+  }
 };
 
 // A rejected payment metadata merge may still contain independent signing alarms.
@@ -186,6 +189,7 @@ public:
   // Latch vault alarms before a write-merge can replace the conflicting replica.
   void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);
   std::set<uint32_t> frozen_branches() const;
+  std::set<std::pair<uint32_t, uint32_t>> frozen_owners() const;
   SigningJournalSnapshot journal_snapshot() const;
   bool owner_conflicted(uint32_t change, uint32_t index) const;
 

@@ -12,6 +12,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace specie::wallet {
+class KeyManager;
+}
+
 namespace specie::walletd {
 struct WalletContext;
 
@@ -34,6 +38,11 @@ struct SpendableSplit {
   uint64_t settling = 0;
 };
 SpendableSplit split_spendable(const WalletContext& w, const std::vector<wallet::Coin>& spendable, uint64_t tip);
+
+std::set<wallet::Hash> conflicted_owner_coins(const std::vector<wallet::Coin>& coins,
+                                              const wallet::KeyManager& km,
+                                              const std::set<std::pair<uint32_t, uint32_t>>& owners);
+std::vector<wallet::Hash> reconcile_conflicted_coins(WalletContext& w);
 
 std::vector<wallet::Coin> exclude_pending(std::vector<wallet::Coin> coins, const WalletContext& w);
 std::vector<wallet::Coin> unattended_pool(const WalletContext& w, uint64_t tip);

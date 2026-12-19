@@ -199,7 +199,7 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     p += 4;
     r.range.hi = get_u32(p);
     p += 4;
-    if (r.device_id.empty() || r.change > 1 || !r.range.valid())
+    if (!r.valid())
       return std::nullopt;
     c.ranges.push_back(std::move(r));
   }
@@ -396,9 +396,13 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
   for (const auto& path : incoming.pending_allocs)
     if (!path.valid() || path.leaf != 0)
       throw std::invalid_argument("invalid pending address allocation");
+  if (!incoming.freezes.valid())
+    throw std::invalid_argument("invalid frozen wallet branch or address");
   auto ranges = into.ranges;
   std::vector<RangeConflict> rconf;
   for (const auto& in_r : incoming.ranges) {
+    if (!in_r.valid())
+      throw std::invalid_argument("invalid leaf range claim");
     bool held = false;
     for (const auto& x : ranges)
       if (x.change == in_r.change && x.device_id == in_r.device_id && x.range.lo == in_r.range.lo &&
@@ -415,7 +419,7 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
   }
   BindingMerge merged;
   try {
-    merged = merge_binding_records(into.bindings, incoming.bindings);
+    merged = stage_binding_records(into.bindings, incoming.bindings);
   } catch (VaultReplayConflict& error) {
     error.freezes.owners.insert(incoming.freezes.owners.begin(), incoming.freezes.owners.end());
     error.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
@@ -423,6 +427,9 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
       error.freezes.branches.insert(conflict.change);
     throw;
   }
+  if (!rconf.empty() && !out_range_conflicts)
+    throw UnhandledRangeConflict();
+  merged.apply_to(into.bindings);
   into.ranges = std::move(ranges);
   into.recovery_leaves = std::move(observations);
   for (const auto& p : incoming.pending_allocs) {
@@ -436,13 +443,8 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
       into.pending_allocs.push_back(p);
   }
 
-  if (!rconf.empty()) {
-    // Range conflicts are safety-critical evidence of overlapping leaf grants and are never
-    // dropped silently; a caller without a conflict sink gets an exception.
-    if (!out_range_conflicts)
-      throw UnhandledRangeConflict();
+  if (out_range_conflicts)
     out_range_conflicts->insert(out_range_conflicts->end(), rconf.begin(), rconf.end());
-  }
   into.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
   into.freezes.owners.insert(incoming.freezes.owners.begin(), incoming.freezes.owners.end());
   for (const auto& conflict : merged.conflicts)

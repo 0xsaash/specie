@@ -9,6 +9,7 @@
 
 #include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_coins.hpp"
 #include <stdexcept>
 #include <univalue.h>
 
@@ -388,19 +389,11 @@ int main() {
     Coin other;
     other.owner.fill(0x9A);
     other.commitment.fill(0xC2);
-    MergeConflict cf;
-    cf.path = Path{0, 0, 5};
-    cf.local = dig1;
-    cf.incoming = dig2;
-    auto frozen = specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {cf});
-    Check(frozen.size() == 1 && frozen[0] == hit.commitment,
+    auto frozen = specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {{0, 0}});
+    Check(frozen.size() == 1 && frozen.contains(hit.commitment),
           "a leaf-5 conflict at address (0,0) freezes that address's coin (any leaf forfeits the tree)");
     Check(specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {}).empty(), "no conflicts -> nothing frozen");
-    MergeConflict other_addr;
-    other_addr.path = Path{0, 1, 5};
-    other_addr.local = dig1;
-    other_addr.incoming = dig2;
-    Check(specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {other_addr}).empty(),
+    Check(specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {{0, 1}}).empty(),
           "a conflict at address (0,1) does NOT freeze the (0,0) coin (per-address, not branch-wide)");
     specie::walletd::wallet_lock(ctx);
   }

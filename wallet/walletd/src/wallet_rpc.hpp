@@ -159,10 +159,6 @@ int64_t allocation_gap(const std::vector<specie::wallet::Coin>& coins,
                        const specie::wallet::KeyManager& km,
                        uint32_t active_index);
 
-std::vector<specie::wallet::Hash> conflicted_owner_coins(const std::vector<specie::wallet::Coin>& coins,
-                                                         const specie::wallet::KeyManager& km,
-                                                         const std::vector<specie::wallet::MergeConflict>& conflicts);
-
 void persist_watchonly(WalletContext& w);
 // Watches each owner root in the saved public manifest; returns how many were watched.
 size_t load_watchonly(WalletContext& w);

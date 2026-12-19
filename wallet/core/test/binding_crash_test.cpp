@@ -66,7 +66,66 @@ int main() {
       }
       CHECK(refused && signer.journal_snapshot().bindings.empty() && signer.recovery_leaves().empty());
     }
+    const Path second{0, 8, DISASTER_LEAF_BEGIN};
+    Binding malformed = candidate;
+    malformed.replay.fee_max = UINT64_MAX;
+    VaultContent batch;
+    batch.bindings = {{path, candidate}, {second, malformed}};
+    bool refused_replay = false;
+    try {
+      signer.adopt_bindings(batch.bindings);
+    } catch (const std::invalid_argument&) {
+      refused_replay = true;
+    }
+    CHECK(refused_replay && signer.size() == 0 && signer.recovery_leaves().empty());
+    const auto rejects_batch = [](const VaultContent& batch) {
+      VaultContent local;
+      try {
+        Vault::merge(local, batch);
+      } catch (const std::invalid_argument&) {
+        return local.bindings.empty() && local.recovery_leaves.empty() && local.ranges.empty() &&
+               local.freezes.branches.empty() && local.freezes.owners.empty();
+      }
+      return false;
+    };
+    CHECK(rejects_batch(batch));
+    batch.bindings[second] = candidate;
+    for (const RangeRecord& claim : std::vector<RangeRecord>{{"", 0, {0, 1}}, {"id", 2, {0, 1}}, {"id", 0, {1, 1}}}) {
+      batch.ranges = {claim};
+      CHECK(rejects_batch(batch));
+    }
+    batch.ranges.clear();
+    batch.freezes.branches.insert(2);
+    CHECK(rejects_batch(batch));
+    batch.freezes.branches.clear();
+    batch.freezes.owners.emplace(2, 0);
+    CHECK(rejects_batch(batch));
+    VaultContent local;
+    local.bindings.emplace(path, candidate);
+    local.ranges.push_back({"A", 0, {0, 10}});
+    batch.freezes = {};
+    batch.ranges = {{"B", 0, {0, 10}}};
+    bool refused_overlap = false;
+    try {
+      Vault::merge(local, batch);
+    } catch (const UnhandledRangeConflict&) {
+      refused_overlap = true;
+    }
+    CHECK(refused_overlap && !local.bindings.contains(second) && local.ranges.size() == 1);
+    ++batch.bindings.at(path).replay.fee_max;
+    bool reported_both = false;
+    try {
+      Vault::merge(local, batch);
+    } catch (const VaultReplayConflict& error) {
+      reported_both = error.freezes.branches.contains(0);
+    }
+    CHECK(reported_both && !local.bindings.contains(second) && local.ranges.size() == 1);
     CHECK(signer.adopt_bindings({{path, candidate}}) == 1);
+    auto different = candidate;
+    ++different.dig[0];
+    CHECK(signer.adopt_bindings({{path, different}}) == 0);
+    CHECK(signer.owner_conflicted(0, 7) && signer.bindings().at(path).dig == candidate.dig);
+
     VaultContent snapshot, incoming;
     incoming.bindings.emplace(Path{0, 7, DISASTER_LEAF_BEGIN + 9}, candidate);
     incoming.pending_allocs.push_back({1, 1, 0});

@@ -3,6 +3,7 @@
 // Load and merge writer replicas, authenticate recovery checkpoints, and persist snapshots.
 #include "wallet_vault_store.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_coins.hpp"
 #include "wallet_spend.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_enrollment.hpp"
@@ -164,13 +165,18 @@ static size_t adopt_vault_payments(WalletContext& w, const VaultContent& merged)
 static auto merge_and_freeze(WalletContext& w,
                              VaultContent& local,
                              const VaultContent& incoming,
-                             std::vector<RangeConflict>& ranges) {
+                             std::vector<RangeConflict>& ranges,
+                             std::vector<Hash>* frozen_coins = nullptr) {
   try {
     auto conflicts = Vault::merge(local, incoming, &ranges);
     w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
+    auto added = reconcile_conflicted_coins(w);
+    if (frozen_coins)
+      *frozen_coins = std::move(added);
     return conflicts;
   } catch (const VaultReplayConflict& error) {
     w.signer->freeze_conflicts(error.freezes.branches, error.freezes.owners);
+    reconcile_conflicted_coins(w);
     throw;
   }
 }
@@ -258,23 +264,6 @@ static void freeze_on_conflicts(WalletContext& w,
   }
 }
 
-std::vector<specie::wallet::Hash> conflicted_owner_coins(const std::vector<specie::wallet::Coin>& coins,
-                                                         const specie::wallet::KeyManager& km,
-                                                         const std::vector<specie::wallet::MergeConflict>& conflicts) {
-  std::vector<specie::wallet::Hash> out;
-  if (conflicts.empty())
-    return out;
-  std::set<std::pair<uint32_t, uint32_t>> bad_addr;
-  for (const auto& c : conflicts)
-    bad_addr.insert({c.path.change, c.path.index});
-  for (const auto& coin : coins) {
-    auto p = km.locate_owner(coin.owner);
-    if (p && bad_addr.count(*p))
-      out.push_back(coin.commitment);
-  }
-  return out;
-}
-
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob) {
   const auto content = Vault::open(w.vault_key, w.vault_scope(), blob);
   return content && content->writer->device_id == w.device_id;
@@ -336,7 +325,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   std::vector<specie::wallet::RangeConflict> rconf;
   VaultImportResult res;
   res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
-  res.conflicts = merge_and_freeze(w, local, *incoming, rconf);
+  res.conflicts = merge_and_freeze(w, local, *incoming, rconf, &res.frozen_coins);
   res.added = adopt_vault_payments(w, local);
   w.ranges = local.ranges;
   const bool ranges_changed = w.ranges.size() != ranges_before;
@@ -371,10 +360,6 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
     wlog(LogLevel::Info, "vault", res.checkpoint_note + " Records merged without advancing recovery authority.");
   }
   if (!res.conflicts.empty() && w.tracker && w.km) {
-    for (const auto& cm : conflicted_owner_coins(w.tracker->coins(), *w.km, res.conflicts))
-      if (w.used_coins.insert(cm).second)
-        res.frozen_coins.push_back(cm);
-    persist_used(w);
     wlog(LogLevel::Info,
          "vault",
          "*** DOUBLE-SIGN ALARM ***: " + std::to_string(res.conflicts.size()) +
