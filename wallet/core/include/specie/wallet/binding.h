@@ -88,6 +88,14 @@ struct SigningFreezes {
   std::set<std::pair<uint32_t, uint32_t>> owners;
 };
 
+// A rejected payment metadata merge may still contain independent signing alarms.
+struct VaultReplayConflict : std::runtime_error {
+  SigningFreezes freezes;
+  VaultReplayConflict()
+      : std::runtime_error(
+            "VAULT_REPLAY_CONFLICT: authenticated records disagree on the same payment; preserve both copies") {}
+};
+
 // All durable signing records from one instant, suitable for an encrypted backup.
 struct SigningJournalSnapshot {
   std::map<Path, Binding> bindings;

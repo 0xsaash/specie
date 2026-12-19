@@ -161,6 +161,20 @@ static size_t adopt_vault_payments(WalletContext& w, const VaultContent& merged)
   return added;
 }
 
+static auto merge_and_freeze(WalletContext& w,
+                             VaultContent& local,
+                             const VaultContent& incoming,
+                             std::vector<RangeConflict>& ranges) {
+  try {
+    auto conflicts = Vault::merge(local, incoming, &ranges);
+    w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
+    return conflicts;
+  } catch (const VaultReplayConflict& error) {
+    w.signer->freeze_conflicts(error.freezes.branches, error.freezes.owners);
+    throw;
+  }
+}
+
 static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow_checkpoint) {
   const bool verified = allow_checkpoint && vault_checkpoint_issue(w, disk).empty();
   VaultContent local;
@@ -168,8 +182,7 @@ static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow
   local.recovery_leaves = w.signer->recovery_leaves();
   local.ranges = w.ranges;
   std::vector<RangeConflict> range_conflicts;
-  const auto conflicts = Vault::merge(local, disk, &range_conflicts);
-  w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
+  const auto conflicts = merge_and_freeze(w, local, disk, range_conflicts);
   const auto added = adopt_vault_payments(w, local);
   const bool ranges_changed = w.ranges.size() != local.ranges.size();
   if (ranges_changed) {
@@ -323,8 +336,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   std::vector<specie::wallet::RangeConflict> rconf;
   VaultImportResult res;
   res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
-  res.conflicts = Vault::merge(local, *incoming, &rconf);
-  w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
+  res.conflicts = merge_and_freeze(w, local, *incoming, rconf);
   res.added = adopt_vault_payments(w, local);
   w.ranges = local.ranges;
   const bool ranges_changed = w.ranges.size() != ranges_before;

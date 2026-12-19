@@ -216,7 +216,13 @@ size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, c
   auto known = observed;
   for (const auto& entry : incoming)
     record_recovery_path(known, entry.first);
-  const auto merged = merge_binding_records(map_, incoming);
+  BindingMerge merged;
+  try {
+    merged = merge_binding_records(map_, incoming);
+  } catch (const VaultReplayConflict& error) {
+    freeze_conflicts(error.freezes.branches, error.freezes.owners);
+    throw;
+  }
   const bool observations_changed = merge_recovery_leaves(recovery_leaves_, known);
   if (merged.added || merged.completed || observations_changed) {
     // A union can preserve more reservations after a failed write. It cannot repair the tree cursor.

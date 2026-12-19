@@ -387,7 +387,34 @@ std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key
 std::vector<MergeConflict> Vault::merge(VaultContent& into,
                                         const VaultContent& incoming,
                                         std::vector<RangeConflict>* out_range_conflicts) {
-  auto merged = merge_binding_records(into.bindings, incoming.bindings);
+  auto ranges = into.ranges;
+  std::vector<RangeConflict> rconf;
+  for (const auto& in_r : incoming.ranges) {
+    bool held = false;
+    for (const auto& x : ranges)
+      if (x.change == in_r.change && x.device_id == in_r.device_id && x.range.lo == in_r.range.lo &&
+          x.range.hi == in_r.range.hi) {
+        held = true;
+        break;
+      }
+    if (held)
+      continue;
+    for (const auto& ex : ranges)
+      if (ranges_conflict(ex, in_r))
+        rconf.push_back(RangeConflict{in_r.change, ex.device_id, in_r.device_id, ex.range, in_r.range});
+    ranges.push_back(in_r);
+  }
+  BindingMerge merged;
+  try {
+    merged = merge_binding_records(into.bindings, incoming.bindings);
+  } catch (VaultReplayConflict& error) {
+    error.freezes.owners.insert(incoming.freezes.owners.begin(), incoming.freezes.owners.end());
+    error.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
+    for (const auto& conflict : rconf)
+      error.freezes.branches.insert(conflict.change);
+    throw;
+  }
+  into.ranges = std::move(ranges);
   merge_recovery_leaves(into.recovery_leaves, incoming.recovery_leaves);
   for (const auto& p : incoming.pending_allocs) {
     bool have = false;
@@ -400,22 +427,6 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
       into.pending_allocs.push_back(p);
   }
 
-  std::vector<RangeConflict> rconf;
-  for (const auto& in_r : incoming.ranges) {
-    bool held = false;
-    for (const auto& x : into.ranges)
-      if (x.change == in_r.change && x.device_id == in_r.device_id && x.range.lo == in_r.range.lo &&
-          x.range.hi == in_r.range.hi) {
-        held = true;
-        break;
-      }
-    if (held)
-      continue;
-    for (const auto& ex : into.ranges)
-      if (ranges_conflict(ex, in_r))
-        rconf.push_back(RangeConflict{in_r.change, ex.device_id, in_r.device_id, ex.range, in_r.range});
-    into.ranges.push_back(in_r);
-  }
   if (!rconf.empty()) {
     // Range conflicts are safety-critical evidence of overlapping leaf grants and are never
     // dropped silently; a caller without a conflict sink gets an exception.

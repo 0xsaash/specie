@@ -5,6 +5,7 @@
 namespace specie::wallet {
 BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::map<Path, Binding>& incoming) {
   BindingMerge result;
+  bool inconsistent = false;
   std::map<Path, Binding> updates;
   for (const auto& [path, record] : incoming) {
     auto it = local.find(path);
@@ -20,9 +21,10 @@ BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::ma
     }
     if (!(prior.replay == record.replay) ||
         (!prior.input_slots.empty() && !record.input_slots.empty() && prior.input_slots != record.input_slots) ||
-        (prior.request && record.request && prior.request != record.request))
-      throw std::runtime_error(
-          "VAULT_REPLAY_CONFLICT: authenticated records disagree on the same payment; preserve both copies");
+        (prior.request && record.request && prior.request != record.request)) {
+      inconsistent = true;
+      continue;
+    }
     const bool add_slots = prior.input_slots.empty() && !record.input_slots.empty();
     const bool add_request = !prior.request && record.request.has_value();
     if (add_slots || add_request) {
@@ -36,6 +38,12 @@ BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::ma
     }
   }
   // Check all overlapping records before changing any local binding.
+  if (inconsistent) {
+    VaultReplayConflict error;
+    for (const auto& conflict : result.conflicts)
+      error.freezes.owners.emplace(conflict.path.change, conflict.path.index);
+    throw error;
+  }
   local.merge(updates);
   for (auto& [path, record] : updates)
     local.at(path) = std::move(record);

@@ -45,6 +45,30 @@ int main() {
     refused = true;
   }
   Check(refused && chain.broadcasts == 0, "the restored owner still refuses leaf selection");
+  Device mixed;
+  mixed.setup("mixed", base / "mixed", seed, chain, rpc, "primary");
+  if (!mixed.unlock())
+    return 1;
+  Binding bound;
+  bound.replay.fee_max = 3;
+  const Path metadata{0, 0, 1}, doubled{0, 1, 1}, extra{0, 2, 1};
+  mixed.ctx.signer->adopt_bindings({{metadata, bound}, {doubled, bound}});
+  auto incoming = Vault::open(mixed.ctx.vault_key, mixed.ctx.vault_scope(), mixed.own_blob()).value();
+  incoming.bindings = {{metadata, bound}, {doubled, bound}, {extra, bound}};
+  ++incoming.bindings[metadata].replay.fee_max;
+  ++incoming.bindings[doubled].dig[0];
+  incoming.ranges.push_back({"other", 1, {0, 32}});
+  const auto mixed_blob = Vault::seal(mixed.ctx.vault_key, mixed.ctx.vault_scope(), incoming);
+  Check(mixed.import_blob(mixed_blob, err) == -1 && err.find("VAULT_REPLAY_CONFLICT") != std::string::npos,
+        "an inconsistent replay rejects the imported batch");
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    Check(mixed.ctx.signer && mixed.ctx.signer->owner_conflicted(0, 1) &&
+              mixed.ctx.signer->frozen_branches().contains(1) && !mixed.ctx.signer->owner_conflicted(0, 0) &&
+              !mixed.ctx.signer->is_bound(extra),
+          "both independent signing alarms survive rejection without adopting other payments");
+    if (attempt == 0)
+      mixed.restart();
+  }
   sfs::remove_all(base);
   return g_fail ? 1 : 0;
 }
