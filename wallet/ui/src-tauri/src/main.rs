@@ -146,6 +146,8 @@ fn is_secret_method(method: &str) -> bool {
             | "importmnemonic"
             | "exportmnemonic"
             | "vaultsetlocation"
+            | "retirehandoff"
+            | "activatehandoff"
             | "generatemnemonic"
             | "walletpassphrasechange"
     )

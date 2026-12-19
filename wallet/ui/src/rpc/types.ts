@@ -282,3 +282,90 @@ export interface MineResult {
   owner: string;
   blocks: string[];
 }
+
+export interface ImportMnemonicResult {
+  restored?: boolean;
+  address?: string;
+  status?: "awaiting_handoff" | "recovery_only";
+  destination_id?: string;
+  recovery_destination?: string;
+  account?: number;
+  receiver_request?: string;
+  network?: string;
+  warning?: string;
+}
+
+export interface HandoffAddressFloor {
+  branch: number;
+  index: number;
+  cursor_floor: number;
+}
+
+export interface HandoffPreview {
+  network: string;
+  account: number;
+  source_id: string;
+  destination_id: string;
+  receiver_verified: boolean;
+  recovery_destination?: string;
+  receive_addresses: number;
+  change_addresses: number;
+  address_floors: HandoffAddressFloor[];
+  bound_leaves: number;
+  frozen_branches: number;
+  frozen_addresses: number;
+  cached_payments: number;
+  paid_invoices: number;
+}
+
+export interface HandoffStageResult {
+  status: "staged";
+  source_id: string;
+  destination_id: string;
+  transfer_id: string;
+  blob_hex: string;
+}
+
+export interface RetiredHandoffPackage {
+  source_id: string;
+  destination_id: string;
+  transfer_id: string;
+  blob_hex: string;
+  authority_hex: string;
+}
+
+export interface ActivateHandoffResult {
+  status: "activated" | "already_active";
+}
+
+export interface RecoverySweepOutput {
+  address: string;
+  minimum_units: number;
+}
+
+export interface RecoveryRecordedPayment {
+  leaf: number;
+  txid: string;
+  destinations: string[];
+  expiry_height: number;
+  status: string;
+}
+
+export interface RecoverySweepQuote {
+  network: string;
+  account: number;
+  source: string;
+  tip: number;
+  tip_hash: string;
+  expiry_height?: number;
+  quote_id?: string;
+  input_slots?: number[];
+  inputs: string[];
+  outputs: RecoverySweepOutput[];
+  fee_ceiling_units: number;
+  remaining_inputs: number;
+  pending_inputs: number;
+  known_recovery_leaves: number;
+  account_recovery_observed: boolean;
+  recorded_payments: RecoveryRecordedPayment[];
+}

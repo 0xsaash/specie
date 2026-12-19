@@ -3,8 +3,8 @@ import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
 
 // Vault-health chip shown on every screen.
-// It is green, yellow or red by how old the vault replica is relative to the freshness window W.
-// A new binding (payment) is refused once the replica is more than W blocks old (see §vault).
+// It is green, yellow or red by how old the backup vault is relative to the freshness window W.
+// A new binding (payment) is refused once the backup is more than W blocks old (see §vault).
 // The red state names that consequence. Tapping the chip opens the vault view.
 /** Renders the vault-health chip, polling node info; renders nothing while locked or unloaded. */
 export function VaultChip({ onOpen }: { onOpen: () => void }) {
@@ -20,7 +20,7 @@ export function VaultChip({ onOpen }: { onOpen: () => void }) {
 
   let cls: "ok" | "warn" | "err" = "ok";
   let label = "Vault ✓ synced";
-  let note = "Your vault replica is current.";
+  let note = "Your backup vault is current.";
   if (tier === 2 && !synced) {
     cls = "warn";
     label = "Vault ⚠ not imported";
@@ -32,7 +32,7 @@ export function VaultChip({ onOpen }: { onOpen: () => void }) {
   } else if (age < W) {
     cls = "warn";
     label = "Vault ⚠ sync aging";
-    note = "The vault replica is getting old. Sync it soon to keep new payments flowing.";
+    note = "The backup vault is getting old. Save a fresh copy soon to keep new payments flowing.";
   } else {
     cls = "err";
     label = "Vault ✕ stale";

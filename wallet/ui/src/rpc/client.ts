@@ -5,6 +5,7 @@
 
 import type { RpcTransport } from "./transport";
 import type {
+  ActivateHandoffResult,
   AddressResult,
   BalanceResult,
   BridgePreview,
@@ -13,13 +14,18 @@ import type {
   CreateWalletResult,
   ConsolidationStatus,
   FeeEstimate,
+  HandoffPreview,
+  HandoffStageResult,
   HistoryEntry,
+  ImportMnemonicResult,
   InvoiceResult,
   MaturingEntry,
   MineResult,
   MnemonicResult,
   Receipt,
+  RecoverySweepQuote,
   RescanResult,
+  RetiredHandoffPackage,
   SendResult,
   TxPreview,
   UnlockResult,
@@ -172,11 +178,45 @@ export class WalletClient {
   createwallet(passphrase: string, words: 12 | 24 = 24) {
     return this.t.call<CreateWalletResult>("createwallet", { passphrase, words });
   }
-  importmnemonic(mnemonic: string, passphrase: string, overwrite = false, soleDevice = false) {
+  importmnemonic(
+    mnemonic: string,
+    passphrase: string,
+    overwrite = false,
+    soleDevice = false,
+    opts?: { prepareHandoff?: boolean; recoveryDestination?: string },
+  ) {
     const params: Record<string, unknown> = { mnemonic, passphrase };
     if (overwrite) params.overwrite = true;
     if (soleDevice) params.sole_device = true;
-    return this.t.call<{ restored: boolean; address: string }>("importmnemonic", params);
+    if (opts?.prepareHandoff) params.prepare_handoff = true;
+    if (opts?.recoveryDestination) params.recovery_destination = opts.recoveryDestination;
+    return this.t.call<ImportMnemonicResult>("importmnemonic", params);
+  }
+  previewhandoff(destination_id: string, receiver_request?: string) {
+    const params: Record<string, unknown> = { destination_id };
+    if (receiver_request) params.receiver_request = receiver_request;
+    return this.t.call<HandoffPreview>("previewhandoff", params);
+  }
+  stagehandoff(destination_id: string, receiver_request: string, transfer_id?: string) {
+    const params: Record<string, unknown> = { destination_id, receiver_request };
+    if (transfer_id) params.transfer_id = transfer_id;
+    return this.t.call<HandoffStageResult>("stagehandoff", params);
+  }
+  retirehandoff(passphrase: string, destination_id: string, receiver_request: string, transfer_id: string) {
+    return this.t.call<RetiredHandoffPackage>("retirehandoff", {
+      passphrase,
+      destination_id,
+      receiver_request,
+      transfer_id,
+    });
+  }
+  activatehandoff(passphrase: string, handoff: RetiredHandoffPackage) {
+    return this.t.call<ActivateHandoffResult>("activatehandoff", { passphrase, handoff });
+  }
+  previewrecoverysweep(source: string, destination: string, expected_quote_id?: string) {
+    const params: Record<string, unknown> = { source, destination };
+    if (expected_quote_id) params.expected_quote_id = expected_quote_id;
+    return this.t.call<RecoverySweepQuote>("previewrecoverysweep", params);
   }
   noteactivity() {
     return this.t.call<{ locked: boolean; extended: boolean }>("noteactivity");
