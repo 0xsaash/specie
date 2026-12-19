@@ -11,6 +11,7 @@
 #include <crypto/hex_base.h>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
+#include <util/strencodings.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -59,31 +60,72 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> load_pending_wires(con
   return out;
 }
 
-static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, const Msg& dig) {
-  if (!w.signer || !w.km || !w.tracker || !w.digest || !w.serialize_signed)
-    return std::nullopt;
-  const auto bindings = w.signer->bindings();
-  const Binding* record = nullptr;
-  for (const auto& [path, binding] : bindings) {
-    if (binding.dig != dig)
-      continue;
-    if (record &&
-        (!(record->replay == binding.replay) ||
-         (!record->input_slots.empty() && !binding.input_slots.empty() && record->input_slots != binding.input_slots)))
-      return std::nullopt;
-    if (!record || record->input_slots.empty())
-      record = &binding;
+std::vector<ReplayReservation> group_replay_reservations(std::map<Path, Binding> bindings) {
+  std::vector<ReplayReservation> out;
+  std::map<Msg, size_t> by_digest;
+  for (auto& [path, binding] : bindings) {
+    const auto [it, first] = by_digest.try_emplace(binding.dig, out.size());
+    if (first)
+      out.push_back({std::move(binding), {}, true});
+    auto& payment = out[it->second];
+    if (!first) {
+      auto& prior = payment.binding;
+      if (!(prior.replay == binding.replay) ||
+          (!prior.input_slots.empty() && !binding.input_slots.empty() && prior.input_slots != binding.input_slots))
+        payment.consistent = false;
+      if (prior.input_slots.empty())
+        prior.input_slots = std::move(binding.input_slots);
+    }
+    if (!payment.owners.emplace(std::pair{path.change, path.index}, path).second)
+      payment.consistent = false;
   }
-  // The digest omits placement. A single visible twin cannot establish the original wire bytes.
-  if (!record || record->input_slots.empty())
+  return out;
+}
+
+std::optional<std::vector<ReservedReplayInput>> resolve_replay_inputs(const KeyManager& km,
+                                                                      const ReplayReservation& payment,
+                                                                      const std::map<Hash, std::vector<Coin>>& coins) {
+  const auto& binding = payment.binding;
+  const auto& inputs = binding.replay.inputs;
+  if (!payment.consistent || inputs.empty() || binding.input_slots.size() != inputs.size())
     return std::nullopt;
-  const auto& rb = record->replay;
+  std::vector<ReservedReplayInput> resolved;
+  std::set<const Coin*> matched_coins;
+  std::set<Path> matched_paths;
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    const auto entry = coins.find(inputs[i]);
+    if (entry == coins.end())
+      return std::nullopt;
+    const auto& candidates = entry->second;
+    const auto coin = std::find_if(candidates.begin(), candidates.end(), [&](const Coin& c) {
+      return c.slot.value_or(0) == binding.input_slots[i] && !matched_coins.contains(&c);
+    });
+    if (coin == candidates.end())
+      return std::nullopt;
+    const auto address = km.locate_owner(coin->owner);
+    if (!address)
+      return std::nullopt;
+    const auto path = payment.owners.find(*address);
+    if (path == payment.owners.end())
+      return std::nullopt;
+    matched_coins.insert(&*coin);
+    matched_paths.insert(path->second);
+    resolved.push_back({*coin, path->second});
+  }
+  if (matched_paths.size() != payment.owners.size())
+    return std::nullopt;
+  return resolved;
+}
+
+static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w,
+                                                            const ReplayReservation& payment,
+                                                            const std::map<Hash, std::vector<Coin>>& coins) {
+  const auto& rb = payment.binding.replay;
   if (rb.version != 1 && rb.version != 2)
     return std::nullopt;
-
-  std::map<Hash, std::vector<Coin>> by_commit;
-  for (const auto& c : w.tracker->coins())
-    by_commit[c.commitment].push_back(c);
+  const auto inputs = resolve_replay_inputs(*w.km, payment, coins);
+  if (!inputs)
+    return std::nullopt;
   Tx tx;
   tx.version = rb.version;
   tx.fee = rb.fee_max;
@@ -98,19 +140,8 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, co
     tx.dest = rb.dest;
     tx.nonce = rb.nonce;
   }
-  for (size_t i = 0; i < rb.inputs.size(); ++i) {
-    auto entry = by_commit.find(rb.inputs[i]);
-    if (entry == by_commit.end() || entry->second.empty())
-      return std::nullopt;
-    auto& candidates = entry->second;
-    auto coin = std::find_if(candidates.begin(), candidates.end(), [&](const Coin& c) {
-      return c.slot.value_or(0) == record->input_slots.at(i);
-    });
-    if (coin == candidates.end())
-      return std::nullopt;
-    tx.inputs.push_back(TxIn{*coin});
-    candidates.erase(coin);
-  }
+  for (const auto& input : *inputs)
+    tx.inputs.push_back(TxIn{input.coin});
   if (!tx.outputs.empty()) {
     const uint64_t in_sum = tx.input_sum();
     uint64_t fixed = 0;
@@ -126,27 +157,15 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, co
   } catch (...) {
     return std::nullopt;
   }
-  if (!(got == dig))
+  if (got != payment.binding.dig)
     return std::nullopt;
   record_paid_outputs(w, tx.outputs);
-
   SignedTx st;
   st.tx = tx;
-  st.txid = dig;
-  for (const auto& in : tx.inputs) {
-    auto loc = w.km->locate_owner(in.coin.owner);
-    if (!loc)
-      return std::nullopt;
-    std::optional<Path> found;
-    for (const auto& [path, b] : bindings)
-      if (b.dig == dig && path.change == loc->first && path.index == loc->second) {
-        found = path;
-        break;
-      }
-    if (!found)
-      return std::nullopt;
+  st.txid = got;
+  for (const auto& input : *inputs) {
     try {
-      st.sigs.push_back(w.signer->resign(*found));
+      st.sigs.push_back(w.signer->resign(input.path));
     } catch (...) {
       return std::nullopt;
     }
@@ -194,65 +213,43 @@ std::set<std::string> settled_spend_txids_for_test(WalletContext& w, uint64_t ti
   return settled_spend_txids(w, tip);
 }
 
-std::vector<ReplayResult> replay_payments(WalletContext& w,
-                                          uint64_t tip,
-                                          const std::optional<std::string>& requested_txid) {
+std::vector<ReplayResult> replay_payments(WalletContext& w, uint64_t tip, std::optional<std::string> requested_txid) {
   std::set<std::string> included;
   for (const auto& coin : w.tracker->coins()) {
     included.insert(HexStr(coin.txid));
     if (coin.spent)
       included.insert(HexStr(coin.spent_txid));
   }
-  std::vector<std::pair<std::string, std::vector<uint8_t>>> targets;
+  auto targets = load_pending_wires(w);
   if (requested_txid) {
-    const std::string& want = *requested_txid;
-    for (auto& p : load_pending_wires(w))
-      if (p.first == want)
-        targets.push_back(p);
-    if (targets.empty() && want.size() == 96) {
-      Msg dig{};
-      bool ok = true;
-      auto nib = [&](char c) -> int {
-        if (c >= '0' && c <= '9')
-          return c - '0';
-        c |= 32;
-        if (c >= 'a' && c <= 'f')
-          return c - 'a' + 10;
-        ok = false;
-        return 0;
-      };
-      for (size_t i = 0; i < 48; ++i)
-        dig[i] = uint8_t(nib(want[2 * i]) * 16 + nib(want[2 * i + 1]));
-      if (ok) {
-        if (auto wire = reconstruct_wire(w, dig))
-          targets.push_back({want, *wire});
-      }
+    *requested_txid = ToLower(*requested_txid);
+    std::erase_if(targets, [&](const auto& wire) { return wire.first != *requested_txid; });
+  }
+  const bool needs_journal =
+      !requested_txid || (targets.empty() && requested_txid->size() == 2 * Msg{}.size() && IsHex(*requested_txid));
+  if (needs_journal && w.signer && w.km && w.digest && w.serialize_signed) {
+    std::set<std::string> have;
+    for (const auto& wire : targets)
+      have.insert(wire.first);
+    std::map<Hash, std::vector<Coin>> coins;
+    for (const auto& coin : w.tracker->coins())
+      coins[coin.commitment].push_back(coin);
+    auto bindings = w.signer->bindings();
+    if (requested_txid) {
+      const auto wanted = ParseHex(*requested_txid);
+      std::erase_if(bindings, [&](const auto& entry) { return !std::ranges::equal(entry.second.dig, wanted); });
     }
-    if (targets.empty())
-      throw JSONRPCError(RPC_INVALID_PARAMETER,
-                         "no pending wire for that txid, and the wallet could not reconstruct it from the binding.");
-  } else {
-    targets = load_pending_wires(w);
-    if (w.signer) {
-      std::set<std::string> have;
-      for (const auto& [txid, wire] : targets) {
-        (void)wire;
-        have.insert(txid);
-      }
-      std::set<std::vector<uint8_t>> seen;
-      for (const auto& [path, b] : w.signer->bindings()) {
-        (void)path;
-        std::vector<uint8_t> digkey(b.dig.begin(), b.dig.end());
-        if (!seen.insert(digkey).second)
-          continue;
-        const std::string txid = HexStr(b.dig);
-        if (have.count(txid))
-          continue;
-        if (auto wire = reconstruct_wire(w, b.dig))
-          targets.push_back({txid, *wire});
-      }
+    for (const auto& payment : group_replay_reservations(std::move(bindings))) {
+      const auto txid = HexStr(payment.binding.dig);
+      if (have.contains(txid))
+        continue;
+      if (auto wire = reconstruct_wire(w, payment, coins))
+        targets.emplace_back(txid, std::move(*wire));
     }
   }
+  if (requested_txid && targets.empty())
+    throw JSONRPCError(RPC_INVALID_PARAMETER,
+                       "no pending wire for that txid, and the wallet could not reconstruct it from the binding.");
   const std::set<std::string> settled = settled_spend_txids(w, tip);
   std::vector<ReplayResult> results;
   for (const auto& [txid, wire] : targets) {

@@ -1,9 +1,10 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
-// Payment observations and exact replay after importing a binding without input slots.
+// Payment observations and exact replay from imported signing records.
 #include "bbox_harness.hpp"
 #include "wallet_replay.hpp"
 #include "wallet_request.hpp"
+#include "wallet_scan.hpp"
 #include <crypto/hex_base.h>
 
 using namespace specie::walletd;
@@ -25,6 +26,121 @@ struct PaymentChain : FakeChain {
     return FakeChain::broadcast(wire);
   }
 };
+
+static void check_journal_replay(const sfs::path& base, Rpc& rpc) {
+  PaymentChain chain;
+  Bip39Seed seed{};
+  seed.fill(0x61);
+  Device source;
+  source.setup("payer", base / "payer", seed, chain, rpc, "primary");
+  if (!source.unlock()) {
+    Check(false, "open the wallet for a multi-owner payment");
+    return;
+  }
+  const auto receive = source.ctx.km->active_receive_address();
+  const auto change = source.ctx.km->generate_change(0);
+  source.tracker.watch_owner(change);
+  WTx credit;
+  credit.txid = mksalt(30);
+  credit.outputs = {{50'000'000, receive, mksalt(31), 10},
+                    {50'000'000, receive, mksalt(32), 11},
+                    {50'000'000, change, mksalt(33), 12}};
+  chain.funding.height = 5;
+  chain.funding.txs = {credit};
+  UniValue send(UniValue::VARR);
+  send.push_back(encode_address(Network::Regtest, mksalt(34)));
+  send.push_back(int64_t(120'000'000));
+  std::string err;
+  const auto sent = rpc.call(source.ctx, "send", send, err);
+  const auto original_wire = chain.last_wire;
+  const auto original = source.ctx.signer->bindings();
+  if (!sent.isObject() || original_wire.empty() || original.size() != 2 ||
+      original.begin()->second.input_slots.size() != 3) {
+    Check(false, "send from three slots with two distinct owners: " + err);
+    return;
+  }
+  const std::string txid = sent["txid"].get_str();
+  UniValue by_id(UniValue::VARR);
+  by_id.push_back(txid);
+  source.lock();
+
+  auto check_archive = [&](const std::string& label, const std::map<Path, Binding>& bindings, bool exact) {
+    const auto dir = base / label;
+    Device receiver;
+    receiver.setup(label, dir, seed, chain, rpc, "primary");
+    if (!receiver.unlock()) {
+      Check(false, label + ": open the wallet for import");
+      return;
+    }
+    receiver.ctx.km->generate_change(0);
+    VaultContent archive;
+    archive.writer = VaultWriter{"archive", 1};
+    archive.bindings = bindings;
+    const auto blob = Vault::seal(receiver.ctx.vault_key, receiver.ctx.vault_scope(), archive);
+    if (receiver.import_blob(blob, err) != int64_t(bindings.size())) {
+      Check(false, label + ": import the archived payment: " + err);
+      return;
+    }
+    receiver.lock();
+    Device reopened;
+    reopened.reopen(label, dir, chain, rpc, "primary");
+    if (!reopened.unlock()) {
+      Check(false, label + ": reopen the imported journal");
+      return;
+    }
+    const auto tip = sync_logged(reopened.ctx);
+    const auto statuses = outbound_payment_statuses(reopened.ctx, tip, std::nullopt);
+    const auto status = statuses.find(txid);
+    Check(status != statuses.end() && status->second.resendable == exact,
+          label + ": history reports replay availability");
+    const auto before = chain.broadcasts;
+    const auto reserved = reopened.ctx.signer->bindings();
+    const auto receive_floor = reopened.ctx.signer->next_leaf_for(0, 0);
+    const auto change_floor = reopened.ctx.signer->next_leaf_for(1, 0);
+    chain.last_wire.clear();
+    const auto result = rpc.call(reopened.ctx, "rebroadcast", by_id, err);
+    if (exact) {
+      Check(err.empty() && result.size() == 1 && result[0]["status"].get_str() == "resent" &&
+                chain.broadcasts == before + 1 && chain.last_wire == original_wire,
+            label + ": replay after restart reproduces the original wire");
+    } else {
+      Check(result.isNull() && err.find("could not reconstruct") != std::string::npos && chain.broadcasts == before,
+            label + ": replay by ID refuses the incomplete or ambiguous owner record");
+      chain.last_wire.clear();
+      const auto before_all = chain.broadcasts;
+      const auto all = rpc.call(reopened.ctx, "rebroadcast", UniValue(UniValue::VARR), err);
+      Check(err.empty() && all.isArray() && all.empty() && chain.last_wire.empty() && chain.broadcasts == before_all,
+            label + ": replay all skips that record");
+      chain.last_wire.clear();
+      const auto before_cached = chain.broadcasts;
+      persist_wire(reopened.ctx, txid, original_wire);
+      const auto cached = rpc.call(reopened.ctx, "rebroadcast", by_id, err);
+      Check(err.empty() && cached.size() == 1 && chain.broadcasts == before_cached + 1 &&
+                chain.last_wire == original_wire,
+            label + ": an independently saved original wire still replays");
+    }
+    Check(reopened.ctx.signer->bindings() == reserved && reopened.ctx.signer->next_leaf_for(0, 0) == receive_floor &&
+              reopened.ctx.signer->next_leaf_for(1, 0) == change_floor,
+          label + ": replay preserves every reservation and both signing cursors");
+    reopened.lock();
+  };
+
+  check_archive("complete", original, true);
+  auto mixed_slots = original;
+  mixed_slots.begin()->second.input_slots.clear();
+  check_archive("slots-on-one-record", mixed_slots, true);
+  auto duplicate = original;
+  auto other_leaf = original.begin()->first;
+  ++other_leaf.leaf;
+  duplicate.emplace(other_leaf, original.begin()->second);
+  check_archive("two-leaves-for-one-owner", duplicate, false);
+  auto extra = original;
+  extra.emplace(Path{0, 1, 0}, original.begin()->second);
+  check_archive("extra-owner", extra, false);
+  auto missing = original;
+  missing.erase(original.rbegin()->first);
+  check_archive("missing-owner", missing, false);
+}
 
 int main() {
   const auto base = sfs::temp_directory_path() / ("specie-slotless-payment-" + std::to_string(::getpid()));
@@ -126,6 +242,7 @@ int main() {
   prune_wire(restored.ctx, txid);
   check_status("recorded", false);
   restored.ctx.tracker = &restored.tracker;
+  check_journal_replay(base / "archives", rpc);
   sfs::remove_all(base);
   return g_fail ? 1 : 0;
 }

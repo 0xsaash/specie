@@ -308,13 +308,13 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
     (void)wire;
     wires.insert(txid);
   }
-  std::set<std::string> seen;
-  for (const auto& [path, b] : w.signer->bindings()) {
-    (void)path;
-    const std::string txid = HexStr(b.dig);
-    if (!seen.insert(txid).second)
-      continue;
-    out[txid] = classify_payment(b, observations, mempool_txids, tip, wires.count(txid));
+  for (const auto& payment : group_replay_reservations(w.signer->bindings())) {
+    const std::string txid = HexStr(payment.binding.dig);
+    const bool cached = wires.contains(txid);
+    auto status = classify_payment(payment.binding, observations, mempool_txids, tip, cached);
+    if (status.resendable && !cached)
+      status.resendable = w.km && resolve_replay_inputs(*w.km, payment, observations.by_commit).has_value();
+    out.emplace(txid, std::move(status));
   }
   return out;
 }
