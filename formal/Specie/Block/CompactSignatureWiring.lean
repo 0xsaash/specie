@@ -17,10 +17,10 @@ open CompactRetainedProgram CompactSignatureSupport
 def sites : List (Nat × Nat) :=
   -- WOTS chain steps; then ends fold, public-key compression and ends set; then message sponge
   -- and message set; then XMSS inner, outer and root set.
-  [(3771,2638), (3986,2853), (4201,3068),
-   (4447,3297), (5346,3512), (4674,3727),
-   (4904,4010), (5131,4225),
-   (5617,4554), (5832,4769), (6059,5014)]
+  [(3771,2640), (3986,2855), (4201,3070),
+   (4447,3299), (5346,3514), (4674,3729),
+   (4904,4012), (5131,4227),
+   (5617,4556), (5832,4771), (6059,5016)]
 
 def slotFor (column : Nat) : Option Nat := sites.findSome? fun (base,slot) =>
   if base ≤ column ∧ column < base+215 then some (slot+(column-base)) else none
@@ -28,7 +28,7 @@ def slotFor (column : Nat) : Option Nat := sites.findSome? fun (base,slot) =>
 def isPermutation (slot : Nat) : Bool := sites.any fun (_,start) => start ≤ slot && slot < start+215
 
 theorem permutation_count :
-    ((List.range 2640).filter (fun k => isPermutation (2638+k))).length = 2365 := by decide +kernel
+    ((List.range 2640).filter (fun k => isPermutation (2640+k))).length = 2365 := by decide +kernel
 
 open Lean Elab Term in
 elab "signature_local_nodes%" : term => do
@@ -74,7 +74,7 @@ private theorem nodesChecked : scan nodeTest 0 16 = true := by
 
 theorem valid_node {i : Nat} (hi : i < air.nodes.size) (localOk : localNode i = true) :
     validAt i (instruction i) = true := by
-  have size : air.nodes.size = 54233 := rfl
+  have size : air.nodes.size = 54235 := rfl
   have ok := scan_at 16 0 i nodesChecked (Nat.zero_le _) (by rw [size] at hi; omega)
   simpa [nodeTest,hi,localOk] using ok
 
@@ -93,16 +93,16 @@ private def siteTest (k : Nat) : Bool :=
 
 set_option maxHeartbeats 32000000 in
 set_option maxRecDepth 8192 in
-private theorem sitesChecked : scan siteTest 2638 12 = true := by
+private theorem sitesChecked : scan siteTest 2640 12 = true := by
   iterate 5 (all_goals apply scan_join)
   all_goals as_aux_lemma => decide +kernel
 
-theorem site_equation (j : Fin 2640) (target : isPermutation (2638+j.val) = true) :
-    let k := 2638+j.val
+theorem site_equation (j : Fin 2640) (target : isPermutation (2640+j.val) = true) :
+    let k := 2640+j.val
     let i := root k
     2 ≤ i ∧ i < air.nodes.size ∧ localNode i = true ∧
       instruction i = .sub (i-2) (i-1) ∧ definesCell k i = true := by
-  have ok := scan_at 12 2638 (2638+j.val) sitesChecked (by omega) (by omega)
+  have ok := scan_at 12 2640 (2640+j.val) sitesChecked (by omega) (by omega)
   simpa [siteTest,target,and_assoc] using ok
 
 theorem valid_back {i j : Nat} : back i j = true ↔ j < i ∧ localNode j = true := by simp [back]

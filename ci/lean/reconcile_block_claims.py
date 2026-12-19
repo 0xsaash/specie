@@ -674,7 +674,7 @@ def selftest():
     ck("unresolved mappings are reported (the bound's slack)", mp["unresolved_exprs"] >= 0, True)
     ck("matched + unresolved distinct = coverage bound",
        mp["matched_exprs"] + mp["unresolved_exprs"], covered)
-    ck("the coverage bound is the quoted 1841 of 6938", (covered, total), (1841, 6938))
+    ck("the coverage bound is the quoted 1841 of 6940", (covered, total), (1841, 6940))
     zero_read = unsupplied_on_read_surface()
     ck("builder read surface has 0 unsupplied columns", len(zero_read), 0)
 

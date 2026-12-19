@@ -3,7 +3,7 @@
   "digest_width": 24,
   "registration_fee": 210000,
   "supported_envelope_versions": [1],
-  "envelope_conformance": { "release_trace_width": 215, "release_num_pis": 84, "min_log_blowup": 1, "min_num_queries": 216, "min_pow_bits": 16 },
+  "envelope_conformance": { "release_trace_width": 936, "release_num_pis": 57, "min_log_blowup": 1, "min_num_queries": 216, "min_pow_bits": 16 },
   "pre_registration": { "chain_id": "1af4051b2f7da44b2606e88614f4e2cd1596fbe270533237775bdf2b2065dfdf521f25062a37cefe4c5de1e7137c3d47", "anchor_genesis": "000000a90000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" },
   "pre_root": "597707834d6e6fc0140f384d0eaab0ed6ed01cf95d0b91440c2620027a072cc97bfc25b2448a7d7a5b4d6932573e7cd3",
   "block": [

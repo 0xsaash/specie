@@ -46,7 +46,20 @@ const UNITS_PER_COIN: u64 = 1_000_000;
 //   BLOCK AIR: block_tx24 fingerprint content=528c43630a51e1b4 unchanged vs parent.
 //   Bridge-block AIR and burn-attest fold circuit moved (A6 domain-bound burns;
 //     nonzero chain id).
-const EXPORT_VERSION: u32 = 120;
+//
+// EXPORT_VERSION 121 (bake line 2026-12-19):
+//   mainnet fold VK 88b1534cc8c88aece467a6ebe4acd9c1f55216bd8b6db10364ce7795ede7e5ad
+//     (supersedes e1582045e24bfd72…)
+//   regtest fold VK 4277a3ecc342f4ca672dbd9a9a5d82ac20900cc7ce3cec56f1f3ae11d0e679b3
+//     (supersedes 060db0266c21b2bc…)
+//   NODE IMPACT: rung-1 recursion profile (23 challenges, 59 outer and 62 inner
+//     queries); embedded fold VKs and release profile pin rotated; release
+//     envelope width and public-input count in consensus_constants.h re-derived
+//     (936 / 57).
+//   BLOCK AIR: block_tx24 fingerprint content=5e25b0cb7bc5e24e moved vs parent
+//     528c43630a51e1b4 (last-row lock and register tx-end gates, +2 constraints).
+//   Bridge AIR moved (in-order batch-slot partition).
+const EXPORT_VERSION: u32 = 121;
 // spec: def:nbits, def:releaseleaf
 const SPEC_VERSION: &str = "1.7";
 const RULES_VERSION: u32 = specie_prover::header::RULES_VERSION;

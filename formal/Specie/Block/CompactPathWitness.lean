@@ -53,8 +53,8 @@ private inductive Rule where
   | bit | order (right : Bool) (i : Fin 12) | decompose | ascend | carry (i : Fin 4) | top
 
 private def slot : Rule → Nat
-  | .bit => 4529 | .order right i => 4530+2*i.val+(if right then 1 else 0)
-  | .decompose => 4996 | .ascend => 4997 | .carry i => 5010+i.val | .top => 5229
+  | .bit => 4531 | .order right i => 4532+2*i.val+(if right then 1 else 0)
+  | .decompose => 4998 | .ascend => 4999 | .carry i => 5012+i.val | .top => 5231
 
 private def m (o : Bool) (j : Nat) : Pattern := .op (.main o (compactBase+j))
 private def pp (j : Nat) : Pattern := .op (.fixed false j)
@@ -228,12 +228,12 @@ private def rules : List Rule :=
 def isPathSlot (k : Nat) := (rules.map slot).contains k
 
 def Remaining (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  isPathSlot (2638+j.val) = false → nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  isPathSlot (2640+j.val) = false → nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem remaining_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j) && !isPathSlot (2638+j)).length = 145 := by
+    !isPermutation (2640+j) && !isDigestSlot (2640+j) && !isPathSlot (2640+j)).length = 145 := by
   decide +kernel
 
 theorem path_slots_zero (seed : Matrix T) (active : Nat → Bool) (address : Nat → Address)
@@ -269,7 +269,7 @@ theorem pack_from_path_witness (H : Prim) (b : Body Sig) (h pl ld sel : Nat) (re
   apply pack_from_digest_witness H b h pl ld sel rest wired pub gross segs groups (pathSeed seed groups address)
     active hs hcb hh fits room positive groupRoom block dig
   intro r j nonperm nondigest
-  cases flag : isPathSlot (2638+j.val) with
+  cases flag : isPathSlot (2640+j.val) with
   | false => exact other r j nonperm nondigest flag
   | true => exact path_slots_zero seed active address pi segs h groups groupRoom r _ flag
 

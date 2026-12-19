@@ -45,11 +45,11 @@ private theorem fromSite (s : OwnerSite) (src fixed : Matrix T) (r : Fin T) :
   have window : Window e s.slot := by
     intro k hk
     have limits := of_decide_eq_true hk
-    have bounds : 2638 ≤ k ∧ k-2638 < 2640 := by cases s <;> simp only [OwnerSite.slot] at limits <;> omega
+    have bounds : 2640 ≤ k ∧ k-2640 < 2640 := by cases s <;> simp only [OwnerSite.slot] at limits <;> omega
     have member : CompactSignatureWiring.isPermutation k = true := by
       cases s <;> simp only [OwnerSite.slot] at limits <;>
         simp [CompactSignatureWiring.isPermutation,CompactSignatureWiring.sites] <;> omega
-    have eq := permutation_equations src fixed (fun _ => 0) r ⟨k-2638,bounds.2⟩
+    have eq := permutation_equations src fixed (fun _ => 0) r ⟨k-2640,bounds.2⟩
     simpa only [Nat.add_sub_of_le bounds.1] using eq (by simpa only [Nat.add_sub_of_le bounds.1] using member)
   cases s <;> first | exact chain0Block _ window | exact chain1Block _ window | exact chain2Block _ window
                     | exact endsBlock _ window | exact pkBlock _ window | exact innerBlock _ window | exact outerBlock _ window

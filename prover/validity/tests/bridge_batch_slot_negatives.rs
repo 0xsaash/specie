@@ -1,7 +1,7 @@
 //! Forged-witness negatives for the bridge-block batch-slot partition weld.
 //! Spec: a block's releases are partitioned in order across the batch slots, each
 //! batch contiguous in the release section (release-proof subsection), and an
-//! occupied slot has `b_cnt >= 1` (Def. release states `1 <= b_cnt`). The AIR now
+//! occupied slot has `b_cnt >= 1` (spec def:release states `1 <= b_cnt`). The AIR now
 //! enforces both: BDIFF0/BDIFF1 on the last row of each release segment encode the
 //! slot step to the next release segment as `bd0 + 2*bd1`, so a release whose slot
 //! is lower than the previous release's fails the transition weld with a residual

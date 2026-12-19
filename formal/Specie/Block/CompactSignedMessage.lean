@@ -25,13 +25,13 @@ private theorem absorb (src fixed : Matrix T) (r : Fin T) :
     word a r 1336 = PZ (word a r 1133) (single ((a r (6203+1131)).val : Int)) := by
   intro a
   let e := rowInputs true a fixed (fun _ => 0) r
-  have window : Window e 4010 := by
+  have window : Window e 4012 := by
     intro k hk
     have limits := of_decide_eq_true hk
-    have bound : 2638 ≤ k ∧ k-2638 < 2640 := by omega
+    have bound : 2640 ≤ k ∧ k-2640 < 2640 := by omega
     have site : CompactSignatureWiring.isPermutation k = true := by
       simp [CompactSignatureWiring.isPermutation,CompactSignatureWiring.sites]; omega
-    have eq := permutation_equations src fixed (fun _ => 0) r ⟨k-2638,bound.2⟩
+    have eq := permutation_equations src fixed (fun _ => 0) r ⟨k-2640,bound.2⟩
     simpa only [Nat.add_sub_of_le bound.1] using eq (by simpa only [Nat.add_sub_of_le bound.1] using site)
   have read (j : Nat) : cell e j = a r (6203+j) := by
     change CompactWide.read (a r) (3759+j) = _

@@ -1,11 +1,11 @@
 {
   "status": "production",
-  "fold_vk_sha256": "e1582045e24bfd72a414ce0948d380df28c267569a03d452fb0df5c2c771830f",
+  "fold_vk_sha256": "88b1534cc8c88aece467a6ebe4acd9c1f55216bd8b6db10364ce7795ede7e5ad",
   "classes": [128, 256, 512],
-  "fri": { "log_blowup": 4, "num_queries": 57, "pow_bits": 16 },
-  "outer_fri": { "rate_bits": 4, "num_query_rounds": 54, "pow_bits": 22, "cap_height": 4 },
+  "fri": { "log_blowup": 4, "num_queries": 62, "pow_bits": 16 },
+  "outer_fri": { "rate_bits": 4, "num_query_rounds": 59, "pow_bits": 22, "cap_height": 4 },
   "degree_bits": 17,
   "num_public_inputs": 587,
-  "recursion_config": "standard_recursion_config_kb (174w/64rw/21ch/sec100)",
+  "recursion_config": "standard_recursion_config_kb (174w/64rw/23ch/sec100)",
   "generator": "specie-fold gen_fold_vk"
 }

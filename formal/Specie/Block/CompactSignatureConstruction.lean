@@ -113,7 +113,7 @@ theorem fillRow_independent {a b : Nat → K} (fixed : Nat → K)
 def chainBase (d : Fin 4) : Nat := match d.val with
   | 0 => 4392 | 1 => 4177 | 2 => 3962 | _ => 3759
 
-private def chainLimit := root 3282 + 1
+private def chainLimit := root 3284 + 1
 
 /-- Seed cells needed for the first three chain permutations: input limbs, digit bits, WOTS key. -/
 def chainInput (j : Nat) := j < 3771 ∨ (4416 ≤ j ∧ j < 4418) ∨ (4442 ≤ j ∧ j < 4447)
@@ -272,9 +272,9 @@ private theorem agrees {seed fixed : Nat → K} {e : Inputs}
 private theorem zero_on_row {seed fixed : Nat → K} {e : Inputs}
     (cur : ∀ (j : {j // CompactWide.Retained j}), 3759 ≤ j.val → j.val < 6274 →
       e.main false j = fillRow seed fixed j.val) (fx : e.fixed false = fixed)
-    (j : Fin 2640) (target : isPermutation (2638+j.val) = true) :
-    nodeValue e (root (2638+j.val)) = 0 := by
-  let k := 2638+j.val
+    (j : Fin 2640) (target : isPermutation (2640+j.val) = true) :
+    nodeValue e (root (2640+j.val)) = 0 := by
+  let k := 2640+j.val
   let i := root k
   obtain ⟨lower,bound,localOk,sub,cell⟩ := site_equation j target
   change 2 ≤ i at lower
@@ -315,8 +315,8 @@ theorem fillWide_other (source fixed : Matrix T) (n : Fin T) (j : Nat) (keep : s
   simp [fillWide,show ¬6203+j < 6203 by omega,fillRow_other _ _ _ keep]
 
 theorem permutation_equations (source fixed : Matrix T) (pi : Nat → K) (n : Fin T) (j : Fin 2640)
-    (target : isPermutation (2638+j.val) = true) :
-    nodeValue (rowInputs true (fillWide source fixed) fixed pi n) (root (2638+j.val)) = 0 := by
+    (target : isPermutation (2640+j.val) = true) :
+    nodeValue (rowInputs true (fillWide source fixed) fixed pi n) (root (2640+j.val)) = 0 := by
   apply zero_on_row (seed := fun c => source n (6203+(c-3759))) (fixed := fixed n) _ rfl j target
   intro c lo _
   change CompactWide.read (fillWide source fixed n) c.val = _
@@ -326,7 +326,7 @@ theorem permutation_equations (source fixed : Matrix T) (pi : Nat → K) (n : Fi
   simp [fillWide,show ¬6203+(c.val-3759) < 6203 by omega,Nat.add_sub_of_le lo]
 
 def RemainingSignature (e : Inputs) : Prop :=
-  ∀ j : Fin 2640, isPermutation (2638+j.val) = false → nodeValue e (root (2638+j.val)) = 0
+  ∀ j : Fin 2640, isPermutation (2640+j.val) = false → nodeValue e (root (2640+j.val)) = 0
 
 open Specie.Protocol Specie.Machines.WitnessSel Specie.Machines.SegGrammar Specie.Machines.LayoutJoint
 open Specie.Gen.WitnessBool
@@ -349,7 +349,7 @@ theorem pack_from_seed (H : Prim) (b : Body Sig) (h pl ld sel : Nat) (rest : Sel
   intro fixed pi extra w block remaining
   apply pack_from_parts H b h pl ld sel rest wired pub gross segs groups extra hs hcb hh fits room block
   intro n j
-  cases flag : isPermutation (2638+j.val) with
+  cases flag : isPermutation (2640+j.val) with
   | false => exact remaining n j flag
   | true => exact permutation_equations seed fixed pi n j flag
 

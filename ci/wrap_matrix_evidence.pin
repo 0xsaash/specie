@@ -18,12 +18,12 @@
 
 # Deployed FRI profile this evidence was taken at (== config.rs PROD_{LOG_BLOWUP,NUM_QUERIES,POW_BITS}):
 blowup=4
-queries=57
+queries=62
 pow=16
 
 # Provenance of the run (Linux x86_64, the canonical platform):
-head=3762ed25b546ea5b80f1bc8feaab924507487620
-utc=20261125T182143Z
-matrix_sha256=9612b31b95c86dd00b5a35c40d99b4ef7183393b6452705cda1ce7987f6ec3cd
-evidence_hash=76d8361f149422228fa8680e8c8df82e290889f38119372fcc513e594e4a8946
+head=2fcbe5701701048767ce9430e0798fc31724ea32
+utc=20261219T141347Z
+matrix_sha256=0f67a498145e740f17ae01b8f03b72873f84f07985730e3f7aa0a6aef7f172a2
+evidence_hash=a52af666538e2b88fdfe47bb11b912c8f03127df94460809dc6027a74b43449c
 # Result: 16/16 rows at expected verdict, 0 SURVIVED, baseline passes. subset=false.

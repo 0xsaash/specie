@@ -12,21 +12,21 @@ private inductive Rule where
   | key (i : Fin 4)
 
 private def slot : Rule → Nat
-  | .bit => 4529 | .index => 4996 | .top => 5229 | .ascent => 4997
-  | .order b i => (if b then 4531 else 4530)+2*i.val
-  | .link b i => (if b then 4984 else 4998)+i.val
-  | .key i => 5010+i.val
+  | .bit => 4531 | .index => 4998 | .top => 5231 | .ascent => 4999
+  | .order b i => (if b then 4533 else 4532)+2*i.val
+  | .link b i => (if b then 4986 else 5000)+i.val
+  | .key i => 5012+i.val
 
 private def form : Rule → Formula
-  | .bit => (signature_formulas% 4529 0 1)[0]!
-  | .index => (signature_formulas% 4996 0 1)[0]!
-  | .top => (signature_formulas% 5229 0 1)[0]!
-  | .ascent => (signature_formulas% 4997 0 1)[0]!
-  | .order false i => (signature_formulas% 4530 2 12)[i.val]!
-  | .order true i => (signature_formulas% 4531 2 12)[i.val]!
-  | .link true i => (signature_formulas% 4984 1 12)[i.val]!
-  | .link false i => (signature_formulas% 4998 1 12)[i.val]!
-  | .key i => (signature_formulas% 5010 1 4)[i.val]!
+  | .bit => (signature_formulas% 4531 0 1)[0]!
+  | .index => (signature_formulas% 4998 0 1)[0]!
+  | .top => (signature_formulas% 5231 0 1)[0]!
+  | .ascent => (signature_formulas% 4999 0 1)[0]!
+  | .order false i => (signature_formulas% 4532 2 12)[i.val]!
+  | .order true i => (signature_formulas% 4533 2 12)[i.val]!
+  | .link true i => (signature_formulas% 4986 1 12)[i.val]!
+  | .link false i => (signature_formulas% 5000 1 12)[i.val]!
+  | .key i => (signature_formulas% 5012 1 4)[i.val]!
 
 private def gate (s : Rule) : Gate := fun l n pp _ _ _ _ _ =>
   let start := c_MB_IS_REAL - 1802 + 1803
@@ -107,7 +107,7 @@ private theorem sheet {l : List Gate} (f : Fin n → Rule) (same : l = (List.fin
 
 theorem sound (h : CompactSat a fixed pi) (layout : BatchLayout bt groups) (auth : AuthLayout bt groups) : ApSat bt := by
   have real : SatMod bt Specie.Extracted.BatchMsg.ogc61 :=
-    mod_of_pattern h (signature_formulas% 3942 0 1)[0]! 3942 (by decide +kernel)
+    mod_of_pattern h (signature_formulas% 3944 0 1)[0]! 3944 (by decide +kernel)
   have f := Specie.Machines.SigLift.sigfacts_of (CompactLedger.canonical _ _ _) layout auth real
     (modular h .bit) (modular h .index) (modular h .top) (modular h .ascent)
   have exactAll := exactRule h f

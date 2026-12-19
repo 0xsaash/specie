@@ -1,6 +1,6 @@
 # tx_version gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
 # Anchor columns: [4378,4380,4377,2962,2963]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
-# 115 small defining gates below; 33 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# 117 small defining gates below; 33 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
 # Faithful-by-construction: generated from eval, not hand-transcribed.
 (((l[2968] + (l[2967] * l[4378])) + (lp[0] * l[4375])) * l[2952])
 ((1 * lp[1]) * (((l[3458] - (l[3445] * ((1 - l[4378]) - l[4380]))) - l[4374]) - l[4376]))
@@ -33,6 +33,8 @@
 (LAST * (((l[2963] * l[2873]) + ((1 - l[2963]) * l[2670])) - pub[104]))
 (LAST * (((l[2963] * l[2874]) + ((1 - l[2963]) * l[2671])) - pub[105]))
 (LAST * ((1 - lp[3]) * l[2963]))
+(LAST * (l[2963] * l[4378]))
+(LAST * (l[2963] * l[4380]))
 (TRANS * ((1 - (l[2963] * l[2953])) * (n[2660] - l[2660])))
 (TRANS * ((1 - (l[2963] * l[2953])) * (n[2661] - l[2661])))
 (TRANS * ((1 - (l[2963] * l[2953])) * (n[2662] - l[2662])))

@@ -194,7 +194,7 @@ const FD_D: usize = FD_GB + FD_SLACK_BITS;
 const FD_DB: usize = FD_D + 2;
 const FD_HB: usize = FD_DB + 32;
 
-// Release-slot partition weld (Def. release proof partition): BDIFF0/BDIFF1 encode
+// Release-slot partition weld (spec def:release, proof partition): BDIFF0/BDIFF1 encode
 // the slot step to the next release segment as bd0 + 2*bd1, and CNT_INV+m carries
 // the inverse of batch slot m's release count for the active-slot check.
 const BDIFF0: usize = FD_HB + FD_SLACK_BITS;

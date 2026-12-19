@@ -160,7 +160,7 @@ private def dig := (m false 657).add ((m false 658).mul (.op (.lit 2)))
 
 private inductive Rule where | word | start | advance | seed | sum | last
 private def slot : Rule → Nat
-  | .word => 4009 | .start => 4440 | .advance => 4441 | .seed => 4442 | .sum => 4443 | .last => 4444
+  | .word => 4011 | .start => 4442 | .advance => 4443 | .seed => 4444 | .sum => 4445 | .last => 4446
 private def pat : Rule → Pattern
   | .word => (p 52).mul (((m false 1131).sub (m false 1130)).sub (dig.mul (p 50)))
   | .start => (p 48).mul (m false 1130)
@@ -261,25 +261,25 @@ private theorem equation (seed : Matrix T) (g : Groups) (segs h : Nat) (fits : g
       norm_num
     · simp
 
-def isWordSlot (k : Nat) := k == 4009 || (4440 ≤ k && k ≤ 4444)
+def isWordSlot (k : Nat) := k == 4011 || (4442 ≤ k && k ≤ 4446)
 
 def Remaining (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  isPathSlot (2638+j.val) = false → isNodeSlot (2638+j.val) = false →
-  isEndpointSlot (2638+j.val) = false → isEndsSlot (2638+j.val) = false → isEndsSetSlot (2638+j.val) = false →
-  isWordSlot (2638+j.val) = false →
-  nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  isPathSlot (2640+j.val) = false → isNodeSlot (2640+j.val) = false →
+  isEndpointSlot (2640+j.val) = false → isEndsSlot (2640+j.val) = false → isEndsSetSlot (2640+j.val) = false →
+  isWordSlot (2640+j.val) = false →
+  nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem remaining_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j) && !isPathSlot (2638+j) &&
-    !isNodeSlot (2638+j) && !isEndpointSlot (2638+j) && !isEndsSlot (2638+j) && !isEndsSetSlot (2638+j) && !isWordSlot (2638+j)).length = 36 := by decide +kernel
+    !isPermutation (2640+j) && !isDigestSlot (2640+j) && !isPathSlot (2640+j) &&
+    !isNodeSlot (2640+j) && !isEndpointSlot (2640+j) && !isEndsSlot (2640+j) && !isEndsSetSlot (2640+j) && !isWordSlot (2640+j)).length = 36 := by decide +kernel
 
 theorem word_slots_zero (seed : Matrix T) (g : Groups) (segs h : Nat) (fits : g.count*256 ≤ T)
     (pi : Nat → K) (r : Fin T) (k : Nat) (covered : isWordSlot k = true) :
     let fixed := classFixed (T:=T) segs h g.count
     nodeValue (rowInputs true (completed seed fixed g) fixed pi r) (root k) = 0 := by
-  have cases' : k = 4009 ∨ (4440 ≤ k ∧ k ≤ 4444) := by simpa [isWordSlot] using covered
+  have cases' : k = 4011 ∨ (4442 ≤ k ∧ k ≤ 4446) := by simpa [isWordSlot] using covered
   rcases cases' with eq|⟨lo,hi⟩
   · subst k; exact equation seed g segs h fits pi r .word
   · interval_cases k
@@ -312,7 +312,7 @@ theorem pack_from_word_witness (H : Prim) (b : Body Sig) (h pl ld sel : Nat) (re
   apply CompactEndsSetWitness.pack_from_ends_set_witness H b h pl ld sel rest wired pub gross segs g.toEnds
     (seedOf seed g) hs hcb hh fits room positive groupRoom block dig
   intro r j nonperm nondigest nonpath nonnode nonendpoint nonends nonset
-  cases flag : isWordSlot (2638+j.val) with
+  cases flag : isWordSlot (2640+j.val) with
   | false => exact other r j nonperm nondigest nonpath nonnode nonendpoint nonends nonset flag
   | true => exact word_slots_zero seed g segs h groupRoom pi r _ flag
 

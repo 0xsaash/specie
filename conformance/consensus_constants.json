@@ -142,8 +142,8 @@
     "dom_vk_commit": "0x564b434d",
     "envelope_conformance": {
       "supported_envelope_versions": [1],
-      "release_trace_width": 215,
-      "release_num_pis": 84,
+      "release_trace_width": 936,
+      "release_num_pis": 57,
       "min_log_blowup": 1,
       "min_num_queries": 216,
       "min_pow_bits": 16

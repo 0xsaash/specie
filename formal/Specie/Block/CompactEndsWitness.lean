@@ -166,7 +166,7 @@ theorem signature_next (a fixed : Matrix T) (pi : Nat → K) (r : Fin T) (j : Na
 
 private inductive Rule where | key (i : Fin 5) | first (i : Fin 12) | advance (i : Fin 12)
 private def slot : Rule → Nat
-  | .key i => 3944+i.val | .first i => 3949+5*i.val | .advance i => 3950+5*i.val
+  | .key i => 3946+i.val | .first i => 3951+5*i.val | .advance i => 3952+5*i.val
 
 private def pat (s : Rule) : Pattern :=
   let m := fun o j => Pattern.op (.main o (3759+j))
@@ -251,15 +251,15 @@ private def slots := (List.finRange 5).map (fun i => slot (.key i)) ++
 def isEndsSlot (k : Nat) := slots.contains k
 
 def Remaining (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  isPathSlot (2638+j.val) = false → isNodeSlot (2638+j.val) = false →
-  isEndpointSlot (2638+j.val) = false → isEndsSlot (2638+j.val) = false →
-  nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  isPathSlot (2640+j.val) = false → isNodeSlot (2640+j.val) = false →
+  isEndpointSlot (2640+j.val) = false → isEndsSlot (2640+j.val) = false →
+  nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem remaining_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j) && !isPathSlot (2638+j) &&
-    !isNodeSlot (2638+j) && !isEndpointSlot (2638+j) && !isEndsSlot (2638+j)).length = 78 := by decide +kernel
+    !isPermutation (2640+j) && !isDigestSlot (2640+j) && !isPathSlot (2640+j) &&
+    !isNodeSlot (2640+j) && !isEndpointSlot (2640+j) && !isEndsSlot (2640+j)).length = 78 := by decide +kernel
 
 theorem ends_slots_zero (seed : Matrix T) (g : Groups) (segs h : Nat) (fits : g.count*256 ≤ T)
     (pi : Nat → K) (r : Fin T) (k : Nat) (covered : isEndsSlot k = true) :
@@ -295,7 +295,7 @@ theorem pack_from_ends_witness (H : Prim) (b : Body Sig) (h pl ld sel : Nat) (re
   apply CompactWotsWitness.pack_from_wots_witness H b h pl ld sel rest wired pub gross segs g.count
     (seedOf seed fixed g) g.active g.address g.digits hs hcb hh fits room positive groupRoom block dig
   intro r j nonperm nondigest nonpath nonnode nonendpoint
-  cases flag : isEndsSlot (2638+j.val) with
+  cases flag : isEndsSlot (2640+j.val) with
   | false => exact other r j nonperm nondigest nonpath nonnode nonendpoint flag
   | true => exact ends_slots_zero seed g segs h groupRoom pi r _ flag
 

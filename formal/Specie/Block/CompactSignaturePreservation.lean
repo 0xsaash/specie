@@ -15,12 +15,12 @@ namespace Specie.Block.CompactSignaturePreservation
 open Specie.Poseidon2 CompactSoundness CompactRetainedProgram CompactSignatureSupport
 
 /-- Every block-component assertion root evaluates to zero. -/
-def BlockAssertions (e : Inputs) : Prop := ∀ i : Fin 2638, nodeValue e (root i.val) = 0
+def BlockAssertions (e : Inputs) : Prop := ∀ i : Fin 2640, nodeValue e (root i.val) = 0
 
 /-- Every signature-component assertion root evaluates to zero. -/
-def SignatureAssertions (e : Inputs) : Prop := ∀ i : Fin 2640, nodeValue e (root (2638+i.val)) = 0
+def SignatureAssertions (e : Inputs) : Prop := ∀ i : Fin 2640, nodeValue e (root (2640+i.val)) = 0
 
-theorem check_signature_iff (e : Inputs) : checkRange e 2638 2640 = true ↔ SignatureAssertions e :=
+theorem check_signature_iff (e : Inputs) : checkRange e 2640 2640 = true ↔ SignatureAssertions e :=
   checkRange_iff (by decide) root_bound
 
 /-- The retained program holds exactly when both assertion groups hold. -/
@@ -29,15 +29,15 @@ theorem retained_iff (e : Inputs) : RetainedSat e ↔ BlockAssertions e ∧ Sign
   · intro h
     have zero k (hk : k < air.roots.size) := asserted_eq_zero h hk rfl (root_bound k hk)
     constructor
-    · exact fun i => zero _ (by change i.val < 5278; omega)
-    · exact fun i => zero _ (by change 2638+i.val < 5278; omega)
+    · exact fun i => zero _ (by change i.val < 5280; omega)
+    · exact fun i => zero _ (by change 2640+i.val < 5280; omega)
   · rintro ⟨blk,sig⟩
     apply retained_of_assertions root_bound
     intro k hk
-    by_cases first : k < 2638
+    by_cases first : k < 2640
     · exact blk ⟨k,first⟩
-    · change k < 5278 at hk
-      simpa [show 2638+(k-2638) = k by omega] using sig ⟨k-2638,by omega⟩
+    · change k < 5280 at hk
+      simpa [show 2640+(k-2640) = k by omega] using sig ⟨k-2640,by omega⟩
 
 def signatureStart (wide : Bool) : Nat := if wide then 6203 else 3759
 
@@ -53,8 +53,8 @@ private theorem signature_read (wide : Bool) (r : Nat → K) (j : Nat) (hj : 375
 /-- A signature assertion has the same value before and after copying the signature suffix. -/
 theorem value_of_copy {a b : Matrix T} {left right : Bool} (fixed : Matrix T) (pi : Nat → K)
     (copy : ∀ n j, j < 2515 → a n (signatureStart left+j) = b n (signatureStart right+j)) (n : Fin T) (i : Fin 2640) :
-    nodeValue (rowInputs left a fixed pi n) (root (2638+i.val)) =
-    nodeValue (rowInputs right b fixed pi n) (root (2638+i.val)) := by
+    nodeValue (rowInputs left a fixed pi n) (root (2640+i.val)) =
+    nodeValue (rowInputs right b fixed pi n) (root (2640+i.val)) := by
   apply signature_value _ i
   refine ⟨?_,rfl,rfl,rfl,rfl,rfl⟩
   intro o j hj upper
