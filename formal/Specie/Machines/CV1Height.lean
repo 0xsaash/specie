@@ -150,6 +150,25 @@ def eraOf (fin : Nat → Int) : Int :=
 def eraSum (fin : Nat → Int) : Int :=
   fin c_SECBASE + fin c_SECBASE_1 + fin c_SECBASE_2 + fin c_SECBASE_3 + fin c_SECBASE_4 + fin c_SECBASE_5 + fin c_SECBASE_6 + fin c_SECBASE_7 + fin c_SECBASE_8 + fin c_SECBASE_9 + fin c_SECBASE_10 + fin c_SECBASE_11 + fin c_SECBASE_12 + fin c_SECBASE_13 + fin c_SECBASE_14 + fin c_SECBASE_15 + fin c_SECBASE_16 + fin c_SECBASE_17 + fin c_SECBASE_18 + fin c_SECBASE_19 + fin c_SECBASE_20 + fin c_SECBASE_21 + fin c_SECBASE_22 + fin c_SECBASE_23 + fin c_SECBASE_24 + fin c_SECBASE_25 + fin c_SECBASE_26 + fin c_SECBASE_27
 
+/-- The 28 era one-hot selector columns, indexed: `eraSel fin i` reads column `5766 + i`. -/
+def eraSel (fin : Nat → Int) (i : Nat) : Int := fin (5766 + i)
+
+/-- The indexed form of the one-hot sum: exactly `eraSum`'s 28 columns. -/
+def eraSelSum (fin : Nat → Int) : Int := ∑ i ∈ Finset.range 28, eraSel fin i
+
+/-- The indexed one-hot sum is the AIR-shaped `eraSum`. -/
+theorem eraSelSum_eq (fin : Nat → Int) : eraSelSum fin = eraSum fin := by
+  simp only [eraSelSum, eraSel, eraSum, Finset.sum_range_succ]
+  norm_num1
+  ring
+
+/-- The era value is the weighted indexed sum; the base selector carries weight 0. -/
+theorem eraOf_eq (fin : Nat → Int) :
+    eraOf fin = ∑ i ∈ Finset.range 28, (i : Int) * eraSel fin i := by
+  simp only [eraOf, eraSel, Finset.sum_range_succ]
+  norm_num1
+  ring
+
 /-- The era's height contribution, 210000 per era, as the height gate weights it. -/
 def eraH (fin : Nat → Int) : Int :=
   fin c_SECBASE_1 * 210000 + fin c_SECBASE_2 * 420000 + fin c_SECBASE_3 * 630000 + fin c_SECBASE_4 * 840000 + fin c_SECBASE_5 * 1050000 + fin c_SECBASE_6 * 1260000 + fin c_SECBASE_7 * 1470000 + fin c_SECBASE_8 * 1680000 + fin c_SECBASE_9 * 1890000 + fin c_SECBASE_10 * 2100000 + fin c_SECBASE_11 * 2310000 + fin c_SECBASE_12 * 2520000 + fin c_SECBASE_13 * 2730000 + fin c_SECBASE_14 * 2940000 + fin c_SECBASE_15 * 3150000 + fin c_SECBASE_16 * 3360000 + fin c_SECBASE_17 * 3570000 + fin c_SECBASE_18 * 3780000 + fin c_SECBASE_19 * 3990000 + fin c_SECBASE_20 * 4200000 + fin c_SECBASE_21 * 4410000 + fin c_SECBASE_22 * 4620000 + fin c_SECBASE_23 * 4830000 + fin c_SECBASE_24 * 5040000 + fin c_SECBASE_25 * 5250000 + fin c_SECBASE_26 * 5460000
@@ -173,40 +192,38 @@ def EraBools (fin : Nat → Int) : Prop := ∀ c, 5766 ≤ c → c ≤ 5793 → 
 def BitsNonneg (fin : Nat → Int) : Prop := ∀ c, 5794 ≤ c → c ≤ 5829 → 0 ≤ fin c
 
 
+/-- Indexed one-hot: boolean selectors summing to one put the weighted era in [0, 27]. Proved
+from the indexed sum with two `Finset.sum` bounds; the per-column enumeration the AIR-shaped
+statement needed is gone. -/
+theorem era_range_indexed {fin : Nat → Int} (hb : EraBools fin) (h : eraSelSum fin = 1) :
+    0 ≤ eraOf fin ∧ eraOf fin ≤ 27 := by
+  have hb' : ∀ i ∈ Finset.range 28, eraSel fin i = 0 ∨ eraSel fin i = 1 := by
+    intro i hi
+    have hlt : i < 28 := Finset.mem_range.mp hi
+    exact hb (5766 + i) (by omega) (by omega)
+  have nn : ∀ i ∈ Finset.range 28, 0 ≤ eraSel fin i := by
+    intro i hi
+    rcases hb' i hi with e | e <;> omega
+  have nnp : ∀ i ∈ Finset.range 28, 0 ≤ (i : Int) * eraSel fin i := fun i hi =>
+    mul_nonneg (by exact_mod_cast Nat.zero_le i) (nn i hi)
+  have le : ∀ i ∈ Finset.range 28, (i : Int) * eraSel fin i ≤ 27 * eraSel fin i := by
+    intro i hi
+    have hi27 : i ≤ 27 := Nat.le_of_lt_succ (Finset.mem_range.mp hi)
+    rcases hb' i hi with e | e
+    · simp [e]
+    · rw [e]
+      omega
+  rw [eraOf_eq]
+  refine ⟨Finset.sum_nonneg nnp, ?_⟩
+  calc ∑ i ∈ Finset.range 28, (i : Int) * eraSel fin i
+      ≤ ∑ i ∈ Finset.range 28, 27 * eraSel fin i := Finset.sum_le_sum le
+    _ = 27 * eraSelSum fin := (Finset.mul_sum ..).symm
+    _ = 27 := by simp [h]
+
 /-- Boolean selectors summing to one give an era in [0, 27]. -/
 theorem era_range {fin : Nat → Int} (hb : EraBools fin) (h43 : eraSum fin = 1) :
-    0 ≤ eraOf fin ∧ eraOf fin ≤ 27 := by
-  simp only [eraOf, eraSum] at *
-  have b := fun c (h1 : 5766 ≤ c) (h2 : c ≤ 5793) => Specie.Machines.LiftCore.b01_range (hb c h1 h2)
-  have e5766 := b 5766 (by omega) (by omega)
-  have e5767 := b 5767 (by omega) (by omega)
-  have e5768 := b 5768 (by omega) (by omega)
-  have e5769 := b 5769 (by omega) (by omega)
-  have e5770 := b 5770 (by omega) (by omega)
-  have e5771 := b 5771 (by omega) (by omega)
-  have e5772 := b 5772 (by omega) (by omega)
-  have e5773 := b 5773 (by omega) (by omega)
-  have e5774 := b 5774 (by omega) (by omega)
-  have e5775 := b 5775 (by omega) (by omega)
-  have e5776 := b 5776 (by omega) (by omega)
-  have e5777 := b 5777 (by omega) (by omega)
-  have e5778 := b 5778 (by omega) (by omega)
-  have e5779 := b 5779 (by omega) (by omega)
-  have e5780 := b 5780 (by omega) (by omega)
-  have e5781 := b 5781 (by omega) (by omega)
-  have e5782 := b 5782 (by omega) (by omega)
-  have e5783 := b 5783 (by omega) (by omega)
-  have e5784 := b 5784 (by omega) (by omega)
-  have e5785 := b 5785 (by omega) (by omega)
-  have e5786 := b 5786 (by omega) (by omega)
-  have e5787 := b 5787 (by omega) (by omega)
-  have e5788 := b 5788 (by omega) (by omega)
-  have e5789 := b 5789 (by omega) (by omega)
-  have e5790 := b 5790 (by omega) (by omega)
-  have e5791 := b 5791 (by omega) (by omega)
-  have e5792 := b 5792 (by omega) (by omega)
-  have e5793 := b 5793 (by omega) (by omega)
-  omega
+    0 ≤ eraOf fin ∧ eraOf fin ≤ 27 :=
+  era_range_indexed hb (by rwa [eraSelSum_eq])
 
 /-- On the non-terminal branch the era height weighting is 210000 times the era. -/
 theorem eraH_eq {fin : Nat → Int} (hterm : fin c_SECBASE_27 = 0) : eraH fin = 210000 * eraOf fin := by
