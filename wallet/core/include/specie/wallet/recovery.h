@@ -49,7 +49,7 @@ struct RecoveryResult {
   std::vector<RecoveredCoin> quarantined;
   std::map<std::pair<uint32_t, uint32_t>, uint32_t> highest_index;
 
-  // Highest on-chain leaf + 1 per address; an absent entry means unknown, so refuse to sign.
+  // Highest observed leaf + 1 per address; an absent entry means unknown, so refuse to sign.
   std::map<FenceKey, uint64_t> leaf_fence;
 
   // Non-empty means the restore cannot be fenced: do not adopt or sign, or leaves may be reused.
@@ -81,7 +81,7 @@ struct RecoveryChainView {
     return std::nullopt;
   }
 
-  // True if owner spent on-chain but at least one spend carried no leaf index.
+  // True if owner has a confirmed or pending spend but at least one spend carried no leaf index.
   virtual bool spent_without_leaf_index(const OwnerRoot& owner) const {
     (void)owner;
     return false;

@@ -11,6 +11,19 @@
 
 namespace specie::wallet {
 
+uint64_t observed_leaf_floor_in(const std::set<uint32_t>& leaves, const std::vector<LeafRange>& ranges) {
+  uint64_t floor = 0;
+  for (const auto& range : ranges) {
+    const auto end = leaves.lower_bound(range.hi);
+    if (end != leaves.begin()) {
+      const auto leaf = *std::prev(end);
+      if (range.contains(leaf))
+        floor = std::max(floor, uint64_t(leaf) + 1);
+    }
+  }
+  return floor;
+}
+
 // Returns the next unconsumed leaf in range, throwing if none remains or no range is enrolled.
 uint64_t next_leaf(const LeafRange& range,
                    std::optional<uint64_t> highest_bound_in_range,

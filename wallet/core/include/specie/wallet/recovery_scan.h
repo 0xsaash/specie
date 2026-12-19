@@ -4,8 +4,8 @@
 //
 // Specie is transparent, so a single pass over every block body yields each output's owner,
 // amount, height and coinbase flag, plus the set of spent commitments; an output is spent if its
-// commitment was later consumed. Spends supply the highest leaf used per owner, and the mempool
-// supplies pending-spend quarantine. Header-only; the including translation unit links the ABI
+// commitment was later consumed. Block and mempool spends supply signing-leaf evidence. Pending
+// spends also quarantine their live inputs. Header-only; the including translation unit links the ABI
 // backend that provides specie_commit.
 // All signals come from one node with no cross-validation: a lying or eclipsed node can hide past
 // spends, so callers must not treat an empty fence as proof.
@@ -19,20 +19,25 @@
 
 #include "specie/wallet/abi.h"
 #include "specie/wallet/chain_client.h"
+#include "specie/wallet/leaf_cursor.h"
 #include "specie/wallet/recovery.h"
 
 namespace specie::wallet {
 
 // A partial mempool cannot clear a recovered coin for signing.
-inline std::set<Hash> pending_spend_commitments(ChainClient& chain) {
-  std::set<Hash> spent;
+inline std::vector<WTx> recovery_mempool(ChainClient& chain) {
   try {
-    for (const auto& tx : chain.get_mempool())
-      for (const auto& input : tx.inputs)
-        spent.insert(input.commitment);
+    return chain.get_mempool();
   } catch (const std::exception& e) {
     throw std::runtime_error(std::string("MEMPOOL_UNAVAILABLE: retry after a complete mempool read: ") + e.what());
   }
+}
+
+inline std::set<Hash> pending_spend_commitments(ChainClient& chain) {
+  std::set<Hash> spent;
+  for (const auto& tx : recovery_mempool(chain))
+    for (const auto& input : tx.inputs)
+      spent.insert(input.commitment);
   return spent;
 }
 
@@ -82,13 +87,7 @@ public:
             recs[used->second].out.spent = true;
             live.erase(used);
           }
-          if (in.leaf_index) {
-            auto& hi = highest_leaf_[in.owner];
-            if (!hi || *in.leaf_index > *hi)
-              hi = *in.leaf_index;
-          } else {
-            spent_without_leaf_.insert(in.owner);
-          }
+          observe_leaf(in);
         }
         for (const auto& o : tx.outputs)
           record_output(o, tx.coinbase);
@@ -99,29 +98,56 @@ public:
     for (const auto& r : recs)
       by_owner_[r.owner].push_back(r.out);
 
-    const auto mempool_spent = pending_spend_commitments(chain);
+    std::set<Hash> mempool_spent;
+    for (const auto& tx : recovery_mempool(chain)) {
+      for (const auto& input : tx.inputs) {
+        observe_leaf(input);
+        if (input.leaf_index)
+          pending_leaves_[input.owner].insert(*input.leaf_index);
+        mempool_spent.insert(input.commitment);
+      }
+    }
     for (const auto& r : recs)
       if (!r.out.spent && mempool_spent.count(r.commitment))
         pending_owners_.insert(r.owner);
+  }
+
+  uint64_t pending_leaf_floor(const OwnerRoot& owner, const std::vector<LeafRange>& ranges) const {
+    const auto it = pending_leaves_.find(owner);
+    return it == pending_leaves_.end() ? 0 : observed_leaf_floor_in(it->second, ranges);
   }
 
   std::vector<Out> received_by(const OwnerRoot& owner) const override {
     auto it = by_owner_.find(owner);
     return it == by_owner_.end() ? std::vector<Out>{} : it->second;
   }
-  bool ever_signed(const OwnerRoot&) const override { return false; }
+  bool ever_signed(const OwnerRoot& owner) const override {
+    return highest_leaf_.count(owner) || spent_without_leaf_.count(owner);
+  }
   const Hash& tip_hash() const { return tip_hash_; }
   uint64_t tip_height() const override { return tip_; }
   bool has_pending_spend(const OwnerRoot& owner) const override { return pending_owners_.count(owner) != 0; }
   bool spent_without_leaf_index(const OwnerRoot& owner) const override { return spent_without_leaf_.count(owner) != 0; }
   std::optional<uint64_t> highest_leaf_used(const OwnerRoot& owner) const override {
     auto it = highest_leaf_.find(owner);
-    return it == highest_leaf_.end() ? std::nullopt : it->second;
+    if (it == highest_leaf_.end())
+      return std::nullopt;
+    return it->second;
   }
 
 private:
+  void observe_leaf(const WInput& in) {
+    if (in.leaf_index) {
+      auto& hi = highest_leaf_[in.owner];
+      hi = std::max(hi, *in.leaf_index);
+    } else {
+      spent_without_leaf_.insert(in.owner);
+    }
+  }
+
+  std::map<OwnerRoot, std::set<uint32_t>> pending_leaves_;
   std::map<OwnerRoot, std::vector<Out>> by_owner_;
-  std::map<OwnerRoot, std::optional<uint64_t>> highest_leaf_;
+  std::map<OwnerRoot, uint32_t> highest_leaf_;
   std::set<OwnerRoot> pending_owners_;
   std::set<OwnerRoot> spent_without_leaf_;
   uint64_t tip_ = 0;

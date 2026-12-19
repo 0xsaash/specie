@@ -2259,7 +2259,8 @@ UniValue scan_wallet(WalletContext& w, bool is_restore) {
   for (auto& [key, fence] : rr.leaf_fence) {
     if (!whole_tree_owned) {
       const auto& owner = w.km->tree_for(key.change, key.index).root();
-      fence = scanned.observed_leaf_floor(owner, effective_ranges(w.ranges, w.device_id, key.change));
+      const auto ranges = effective_ranges(w.ranges, w.device_id, key.change);
+      fence = std::max(scanned.observed_leaf_floor(owner, ranges), view.pending_leaf_floor(owner, ranges));
     }
     next.raise(key.change, key.index, fence);
   }

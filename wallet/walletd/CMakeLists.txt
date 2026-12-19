@@ -78,6 +78,10 @@ if(BUILD_TESTING)
     SPECIE_SWEEP_TREE_FIXTURE="${CMAKE_SOURCE_DIR}/wallet/walletd/test/fixtures/sweepowner_tree0_near_reserve.bin")
   add_test(NAME walletd_receive_gap_test COMMAND walletd_receive_gap_test)
 
+  add_executable(walletd_mempool_fence_test test/walletd_mempool_fence_test.cpp)
+  target_link_libraries(walletd_mempool_fence_test PRIVATE specie_walletd)
+  add_test(NAME walletd_mempool_fence_test COMMAND walletd_mempool_fence_test)
+
   add_executable(walletd_rescan_rpc_test test/walletd_rescan_rpc_test.cpp)
   target_link_libraries(walletd_rescan_rpc_test PRIVATE specie_walletd)
   target_compile_options(walletd_rescan_rpc_test PRIVATE -w -UNDEBUG)

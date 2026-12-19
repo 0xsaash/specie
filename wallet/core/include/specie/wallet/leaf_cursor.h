@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -59,6 +60,9 @@ struct LeafRange {
   bool valid() const { return hi > lo && hi <= LEAF_CAPACITY; }
   bool contains(uint64_t leaf) const { return leaf >= lo && leaf < hi; }
 };
+
+// One past the highest observed leaf in the supplied device ranges, or zero if none.
+uint64_t observed_leaf_floor_in(const std::set<uint32_t>& leaves, const std::vector<LeafRange>& ranges);
 
 // Write-once record of the leaf range a device holds on one branch; grants nest inside it.
 struct RangeRecord {
