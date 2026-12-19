@@ -2373,10 +2373,11 @@ RPCMethod listpending() {
 RPCMethod rebroadcast() {
   return RPCMethod{
       "rebroadcast",
-      "Re-broadcast the BYTE-IDENTICAL signed wire of a previously-broadcast tx (wr:bind replay) to\n"
-      "revive one dropped (low fee / mempool expiry) or orphaned by a reorg. NEVER re-signs — replaying\n"
-      "the same signature is safe; re-signing a one-time key discloses it. Omit txid = replay all\n"
-      "pending. A tx detected as settled on-chain is pruned. Needs no unlock (no key use).\n",
+      "Replay the exact signed bytes of a dropped or orphaned payment. Specify its txid, or omit it\n"
+      "to check all available payments. A locked wallet can replay a stored wire. An unlocked wallet\n"
+      "can also reconstruct it from its binding. A settled payment's cached wire is pruned.\n"
+      "An unconfirmed payment returns expired when the next block would be past its expiry height.\n"
+      "A reorg can make that same payment eligible again.\n",
       {{"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "specific txid (omit = all pending)"}},
       RPCResult{RPCResult::Type::ARR,
                 "",
@@ -2466,26 +2467,24 @@ RPCMethod rebroadcast() {
         for (const auto& [txid, wire] : targets) {
           const auto prospective = check_replay_wire(wire, w.net, tip + 1);
           const bool applicable = prospective && hexa(prospective->txid) == txid;
-          if (!applicable || included.count(txid)) {
-            const char* status = "domain-not-applicable";
-            if (applicable) {
-              status = "confirming";
-              if (settled.count(txid)) {
-                prune_wire(w, txid);
-                status = "confirmed";
-              }
+          const char* local_status = nullptr;
+          if (!applicable) {
+            local_status = "domain-not-applicable";
+          } else if (included.count(txid)) {
+            local_status = "confirming";
+            if (settled.count(txid)) {
+              prune_wire(w, txid);
+              local_status = "confirmed";
             }
-            UniValue entry(UniValue::VOBJ);
-            entry.pushKV("txid", txid);
-            entry.pushKV("status", status);
-            entry.pushKV("wire_bytes", int64_t(wire.size()));
-            arr.push_back(entry);
-            continue;
+          } else if (!prospective->signatures_valid) {
+            local_status = "signature-verification-failed";
+          } else if (tip >= prospective->expiry_height) {
+            local_status = "expired";
           }
-          if (!prospective->signatures_valid) {
+          if (local_status) {
             UniValue entry(UniValue::VOBJ);
             entry.pushKV("txid", txid);
-            entry.pushKV("status", "signature-verification-failed");
+            entry.pushKV("status", local_status);
             entry.pushKV("wire_bytes", int64_t(wire.size()));
             arr.push_back(entry);
             continue;

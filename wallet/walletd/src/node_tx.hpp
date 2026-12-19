@@ -38,6 +38,7 @@ specie::wallet::Hash node_digest(const specie::wallet::Tx& tx);
 
 struct ReplayWireCheck {
   specie::wallet::Hash txid;
+  uint64_t expiry_height;
   bool signatures_valid;
 };
 // Checks a pending wire under the signing domain of its prospective inclusion block.

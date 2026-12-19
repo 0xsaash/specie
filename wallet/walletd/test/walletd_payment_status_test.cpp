@@ -324,6 +324,17 @@ int main(int argc, char** argv) {
   }
   const uint64_t tip0 = chain.count - 1;
   const uint64_t expiry = tip0 + EXPIRY_DELTA_BLOCKS;
+  const auto original_wire = chain.last_wire;
+  const auto next_leaf = ctx.signer->next_leaf_for(0, 0);
+  auto replay_status = [&](bool all = false) -> std::string {
+    UniValue p(UniValue::VARR);
+    if (!all)
+      p.push_back(txid);
+    const auto result = rpc.call(ctx, "rebroadcast", std::move(p), err);
+    if (!err.empty() || !result.isArray() || result.size() != 1)
+      return "unexpected replay response: " + err;
+    return result[0]["status"].get_str();
+  };
   {
     WTx m;
     const std::vector<unsigned char> tb = ParseHex(txid);
@@ -401,6 +412,9 @@ int main(int argc, char** argv) {
     Check(settled.count(txid) == 1, "settled <=> settled_spend_txids (display == prune predicate)");
   }
 
+  chain.count = expiry + 1;
+  Check(replay_status() == "confirmed" && chain.broadcasts == 1, "an included payment stays confirmed past expiry");
+
   std::printf("\n[5] reorg below inclusion -> dropped again\n");
   tracker.disconnect_block(h_inc);
   chain.count = h_inc;
@@ -422,6 +436,16 @@ int main(int argc, char** argv) {
           "release_height = expiry + margin");
     Check(!row["resendable"].get_bool(), "an expired tx is not offered for Resend");
   }
+
+  Check(replay_status() == "expired" && chain.broadcasts == 1, "replay by ID does not broadcast at the expiry tip");
+  Check(replay_status(true) == "expired" && chain.broadcasts == 1, "replay-all also holds the expired payment");
+  const auto broadcasts_before_reorg = chain.broadcasts;
+  chain.count = expiry;
+  Check(replay_status() == "resent" && chain.broadcasts == broadcasts_before_reorg + 1 &&
+            chain.last_wire == original_wire,
+        "after a reorg to expiry minus one the identical wire is eligible for the last inclusion block");
+  Check(ctx.signer->next_leaf_for(0, 0) == next_leaf && ctx.signer->size() == 1,
+        "expiry and replay after a reorg preserve the binding and leaf cursor");
 
   std::printf("\n[7] legacy row without a binding -> unknown\n");
   {

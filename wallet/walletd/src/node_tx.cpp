@@ -177,6 +177,7 @@ std::optional<ReplayWireCheck> check_replay_wire(const std::vector<uint8_t>& wir
   if (!specie::tx::Deserialize(wire, tx) || !specie::tx::Txid(tx, signing_network_id(net), inclusion_height, id))
     return std::nullopt;
   return ReplayWireCheck{id,
+                         tx.expiry_height,
                          !tx.inputs.empty() &&
                              specie::tx::VerifyTxSignatures(tx, signing_network_id(net), inclusion_height)};
 }
