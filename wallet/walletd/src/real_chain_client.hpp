@@ -45,6 +45,7 @@ public:
   std::string endpoint() const { return host_ + ":" + std::to_string(port_); }
 
 private:
+  UniValue rpc_call(const std::string& method, const std::string& params_json, int timeout_s = -1);
   std::string host_;
   int port_;
   std::string cookie_path_;

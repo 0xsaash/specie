@@ -9,10 +9,6 @@
 
 #include "real_chain_client.hpp"
 
-#include <event2/buffer.h>
-#include <event2/event.h>
-#include <event2/http.h>
-
 #include <univalue.h>
 #include <chainstate/block.hpp>
 #include <consensus/xmss_w24.hpp>
@@ -26,14 +22,10 @@
 #include "specie/wallet/consts.h"
 #include "specie/wallet/leaf_cursor.h"
 #include "specie/wallet/specie_wallet.h"
-#include "wallet_log.hpp"
 
-#include <atomic>
 #include <limits>
 #include <optional>
-#include <chrono>
 #include <cstdint>
-#include <fstream>
 #include <stdexcept>
 #include <set>
 
@@ -47,30 +39,6 @@ using specie::wallet::WOutput;
 using specie::wallet::WTx;
 
 namespace {
-
-std::string base64(const std::string& in) {
-  static const char* T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  int val = 0, bits = -6;
-  for (unsigned char c : in) {
-    val = (val << 8) + c;
-    bits += 8;
-    while (bits >= 0) {
-      out.push_back(T[(val >> bits) & 0x3f]);
-      bits -= 6;
-    }
-  }
-  if (bits > -6)
-    out.push_back(T[((val << 8) >> (bits + 8)) & 0x3f]);
-  while (out.size() % 4)
-    out.push_back('=');
-  return out;
-}
-
-std::string read_file(const std::string& p) {
-  std::ifstream f(p, std::ios::binary);
-  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-}
 
 std::string hex(const uint8_t* p, size_t n) {
   static const char* d = "0123456789abcdef";
@@ -187,162 +155,17 @@ bool parse_tx_obj(const UniValue& t, WTx& wt) {
   return true;
 }
 
-namespace {
-
-std::atomic<bool> g_node_io_abort{false};
-std::atomic<bool> g_node_io_shutdown{false};
-std::atomic<int> g_call_timeout_s{15};
-inline bool node_io_stop_requested() {
-  return g_node_io_abort.load() || g_node_io_shutdown.load();
-}
-
-struct Resp {
-  int code = 0;
-  std::string body;
-  bool timed_out = false;
-  bool aborted = false;
-};
-struct LoopCtl {
-  event_base* base;
-  Resp* r;
-};
-void on_resp(evhttp_request* req, void* arg) {
-  auto* c = static_cast<LoopCtl*>(arg);
-  Resp* r = c->r;
-  if (req) {
-    r->code = evhttp_request_get_response_code(req);
-    evbuffer* buf = evhttp_request_get_input_buffer(req);
-    const size_t n = evbuffer_get_length(buf);
-    r->body.resize(n);
-    if (n)
-      evbuffer_remove(buf, r->body.data(), n);
-  } else {
-    r->code = -1;
-  }
-  event_base_loopbreak(c->base);
-}
-void on_deadline(evutil_socket_t, short, void* arg) {
-  auto* c = static_cast<LoopCtl*>(arg);
-  c->r->timed_out = true;
-  event_base_loopbreak(c->base);
-}
-void on_abort_poll(evutil_socket_t, short, void* arg) {
-  auto* c = static_cast<LoopCtl*>(arg);
-  if (!node_io_stop_requested())
-    return;
-  c->r->aborted = true;
-  event_base_loopbreak(c->base);
-}
-
-Resp http_post(const std::string& host, int port, const std::string& auth_b64, const std::string& body, int timeout_s) {
-  Resp r;
-  event_base* base = event_base_new();
-  LoopCtl ctl{base, &r};
-  evhttp_connection* conn = evhttp_connection_base_new(base, nullptr, host.c_str(), static_cast<uint16_t>(port));
-  evhttp_connection_set_timeout(conn, timeout_s);
-  evhttp_connection_set_max_body_size(conn, NODE_RESPONSE_MAX_BYTES);
-  event* deadline = evtimer_new(base, on_deadline, &ctl);
-  {
-    timeval tv{};
-    tv.tv_sec = timeout_s;
-    evtimer_add(deadline, &tv);
-  }
-  event* abort_poll = event_new(base, -1, EV_PERSIST, on_abort_poll, &ctl);
-  {
-    timeval tv{};
-    tv.tv_usec = 200000;
-    event_add(abort_poll, &tv);
-  }
-  evhttp_request* req = evhttp_request_new(on_resp, &ctl);
-  auto* oh = evhttp_request_get_output_headers(req);
-  evhttp_add_header(oh, "Host", host.c_str());
-  evhttp_add_header(oh, "Authorization", ("Basic " + auth_b64).c_str());
-  evhttp_add_header(oh, "Content-Type", "application/json");
-  evhttp_add_header(oh, "Connection", "close");
-  evbuffer* ob = evhttp_request_get_output_buffer(req);
-  evbuffer_add(ob, body.data(), body.size());
-  evhttp_make_request(conn, req, EVHTTP_REQ_POST, "/");
-  event_base_dispatch(base);
-  event_free(deadline);
-  event_free(abort_poll);
-  evhttp_connection_free(conn);
-  event_base_free(base);
-  return r;
-}
-
-}
-
 std::optional<uint64_t> block_count_from_height(int64_t height) {
   if (height < 0 || height == std::numeric_limits<int64_t>::max())
     return std::nullopt;
   return uint64_t(height) + 1;
 }
 
-void request_node_io_abort() {
-  g_node_io_abort = true;
-}
-void clear_node_io_abort() {
-  g_node_io_abort = false;
-}
-bool node_io_abort_requested() {
-  return node_io_stop_requested();
-}
-void request_node_io_shutdown() {
-  g_node_io_shutdown = true;
-}
-void set_node_call_timeout_s(int seconds) {
-  g_call_timeout_s = seconds < 1 ? 1 : seconds;
-}
-
 RealChainClient::RealChainClient(std::string host, int port, std::string cookie_path, int min_peers)
     : host_(std::move(host)), port_(port), cookie_path_(std::move(cookie_path)), min_peers_(min_peers) {}
 
-static UniValue rpc_call(const std::string& host,
-                         int port,
-                         const std::string& cookie_path,
-                         const std::string& method,
-                         const std::string& params_json,
-                         int timeout_s = -1) {
-  if (timeout_s < 0)
-    timeout_s = g_call_timeout_s.load();
-  const auto t0 = std::chrono::steady_clock::now();
-  auto ms = [&] {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-  };
-  auto fail = [&](const std::string& why) {
-    wlog(LogLevel::Debug, "node", "-> " + method + " FAIL (" + std::to_string(ms()) + "ms): " + why);
-    return std::runtime_error("RealChainClient: " + why);
-  };
-  if (node_io_stop_requested())
-    throw fail("node I/O aborted (walletlock or shutdown requested) before " + method);
-  const std::string cookie = read_file(cookie_path);
-  if (cookie.empty())
-    throw fail("cookie not found at " + cookie_path);
-  const std::string body = R"({"jsonrpc":"2.0","id":1,"method":")" + method + R"(","params":)" + params_json + "}";
-  const Resp r = http_post(host, port, base64(cookie), body, timeout_s);
-  if (r.aborted)
-    throw fail("node I/O aborted (walletlock or shutdown requested) during " + method);
-  if (r.timed_out)
-    throw fail("no complete response within the " + std::to_string(timeout_s) + "s TOTAL deadline for " + method +
-               " (node hung or slow-dripping)");
-  if (r.code == 401)
-    throw fail("401 (bad cookie) for " + method);
-  if (r.code != 200)
-    throw fail("HTTP " + std::to_string(r.code) + " for " + method);
-  UniValue resp;
-  if (!resp.read(r.body))
-    throw fail("malformed JSON response for " + method);
-  const UniValue& err = resp["error"];
-  if (!err.isNull()) {
-    std::string emsg = err.isObject() && err.exists("message") ? err["message"].get_str() : err.write();
-    throw fail("RPC error in " + method + ": " + emsg);
-  }
-  wlog(LogLevel::Debug, "node", "-> " + method + " ok (" + std::to_string(ms()) + "ms)");
-  return resp["result"];
-}
-
 uint64_t RealChainClient::get_block_count() {
-  const int64_t height = rpc_call(host_, port_, cookie_path_, "getblockcount", "[]").getInt<int64_t>();
+  const int64_t height = rpc_call("getblockcount", "[]").getInt<int64_t>();
   const auto count = block_count_from_height(height);
   if (!count)
     throw std::runtime_error("RealChainClient: node reported an invalid block height (" + std::to_string(height) + ")");
@@ -350,7 +173,7 @@ uint64_t RealChainClient::get_block_count() {
 }
 
 Hash RealChainClient::get_best_block_hash() {
-  const UniValue r = rpc_call(host_, port_, cookie_path_, "getbestblockhash", "[]");
+  const UniValue r = rpc_call("getbestblockhash", "[]");
   Hash h{};
   if (!from_hex_blockhash(r.get_str(), h))
     throw std::runtime_error("RealChainClient: bad best block hash");
@@ -365,10 +188,10 @@ uint64_t base_fee_from_header(const UniValue& hdr) {
 }
 
 uint64_t RealChainClient::get_base_fee() {
-  const UniValue best = rpc_call(host_, port_, cookie_path_, "getbestblockhash", "[]");
+  const UniValue best = rpc_call("getbestblockhash", "[]");
   Hash tip{};
   need_blockhash(best, tip, "best block hash");
-  const UniValue header = rpc_call(host_, port_, cookie_path_, "getblockheader", "[\"" + best.get_str() + "\"]");
+  const UniValue header = rpc_call("getblockheader", "[\"" + best.get_str() + "\"]");
   Hash served{};
   need_blockhash(header["hash"], served, "header hash");
   if (served != tip)
@@ -408,7 +231,7 @@ bool node_network_synced_from_info(const UniValue& info, const UniValue& conns, 
 }
 
 specie::wallet::Hash RealChainClient::get_block_hash(uint64_t height) {
-  const UniValue hr = rpc_call(host_, port_, cookie_path_, "getblockhash", "[" + std::to_string(height) + "]");
+  const UniValue hr = rpc_call("getblockhash", "[" + std::to_string(height) + "]");
   specie::wallet::Hash h{};
   if (!hr.isStr() || !from_hex_blockhash(hr.get_str(), h))
     throw std::runtime_error("RealChainClient: non-hex block hash from getblockhash");
@@ -417,8 +240,8 @@ specie::wallet::Hash RealChainClient::get_block_hash(uint64_t height) {
 
 specie::wallet::NodeStatus RealChainClient::node_status() {
   try {
-    const UniValue info = rpc_call(host_, port_, cookie_path_, "getblockchaininfo", "[]");
-    const UniValue conns = rpc_call(host_, port_, cookie_path_, "getconnectioncount", "[]");
+    const UniValue info = rpc_call("getblockchaininfo", "[]");
+    const UniValue conns = rpc_call("getconnectioncount", "[]");
     return node_status_from_info(info, conns);
   } catch (...) {
     return {};
@@ -427,8 +250,8 @@ specie::wallet::NodeStatus RealChainClient::node_status() {
 
 bool RealChainClient::node_network_synced() {
   try {
-    const UniValue info = rpc_call(host_, port_, cookie_path_, "getblockchaininfo", "[]");
-    const UniValue conns = rpc_call(host_, port_, cookie_path_, "getconnectioncount", "[]");
+    const UniValue info = rpc_call("getblockchaininfo", "[]");
+    const UniValue conns = rpc_call("getconnectioncount", "[]");
     return node_network_synced_from_info(info, conns, min_peers_);
   } catch (...) {
     return false;
@@ -437,7 +260,7 @@ bool RealChainClient::node_network_synced() {
 
 uint64_t RealChainClient::node_prune_height() {
   try {
-    const UniValue info = rpc_call(host_, port_, cookie_path_, "getblockchaininfo", "[]");
+    const UniValue info = rpc_call("getblockchaininfo", "[]");
     if (!info.isObject())
       return UINT64_MAX;
     if (!info.exists("pruneheight"))
@@ -472,11 +295,11 @@ WBlock RealChainClient::get_block(uint64_t height) {
     return g;
   }
 
-  const UniValue hr = rpc_call(host_, port_, cookie_path_, "getblockhash", "[" + std::to_string(height) + "]");
+  const UniValue hr = rpc_call("getblockhash", "[" + std::to_string(height) + "]");
   if (!hr.isStr() || !is_hex(hr.get_str()))
     throw std::runtime_error("RealChainClient: non-hex block hash from getblockhash");
   const std::string hash_hex = hr.get_str();
-  const UniValue b = rpc_call(host_, port_, cookie_path_, "getblock", "[\"" + hash_hex + "\",1]");
+  const UniValue b = rpc_call("getblock", "[\"" + hash_hex + "\",1]");
 
   verify_block_identity(b, hash_hex, height);
 
@@ -489,7 +312,7 @@ WBlock RealChainClient::get_block(uint64_t height) {
     blk.mediantime = b["mediantime"].getInt<int64_t>();
 
   // The verbose RPC omits placement, which is essential when openings are identical.
-  const UniValue raw = rpc_call(host_, port_, cookie_path_, "getblock", "[\"" + hash_hex + "\",0]");
+  const UniValue raw = rpc_call("getblock", "[\"" + hash_hex + "\",0]");
   const auto bytes = TryParseHex<uint8_t>(raw.get_str());
   if (!bytes || bytes->size() <= CBlockHeader::HEADER_SIZE)
     throw std::runtime_error("getblock: invalid raw block");
@@ -581,10 +404,9 @@ std::vector<WTx> read_mempool(const UniValue& ids, const std::function<UniValue(
 }
 
 std::vector<WTx> RealChainClient::get_mempool() {
-  const UniValue ids = rpc_call(host_, port_, cookie_path_, "getrawmempool", "[]");
-  return read_mempool(ids, [&](const std::string& id) {
-    return rpc_call(host_, port_, cookie_path_, "getrawtransaction", "[\"" + id + "\",true]");
-  });
+  const UniValue ids = rpc_call("getrawmempool", "[]");
+  return read_mempool(ids,
+                      [&](const std::string& id) { return rpc_call("getrawtransaction", "[\"" + id + "\",true]"); });
 }
 
 bool broadcast_disables_fee_check(const std::vector<uint8_t>& raw_tx) {
@@ -594,7 +416,7 @@ bool broadcast_disables_fee_check(const std::vector<uint8_t>& raw_tx) {
 Hash RealChainClient::broadcast(const std::vector<uint8_t>& raw_tx) {
   const bool disable_check = broadcast_disables_fee_check(raw_tx);
   const std::string params = "[\"" + hex(raw_tx.data(), raw_tx.size()) + "\"" + (disable_check ? ", 0]" : "]");
-  const UniValue r = rpc_call(host_, port_, cookie_path_, "sendrawtransaction", params);
+  const UniValue r = rpc_call("sendrawtransaction", params);
   Hash txid{};
   if (!from_hex_word(r.get_str(), txid))
     throw std::runtime_error("RealChainClient: bad txid");
@@ -603,7 +425,7 @@ Hash RealChainClient::broadcast(const std::vector<uint8_t>& raw_tx) {
 
 CoinStatus RealChainClient::get_coin(const specie::wallet::Hash& commitment) {
   const std::string params = R"([")" + hex(commitment.data(), commitment.size()) + R"("])";
-  const UniValue r = rpc_call(host_, port_, cookie_path_, "getcoin", params);
+  const UniValue r = rpc_call("getcoin", params);
   CoinStatus st;
   st.live = r["live"].get_bool();
   return st;
@@ -616,7 +438,7 @@ specie::wallet::MineResult RealChainClient::mine_to_owner(const std::string& own
 
   {
     const std::string p = "[\"" + owner_word_hex + "\", []]";
-    const UniValue r = rpc_call(host_, port_, cookie_path_, "generateblock", p, 45);
+    const UniValue r = rpc_call("generateblock", p, 45);
     res.height = static_cast<uint64_t>(r["height"].getInt<int64_t>());
     res.block_hashes.push_back(r["hash"].get_str());
   }
@@ -624,7 +446,7 @@ specie::wallet::MineResult RealChainClient::mine_to_owner(const std::string& own
   if (nblocks > 1) {
     const int rest = nblocks - 1;
     const std::string p = "[\"" + owner_word_hex + "\"," + std::to_string(rest) + "]";
-    const UniValue r = rpc_call(host_, port_, cookie_path_, "generatetoowner", p, 30 + rest);
+    const UniValue r = rpc_call("generatetoowner", p, 30 + rest);
     res.height = static_cast<uint64_t>(r["height"].getInt<int64_t>());
     const UniValue& blocks = r["blocks"];
     for (size_t i = 0; i < blocks.size(); ++i)
@@ -634,7 +456,7 @@ specie::wallet::MineResult RealChainClient::mine_to_owner(const std::string& own
 }
 
 uint64_t RealChainClient::wait_for_new_block(int timeout_ms) {
-  const UniValue r = rpc_call(host_, port_, cookie_path_, "waitfornewblock", "[" + std::to_string(timeout_ms) + "]");
+  const UniValue r = rpc_call("waitfornewblock", "[" + std::to_string(timeout_ms) + "]");
   return static_cast<uint64_t>(r["height"].getInt<int64_t>());
 }
 
