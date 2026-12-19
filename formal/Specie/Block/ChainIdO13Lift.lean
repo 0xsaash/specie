@@ -1,5 +1,6 @@
 import Specie.Gen.ExtractedChainIdO13
 import Specie.Block.BridgeEnvelope
+import Specie.Machines.Poseidon2Spec
 import Mathlib.Tactic
 import Specie.Gen.AirColumnSymbols
 
@@ -29,8 +30,9 @@ open Specie.AirCol
 open Specie.Protocol Specie.Machines.LockAuth Specie.Machines.BridgeModel Specie.Block.BridgeEnvelope
 open Specie.Extracted.ChainIdO13
 
-/-- The KoalaBear modulus the AIR's gates vanish modulo. -/
-def P : Int := 2130706433
+/-- The KoalaBear modulus the AIR's gates vanish modulo (one definition, in
+`Specie.Poseidon2.p`, coerced). -/
+def P : Int := Specie.Poseidon2.p
 
 /-- The 12-limb word at public-input offset `off`. -/
 def wordAt (pub_ : Row) (off : Nat) : Word := fun i => pub_ (off + i.val)
@@ -45,9 +47,14 @@ theorem limb_wordAt (pub_ : Row) (off i : Nat) (hi : i < 12) :
     limb (wordAt pub_ off) i = pub_ (off + i) := by
   simp [limb, wordAt, dif_pos hi]
 
+/-- The modulus numeral; stated so arithmetic tactics that abstract the coercion can be
+given the value (`omega` otherwise keeps `P` as an atom). -/
+theorem P_eq : P = (2130706433 : Int) := rfl
+
 /-- Two canonical integers congruent modulo P are equal. -/
 theorem pinned {x c : Int} (hx : 0 ≤ x ∧ x < P) (hc : 0 ≤ c ∧ c < P) (h : (x - c) % P = 0) : x = c := by
-  unfold P at *; omega
+  simp only [P_eq] at *
+  omega
 
 /-- Two words agree when their twelve limbs do. -/
 theorem word_ext {x y : Word} (h : ∀ i, i < 12 → limb x i = limb y i) : x = y := by
@@ -74,8 +81,8 @@ theorem envelopeOk_of_o13_gates
     (h9 : ogc9 l n lp np pub_ FIRST LAST TRANS % P = 0)
     (h10 : ogc10 l n lp np pub_ FIRST LAST TRANS % P = 0) :
     EnvelopeOk launchEnvelope (paramsAt pub_) := by
-  have z : (0 : Int) ≤ 0 ∧ (0 : Int) < P := by unfold P; omega
-  have one : (0 : Int) ≤ 1 ∧ (1 : Int) < P := by unfold P; omega
+  have z : (0 : Int) ≤ 0 ∧ (0 : Int) < P := by simp only [P_eq]; omega
+  have one : (0 : Int) ≤ 1 ∧ (1 : Int) < P := by simp only [P_eq]; omega
   simp only [ogc0, ogc1, ogc2, ogc3, ogc4, ogc5, ogc6, ogc7, ogc8, ogc9, ogc10] at h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
   have e48 : pub_ 48 = 1 := pinned (hpub 48 (Or.inl rfl)) one h0
   have e50 : pub_ 50 = 0 := pinned (hpub 50 (Or.inr ⟨by omega, by omega⟩)) z h1
