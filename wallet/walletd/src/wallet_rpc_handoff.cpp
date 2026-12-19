@@ -115,6 +115,10 @@ UniValue inspect_source(WalletContext& w, const std::string& destination, const 
   UniValue out(UniValue::VOBJ);
   try {
     with_exclusive_source(*w.installation_device, [&] {
+      if (w.vault_sequences.size() != 1 || !w.vault_sequences.contains(w.device_id))
+        throw JSONRPCError(
+            RPC_WALLET_ERROR,
+            "HANDOFF_SOURCE_SHARED: the recorded vault writers do not identify this device as sole writer");
       const auto journal = w.signer->journal_snapshot();
       require_source_ranges(w.ranges, w.device_id);
       const auto replicas = read_replicas(w, w.vault_path);
@@ -124,8 +128,7 @@ UniValue inspect_source(WalletContext& w, const std::string& destination, const 
         if (!copy.writer || copy.writer->device_id != w.device_id)
           throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_SHARED: found a backup from another writer");
         require_source_ranges(copy.ranges, w.device_id);
-        const auto sequence = w.vault_sequences.find(w.device_id);
-        if (sequence == w.vault_sequences.end() || sequence->second < copy.writer->sequence)
+        if (w.vault_sequences.at(w.device_id) < copy.writer->sequence)
           throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the backup writer sequence is ahead");
         require_backup_coverage(journal, copy);
         for (const auto& allocation : copy.pending_allocs)

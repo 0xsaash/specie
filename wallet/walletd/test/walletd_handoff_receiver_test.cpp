@@ -248,8 +248,15 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   Check(!prepare(other, phrase, error).isObject() && error.find("HANDOFF_DESTINATION_IN_USE") != std::string::npos &&
             !sfs::exists(other.ctx.seed_path),
         "preparing another directory cannot retire an active source");
+  disk->pending_allocs.clear();
+  disk->writer->device_id = "other-writer";
+  auto imported = source.import_blob(Vault::seal(source.ctx.vault_key, source.ctx.vault_scope(), *disk), error);
+  Check(imported == 0 && error.empty() && source.ctx.vault_sequences.contains("other-writer"),
+        "manual import retains a second writer without adding a range or replica file");
   source.lock();
   Check(source.unlock(), "the original can still unlock after the rejected preparation");
+  Check(!preview(id, request).isObject() && error.find("HANDOFF_SOURCE_SHARED") != std::string::npos,
+        "an authenticated prior writer prevents handoff after restart even without its replica");
   source.lock();
 }
 
