@@ -740,7 +740,7 @@ int main() {
       int writes = 0;
       set_crash_hook([&writes](const char* pt) {
         if (std::string(pt) == "pre_rename" && ++writes == 1)
-          throw std::runtime_error("crash after specie_xmss_sign, before ANY persist");
+          throw std::runtime_error("crash before the binding journal rename");
       });
       bool threw = false;
       try {

@@ -165,7 +165,8 @@ private:
                                                 std::optional<uint32_t> sweep_change_index);
 
   void require_fresh() const;
-  std::vector<uint8_t> sign_new(const Path& p, const Msg& dig, const ReplayBlob& replay);
+  void reserve(std::map<Path, Binding> batch);
+  std::vector<uint8_t> sign_reserved(const Path& p);
   bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
   void persist() const;

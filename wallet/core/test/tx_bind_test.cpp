@@ -301,8 +301,9 @@ int main() {
     txf.fee = 1000;
 
     bool threw = false;
+    SignedTx stf;
     try {
-      SignedTx stf = sign_tx(txf, km, mock::digest_tx, &fsig);
+      stf = sign_tx(txf, km, mock::digest_tx, &fsig);
       CHECK_MSG(stf.sigs.size() == 3 && stf.sigs[0] == stf.sigs[2] && fsig.size() == 2,
                 "repeated inputs from one owner share a leaf and preserve input order");
     } catch (const StaleFreshness&) {
@@ -314,6 +315,40 @@ int main() {
     CHECK_MSG(b0 == b1, "all-or-nothing: a mid-commit freshness flip left NO partial binding");
     CHECK_MSG(b0 && b1, "both inputs bound under a single, hoisted freshness evaluation");
     CHECK_MSG(fresh_calls == 1, "freshness evaluated EXACTLY once for the whole batch, not per-input");
+
+    // Lose the first tree-state write of the same three-input payment.
+    const auto journal = (dir / "interrupted_batch.dat").string();
+    auto derive = [&](const Path& p) { return km.derive_path_seed(p.change, p.index); };
+    {
+      BindOnceSigner interrupted(derive, journal);
+      interrupted.set_freshness([] { return true; });
+      std::map<uint32_t, XmssTree> trees;
+      struct TreeWriteFailed {};
+      interrupted.set_tree_provider(
+          [&](uint32_t branch, uint32_t index) -> XmssTree& {
+            return trees.try_emplace(index, km.derive_path_seed(branch, index)).first->second;
+          },
+          [](uint32_t, uint32_t, const std::vector<uint8_t>&) { throw TreeWriteFailed{}; });
+      bool failed = false;
+      try {
+        sign_tx(txf, km, mock::digest_tx, &interrupted);
+      } catch (const TreeWriteFailed&) {
+        failed = true;
+      }
+      CHECK_MSG(failed, "the first tree-state save interrupts the payment");
+    }
+    test::SignerWithTrees reopened(derive, journal);
+    CHECK_MSG(reopened.size() == 2, "both address reservations survive the first tree-state failure");
+    for (size_t i = 0; i < txf.inputs.size(); ++i) {
+      const Path path = txf.inputs[i].coin.owner == o0 ? p00 : p01;
+      const auto replay = reopened.replay_of(path);
+      CHECK_MSG(reopened.is_bound(path) == stf.txid && replay.has_value(), "each input has a durable binding");
+      if (replay) {
+        CHECK(replay->serialize() == fsig.replay_of(path)->serialize());
+        CHECK(reopened.resign(path) == stf.sigs.at(i));
+      }
+      CHECK(reopened.next_leaf_for(path.change, path.index) == 1);
+    }
   }
 
   fs::remove_all(dir);
