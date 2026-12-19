@@ -12,6 +12,7 @@
 #define SPECIE_WALLETD_WALLET_RPC_HPP
 
 #include "installation.hpp"
+#include "wallet_payments.hpp"
 #include "specie/wallet/address.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/chain_client.h"
@@ -39,16 +40,6 @@ class CRPCTable;
 class UniValue;
 
 namespace specie::walletd {
-
-struct OutboundTx {
-  std::string txid;
-  uint64_t amount = 0;
-  std::string kind;
-  std::string counterparty;
-  int64_t time = 0;
-  std::string pay_owner;
-  std::string pay_salt;
-};
 
 struct WalletContext {
   specie::wallet::Network net = specie::wallet::Network::Regtest;
@@ -292,9 +283,6 @@ void wallet_lock(WalletContext& w);
 // Locks the wallet if it has been idle for at least idle_ms.
 void wallet_idle_lock_tick(WalletContext& w, int64_t idle_ms);
 
-void record_paid_outputs(WalletContext& w, const std::vector<specie::wallet::TxOut>& outs);
-void persist_invoices(const WalletContext& w);
-void load_invoices(WalletContext& w);
 // Records wallet activity for the idle clock; the only writer of that clock.
 void note_wallet_activity();
 
@@ -307,19 +295,6 @@ bool wallet_sync_tick(WalletContext& w, int64_t interval_ms);
 // Parses a decimal coin amount into units; throws on malformed or out-of-range input.
 uint64_t coins_to_units(const std::string& s);
 
-struct PaymentStatus {
-  std::string status;
-  uint64_t height = 0;
-  uint64_t depth = 0;
-  uint64_t expiry_height = 0;
-  uint64_t release_height = 0;
-  int in_mempool = -1;
-  bool resendable = false;
-};
-std::map<std::string, PaymentStatus> outbound_payment_statuses(
-    WalletContext& w,
-    uint64_t tip,
-    const std::optional<std::set<std::string>>& mempool_txids);
 std::set<std::string> settled_spend_txids_for_test(WalletContext& w, uint64_t tip);
 
 std::vector<specie::wallet::RangeGrant> enroll_device(WalletContext& w, const std::string& peer, uint64_t leaves);

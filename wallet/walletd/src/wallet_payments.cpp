@@ -1,0 +1,267 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Store payment history and paid commitments, and reconcile bindings with observed spends.
+#include "wallet_payments.hpp"
+
+#include "wallet_log.hpp"
+#include "wallet_replay.hpp"
+#include "wallet_rpc.hpp"
+#include "specie/wallet/abi.h"
+#include "specie/wallet/atomic_file.h"
+#include "specie/wallet/specie_wallet.h"
+#include "specie/wallet/wallet_mac.h"
+
+#include <crypto/hex_base.h>
+#include <rpc/protocol.h>
+#include <rpc/request.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+namespace specie::walletd {
+using namespace specie::wallet;
+
+static constexpr char HIST_MAGIC[8] = {'S', 'P', 'C', 'H', 'I', 'S', 'T', '1'};
+
+static void persist_outbound(const WalletContext& w) {
+  if (w.history_path.empty())
+    return;
+  if (!w.km)
+    return;
+  std::vector<uint8_t> out(HIST_MAGIC, HIST_MAGIC + 8);
+  std::string body;
+  for (const auto& e : w.outbound)
+    body += e.txid + '\t' + std::to_string(e.amount) + '\t' + e.kind + '\t' + e.counterparty + '\t' +
+            std::to_string(e.time) + '\t' + e.pay_owner + '\t' + e.pay_salt + '\n';
+  out.insert(out.end(), body.begin(), body.end());
+  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+  specie::wallet::wallet_mac_append(out, seed_fn);
+  specie::wallet::atomic_write(w.history_path, out);
+}
+
+void load_outbound(WalletContext& w) {
+  w.outbound.clear();
+  if (w.history_path.empty() || !w.km)
+    return;
+  std::vector<uint8_t> raw;
+  if (!specie::wallet::read_file(w.history_path, raw))
+    return;
+  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+  if (!specie::wallet::wallet_mac_verify_strip(raw, seed_fn) || raw.size() < 8 ||
+      std::memcmp(raw.data(), HIST_MAGIC, 8) != 0) {
+    wlog(LogLevel::Info, "history", "history.dat failed its keyed MAC (tampered, foreign, or legacy) — ignoring");
+    return;
+  }
+  const std::string text(raw.begin() + 8, raw.end());
+  std::istringstream in(text);
+  std::string line;
+  while (std::getline(in, line)) {
+    std::vector<std::string> p;
+    size_t i = 0, j;
+    while ((j = line.find('\t', i)) != std::string::npos) {
+      p.push_back(line.substr(i, j - i));
+      i = j + 1;
+    }
+    p.push_back(line.substr(i));
+    if (p.size() != 7)
+      throw std::runtime_error("invalid wallet history record");
+    OutboundTx e;
+    e.txid = p[0];
+    e.amount = std::strtoull(p[1].c_str(), nullptr, 10);
+    e.kind = p[2];
+    e.counterparty = p[3];
+    e.time = std::strtoll(p[4].c_str(), nullptr, 10);
+    e.pay_owner = p[5];
+    e.pay_salt = p[6];
+    w.outbound.push_back(std::move(e));
+  }
+}
+
+void record_outbound(WalletContext& w,
+                     const std::string& txid,
+                     uint64_t amount,
+                     const std::string& kind,
+                     const std::string& counterparty,
+                     const std::string& pay_owner,
+                     const std::string& pay_salt) {
+  OutboundTx e;
+  e.txid = txid;
+  e.amount = amount;
+  e.kind = kind;
+  e.counterparty = counterparty;
+  e.time = int64_t(
+      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+  e.pay_owner = pay_owner;
+  e.pay_salt = pay_salt;
+  w.outbound.push_back(std::move(e));
+  persist_outbound(w);
+}
+
+static constexpr char INVP_MAGIC[8] = {'S', 'P', 'C', 'I', 'N', 'V', 'P', '1'};
+void persist_invoices(const WalletContext& w) {
+  if (w.invoices_path.empty() || !w.km)
+    return;
+  std::vector<uint8_t> out(INVP_MAGIC, INVP_MAGIC + 8);
+  const uint32_t n = uint32_t(w.paid_invoices.size());
+  for (int i = 0; i < 4; i++)
+    out.push_back(uint8_t(n >> (8 * i)));
+  for (const auto& c : w.paid_invoices)
+    out.insert(out.end(), c.begin(), c.end());
+  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+  specie::wallet::wallet_mac_append(out, seed_fn);
+  specie::wallet::atomic_write(w.invoices_path, out);
+}
+void load_invoices(WalletContext& w) {
+  w.paid_invoices.clear();
+  if (w.invoices_path.empty())
+    return;
+  std::vector<uint8_t> raw;
+  const specie::wallet::ReadStatus rs = specie::wallet::read_file_status(w.invoices_path, raw);
+  if (rs == specie::wallet::ReadStatus::Absent)
+    return;
+  if (rs == specie::wallet::ReadStatus::Unreadable)
+    throw std::runtime_error(
+        "invoices.dat exists but is UNREADABLE — refusing to load an EMPTY paid-invoice set over it "
+        "(a re-pay of an already-paid invoice strands the second payment). Restore the real file.");
+  if (!w.km)
+    return;
+  auto seed_fn = [&w](const specie::wallet::Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+  if (!specie::wallet::wallet_mac_verify_strip(raw, seed_fn))
+    throw std::runtime_error(
+        "invoices.dat failed its keyed MAC — tampered, corrupt, or written by a different seed; refusing to load the paid-invoice set.");
+  if (raw.size() < 8 + 4 || std::memcmp(raw.data(), INVP_MAGIC, 8) != 0)
+    throw std::runtime_error("invoices.dat: corrupt frame (magic/size)");
+  const uint8_t* p = raw.data() + 8;
+  const uint8_t* end = raw.data() + raw.size();
+  uint32_t n = 0;
+  for (int i = 0; i < 4; i++)
+    n |= uint32_t(p[i]) << (8 * i);
+  p += 4;
+  for (uint32_t i = 0; i < n; i++) {
+    if (size_t(end - p) < 48)
+      throw std::runtime_error("invoices.dat: truncated record");
+    specie::wallet::Hash c{};
+    std::copy(p, p + 48, c.begin());
+    p += 48;
+    w.paid_invoices.insert(c);
+  }
+}
+void record_paid_outputs(WalletContext& w, const std::vector<TxOut>& outs) {
+  bool grew = false;
+  for (const auto& o : outs) {
+    specie::wallet::Hash c{};
+    if (specie_commit(o.amount, o.owner.data(), o.salt.data(), c.data()) != SPECIE_SIG_VALID)
+      continue;
+    grew |= w.paid_invoices.insert(c).second;
+  }
+  if (grew)
+    persist_invoices(w);
+}
+void recover_paid_from_bindings(WalletContext& w) {
+  if (!w.signer)
+    return;
+  std::set<specie::wallet::Hash> seen_digs;
+  for (const auto& [path, b] : w.signer->bindings()) {
+    (void)path;
+    if (!seen_digs.insert(b.dig).second)
+      continue;
+    if (b.replay.outputs.size() < 2)
+      continue;
+    std::vector<TxOut> fixed(b.replay.outputs.begin(), b.replay.outputs.end() - 1);
+    record_paid_outputs(w, fixed);
+  }
+}
+void guard_duplicate_invoice(const WalletContext& w, const specie::wallet::Hash& commitment) {
+  if (w.paid_invoices.count(commitment) || (w.chain && w.chain->get_coin(commitment).live))
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "INVOICE_ALREADY_PAID: this invoice was already paid or has a live output on chain. "
+                       "Ask the receiver for a fresh invoice.");
+}
+
+void guard_output_collisions(const WalletContext& w, const Tx& tx) {
+  for (const auto& out : tx.outputs) {
+    Hash commitment{};
+    if (specie_commit(out.amount, out.owner.data(), out.salt.data(), commitment.data()) != SPECIE_SIG_VALID)
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid wallet output opening");
+    if (w.tracker->live_count(commitment))
+      throw JSONRPCError(RPC_WALLET_ERROR, "INVOICE_ALREADY_PAID: this output matches a live wallet coin.");
+  }
+}
+
+std::map<std::string, PaymentStatus> outbound_payment_statuses(
+    WalletContext& w,
+    uint64_t tip,
+    const std::optional<std::set<std::string>>& mempool_txids) {
+  std::map<std::string, PaymentStatus> out;
+  if (!w.signer || !w.tracker)
+    return out;
+  std::map<Hash, std::vector<Coin>> by_commit;
+  for (const auto& c : w.tracker->coins())
+    by_commit[c.commitment].push_back(c);
+  std::set<std::string> wires;
+  for (const auto& [txid, wire] : load_pending_wires(w)) {
+    (void)wire;
+    wires.insert(txid);
+  }
+  std::set<std::string> seen;
+  for (const auto& [path, b] : w.signer->bindings()) {
+    (void)path;
+    const std::string txid = HexStr(b.dig);
+    if (!seen.insert(txid).second)
+      continue;
+    const ReplayBlob& rb = b.replay;
+    PaymentStatus ps;
+    ps.expiry_height = rb.expiry_height;
+    if ((rb.version != 1 && rb.version != 2) || rb.inputs.empty()) {
+      ps.status = "unknown";
+      out[txid] = ps;
+      continue;
+    }
+    bool by_this = false, by_other = false;
+    uint64_t h = 0;
+    for (const auto& cin : rb.inputs) {
+      auto it = by_commit.find(cin);
+      if (it == by_commit.end())
+        continue;
+      for (const Coin& coin : it->second) {
+        if (!coin.spent)
+          continue;
+        if (HexStr(coin.spent_txid) == txid) {
+          by_this = true;
+          h = h ? std::min(h, coin.spent_height) : coin.spent_height;
+        } else if (w.tracker->live_count(cin) == 0) {
+          by_other = true;
+        }
+      }
+    }
+    if (by_this) {
+      ps.height = h;
+      ps.depth = tip >= h ? tip - h : 0;
+      ps.status = (tip >= h + CONFIRM_DEPTH_D) ? "settled" : "confirming";
+    } else if (by_other) {
+      ps.status = "replaced";
+    } else if (rb.expiry_height != 0 && tip >= rb.expiry_height) {
+      ps.status = "expired";
+      ps.release_height = rb.expiry_height + EXPIRY_RELEASE_MARGIN_BLOCKS;
+    } else {
+      if (mempool_txids) {
+        ps.in_mempool = mempool_txids->count(txid) ? 1 : 0;
+        ps.status = ps.in_mempool ? "pending" : "dropped";
+      } else {
+        ps.in_mempool = -1;
+        ps.status = "pending";
+      }
+      ps.resendable = wires.count(txid) || std::all_of(rb.inputs.begin(), rb.inputs.end(), [&](const Hash& input) {
+                        return by_commit.count(input) != 0;
+                      });
+    }
+    out[txid] = ps;
+  }
+  return out;
+}
+}
