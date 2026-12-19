@@ -107,6 +107,21 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
   Check(after_disconnect.contains({0, 0}) && after_disconnect.at({0, 0}).test(7) &&
             after_disconnect.at({0, 0}).count() == 3 && reopened.ctx.signer->size() == 0,
         "an ordinary sync durably records an observed recovery index before its block disappears");
+  reopened.lock();
+  input.leaf_index = DISASTER_LEAF_BEGIN + 11;
+  spend.inputs = {input};
+  WBlock while_locked;
+  while_locked.height = chain.count;
+  while_locked.txs = {spend};
+  reopened.tracker.watch_owner(owner);
+  reopened.tracker.process_block(while_locked);
+  if (!reopened.unlock()) {
+    Check(false, "unlock after observing a spend while locked");
+    return;
+  }
+  const auto updated = Vault::open(reopened.ctx.vault_key, reopened.ctx.vault_scope(), reopened.own_blob());
+  Check(updated && updated->recovery_leaves.contains({0, 0}) && updated->recovery_leaves.at({0, 0}).test(11),
+        "the first unlock backs up observations accumulated while locked");
 }
 
 int main() {
