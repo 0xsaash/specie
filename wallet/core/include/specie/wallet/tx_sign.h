@@ -37,7 +37,9 @@ SignedTx sign_tx(const Tx& tx,
                  BindOnceSigner* signer,
                  // allow_reserve is true only for a sweep, which may consume the tree's reserve leaves;
                  // ordinary sends are refused there to avoid exhausting the address.
-                 bool allow_reserve = false);
+                 bool allow_reserve = false,
+                 // Runs after all input reservations commit and before the first signature.
+                 const std::function<void()>& on_reserved = {});
 
 }
 

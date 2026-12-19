@@ -54,7 +54,8 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
     const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
     const Msg& dig,
     const ReplayBlob& replay,
-    std::optional<uint32_t> sweep_change_index) {
+    std::optional<uint32_t> sweep_change_index,
+    const std::function<void()>& on_reserved) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   validate_replay(replay);
   if (addresses.size() != replay.inputs.size())
@@ -83,6 +84,8 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
   for (const auto& entry : paths)
     batch.emplace(entry.second, Binding{dig, replay});
   reserve(std::move(batch));
+  if (on_reserved)
+    on_reserved();
   std::vector<std::vector<uint8_t>> signatures;
   std::map<Path, size_t> signed_inputs;
   for (const auto& address : addresses) {

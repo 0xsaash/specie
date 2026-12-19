@@ -4,6 +4,7 @@
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_spend.hpp"
+#include "specie/wallet/specie_wallet.h"
 
 using namespace specie::walletd;
 
@@ -29,6 +30,28 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
   chain.funding.txs = {credit};
   original.tracker.process_block(chain.funding);
 
+  const auto salt = mksalt(28);
+  OwnerRoot recipient{};
+  recipient[0] = 0x99;
+  Hash invoice{};
+  Check(specie_commit(1'000'000, recipient.data(), salt.data(), invoice.data()) == SPECIE_SIG_VALID,
+        "derive the fixed invoice commitment");
+  UniValue payment(UniValue::VARR);
+  payment.push_back(encode_address(Network::Regtest, recipient));
+  payment.push_back(int64_t(1'000'000));
+  for (int i = 0; i < 4; ++i)
+    payment.push_back(NullUniValue);
+  payment.push_back(hex(std::vector<uint8_t>(salt.begin(), salt.end())));
+  original.ctx.signer->set_freshness([] { return false; });
+  std::string err;
+  (void)rpc.call(original.ctx, "send", payment, err);
+  Check(err.find("freshness gate") != std::string::npos && original.ctx.signer->size() == 0 &&
+            !original.ctx.paid_invoices.count(invoice) && original.ctx.used_coins.empty() && chain.broadcasts == 0,
+        "refusal before reservation leaves the invoice payable and the input available");
+  original.restart();
+  if (!original.ctx.signer)
+    return;
+
   // The key file is an ordinary file. Opening a child beneath it must fail even as root.
   original.ctx.used_path = (dir / "seed.enc" / "used.dat").string();
   Tx reserved;
@@ -36,9 +59,8 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
     reserved = tx;
     return node_digest(tx);
   };
-  std::string err;
-  Check(!original.pay(err) && err.find("atomic_file: open temp") != std::string::npos,
-        "the interrupted payment reports a storage failure");
+  (void)rpc.call(original.ctx, "send", payment, err);
+  Check(err.find("atomic_file: open temp") != std::string::npos, "the interrupted payment reports a storage failure");
   Check(chain.broadcasts == 0 && original.ctx.signer->size() == 1 && !sfs::exists(dir / "used.dat"),
         "the reservation reached disk before the freeze cache or a broadcast");
   if (reserved.inputs.size() != 1 || original.ctx.signer->size() != 1)
@@ -56,6 +78,7 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
   const auto& coin = reserved.inputs.front().coin;
   Check(!w.used_coins.count(coin.commitment) && coin_bound_in_replay(w, coin.commitment),
         "only the binding journal records the input reservation");
+  Check(w.paid_invoices.count(invoice), "the committed invoice remains reserved after restart");
   const auto before = w.signer->next_leaf_for(0, 0);
   Tx different = reserved;
   different.outputs.front().salt = mksalt(39);

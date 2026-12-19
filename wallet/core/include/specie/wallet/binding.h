@@ -156,13 +156,19 @@ public:
 
 private:
   // The transaction entry point derives the digest, addresses and replay data from the same transaction.
-  friend SignedTx sign_tx(const Tx&, KeyManager&, const std::function<Msg(const Tx&)>&, BindOnceSigner*, bool);
+  friend SignedTx sign_tx(const Tx&,
+                          KeyManager&,
+                          const std::function<Msg(const Tx&)>&,
+                          BindOnceSigner*,
+                          bool,
+                          const std::function<void()>&);
   // Select one leaf per address under one lock and freshness decision, returning signatures in input order.
   // Reserve leaves require a sweep to outputs owned by the supplied change address.
   std::vector<std::vector<uint8_t>> bind_inputs(const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
                                                 const Msg& dig,
                                                 const ReplayBlob& replay,
-                                                std::optional<uint32_t> sweep_change_index);
+                                                std::optional<uint32_t> sweep_change_index,
+                                                const std::function<void()>& on_reserved);
 
   void require_fresh() const;
   void reserve(std::map<Path, Binding> batch);

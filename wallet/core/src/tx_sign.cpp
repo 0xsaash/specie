@@ -14,7 +14,12 @@
 
 namespace specie::wallet {
 
-SignedTx sign_tx(const Tx& tx, KeyManager& km, const TxDigester& digest, BindOnceSigner* signer, bool allow_reserve) {
+SignedTx sign_tx(const Tx& tx,
+                 KeyManager& km,
+                 const TxDigester& digest,
+                 BindOnceSigner* signer,
+                 bool allow_reserve,
+                 const std::function<void()>& on_reserved) {
   for (const auto& out : tx.outputs)
     if (!canonical_word(out.owner) || !canonical_word(out.salt))
       throw std::invalid_argument("sign_tx: noncanonical output owner or salt");
@@ -55,7 +60,7 @@ SignedTx sign_tx(const Tx& tx, KeyManager& km, const TxDigester& digest, BindOnc
       throw AddressSweepOnly();
     sweep_change_index = target->second;
   }
-  st.sigs = signer->bind_inputs(addresses, dig, rb, sweep_change_index);
+  st.sigs = signer->bind_inputs(addresses, dig, rb, sweep_change_index, on_reserved);
   return st;
 }
 

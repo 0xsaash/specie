@@ -172,15 +172,19 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
   guard_inputs_no_pending_spend(w, tx);
   require_sign_freshness(w, tip);
 
-  if (kind == SpendKind::Payment)
-    record_paid_outputs(w, {tx.outputs.at(0)});
   if (kind == SpendKind::OwnerSweep) {
     w.km->commit_change_address();
     w.tracker->watch_owner(tx.outputs.at(0).owner);
   }
   SignedTx st;
   try {
-    st = sign_tx(tx, *w.km, w.digest, w.signer.get(), kind == SpendKind::OwnerSweep);
+    st = sign_tx(tx, *w.km, w.digest, w.signer.get(), kind == SpendKind::OwnerSweep, [&] {
+      for (const auto& input : tx.inputs)
+        w.used_coins.insert(input.coin.commitment);
+      if (kind == SpendKind::Payment)
+        record_paid_outputs(w, {tx.outputs.at(0)});
+      persist_used(w);
+    });
   } catch (const DisasterLeafReserved& e) {
     if (kind == SpendKind::OwnerSweep)
       throw JSONRPCError(RPC_WALLET_ERROR, e.what());
@@ -205,9 +209,6 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
     throw;
   }
 
-  for (const auto& in : tx.inputs)
-    w.used_coins.insert(in.coin.commitment);
-  persist_used(w);
   autosave_vault(w, true, true);
   const auto frozen = frozen_branches_of(w);
   for (const auto& input : tx.inputs) {
