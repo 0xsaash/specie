@@ -4,6 +4,7 @@
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
 #include "installation.hpp"
+#include "handoff_request.hpp"
 #include "specie/wallet/bip39.h"
 
 using namespace specie::walletd;
@@ -21,11 +22,13 @@ static UniValue prepare(Device& device, const std::string& phrase, std::string& 
 static void check_receiver(const sfs::path& base, Rpc& rpc) {
   const auto phrase = bip39_generate(128);
   const auto seed = bip39_to_seed(phrase);
+  constexpr uint32_t account = 0x102;
   FakeChain chain;
   auto open_context = [&](Device& d, const sfs::path& dir, const sfs::path& registry) {
     sfs::create_directories(dir / "keys");
     d.reopen("destination", dir, chain, rpc, "");
     d.ctx.installation_dir = registry;
+    d.ctx.account = account;
   };
   const auto dir = base / "destination";
   const auto registry = base / "registry";
@@ -37,6 +40,11 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
     Check(false, "prepare a fresh installation: " + error);
     return;
   }
+  if (!first["receiver_request"].isStr()) {
+    Check(false, "receiver preparation returns an authenticated request");
+    return;
+  }
+  const auto request = first["receiver_request"].get_str();
   const auto id = first["destination_id"].get_str();
   Check(id.size() == 32 && first["status"].get_str() == "awaiting_handoff" && !d.ctx.signer && !d.ctx.km &&
             sfs::exists(dir / "seed.enc") && !sfs::exists(dir / "keys/tree0"),
@@ -44,7 +52,9 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   Device restarted;
   open_context(restarted, dir, registry);
   const auto again = prepare(restarted, phrase, error);
-  Check(error.empty() && again.isObject() && again["destination_id"].get_str() == id,
+  Check(error.empty() && again.isObject() && again["destination_id"].get_str() == id &&
+            again["receiver_request"].isStr() && again["receiver_request"].get_str() == request &&
+            again["account"].getInt<int64_t>() == account,
         "a fresh process returns the original receiver");
   Check(!wallet_unlock(restarted.ctx, PASS, error) && error.starts_with("HANDOFF_AWAITING_ACTIVATION") &&
             !restarted.ctx.signer,
@@ -99,31 +109,56 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
             sfs::exists(restarted.ctx.seed_path),
         "retry after reserving the identity restores the same ticket and sealed phrase");
   Device source;
-  source.setup("original", base / "source", seed, chain, rpc, "");
+  source.setup("original", base / "source", seed, chain, rpc, "", account);
   source.ctx.installation_dir = base / "source-registry";
   if (!source.unlock()) {
     Check(false, "the original remains independently active");
     return;
   }
-  auto preview = [&](const std::string& destination) {
+  auto preview = [&](const std::string& destination, std::optional<std::string> supplied = std::nullopt) {
     UniValue params(UniValue::VARR);
     params.push_back(destination);
+    if (supplied)
+      params.push_back(*supplied);
     return rpc.call(source.ctx, "previewhandoff", params, error);
   };
   const auto source_id = source.ctx.installation_device->id;
   const auto source_backup = source.own_blob();
   const auto before = source.ctx.signer->next_leaf_for(0, 0);
+  const auto verified = preview(id, request);
+  Check(verified.isObject() && verified["receiver_verified"].isBool() && verified["receiver_verified"].get_bool() &&
+            verified["destination_id"].get_str() == id && verified["account"].getInt<int64_t>() == account,
+        "an authenticated request matches the receiver selected on the source");
+  std::string other_id = id;
+  other_id.front() = other_id.front() == 'a' ? 'b' : 'a';
+  Check(!preview(other_id, request).isObject() && error.find("HANDOFF_DESTINATION_INVALID") != std::string::npos,
+        "a valid receiver request cannot be used for a different selected destination");
+  auto changed = request;
+  changed.back() = changed.back() == '0' ? '1' : '0';
+  auto other_seed = seed;
+  other_seed[0] ^= 1;
+  for (const auto& invalid : {changed,
+                              request.substr(2),
+                              request + "00",
+                              std::string{},
+                              make_handoff_request(other_seed, Network::Regtest, account, id),
+                              make_handoff_request(seed, Network::Testnet, account, id),
+                              make_handoff_request(seed, Network::Regtest, account + 256, id)}) {
+    Check(!preview(id, invalid).isObject() && error.find("HANDOFF_DESTINATION_INVALID") != std::string::npos,
+          "an invalid or differently scoped receiver request is refused");
+  }
   Check(!preview(source_id).isObject() && error.find("HANDOFF_DESTINATION_INVALID") != std::string::npos,
         "a normal handoff requires a separate destination");
   const auto peer_dir = base / "second-account";
   sfs::create_directories(peer_dir / "keys");
   {
     auto peer = register_wallet_device(source.ctx.installation_dir, peer_dir / "keys", seed, Network::Regtest);
-    Check(!preview(id).isObject() && error.find("SIGNER_BUSY") != std::string::npos && source.ctx.signer,
+    Check(!preview(id, request).isObject() && error.find("SIGNER_BUSY") != std::string::npos && source.ctx.signer,
           "another open account on the seed prevents exclusive source inspection");
   }
   const auto review = preview(id);
-  Check(review.isObject() && review["source_id"].get_str() == source_id && review["destination_id"].get_str() == id &&
+  Check(review.isObject() && review["receiver_verified"].isBool() && !review["receiver_verified"].get_bool() &&
+            review["source_id"].get_str() == source_id && review["destination_id"].get_str() == id &&
             review["network"].get_str() == "regtest" && review["receive_addresses"].getInt<int64_t>() == 1 &&
             source.ctx.signer->next_leaf_for(0, 0) == before && source.own_blob() == source_backup,
         "an exclusive source preview leaves its backup and signing state untouched");

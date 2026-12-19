@@ -4,6 +4,7 @@
 #include "wallet_rpc_methods.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
+#include "handoff_request.hpp"
 #include "wallet_vault_store.hpp"
 #include "node_tx.hpp"
 #include <rpc/protocol.h>
@@ -98,14 +99,17 @@ UniValue inspect_address_floors(const WalletContext& w, const SigningJournalSnap
   }
   return out;
 }
-UniValue inspect_source(WalletContext& w, const std::string& destination) {
+UniValue inspect_source(WalletContext& w, const std::string& destination, const UniValue& request) {
   require_keys(w);
   if (!w.signer || !w.installation_device || !w.installation_device->primary || !w.installation_device->lease)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_REQUIRED: open the original primary signing installation");
-  if (destination.size() != 32 || destination.find_first_not_of("0123456789abcdef") != std::string::npos ||
-      destination == w.installation_device->id)
+  if (!valid_destination_id(destination) || destination == w.installation_device->id)
     throw JSONRPCError(RPC_INVALID_PARAMETER,
                        "HANDOFF_DESTINATION_INVALID: supply the separate receiver's destination ID");
+  if (!request.isNull() && (!request.isStr() || !verify_handoff_request(w, destination, request.get_str())))
+    throw JSONRPCError(
+        RPC_INVALID_PARAMETER,
+        "HANDOFF_DESTINATION_INVALID: receiver request does not match the selected destination, wallet account or network");
   if (has_restore_history_gap(w) || !w.vault_key_ready || !w.vault_replica_expected)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the original signing history is required");
   UniValue out(UniValue::VOBJ);
@@ -133,6 +137,7 @@ UniValue inspect_source(WalletContext& w, const std::string& destination) {
       out.pushKV("account", uint64_t(w.account));
       out.pushKV("source_id", w.installation_device->id);
       out.pushKV("destination_id", destination);
+      out.pushKV("receiver_verified", !request.isNull());
       out.pushKV("receive_addresses", uint64_t(w.km->allocated_roots(0).size()));
       out.pushKV("change_addresses", uint64_t(w.km->allocated_roots(1).size()));
       out.pushKV("address_floors", inspect_address_floors(w, journal));
@@ -155,7 +160,11 @@ RPCMethod previewhandoff() {
       "Review the source and destination of a planned normal signing handoff. The source checks seed-wide access for "
       "this call, its recorded signing grants and the saved cursor floors for all allocated addresses. It remains active. A preview grants no "
       "authority to the destination and cannot be used to activate it.",
-      {{"destination_id", RPCArg::Type::STR, RPCArg::Optional::NO, "destination ID returned by receiver preparation"}},
+      {{"destination_id", RPCArg::Type::STR, RPCArg::Optional::NO, "destination ID confirmed on the receiving device"},
+       {"receiver_request",
+        RPCArg::Type::STR_HEX,
+        RPCArg::Optional::OMITTED,
+        "authenticate the prepared receiver for this account and network"}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
@@ -163,6 +172,9 @@ RPCMethod previewhandoff() {
                  {RPCResult::Type::NUM, "account", "wallet account"},
                  {RPCResult::Type::STR, "source_id", "active source installation"},
                  {RPCResult::Type::STR, "destination_id", "operator-selected receiver"},
+                 {RPCResult::Type::BOOL,
+                  "receiver_verified",
+                  "a supplied request matched the selected destination, wallet account and network"},
                  {RPCResult::Type::NUM, "receive_addresses", "allocated receive addresses"},
                  {RPCResult::Type::NUM, "change_addresses", "allocated change addresses"},
                  {RPCResult::Type::ARR,
@@ -177,10 +189,10 @@ RPCMethod previewhandoff() {
                  {RPCResult::Type::NUM, "bound_leaves", "local leaf reservations including historical transactions"},
                  {RPCResult::Type::NUM, "frozen_branches", "known frozen branches"},
                  {RPCResult::Type::NUM, "frozen_addresses", "known individually frozen addresses"}}},
-      RPCExamples{HelpExampleCli("previewhandoff", "\"destination_id\"")},
+      RPCExamples{HelpExampleCli("previewhandoff", "\"destination_id\" \"receiver_request\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) {
         RpcTrace trace{req};
-        return inspect_source(EnsureWalletContext(req.context), req.params[0].get_str());
+        return inspect_source(EnsureWalletContext(req.context), req.params[0].get_str(), req.params[1]);
       }};
 }
 }

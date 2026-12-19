@@ -6,6 +6,7 @@
 #include "wallet_rpc_context.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_state_files.hpp"
+#include "handoff_request.hpp"
 #include "node_tx.hpp"
 #include <rpc/protocol.h>
 #include <rpc/request.h>
@@ -207,6 +208,8 @@ static UniValue prepare_receiver(WalletContext& w, const std::string& phrase, co
   UniValue result(UniValue::VOBJ);
   result.pushKV("status", "awaiting_handoff");
   result.pushKV("destination_id", id);
+  result.pushKV("account", uint64_t(w.account));
+  result.pushKV("receiver_request", make_handoff_request(seed, w.net, w.account, id));
   result.pushKV("network", std::string(node_chain_name(w.net)));
   return result;
 }
@@ -233,7 +236,7 @@ RPCMethod importmnemonic() {
        {"prepare_handoff",
         RPCArg::Type::BOOL,
         RPCArg::Optional::OMITTED,
-        "Prepare a locked receiving installation in a fresh wallet directory. Returns the destination ID. "
+        "Prepare a locked receiving installation in a fresh wallet directory. Returns the destination ID and scoped receiver request. "
         "Requires overwrite and sole_device to be false."}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
@@ -242,6 +245,8 @@ RPCMethod importmnemonic() {
                  {RPCResult::Type::STR, "address", true, "active address after ordinary import"},
                  {RPCResult::Type::STR, "status", true, "awaiting_handoff for a prepared receiver"},
                  {RPCResult::Type::STR, "destination_id", true, "prepared receiver ID"},
+                 {RPCResult::Type::NUM, "account", true, "prepared receiver account"},
+                 {RPCResult::Type::STR_HEX, "receiver_request", true, "authenticated request for source preview"},
                  {RPCResult::Type::STR, "network", true, "prepared receiver network"}}},
       RPCExamples{HelpExampleCli("importmnemonic", "\"word1 word2 … word24\" \"<passphrase>\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {

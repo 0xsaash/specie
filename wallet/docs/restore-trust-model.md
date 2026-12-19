@@ -185,11 +185,24 @@ specie-wallet-cli --named importmnemonic prepare_handoff=true
 ```
 
 The CLI prompts the operator for the phrase and a new local passphrase. Keep
-both out of agent prompts and command arguments. Record the returned network
-and `destination_id`. Repeating preparation in the same directory returns the
-same ID. The encrypted receiver stays locked across restart, including if its
-directory is copied. The source retains its authority at this stage. Keep the
-original until a complete handoff has been activated and checked on the receiver.
+both out of agent prompts and command arguments. The receiving daemon returns its network, account,
+`destination_id` and `receiver_request`. Repeating preparation in the same directory
+for the same account returns the same ID and request. The receiver stays locked
+across restart, including if its directory is copied.
+
+Confirm the destination ID directly on the receiving device. On the original
+wallet, preview the move using that ID and the request from preparation.
+
+```sh
+specie-wallet-cli previewhandoff "$destination_id" "$receiver_request"
+```
+
+Check the returned network, account, destination ID and `receiver_verified`.
+A value of `true` means the request authenticated under this wallet's seed
+and matched all three fields. An ID-only preview returns `false`. Anyone with
+the phrase can produce a request, so the operator's destination check matters.
+The original remains the signer during review. Keep it until the replacement
+has been activated and checked.
 
 ### Reviewing an evacuation batch
 
