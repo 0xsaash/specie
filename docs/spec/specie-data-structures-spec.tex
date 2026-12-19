@@ -366,6 +366,9 @@ $\mathit{txid}$ (Def.~\ref{def:digest}); changing only placement does not change
 An input signature authorizes $C_{\mathrm{in}}$, not its slot. If several live slots
 hold the same $C_{\mathrm{in}}$, the same unexpired signed transaction may consume any
 one of them, including in separate inclusions; it never authorizes different outputs.
+Because one signed spend can be replayed against each live twin until expiry, wallets
+MUST avoid creating duplicate live commitments and MUST spend or consolidate live twins
+together.
 \item[P7 (binding).] {\raggedright The \texttt{executionRoot} computation MUST include the recorded slots
 (\texttt{ExecRootMismatch}). Proof-path binding is specified in Def.~\ref{def:blockproof}.\par}
 \item[P8 (reorganization).] After a reorganization the producer MUST choose placement against
@@ -1867,8 +1870,12 @@ authorization, execution and bridge effects (reserves, nullifiers and foreign pr
 PoW against the declared target and cumulative work.
 
 Native validation remains required by Rule~\ref{rule:join}; aggregate verification
-does not establish ASERT, MTP-11 or $\mathit{payloadRoot}$ validity
-(Def.~\ref{def:asert}, Rule~\ref{rule:headervalid}, Def.~\ref{def:payload}).
+does not establish ASERT, MTP-11, future-time eligibility, body-size ceiling
+(\texttt{MAX\_PAYLOAD}, Rule~\ref{rule:bodysize}), or $\mathit{payloadRoot}$ validity
+(Def.~\ref{def:asert}, Rule~\ref{rule:headervalid}, Def.~\ref{def:payload}). In
+particular, wire-head \texttt{fee\_max} and \texttt{expiry\_height}, wire signature
+bytes, release batch-witness bytes and body availability rest on the native
+$\mathit{payloadRoot}$ check rather than on $\mathit{executionRoot}$.
 \end{remark}
 
 
@@ -2125,7 +2132,8 @@ $[459,587)$ & Constants/sigmas Merkle cap ($16$ hashes of $8$ elements) \\
 \bottomrule
 \end{tabular}
 \end{center}
-The pinned production key has $587$ public inputs (\path{conformance/mainnet/fold_vk.json});
+The pinned production key has $587$ public inputs (\path{conformance/mainnet/fold_vk.json};
+shared by testnet until mainnet genesis is cut);
 verifiers MUST enforce that count. The final digest and cap, in cap-index order, MUST
 equal those of the pinned verifying key, in addition to successful proof verification.
 The aggregate circuit binds the network pair to the network identified by
@@ -2266,7 +2274,8 @@ It does not replace native block validation or the registry, reserve and nullifi
 \paragraph{Designation.}
 {\raggedright
  Profile version $1$ fixes the source and dependency digests, Rust
-\texttt{nightly-2026-08-16} and the Linux x86-64 reference verifier.
+\texttt{nightly-2026-10-08} and the Linux x86-64 reference verifier
+(authoritative build commit and artifact digests live in \path{docs/spec/verifier-profile.json}).
 Release envelope version $\valEnvelopeVersion$ uses the serialized common data in
 \path{docs/spec/verifier-profile/release-common.bin}.
 The production inner FRI parameters are blowup $16$, $57$ queries and $16$ grinding bits;
@@ -2493,7 +2502,8 @@ the canonical algorithm and vectors are fixed by the normative artifact named th
 The verifier artifact and configuration are designated under \S\ref{sec:verifierprofile}.)\par}
 \item[{[10]}] Bitcoin Core, commit \texttt{\seqsplit{\valBTCConsensusPin}}.
 (Normative reference for Bitcoin-mainnet header, work and transaction-inclusion verification in
-Def.~\ref{def:btcanchor}; the network is pinned by genesis hash in that definition.)
+Def.~\ref{def:btcanchor}; the Bitcoin network is pinned by genesis hash in
+\path{docs/spec/bitcoin-anchor-profile.json}.)
 \item[{[11]}] {\raggedright The Specie Developers, \emph{Classical and Post-Quantum Soundness of the
 Specie Proof System}, \path{docs/papers/specie-soundness-analysis.pdf}.\par}
 \item[{[12]}] {\raggedright The Specie Developers, \emph{A verified algebraic model of block execution

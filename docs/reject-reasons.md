@@ -38,11 +38,11 @@ from this page.
 | `InputSlotConsumed` | AIR | An input slot is consumed at most once in a block. |
 | `OutputSlotOccupied` | AIR | An output slot is empty in the parent state and not written earlier in the block. |
 | `AmountOverflow` | AIR | Amount limbs are range checked. |
-| `BelowFloor` | AIR | Each output of a transaction with two or more outputs meets `FLOOR`. |
+| `BelowFloor` | AIR | Each output of a transaction with at least two outputs, and the single floating change output of a version 2 bridge lock, meets `FLOOR`. |
 | `CommitmentIsEmpty` | Hash assumption | An output commitment equal to the empty sentinel would require a Poseidon2 preimage. |
 | `BridgeLockInvalidOutputs` | VK shape | A version 2 lock has exactly one output. |
 | `BridgeRegisterInvalidOutputs` | VK shape | A version 3 registration has exactly one output. |
-| `BridgeLockAmountOutOfRange` | AIR | `F_FEE + FLOOR ≤ a_lock ≤ A_MAX`. |
+| `BridgeLockAmountOutOfRange` | AIR | `MIN_LOCK_AMOUNT ≤ a_lock ≤ A_MAX` (`21,084` units minimum). |
 | `BridgeLockUnregisteredChain` | AIR and fold | The lock's `chain_id` is in the registry. |
 | `BridgeLockReserveMismatch` | AIR and fold | The credit equals `a_lock` and updates only the selected reserve. |
 | `UnsupportedTxVersion` | VK shape and native | The decoder accepts versions 1–3; no other version has a valid operation shape. |
@@ -58,7 +58,7 @@ from this page.
 | Reason | Channel | Check |
 |---|---|---|
 | `None`, `TxInvalid` | — | Success, and the wrapper for a transaction reason. |
-| `CoinbaseWrongEmission` | AIR and native | The coinbase has 1 to `MAXCB` outputs, summing to `emission(height) + Σ security fees + F_FEE × release count`. |
+| `CoinbaseWrongEmission` | AIR and native | The coinbase has 1 to `MAXCB` outputs, summing to `emission(height) + Σ sec_fee + Σ release_fee`. |
 | `InputReusedInBlock` | AIR | Carried state roots prevent a second spend of the same slot. |
 | `CoinbaseBadSalt` | AIR | The salt is derived from the height and the coinbase output index. |
 | `BaseFeeWrong` | AIR and fold | The AIR derives the next base fee from the parent values, which the fold binds to carried state. |
@@ -73,20 +73,24 @@ from this page.
 
 ## Bridge release and registration
 
-Releases and registrations have their own error enums. A native error code does not by itself
-identify a proof constraint; verifying the release proof, binding its effect and updating state are
-separate checks.
+Production releases and registrations use separate error enums: the fold release screen and node
+C ABI (`ReleaseScreenVerdict` in `prover/fold/specie-fold/src/screen.rs`), node release admission
+(`node/src/mempool/release_admission.cpp`), and node connect (`bridge_release_gate.hpp`,
+`bridge_state.hpp`). A native error code does not by itself identify a proof constraint; verifying
+the release proof, binding its effect and updating state are separate checks.
 
 | Reason or check | Channel | Check |
 |---|---|---|
-| `BadProofOrVk`, `BadProof` | Proof verification and native | The proof and verifier key must verify under the registered profile. |
-| `PiUnbound`, `CoinMismatch`, `StaleAnchor` | Fold and native | The verified statement binds the release amount, destination, nullifier, chain, anchor and contract to the effect and the registered parameters. |
-| `WeakConfig`, `UnknownVk`, register `EnvelopeViolation` | Native | The verifier profile and registration envelope must be supported. |
-| `BelowFee` | Fold and native | `net ≥ FLOOR`; the gross release is `net + F_FEE`. |
-| `AmountRange`, `AboveMax` | AIR and native | The gross release amount fits the 32-bit amount domain. |
+| `ProofOrVkRejected`, `BadProofOrVk` | Proof verification and native | The batch-burn proof and verifier key must verify under the registered profile and fixed `canonical_common`. |
+| `PiUnbound` | Fold and native | The verified statement binds release amount, destination, nullifier, chain, anchor and contract to the effect and registered parameters. |
+| `ParamMismatch`, register `EnvelopeViolation` | AIR, fold and native | The registration envelope version (`ENVELOPE_VERSION_V1`) is pinned in-circuit (`chain_id_fold24.rs`, `bridge_block24.rs`) and checked by the fold screen and node. |
+| `Malformed`, `MixedChainId`, `DuplicateNullifierInBatch` | Native | Canonical batch framing, single chain per batch, and distinct nullifiers within a batch. |
+| `BelowFloor`, `BelowFee` | Fold and native | `net = gross − release_fee(gross, height) ≥ FLOOR`, where `release_fee = max(F_FEE, ⌊2 · r_bps · gross / 10^4⌋)`. |
+| `AmountRange` | AIR and native | The gross release amount fits the 32-bit amount domain (`≤ A_MAX`). |
 | `AmountLimitExceeded` | AIR and native | The gross release amount is at most `MAX_RELEASE_AMOUNT`. |
+| `BridgeProofsOverLimit` | AIR, fold and native | Total bridge operations per block (`n_v2 + n_v3 + n_rel`) are at most `MAX_BRIDGE_PROOFS` (`32`), across at most `MAX_RELEASE_BATCHES` (`4`) batch release proofs. |
 | `Unregistered`, `NotRegistered` | Fold and native | The release chain has a registry entry. |
-| `ReserveUnderflow` | AIR, fold and native | The prior reserve covers the gross debit, `net + F_FEE`. |
+| `StateRejected`, `ReserveUnderflow` | AIR, fold and native | The running reserve (after same-block registrations and locks) covers the gross debit `gross`. |
 | `ReplayedNullifier` | Fold and native | The nullifier is absent before insertion. |
 | register `Duplicate` | Fold and native | The new chain identifier is absent from the registry. |
 | register `FeeInsufficient` | AIR and native | Registration burns `REGISTRATION_FEE` on top of transaction fees. |

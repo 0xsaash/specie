@@ -20,11 +20,11 @@ its listed cases, not all inputs or whole-block validity.
 | `bridge_mint_kats` | `check_bridge_mint_kats.cpp` and `check_bridge_coin_kats.cpp`: nullifier, salt, released coin and materialization samples. |
 | `bridge_release_kats` | `check_bridge_release_kats.cpp`: release composition and roots. |
 | `coinbase_kats` | `check_coinbase_kats.cpp`: coinbase salt. |
-| `execution_kats` | `check_exec.cpp` plus `pq_w24_exec_digest_vs_circuit.rs`: operation digest and AIR public inputs. |
+| `execution_kats` | `check_exec.cpp` (hardcoded digest vectors via `execution_digest_postramp`/`execution_digest`) and `block_transition_tests.cpp` (production `BuildBlockOps` → `ComputeExecutionRoot` path against `execution_kats.json`); `pq_w24_exec_digest_vs_circuit.rs` compares native `exec_digest_12_txbound` against host-side `public_inputs_msgs_active` on a synthetic 3-op block (does not read the JSON or run AIR constraints). |
 | `fee_model_kats` | `check_fee_model_kats.cpp` plus wallet consumer: fee progression and arithmetic. The functional tests' specification model `spec_fee_model.py` checks itself against these vectors before use. |
 | `history_accumulator_kats` | `check_history_kats.cpp`: frontier, roots, receipts, and boundary append. |
 | `nullifier_kats` | `check_nullifier_kats.cpp`: indexed tree splice and roots. |
-| `occupancy_kats` | `check_occupancy_kats.cpp` plus `occupancy_equivalence.rs`: payload size, load, and AIR accumulators. `spec_fee_model.py` checks its occupancy against these vectors before use. |
+| `occupancy_kats` | `check_occupancy_kats.cpp` plus `occupancy_equivalence.rs`: payload size, load, and host-side `block_occupancy()` (not AIR trace constraints). `spec_fee_model.py` checks its occupancy against these vectors before use. |
 | `payload_kats` | `check_payload.cpp`: body leaves and RFC-6962 root. |
 | `placement_kats` | `check_placement_kats.cpp`: placed ledger roots and named rejects. |
 | `registration_kats` | `check_registration_kats.cpp`: envelope, roots, and rejects. |

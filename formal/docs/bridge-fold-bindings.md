@@ -7,8 +7,10 @@ the test markers is missing from `prover/fold/specie-fold/tests`.
 
 ## Release
 
-Lean: [`Specie.Block.BridgeReleaseSeam`](../Specie/Block/BridgeReleaseSeam.lean). The gross reserve
-debit is `gross = net + F_FEE`.
+Lean: [`Specie.Block.BridgeReleaseSeam`](../Specie/Block/BridgeReleaseSeam.lean). The reserve is
+debited by the gross release amount, with
+`net = gross − release_fee(height, gross)` and
+`release_fee(height, gross) = max(F_FEE, ⌊2 · sec_bps(height) · gross / 10^4⌋)`.
 
 | Condition | Production check | Test or extraction |
 |---|---|---|
@@ -21,7 +23,7 @@ debit is `gross = net + F_FEE`.
 | `amount_bound` | burn amount = gross | `release_bridged_effect_binding` |
 | `anchor_bound` | burn anchor = registered anchor | `release_bridged_effect_binding` |
 | `contract_bound` | burn contract = registered contract | `release_bridged_effect_binding` |
-| gross carry | `gross = net + F_FEE` across the 16-bit limb boundary | `release_bridged_component`, carry case (`net = 65535`, `gross = 65537`) |
+| gross carry | `gross = net + release_fee` across the 16-bit limb boundary (at the `F_FEE` floor leg) | `release_bridged_component`, carry case (`net = 65535`, `gross = 65537`, legacy flat-`F_FEE` leg) |
 
 The debit AIR caps gross at `MAX_RELEASE_AMOUNT`; the Lean model states the larger bound `A_MAX`.
 Replay is prevented by the nullifier insertion, not by `NodeReleaseValidFull`.

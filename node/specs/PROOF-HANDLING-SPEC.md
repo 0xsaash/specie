@@ -42,9 +42,10 @@ Reorg coverage is transient, not retained state:
 > Base case (genesis ramp). The gate passes unconditionally when `N ≤ AGG_LAG`: the required height is
 > clamped at `0`, and genesis needs no proof because it is the anchor every aggregate binds to. Without this
 > clause no block could connect before the first aggregate exists, and no aggregate can be folded without
-> connected blocks. D2's IBD exemption does not cover this case. Implementations MUST short-circuit before
-> computing the floor, so the floor is `≥ 1` wherever the coverage comparison runs and `none` never satisfies
-> the gate against a non-positive bound.
+> connected blocks. There is no IBD activation exemption (see §D2): implementations MUST enforce the gate on
+> every block with `N > AGG_LAG`, and MUST short-circuit `N ≤ AGG_LAG` before computing the floor so the
+> floor is `≥ 1` wherever the coverage comparison runs and `none` never satisfies the gate against a
+> non-positive bound.
 
 > The gate is stated via `coverage(X)` because an `agg_active` at or below the fork point is on the shared
 > prefix and therefore on the target branch too, so it can cover target blocks with no `ACQUIRING` object at
@@ -454,16 +455,14 @@ to D2 requires revisiting this number.
 
 **D1 — gate rule: floor.** A block at `N` connects on any aggregate at height `≥ N − AGG_LAG` on its branch.
 
-**D2 — IBD scope: tip-only.** A syncing node needs exactly one proof, the newest.
+**D2 — IBD fetch policy: tip-only.** A syncing node fetches only the newest aggregate rather than one proof
+per historical block.
 
-> Switch criterion: the gate is enforced once out of initial sync (`IsInitialBlockDownload`), and always for
-> any block at a height above the best-known header, regardless of that signal. D2 does not replace §1's base
-> case: on a fresh chain every block is above the best-known header, so this exemption does not apply during
-> bootstrap.
->
-> An inexact criterion is safe because the fold is IVC: a node that re-executed history ungated still cannot
-> extend without coverage, and the first aggregate it adopts attests `0..k`, covering everything it validated
-> without a proof (comparable to `assumevalid`, with a proof as the anchor).
+> D2 governs aggregate fetching, not the coverage gate. Consistent with `rule:aggproof` and
+> `NodeContext::AggproofVerdict`, there is no IBD exemption to the activation gate: every block at
+> `N > AGG_LAG` requires a verified covering aggregate on its branch before it connects. Because the fold is
+> IVC, adopting a single verified aggregate for height `k` covers `0..k`, so fetching only the tip aggregate
+> satisfies the gate for the entire synced prefix without backfilling intermediate proofs.
 
 **D3 — backfill: none.** No ordinary node retains historical aggregates `agg(H)`, and re-folding is O(chain):
 a node can audit itself but cannot attest a past height to a third party. Point-in-time attestation, if
