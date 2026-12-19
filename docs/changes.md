@@ -1,8 +1,9 @@
 # Making a change
 
 Run these on Linux, from a clean tree, with the change committed. Each writes its logs and a
-`summary.txt` under `release-evidence/` and stops at the first failure. A change is done when its
-command passes.
+`summary.txt` under `release-evidence/` and stops at the first failure, except `circuit.sh finish`:
+once its snapshot is built, it runs every check and lists all the failures together. A change is
+done when its command passes.
 
 | Change | Command | Time |
 | --- | --- | --- |

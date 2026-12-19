@@ -13,10 +13,12 @@
 # finish starts from a clean tree with that commit. It builds and exports the verifier snapshot,
 #        replays the C-ABI acceptance cases, refreshes the snapshot files, regenerates the prover
 #        pin, then runs GATE_TIER=fast ci/gate.sh, ci/spec_lint.sh, ci/check_generators_runnable.sh
-#        and ci/rebake_land.sh --check. Afterwards: commit the snapshot it wrote.
+#        and ci/rebake_land.sh --check. These four checks all run even if one fails, and the
+#        prover gate runs with GATE_KEEP_GOING=1, so one run lists every failing check.
+#        Afterwards: commit the snapshot it wrote.
 #
 # Each run writes its logs and summary.txt to CIRCUIT_OUT (default release-evidence/circuit.<commit>-<phase>/)
-# and stops at the first failing step. Pre-launch checks are not run here: see ci/prelaunch.sh.
+# and stops at the first failing build step. Pre-launch checks are not run here: see ci/prelaunch.sh.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 
@@ -49,6 +51,10 @@ SUMMARY="$OUT/summary.txt"
 } > "$SUMMARY"
 
 # step NAME COMMAND...: run, log to $OUT/NAME.log, record the result, stop on failure.
+# check NAME COMMAND...: the same, but a failure is recorded and the run goes on; the run then
+# fails at the end, after every check has reported.
+CHECKS_FAILED=()
+check() { STEP_KEEP_GOING=1 step "$@"; }
 step() {
   local name=$1; shift
   local t0=$(date +%s)
@@ -61,6 +67,7 @@ step() {
   else
     printf 'FAIL  %-16s %6ss  rc=%s  log: %s\n' "$name" "$secs" "$rc" "$OUT/$name.log" | tee -a "$SUMMARY"
     tail -25 "$OUT/$name.log" | sed 's/^/    /'
+    if [ "${STEP_KEEP_GOING:-0}" = 1 ]; then CHECKS_FAILED+=("$name"); return 0; fi
     echo "stopped at $name" >> "$SUMMARY"
     exit 1
   fi
@@ -101,10 +108,14 @@ step snapshot-export export_snapshot
 step cabi-replay replay_acceptance
 step snapshot-refresh python3 docs/spec/tools/refresh_verifier_profile.py "$EXPORT"
 step prover-pin bash ci/prover_pin.sh --regen
-step fast-gate env GATE_TIER=fast bash ci/gate.sh
-step spec-lint bash ci/spec_lint.sh
-step generators bash ci/check_generators_runnable.sh
-step land-check bash ci/rebake_land.sh --check
+check fast-gate env GATE_TIER=fast GATE_KEEP_GOING=1 bash ci/gate.sh
+check spec-lint bash ci/spec_lint.sh
+check generators bash ci/check_generators_runnable.sh
+check land-check bash ci/rebake_land.sh --check
+if [ "${#CHECKS_FAILED[@]}" -gt 0 ]; then
+  echo "failed checks: ${CHECKS_FAILED[*]}" | tee -a "$SUMMARY"
+  exit 1
+fi
 {
   echo ""
   echo "DONE. Commit the snapshot and pin it wrote:"

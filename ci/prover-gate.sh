@@ -9,6 +9,26 @@
 # a proof partition of the full tier. Options: --preflight (static only), --proof-plan (list tasks).
 # Node make targets are .PHONY and write to distinct paths, so parallel builds do not race.
 set -euo pipefail
+# GATE_KEEP_GOING=1 (ci/circuit.sh finish sets it): a failing check is recorded with its stage and the
+# gate carries on, so one run lists every failure. The gate still exits non-zero at the end.
+GATE_FAILURES=()
+_stage_name=start
+if [ "${GATE_KEEP_GOING:-0}" = 1 ]; then
+  set +e -E
+  trap '[ -n "${FUNCNAME[0]:-}" ] || GATE_FAILURES+=("$_stage_name: $BASH_COMMAND")' ERR
+fi
+# check_failed: the check just reported has failed. Stop, or under GATE_KEEP_GOING=1 record it and go on.
+check_failed() {
+  [ "${GATE_KEEP_GOING:-0}" = 1 ] || exit 1
+  GATE_FAILURES+=("$_stage_name: see the output above")
+}
+# report_failures: under GATE_KEEP_GOING=1, list every recorded failure and exit non-zero.
+report_failures() {
+  [ "${#GATE_FAILURES[@]}" -eq 0 ] && return 0
+  echo "prover gate: FAILED - ${#GATE_FAILURES[@]} check(s):"
+  printf '  - %s\n' "${GATE_FAILURES[@]}"
+  exit 1
+}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
 
@@ -85,7 +105,7 @@ _t0=$(date +%s); _last=$_t0
 stage() {
   local now; now=$(date +%s)
   [ "$_last" = "$_t0" ] || printf '    (%ss)\n' "$((now-_last))"
-  _last=$now; echo "=== $1 ==="
+  _last=$now; _stage_name=$1; echo "=== $1 ==="
 }
 trap 'printf "\n  total: %ss (tier=%s)\n" "$(( $(date +%s) - _t0 ))" "$TIER"; rm -rf "$GATE_TMPDIR"' EXIT
 
@@ -178,11 +198,12 @@ run_cargo_tests() {
   local dir="$1"; shift
   local log
   log="$(mktemp "$GATE_TMPDIR/cargo-step.XXXXXX")"
-  local rc=0
+  local rc=0 errexit=0
+  case $- in *e*) errexit=1 ;; esac
   set +e
   ( cd "$dir" && "$@" ) 2>&1 | tee "$log" >&2
   rc=${PIPESTATUS[0]}
-  set -e
+  [ "$errexit" = 0 ] || set -e
   local summaries
   summaries="$(grep -E '^test result:' "$log" || true)"
   if [ "$rc" -ne 0 ] || [ -z "$summaries" ]; then
@@ -272,9 +293,10 @@ run_cargo_tests "$ROOT/prover/fold/specie-fold" env SPECIE_ACCEPT_EXPORT_OUT="$G
 if ! cmp -s "$GATE_TMPDIR/accept_vectors.json" "$ROOT/formal/kat/accept_vectors.json"; then
   echo "FAILED: lean_accept_export did not reproduce formal/kat/accept_vectors.json (or did not run)."
   echo "        Regenerate from production and commit the vector plus AcceptKat.lean."
-  exit 1
+  check_failed
 fi
 python3 "$ROOT/formal/kat/gen_acceptkat.py" --check
+report_failures
 if [ "$PREFLIGHT_ONLY" = 1 ]; then
   echo "prover_preflight: PASS $(git -C "$ROOT" rev-parse HEAD)"
   exit 0
@@ -315,12 +337,12 @@ if [ "$TIER" = full ]; then
     PACKED_LOG="$GATE_TMPDIR/poseidon2_packed.$SIMD_NAME.log"
     if ! ( cd "$ROOT/prover/validity" && RUSTFLAGS="$SIMD_FLAGS" CARGO_TARGET_DIR="$ROOT/prover/validity/target/simd-$SIMD_NAME" cargo test --release --features "$SIMD_FEATURES" --test poseidon2_packed -- --nocapture ) > "$PACKED_LOG" 2>&1; then
       cat "$PACKED_LOG"
-      exit 1
+      check_failed
     fi
     grep -Eq "^packed lanes $SIMD_LANES\$" "$PACKED_LOG" && grep -Eq '^test result: ok\. 1 passed;' "$PACKED_LOG" || {
       cat "$PACKED_LOG"
       echo "poseidon2_packed [$SIMD_NAME]: expected one passing test at $SIMD_LANES lanes" >&2
-      exit 1
+      check_failed
     }
     echo "  ok   poseidon2_packed [$SIMD_NAME]: $SIMD_LANES lanes equal scalar"
   done
@@ -330,12 +352,12 @@ if [ "$TIER" = full ]; then
   VK_PIN_LOG="$GATE_TMPDIR/fold_vk_pin.log"
   if ! ( cd "$ROOT/prover/fold" && cargo test --release --test fold_vk_pin -- --ignored --nocapture ) > "$VK_PIN_LOG" 2>&1; then
     cat "$VK_PIN_LOG"
-    exit 1
+    check_failed
   fi
   cat "$VK_PIN_LOG"
   grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$VK_PIN_LOG" || {
     echo "fold_vk_pin: expected both production circuits to be checked" >&2
-    exit 1
+    check_failed
   }
   VK_PIN_OK=1
 fi
@@ -428,7 +450,7 @@ if ! run_cargo_tests "$ROOT/prover/fold/specie-fold" \
     env POISON_MEM_KB="${POISON_MEM_KB:-134217728}" POISON_STDERR="$poison_worker_stderr" \
     cargo test --release --test fold_poison_pill_fuzz poison_pill_fuzz_block_seam -- --ignored --show-output; then
   [ ! -f "$poison_worker_stderr" ] || cat "$poison_worker_stderr" >&2
-  exit 1
+  check_failed
 fi
 
 fi
@@ -495,6 +517,7 @@ par_tests "$ROOT/prover/fold/specie-fold" \
 unset SPECIE_FOLD_CACHE_DIR
 proof_partition_done
 fi
+report_failures
 if [ "$PROOF_PLAN_ONLY" = 1 ]; then
   echo "prover_shard: PLAN $SHARD_LABEL $HEAD (no tests executed)"
   exit 0
@@ -527,17 +550,17 @@ stage "consensus differential: C++ authority <-> Rust reference"
 DUMP_LOG="$GATE_TMPDIR/dumpcorpus.log"
 if ! ( cd "$ROOT/prover/validity" && SPECIE_DIFF_CORPUS_OUT="$GATE_TMPDIR/differential_corpus.txt" cargo test --release --test consensus_differential differential_dump_corpus -- --ignored --nocapture > "$DUMP_LOG" 2>&1 ); then
   cat "$DUMP_LOG"
-  exit 1
+  check_failed
 fi
 cat "$DUMP_LOG"
 grep -q "wrote differential corpus" "$DUMP_LOG" || {
   echo "  FAIL: differential_dump_corpus did not regenerate the corpus (no 'wrote' line)"
-  exit 1
+  check_failed
 }
 if ! cmp -s "$GATE_TMPDIR/differential_corpus.txt" "$ROOT/node/test/fixtures/differential_corpus.txt"; then
   diff -u "$ROOT/node/test/fixtures/differential_corpus.txt" "$GATE_TMPDIR/differential_corpus.txt" || true
   echo "  FAIL: committed differential corpus is stale"
-  exit 1
+  check_failed
 fi
 ( cd "$ROOT/node/consensus" && make -j"$J" check-differential 2>&1 | tee >(cat >&2) | grep -E "====|rror|not found|No such|Segmentation" )
 ( cd "$ROOT/node/consensus" && make -j"$J" check-differential-abi 2>&1 | tee >(cat >&2) | grep -E "====|rror|not found|No such|Segmentation" )
@@ -545,16 +568,16 @@ fi
 CAPLOG="$GATE_TMPDIR/capvectors.log"
 if ! ( cd "$ROOT/prover/validity" && SPECIE_CAPACITY_VECTORS_OUT="$GATE_TMPDIR/capacity_class_vectors.txt" cargo test --release --test capacity_class_vectors -- --ignored dump_capacity_vectors --nocapture ) > "$CAPLOG" 2>&1; then
   cat "$CAPLOG"
-  exit 1
+  check_failed
 fi
 grep -q "wrote capacity vectors" "$CAPLOG" || {
   echo "  FAIL: dump_capacity_vectors did not regenerate the vectors (no 'wrote' line)"
-  exit 1
+  check_failed
 }
 if ! cmp -s "$GATE_TMPDIR/capacity_class_vectors.txt" "$ROOT/node/test/fixtures/capacity_class_vectors.txt"; then
   diff -u "$ROOT/node/test/fixtures/capacity_class_vectors.txt" "$GATE_TMPDIR/capacity_class_vectors.txt" | head -20 || true
   echo "  FAIL: committed capacity vectors are stale against state_machine.rs"
-  exit 1
+  check_failed
 fi
 ( cd "$ROOT/node/consensus" && make -j"$J" check-capacity-differential 2>&1 | tee >(cat >&2) | grep -E "====|rror|not found" )
 
@@ -567,6 +590,7 @@ else
   echo "  (fast tier: #[ignore]d soundness guards skipped; run GATE_TIER=full before a release)"
 fi
 
+report_failures
 if [ "$FAST_PHASE" = all ]; then
 green "JOINT GATE GREEN — C++/Rust/AIR differentials and classified KATs passed on this tree."
 echo "       SCOPE: this is a PASSING-VECTOR result on this tree, not a domain proof. Cross-repo independence"
@@ -576,17 +600,18 @@ echo "       adoption, no node ASERT, no node parse-boundary)."
 fi
 fi
 if [ "$TIER" = full ] && { [ "$SHARD" = all ] || [ "$SHARD" = base ]; }; then
-  [ "$VK_PIN_OK" = 1 ] || { echo "fold_vk_pin: missing successful production pin check" >&2; exit 1; }
+  [ "$VK_PIN_OK" = 1 ] || { echo "fold_vk_pin: missing successful production pin check" >&2; check_failed; }
   echo "fold_vk_pin: PASS 2/2 production circuits and metadata"
 fi
 if [ "$TIER" = full ] && [ "${GATE_HEAVY:-0}" = 1 ] && { [ "$SHARD" = all ] || [ "$SHARD" = fold ]; }; then
-  [ "$FOLD_HEAVY_OK" = 1 ] || { echo "fold_heavy: missing successful acceptance run" >&2; exit 1; }
+  [ "$FOLD_HEAVY_OK" = 1 ] || { echo "fold_heavy: missing successful acceptance run" >&2; check_failed; }
   if [ "$PARTS" = 1 ]; then
     echo "fold_heavy: PASS 2/2 serial acceptance binaries"
   else
     echo "fold_heavy: PASS assigned partition $PART/$PARTS"
   fi
 fi
+report_failures
 if [ "$SHARD" != all ]; then
   echo "prover_shard: PASS $SHARD_LABEL $HEAD"
 fi
@@ -594,3 +619,4 @@ fi
 if [ "$FAST_PHASE" != all ]; then
   echo "prover_phase: PASS $FAST_PHASE $HEAD"
 fi
+report_failures

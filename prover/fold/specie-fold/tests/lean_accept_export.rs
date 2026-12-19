@@ -126,14 +126,24 @@ fn export_release_accept_vectors_for_the_lean_comparison() {
     assert_eq!(v, ReleaseScreenVerdict::PiUnbound, "a redirected destination must not bind");
     push("altered destination", &redirect, v, String::new());
 
-    let mut tampered = wire.clone();
-    let pl = tampered.proof_bytes.len();
-    tampered.proof_bytes[pl * 3 / 4] ^= 0x01;
-    let v = run(&release, &tampered, &reg_vk_commit, &reg_burn_contract, &reg_anchor);
-    assert!(
-        matches!(v, ReleaseScreenVerdict::ProofOrVkRejected | ReleaseScreenVerdict::Malformed),
-        "a tampered proof must be refused at the verification or the parse, got {v:?}"
-    );
+    // The proof bytes differ between runs (proof-of-work grinding is parallel), so a fixed offset can
+    // land on encoding structure (Malformed) or on proof data (ProofOrVkRejected). Every flip must be
+    // refused; the recorded case is the first flip from 3/4 of the proof that still parses, so the
+    // vector is the same on every run.
+    let pl = wire.proof_bytes.len();
+    let v = (pl * 3 / 4..pl)
+        .map(|at| {
+            let mut tampered = wire.clone();
+            tampered.proof_bytes[at] ^= 0x01;
+            let v = run(&release, &tampered, &reg_vk_commit, &reg_burn_contract, &reg_anchor);
+            assert!(
+                matches!(v, ReleaseScreenVerdict::ProofOrVkRejected | ReleaseScreenVerdict::Malformed),
+                "a tampered proof (byte {at}) must be refused at the verification or the parse, got {v:?}"
+            );
+            v
+        })
+        .find(|v| *v == ReleaseScreenVerdict::ProofOrVkRejected)
+        .expect("some single-byte flip in the last quarter of the proof must parse and fail verification");
     push("altered witness (one proof byte flipped)", &release, v, String::new());
 
     let mut wrong_params = wire.clone();
