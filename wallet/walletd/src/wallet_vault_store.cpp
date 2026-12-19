@@ -42,6 +42,9 @@ static std::string vault_checkpoint_issue(const WalletContext& w, const VaultCon
   const auto& writer = *content.writer;
   if (writer.device_id == w.device_id)
     return "This device wrote the vault.";
+  for (const auto branch : {0u, 1u})
+    if (effective_ranges(content.ranges, writer.device_id, branch).empty())
+      return "Vault writer has no effective signing grant on both branches.";
   if (writer.sequence <= last_sequence(w, writer.device_id))
     return "Vault writer sequence has already been seen or superseded.";
   try {
@@ -62,7 +65,12 @@ static std::string vault_checkpoint_issue(const WalletContext& w, const VaultCon
   return {};
 }
 
+static void require_vault_writer(const WalletContext& w) {
+  if (w.signer && w.signer->recovery_destination())
+    throw std::runtime_error("RECOVERY_ONLY: a recovery wallet cannot write a signing replica");
+}
 std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& content) {
+  require_vault_writer(w);
   auto journal = w.signer->journal_snapshot();
   content.bindings = std::move(journal.bindings);
   content.recovery_leaves = std::move(journal.recovery_leaves);
@@ -293,6 +301,7 @@ void select_vault_directory(WalletContext& w, const std::string& dir) {
 }
 
 void autosave_vault(WalletContext& w, bool checkpoint, bool required) {
+  require_vault_writer(w);
   if (!w.signer || !w.vault_key_ready || w.vault_path.empty()) {
     if (required)
       throw std::runtime_error("signing-range replica unavailable");

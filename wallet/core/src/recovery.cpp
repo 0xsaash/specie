@@ -96,10 +96,11 @@ RecoveryResult recover(const Bip39Seed& seed,
   for (uint32_t account : accounts) {
     for (uint32_t change = 0; change <= 1; change++) {
       int gap = 0;
-      for (uint32_t index = 0; gap < gap_limit; index++) {
+      for (uint32_t index = 0; gap < gap_limit || (excluded_destination && index < RECOVERY_DESTINATION_PROBE);
+           index++) {
         OwnerRoot owner = derive_owner(seed, account, change, index);
         if (excluded_destination && owner == *excluded_destination)
-          throw std::runtime_error("RECOVERY_DESTINATION_OWNED: the destination belongs to the recovered seed");
+          throw RecoveryDestinationOwned({account, change, index});
         auto outs = chain.received_by(owner);
         bool touched = !outs.empty() || chain.ever_signed(owner);
         if (const auto hi = chain.highest_leaf_used(owner)) {
@@ -116,6 +117,7 @@ RecoveryResult recover(const Bip39Seed& seed,
         }
 
         gap = 0;
+        r.touched_roots.emplace(FenceKey{account, change, index}, owner);
         auto key = std::make_pair(account, change);
         auto it = r.highest_index.find(key);
         if (it == r.highest_index.end() || index > it->second)

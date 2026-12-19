@@ -132,7 +132,8 @@ public:
   // Runs the gap-limit seed-only recovery scan for this account against a chain view.
   RecoveryResult recover_against(const RecoveryChainView& chain,
                                  uint32_t coinbase_maturity = 128,
-                                 int gap_limit = 1) const;
+                                 int gap_limit = 1,
+                                 const OwnerRoot* excluded_destination = nullptr) const;
   // Records recovered roots and advances the active pointers past them.
   void adopt_recovered(const RecoveryResult& r);
 

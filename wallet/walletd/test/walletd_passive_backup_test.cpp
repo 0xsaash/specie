@@ -43,9 +43,9 @@ int main() {
 
   const auto owner = writer.ctx.km->active_receive_address();
   const auto second_owner = writer.ctx.km->generate(1);
-  const WOutput first{50'000'000, owner, mksalt(1)};
-  const WOutput second{50'000'000, owner, mksalt(2)};
-  const WOutput untouched{50'000'000, second_owner, mksalt(3)};
+  const WOutput first{50'000'000, owner, mksalt(1), 0};
+  const WOutput second{50'000'000, owner, mksalt(2), 1};
+  const WOutput untouched{50'000'000, second_owner, mksalt(3), 2};
   WTx credit;
   credit.outputs = {first, second, untouched};
   chain.funding.height = 5;

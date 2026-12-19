@@ -8,6 +8,16 @@
 namespace specie::walletd {
 using namespace installation;
 namespace {
+constexpr std::string_view missing_recovery =
+    "RECOVERY_INSTALLATION_REQUIRED: this recovery wallet needs its original installation record";
+
+std::set<uint32_t> destination_accounts(const InstallationRecord& record, uint32_t account) {
+  std::set<uint32_t> accounts{0, account};
+  for (const auto& entry : record.accounts)
+    accounts.insert(entry.first);
+  return accounts;
+}
+
 SigningAccount recovery_account(uint32_t account, const std::array<uint8_t, 32>& location) {
   SigningAccount scope{account, {}};
   std::copy_n(location.begin(), scope.second.size(), scope.second.begin());
@@ -71,13 +81,20 @@ void installation::identify_recovery_source(InstallationRecord& record,
   record.accounts = {retired};
 }
 
+std::set<uint32_t> recovery_probe_accounts(const fs::path& directory, const Bip39Seed& seed, uint32_t account) {
+  const auto seed_for = installation_seed(seed);
+  return destination_accounts(read_installation_record(installation_record_path(directory, seed_for), seed_for),
+                              account);
+}
+
 void prepare_disaster_recovery(const fs::path& directory,
                                const fs::path& keys,
                                const Bip39Seed& seed,
                                Network network,
                                uint32_t account,
                                const OwnerRoot& destination,
-                               bool fresh) {
+                               bool fresh,
+                               const std::set<uint32_t>& examined_accounts) {
   if (!canonical_word(destination))
     throw std::invalid_argument("invalid recovery destination");
   DirectoryLock lock(directory);
@@ -86,7 +103,9 @@ void prepare_disaster_recovery(const fs::path& directory,
   const auto ticket = read_ticket(keys, seed_for, network);
   if (ticket && (*ticket)[1] != recovery_ticket)
     throw std::runtime_error("RECOVERY_INSTALLATION_IN_USE: this wallet already has a device identity");
-  auto record = network_record(directory, network, seed_for, fresh && !ticket);
+  auto record = network_record(directory, network, seed_for, fresh && !ticket, missing_recovery);
+  if (destination_accounts(record, account) != examined_accounts)
+    throw std::runtime_error("RECOVERY_ACCOUNTS_CHANGED: retry the destination check against the current accounts");
   const auto here = placement(keys.parent_path(), record.data);
   const auto scope = recovery_account(account, here);
   const auto expected = recovery_ticket_bytes(network, here, scope);
@@ -128,7 +147,7 @@ SigningIdentity open_disaster_recovery(const fs::path& directory,
   DirectoryLock lock(directory);
   require_separate_installation(directory, keys);
   const auto seed_for = installation_seed(seed);
-  const auto record = network_record(directory, network, seed_for, false);
+  const auto record = network_record(directory, network, seed_for, false, missing_recovery);
   if (record.data[1] == Retired)
     throw std::runtime_error("HANDOFF_SOURCE_RETIRED: the recovery installation permanently transferred authority");
   const auto destination = destination_of(record);

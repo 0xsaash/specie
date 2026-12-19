@@ -27,6 +27,27 @@ struct PaymentChain : FakeChain {
   }
 };
 
+static void check_slot_zero(const KeyManager& km, ReplayReservation payment, Coin coin) {
+  const auto id = coin.commitment;
+  payment.binding.replay.inputs = {id};
+  payment.binding.input_slots = {0};
+  coin.slot.reset();
+  std::map<Hash, std::vector<Coin>> observed{{id, {coin}}};
+  auto resolve = [&] { return resolve_replay_inputs(km, payment, observed); };
+  Check(!resolve(), "an unplaced coin cannot satisfy a slot-zero reservation");
+  coin.slot = 0;
+  observed[id].push_back(coin);
+  const auto placed = resolve();
+  Check(placed && placed->size() == 1 && placed->front().coin.slot == 0,
+        "an unplaced twin leaves the actual slot-zero coin unambiguous");
+  observed[id].push_back(coin);
+  Check(!resolve(), "two candidates for the same commitment and slot are ambiguous");
+  observed[id].pop_back();
+  payment.binding.replay.inputs.push_back(id);
+  payment.binding.input_slots.push_back(0);
+  Check(!resolve(), "two inputs cannot claim the same slot");
+}
+
 static void check_journal_replay(const sfs::path& base, Rpc& rpc) {
   PaymentChain chain;
   Bip39Seed seed{};
@@ -122,6 +143,20 @@ static void check_journal_replay(const sfs::path& base, Rpc& rpc) {
     Check(reopened.ctx.signer->bindings() == reserved && reopened.ctx.signer->next_leaf_for(0, 0) == receive_floor &&
               reopened.ctx.signer->next_leaf_for(1, 0) == change_floor,
           label + ": replay preserves every reservation and both signing cursors");
+    if (exact) {
+      // An existing receipt must not disguise a premature invoice write during failed reconstruction.
+      prune_wire(reopened.ctx, txid);
+      reopened.ctx.paid_invoices.clear();
+      sfs::remove(reopened.ctx.invoices_path);
+      reopened.ctx.signer->freeze_conflicts({}, {{1, 0}});
+      const auto failed = rpc.call(reopened.ctx, "rebroadcast", by_id, err);
+      Check(failed.isNull() && err.find("could not reconstruct") != std::string::npos &&
+                reopened.ctx.paid_invoices.empty() && !sfs::exists(reopened.ctx.invoices_path),
+            label + ": failure on the second owner records no paid outputs");
+      persist_wire(reopened.ctx, txid, original_wire);
+      Check(!outbound_payment_statuses(reopened.ctx, tip, std::nullopt).at(txid).resendable,
+            label + ": a cached wire from a frozen owner is not advertised for replay");
+    }
     reopened.lock();
   };
 
@@ -156,7 +191,7 @@ int main() {
   const auto owner = source.ctx.km->active_receive_address();
   WTx credit;
   credit.txid[0] = 9;
-  credit.outputs = {{50'000'000, owner, mksalt(17), 11}};
+  credit.outputs = {{50'000'000, owner, mksalt(17), 0}};
   chain.funding.height = 5;
   chain.funding.txs = {credit};
   std::string err;
@@ -168,7 +203,8 @@ int main() {
   chain.last_wire.clear();
   auto bindings = source.ctx.signer->bindings();
   auto& b = bindings.begin()->second;
-  Check(b.input_slots == std::vector<uint32_t>{11}, "the original send used slot 11");
+  Check(b.input_slots == std::vector<uint32_t>{0}, "the original send used slot zero");
+  check_slot_zero(*source.ctx.km, group_replay_reservations(bindings).at(0), source.tracker.coins().at(0));
   b.input_slots.clear();
   const UniValue id("order-42");
   b.request = PaymentRequest{payment_id_hash(id), {}};
@@ -233,15 +269,28 @@ int main() {
   Check(chain.broadcasts == before && restored.ctx.signer->size() == 1, "status lookups preserve the reservation");
 
   // Even a reservation with known slots can precede the wallet's scan of its owners.
-  b.input_slots = {11};
+  b.input_slots = {0};
   restored.ctx.signer->adopt_bindings(bindings);
   CoinTracker unwatched;
   restored.ctx.tracker = &unwatched;
   chain.count = b.replay.expiry_height;
   check_status("recorded", true);
+  restored.ctx.net = Network::Mainnet;
+  Check(!outbound_payment_statuses(restored.ctx, chain.count - 1, std::nullopt).at(txid).resendable,
+        "a cached payment outside the prospective network domain is not resendable");
+  restored.ctx.net = Network::Regtest;
+  restored.ctx.frozen_branches.insert(0);
+  check_status("recorded", false);
+  restored.ctx.frozen_branches.clear();
   prune_wire(restored.ctx, txid);
   check_status("recorded", false);
   restored.ctx.tracker = &restored.tracker;
+  chain.funding.txs[0].outputs[0].slot.reset();
+  other.inputs[0].slot.reset();
+  chain.later.height = chain.funding.height + 1;
+  chain.later.txs = {other};
+  restored.tracker.rewind_scan();
+  check_status("recorded", false);
   check_journal_replay(base / "archives", rpc);
   sfs::remove_all(base);
   return g_fail ? 1 : 0;

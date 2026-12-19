@@ -99,14 +99,23 @@ std::string RecoveryConsole::prompt(const std::string& message,
     }
   };
 
+  if (sodium_init() < 0)
+    throw std::runtime_error("RECOVERY_CONSOLE_REQUIRED: cannot initialize the terminal challenge");
+  const auto discard_input = [&] {
+    int rc;
+    do {
+      rc = tcflush(fd_, TCIFLUSH);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0)
+      throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: could not clear queued terminal input");
+  };
   display(message);
   // Discard queued input and use a new code even when repeating the same quote.
   std::array<unsigned char, 4> nonce;
   randombytes_buf(nonce.data(), nonce.size());
   const auto code = HexStr(nonce);
   wait_ready(POLLOUT);
-  if (tcflush(fd_, TCIFLUSH) != 0)
-    throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: could not clear queued terminal input");
+  discard_input();
   const std::string choices = first + " " + code + (second.empty() ? "" : " or " + second + " " + code);
   display("Enter " + choices + "\nDecision> ");
   std::array<char, 64> reply;
@@ -115,14 +124,19 @@ std::string RecoveryConsole::prompt(const std::string& message,
     wait_ready(POLLIN);
     n = read(fd_, reply.data(), reply.size());
   } while (n < 0 && (errno == EINTR || errno == EAGAIN));
+  const int read_error = errno;
   require_current(session);
-  if (n > 0) {
-    const std::string_view line(reply.data(), size_t(n));
-    if (line == first + " " + code + "\n")
-      return first;
-    if (!second.empty() && line == second + " " + code + "\n")
-      return second;
-  }
+  if (n < 0 && read_error == EIO)
+    throw std::runtime_error("RECOVERY_CONSOLE_REQUIRED: the operator terminal is unavailable");
+  if (n <= 0)
+    throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: the terminal input ended");
+  const std::string_view line(reply.data(), size_t(n));
+  if (size_t(n) == reply.size() && !line.ends_with('\n'))
+    discard_input();
+  if (line == first + " " + code + "\n")
+    return first;
+  if (!second.empty() && line == second + " " + code + "\n")
+    return second;
   throw std::runtime_error("RECOVERY_REVIEW_DECLINED: the operator did not confirm this quote");
 }
 std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {

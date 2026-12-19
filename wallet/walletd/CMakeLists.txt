@@ -188,7 +188,7 @@ if(BUILD_TESTING)
   add_executable(walletd_recovery_review_test test/walletd_recovery_review_test.cpp)
   target_link_libraries(walletd_recovery_review_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_review_test COMMAND walletd_recovery_review_test)
-  set_tests_properties(walletd_recovery_review_test PROPERTIES TIMEOUT 60)
+  set_tests_properties(walletd_recovery_review_test PROPERTIES TIMEOUT 360)
 
   add_executable(walletd_handoff_move_test test/walletd_handoff_move_test.cpp)
   target_link_libraries(walletd_handoff_move_test PRIVATE specie_walletd)

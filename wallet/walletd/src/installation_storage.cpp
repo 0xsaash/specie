@@ -65,13 +65,17 @@ fs::path installation_record_path(const fs::path& dir, const SeedFor& seed_for) 
   return dir / hex_id(index.data() + 8, WALLET_MAC_LEN);
 }
 
-InstallationRecord network_record(const fs::path& dir, Network net, const SeedFor& seed_for, bool create) {
+InstallationRecord network_record(const fs::path& dir,
+                                  Network net,
+                                  const SeedFor& seed_for,
+                                  bool create,
+                                  std::string_view missing) {
   auto record = read_installation_record(installation_record_path(dir, seed_for), seed_for);
   constexpr size_t header = 2 + 2 * id_size;
   auto& data = record.data;
   if (record.authenticated.empty()) {
     if (!create)
-      throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: the receiving installation has no matching record");
+      throw std::runtime_error(std::string(missing));
     sync_directory(dir.parent_path().string());
     data.resize(header);
     data.front() = static_cast<uint8_t>(net);

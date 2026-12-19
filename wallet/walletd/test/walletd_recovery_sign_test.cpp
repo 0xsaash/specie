@@ -4,6 +4,7 @@
 #include "bbox_harness.hpp"
 #include "recovery_terminal.hpp"
 #include "wallet_recovery_review.hpp"
+#include "wallet_vault_store.hpp"
 #include "specie/wallet/bip39.h"
 #include <atomic>
 #include <csignal>
@@ -141,6 +142,21 @@ void exercise(const sfs::path& base) {
   Check(replay.isArray() && replay.size() == 1 && replay[0]["status"].get_str() == "resent" &&
             chain.wires.back() == original_wire && chain.wires.size() == 2,
         "restart regenerates the byte-identical signed transaction from the unsigned journal");
+  VaultContent replica;
+  Check(reopened.ctx.vault_path.empty() && !sfs::exists(base / "B" / "vault.bin") &&
+            reopened.ctx.vault_sequences.empty() &&
+            refusal([&] { invoke(reopened, "vaultexport", args({})); }, "RECOVERY_ONLY") &&
+            refusal([&] { seal_writer_snapshot(reopened.ctx, replica); }, "RECOVERY_ONLY") &&
+            refusal([&] { autosave_vault(reopened.ctx, true, true); }, "RECOVERY_ONLY") &&
+            refusal([&] { autosave_vault(reopened.ctx, false, false); }, "RECOVERY_ONLY") &&
+            reopened.ctx.vault_sequences.empty() && !sfs::exists(base / "B" / "vault.bin"),
+        "exact replay and refused exports cannot create a writer sequence or signing replica");
+  const auto address = invoke(reopened, "getaddress", args({}));
+  Check(refusal([&] { invoke(reopened, "getnewaddress", args({})); }, "RECOVERY_ONLY") &&
+            refusal([&] { invoke(reopened, "rotateaddress", args({})); }, "RECOVERY_ONLY") &&
+            refusal([&] { invoke(reopened, "createinvoice", args({1'000'000})); }, "RECOVERY_ONLY") &&
+            invoke(reopened, "getaddress", args({})).write() == address.write(),
+        "the old receiving address stays readable and recovery cannot issue an invoice or address");
   const auto second = quoted(reopened, 1);
   Check(prompt(reopened, "signrecoverysweep", second, "RESUME", check_destination)["status"].get_str() == "broadcast",
         "verified local resumption signs a separate reviewed batch");

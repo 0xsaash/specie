@@ -199,7 +199,7 @@ static PaymentStatus classify_payment(const Binding& b,
     }
     bool spent = false, live = false;
     for (const Coin& coin : it->second) {
-      if (coin.slot.value_or(0) != b.input_slots[i])
+      if (coin.slot != b.input_slots[i])
         continue;
       spent |= coin.spent;
       live |= !coin.spent;
@@ -308,11 +308,19 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
     (void)wire;
     wires.insert(txid);
   }
+  const auto domain = prospective_signing_domain(w.net, tip);
+  const auto frozen_branches = frozen_branches_of(w);
   for (const auto& payment : group_replay_reservations(w.signer->bindings())) {
     const std::string txid = HexStr(payment.binding.dig);
     const bool cached = !w.signer->recovery_destination() && wires.contains(txid);
     auto status = classify_payment(payment.binding, observations, mempool_txids, tip, cached);
-    if (w.signer->recovery_destination() && (!w.km || !payment.permitted_by(*w.signer, *w.km)))
+    const auto& replay = payment.binding.replay;
+    const bool frozen = std::any_of(payment.owners.begin(), payment.owners.end(), [&](const auto& entry) {
+      const auto& path = entry.second;
+      return frozen_branches.contains(path.change) || w.signer->owner_conflicted(path.change, path.index);
+    });
+    if (frozen || replay.network_id != domain.network_id || replay.fork_id != domain.fork_id ||
+        (w.signer->recovery_destination() && (!w.km || !payment.permitted_by(*w.signer, *w.km))))
       status.resendable = false;
     if (status.resendable && !cached)
       status.resendable = w.km && resolve_replay_inputs(*w.km, payment, observations.by_commit).has_value();

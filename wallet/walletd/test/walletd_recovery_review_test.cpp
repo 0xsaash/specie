@@ -22,6 +22,15 @@ using namespace std::chrono_literals;
 
 struct ReviewChain : FakeChain {
   WBlock receipt;
+  unsigned tip_changes = 0;
+  Hash get_block_hash(uint64_t h) override {
+    auto hash = get_block(h).hash;
+    if (h + 1 == count && tip_changes) {
+      --tip_changes;
+      hash[0] ^= 1;
+    }
+    return hash;
+  }
   std::vector<WTx> pending;
   std::atomic<uint64_t> rate{0};
   WBlock get_block(uint64_t h) override { return h == receipt.height ? receipt : FakeChain::get_block(h); }
@@ -40,7 +49,7 @@ static void check_replacement(const sfs::path& base,
                               const std::shared_ptr<RecoveryConsole>& console) {
   ReviewChain chain;
   constexpr uint32_t account = 7;
-  const auto phrase = bip39_generate(128);
+  const auto phrase = bip39_from_entropy(std::vector<uint8_t>(16, 0x6a));
   const auto seed = bip39_to_seed(phrase);
   const auto source_dir = base / "source-keys";
   sfs::create_directories(source_dir);
@@ -61,14 +70,15 @@ static void check_replacement(const sfs::path& base,
   Device d;
   open(d, dir);
   const auto source = encode_address(d.ctx.net, owner);
-  // This unused higher change address is outside the initial recovery gap.
-  const auto receiving_root = source_keys.generate_change(1);
+  // It takes new chain activity at the edge of the minimum probe to discover this address.
+  const auto receiving_root = source_keys.generate_change(RECOVERY_DESTINATION_PROBE);
   const auto dest = encode_address(d.ctx.net, receiving_root);
   const auto other = encode_address(d.ctx.net, mksalt(56));
+  std::string pass = "short";
   auto prepare = [&](const std::string& to) {
     UniValue params(UniValue::VARR);
     params.push_back(phrase);
-    params.push_back(PASS);
+    params.push_back(pass);
     for (int i = 0; i < 3; ++i)
       params.push_back(false);
     params.push_back(to);
@@ -92,12 +102,27 @@ static void check_replacement(const sfs::path& base,
         "declining preserves the empty installation");
   Check(confirm(source, true).error.starts_with("RECOVERY_DESTINATION_OWNED:") && !sfs::exists(registry),
         "discovery rejects an owned destination before pinning");
+  const auto near_change = encode_address(d.ctx.net, source_keys.generate_change(1));
+  Check(confirm(near_change, true).error.starts_with("RECOVERY_DESTINATION_OWNED:") && !sfs::exists(registry),
+        "an unused change address beyond the ordinary gap cannot be pinned");
+  sfs::create_directories(base / "default-account");
+  auto zero = KeyManager::open((base / "default-account").string(), seed, 0);
+  Check(confirm(encode_address(d.ctx.net, zero.generate(1)), true).error.starts_with("RECOVERY_DESTINATION_OWNED:") &&
+            !sfs::exists(registry),
+        "account seven checks account zero before creating its installation");
+  chain.tip_changes = 2;
+  Check(confirm(dest, true).error.starts_with("RESTORE_TIP_CHANGED:") && !sfs::exists(registry) &&
+            chain.tip_changes == 0,
+        "two consecutive tip changes exhaust the retry before pinning");
+  chain.tip_changes = 1;
   const auto prepared = confirm(dest, true);
   if (!prepared.result.isObject()) {
     Check(false, "prepare recovery-only wallet: " + prepared.error);
     return;
   }
-  Check(prepared.result["status"].get_str() == "recovery_only" && !sfs::exists(dir / "vault.bin") &&
+  Check(prepared.result["status"].get_str() == "recovery_only" &&
+            prepared.result["warning"].get_str().starts_with("WEAK_PASSPHRASE:") && chain.tip_changes == 0 &&
+            !sfs::exists(dir / "vault.bin") &&
             d.ctx.signer->recovery_destination() == decode_address(d.ctx.net, dest) && d.ctx.ranges.empty(),
         "phrase restore pins the external destination without issuing normal grants");
   auto preview = [&](Device& wallet, const std::string& to) {
@@ -133,7 +158,7 @@ static void check_replacement(const sfs::path& base,
         "re-import cannot change the approved destination");
   Device restarted;
   open(restarted, dir);
-  if (!restarted.unlock()) {
+  if (!wallet_unlock(restarted.ctx, pass, error)) {
     Check(false, "unlock the recovery-only wallet on a new daemon");
     return;
   }
@@ -150,14 +175,20 @@ static void check_replacement(const sfs::path& base,
   batch.binding.replay.outputs = {{1000, receiving_root, {}}};
   Check(batch.permitted_by(*restarted.ctx.signer, *restarted.ctx.km),
         "the recorded batch initially passes destination checks");
-  restarted.ctx.km->generate_change(1);
+  WTx edge;
+  edge.outputs = {{1'000'000, source_keys.generate_change(RECOVERY_DESTINATION_PROBE - 1), mksalt(58), 21}};
+  chain.receipt.txs.push_back(edge);
+  rpc.call(restarted.ctx, "rescan", UniValue(UniValue::VARR), error);
+  Check(error.starts_with("RECOVERY_DESTINATION_OWNED:"), "rescan identifies the newly discoverable destination");
+  restarted.lock();
+  Check(wallet_unlock(restarted.ctx, pass, error), "reopen after discovering the destination");
   Check(!batch.permitted_by(*restarted.ctx.signer, *restarted.ctx.km) &&
             preview(restarted, dest).error.starts_with("RECOVERY_DESTINATION_OWNED:"),
         "later discovery that the destination belongs to the seed blocks both quote and replay");
   restarted.lock();
   UniValue ordinary(UniValue::VARR);
   ordinary.push_back(phrase);
-  ordinary.push_back(PASS);
+  ordinary.push_back(pass);
   ordinary.push_back(false);
   ordinary.push_back(true);
   rpc.call(restarted.ctx, "importmnemonic", ordinary, error);
@@ -167,18 +198,36 @@ static void check_replacement(const sfs::path& base,
   sfs::copy(dir, copy, sfs::copy_options::recursive);
   Device copied;
   open(copied, copy);
-  Check(!wallet_unlock(copied.ctx, PASS, error) && error.starts_with("RECOVERY_INSTALLATION_MISMATCH:"),
+  Check(!wallet_unlock(copied.ctx, pass, error) && error.starts_with("RECOVERY_INSTALLATION_MISMATCH:"),
         "a directory copy cannot become a recovery writer");
   copied.ctx.installation_dir = base / "fresh-installation";
-  Check(!wallet_unlock(copied.ctx, PASS, error) && !copied.ctx.signer,
-        "a copied sealed recovery wallet cannot bootstrap a fresh installation");
+  UniValue unlock(UniValue::VARR);
+  unlock.push_back(pass);
+  for (int i = 0; i < 4; ++i) {
+    rpc.call(copied.ctx, "walletunlock", unlock, error);
+    Check(error.starts_with("RECOVERY_INSTALLATION_REQUIRED:") && copied.ctx.unlock_fails == 0 && !copied.ctx.signer,
+          "a copy without the installation record fails without a passphrase penalty");
+  }
   const auto next_account = base / "another-account";
   sfs::create_directories(next_account / "keys");
   const auto to = *decode_address(d.ctx.net, dest);
-  prepare_disaster_recovery(registry, next_account / "keys", seed, d.ctx.net, account + 1, to, true);
+  prepare_disaster_recovery(registry,
+                            next_account / "keys",
+                            seed,
+                            d.ctx.net,
+                            account + 1,
+                            to,
+                            true,
+                            recovery_probe_accounts(registry, seed, account + 1));
   Check(open_disaster_recovery(registry, next_account / "keys", seed, d.ctx.net, account + 1).recovery_destination ==
             to,
         "another account has its own recovery directory and the same destination");
+  const auto inventory = recovery_probe_accounts(registry, seed, 11);
+  Check(inventory == std::set<uint32_t>{0, account, account + 1, 11}, "the destination probe includes prior accounts");
+  sfs::create_directories(base / "extra-account-keys");
+  auto extra = KeyManager::open((base / "extra-account-keys").string(), seed, account + 1);
+  Check(confirm(encode_address(d.ctx.net, extra.generate(0)), true).error.starts_with("RECOVERY_DESTINATION_OWNED:"),
+        "an address in another admitted account is rejected before the existing pin is compared");
   try {
     register_wallet_device(registry, next_account / "keys", seed, d.ctx.net, account + 1, DeviceRegistration::Reclaim);
     Check(false, "ordinary device registration refused for the entire seed");
@@ -186,6 +235,12 @@ static void check_replacement(const sfs::path& base,
     Check(std::string_view(e.what()).starts_with("RECOVERY_ONLY:"),
           "ordinary device registration refused for the entire seed");
   }
+  pass = "incorrect passphrase";
+  for (int attempt = 0; attempt < 3; ++attempt)
+    Check(prepare(dest).error == "wrong passphrase", "invalid sealed-seed passphrase counts as a miss");
+  pass = "short";
+  Check(d.ctx.unlock_fails == 3 && prepare(dest).error.starts_with("too many failed unlock attempts"),
+        "recovery preparation checks cooldown before requesting terminal input");
 }
 
 static void check_review(const sfs::path& dir) {
@@ -269,6 +324,15 @@ static void check_review(const sfs::path& dir) {
   tty.answer("yes\n");
   Check(declined.get().error.starts_with("RECOVERY_REVIEW_DECLINED:"), "a generic acknowledgment cancels the review");
 
+  auto long_reply = start(id);
+  tty.prompt();
+  tty.answer(std::string(100, 'x') + "\n");
+  Check(long_reply.get().error.starts_with("RECOVERY_REVIEW_DECLINED:"), "overlength terminal input cannot approve");
+  auto ended = start(id);
+  tty.prompt();
+  tty.answer(std::string(1, '\x04'));
+  Check(ended.get().error.starts_with("RECOVERY_REVIEW_CANCELLED:"), "terminal EOF is reported as cancellation");
+
   auto stale = start(id);
   const auto stale_screen = tty.prompt();
   chain.rate = 4'000'000;
@@ -322,7 +386,8 @@ int main() {
     if (setsid() < 0)
       return 1;
     signal(SIGHUP, SIG_IGN);
-    alarm(45);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    alarm(350);
     const auto dir = sfs::temp_directory_path() / ("specie-review-" + std::to_string(getpid()));
     try {
       check_review(dir);

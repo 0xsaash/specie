@@ -142,6 +142,7 @@ int main() {
   opts.datadir = dir.string();
   opts.chaintype = "regtest";
   opts.port = port;
+  opts.observer_cookie = true;
   const bool rpc_up = specie::walletd::StartWalletRpcServer(ctx, opts);
   Check(rpc_up, "walletd HTTP RPC server listening");
   if (!rpc_up) {
@@ -200,7 +201,20 @@ int main() {
     Check(r.code == 401, "bad cookie -> 401");
   }
 
+  const auto observer = Base64(ReadFile(dir / ".observer.cookie"));
+  const auto info = R"({"jsonrpc":"2.0","id":1,"method":"getinfo","params":[]})";
+  Check(HttpPost(port, observer, info).code == 200, "observer can read from the first instance");
   specie::walletd::StopWalletRpcServer();
+  opts.observer_cookie = false;
+  if (specie::walletd::StartWalletRpcServer(ctx, opts)) {
+    const auto current = Base64(ReadFile(dir / ".cookie"));
+    Check(HttpPost(port, auth, info).code == 401 && HttpPost(port, observer, info).code == 401 &&
+              HttpPost(port, current, info).code == 200 && !fs::exists(dir / ".observer.cookie"),
+          "in-process restart retires both former credentials and accepts the fresh operator cookie");
+    specie::walletd::StopWalletRpcServer();
+  } else {
+    Check(false, "second server instance starts in the same process");
+  }
   fs::remove_all(dir);
   std::printf("\n%s: %d failure(s)\n", g_fail ? "FAILED" : "OK", g_fail);
   return g_fail ? 1 : 0;

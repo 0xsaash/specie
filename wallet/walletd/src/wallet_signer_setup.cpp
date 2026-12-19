@@ -77,6 +77,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     load_ranges(w);
     if (w.vault_directory)
       throw std::runtime_error("RECOVERY_ONLY: a recovery wallet cannot use a shared vault directory");
+    w.vault_path.clear();
     w.vault_synced = false;
     w.vault_replica_expected = false;
     w.vault_sync_height = -1;

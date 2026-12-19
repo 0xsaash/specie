@@ -244,7 +244,7 @@ int main(int argc, char** argv) {
   b5.height = 5;
   {
     WTx t;
-    t.outputs = {{50'000'000, R, mksalt(1)}};
+    t.outputs = {{50'000'000, R, mksalt(1), 0}};
     if (twins) {
       t.outputs[0].slot = 11;
       t.outputs.push_back({50'000'000, R, mksalt(1), 27});

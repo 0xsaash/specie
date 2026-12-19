@@ -131,6 +131,10 @@ void clear_node_io_abort() {
 bool node_io_abort_requested() {
   return node_io_stop_requested();
 }
+void start_node_io_session() {
+  g_node_io_shutdown = false;
+  clear_node_io_abort();
+}
 void request_node_io_shutdown() {
   g_node_io_shutdown = true;
 }

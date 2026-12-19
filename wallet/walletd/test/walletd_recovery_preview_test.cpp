@@ -382,6 +382,20 @@ static void check_recorded_payments(const sfs::path& dir, Rpc& rpc) {
   Check(chain.broadcasts == 0 && reopened.ctx.signer->bindings() == original &&
             reopened.ctx.km->durable_cursor(0, 0) == cursor,
         "reviewing prior payments preserves every binding and the signing cursor");
+  WTx sibling_spends;
+  sibling_spends.inputs = {{mksalt(28), change, DISASTER_LEAF_BEGIN + 1234, {}}, {mksalt(29), change, {}, {}}};
+  auto& at_tip = chain.later_receipts[chain.count];
+  at_tip.height = chain.count++;
+  at_tip.txs = {sibling_spends};
+  reopened.tracker.watch_owner(change);
+  reopened.tracker.sync(chain);
+  Check(!reopened.ctx.signer->recovery_records_for(1, 0).leaves.test(1234),
+        "sibling leaf initially exists only in the tracker");
+  Check(quote().isNull() && err.starts_with("RESTORE_UNFENCED:"),
+        "a confirmed unindexed spend on the change branch blocks a receive-branch quote");
+  reopened.lock();
+  Check(reopened.unlock() && reopened.ctx.signer->recovery_records_for(1, 0).leaves.test(1234),
+        "the quote durably retained the sibling's indexed spend even though it refused");
 }
 
 int main() {

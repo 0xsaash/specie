@@ -68,7 +68,26 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   specie::wallet::ScanRecoveryView view(*w.chain);
   if (is_restore && view.tip_hash() != start_hash)
     throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
-  return apply_wallet_scan(w, is_restore, view, w.km->recover_against(view, g_coinbase_maturity));
+  const auto* destination = w.signer && w.signer->recovery_destination() ? &*w.signer->recovery_destination() : nullptr;
+  if (destination && w.km->locate_owner(*destination))
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_DESTINATION_OWNED: the destination belongs to this wallet");
+  try {
+    return apply_wallet_scan(w,
+                             is_restore,
+                             view,
+                             w.km->recover_against(view, g_coinbase_maturity, GAP_LIMIT, destination));
+  } catch (const RecoveryDestinationOwned& owned) {
+    // Preserve this discovery even though the scan refuses. Quotes and replay also consult the keychain.
+    RecoveryResult discovery;
+    discovery.touched_roots.emplace(owned.address, *destination);
+    try {
+      w.km->adopt_recovered(discovery);
+    } catch (...) {
+      wallet_lock(w);
+      throw;
+    }
+    throw JSONRPCError(RPC_WALLET_ERROR, owned.what());
+  }
 }
 
 RecoveryResult apply_wallet_scan(WalletContext& w, bool is_restore, const ScanRecoveryView& view, RecoveryResult rr) {
@@ -114,8 +133,8 @@ RecoveryResult apply_wallet_scan(WalletContext& w, bool is_restore, const ScanRe
   auto scanned = *w.tracker;
   for (const auto& owner : w.km->all_roots())
     scanned.watch_owner(owner);
-  for (const auto& coin : rr.spendable)
-    scanned.watch_owner(coin.owner);
+  for (const auto& [key, root] : rr.touched_roots)
+    scanned.watch_owner(root);
   if (!whole_tree_owned)
     for (const auto& [key, fence] : rr.leaf_fence)
       scanned.watch_owner(w.km->tree_for(key.change, key.index).root());

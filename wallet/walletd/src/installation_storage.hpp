@@ -44,7 +44,12 @@ void identify_recovery_source(InstallationRecord& record,
 std::string hex_id(const uint8_t* bytes, size_t size);
 SeedFor installation_seed(const Bip39Seed& seed);
 fs::path installation_record_path(const fs::path& dir, const SeedFor& seed_for);
-InstallationRecord network_record(const fs::path& dir, Network net, const SeedFor& seed_for, bool create = true);
+InstallationRecord network_record(
+    const fs::path& dir,
+    Network net,
+    const SeedFor& seed_for,
+    bool create = true,
+    std::string_view missing = "HANDOFF_DESTINATION_MISMATCH: the receiving installation has no matching record");
 std::array<uint8_t, 32> placement(const fs::path& directory, const Bytes& network);
 std::optional<Bytes> read_ticket(const fs::path& keys, const SeedFor& seed_for, Network network);
 void write_record(const fs::path& file, std::string_view magic, const Bytes& payload, const SeedFor& seed_for);

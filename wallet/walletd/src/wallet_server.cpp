@@ -30,6 +30,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,7 +48,7 @@ constexpr std::string_view observer_methods =
     "getinfo,getbalance,gethistory,getpaymentstatus,listpending,previewrecoverysweep";
 
 // The HTTP RPC framework accepts a salted verifier in rpcauth and checks the user's allowed methods before dispatch.
-void configure_observer(const std::filesystem::path& path) {
+HTTPRPCUser configure_observer(const std::filesystem::path& path) {
   std::array<unsigned char, 32> secret;
   wallet::ScopeWipe wipe_secret(secret);
   GetStrongRandBytes(secret);
@@ -69,10 +70,7 @@ void configure_observer(const std::filesystem::path& path) {
   cookie.insert(cookie.end(), password.begin(), password.end());
   wallet::atomic_write(path.string(), cookie);
 
-  gArgs.ForceSetArg("-rpcwhitelist", prefix + std::string(observer_methods));
-  // The operator authenticates separately using the daemon's ordinary cookie.
-  gArgs.ForceSetArg("-rpcwhitelistdefault", "0");
-  gArgs.ForceSetArg("-rpcauth", prefix + salt + "$" + HexStr(verifier));
+  return {prefix + salt + "$" + HexStr(verifier), prefix + std::string(observer_methods)};
 }
 
 void remove_observer_cookie() {
@@ -109,10 +107,11 @@ bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts) {
   if (!InitHTTPServer())
     return false;
 
+  std::optional<HTTPRPCUser> observer;
   if (opts.observer_cookie) {
     const auto path = std::filesystem::path(opts.datadir) / ".observer.cookie";
     try {
-      configure_observer(path);
+      observer = configure_observer(path);
       g_observer_path = path;
     } catch (const std::exception& e) {
       wlog(LogLevel::Info, "rpc", std::string("could not issue the observer cookie: ") + e.what());
@@ -122,16 +121,19 @@ bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts) {
     }
   }
 
-  RegisterWalletRpc(tableRPC);
+  static std::once_flag methods;
+  std::call_once(methods, [] { RegisterWalletRpc(tableRPC); });
+  SetRPCWarmupStarting();
 
   std::any context = static_cast<WalletContext*>(&ctx);
-  if (!StartHTTPRPC(context)) {
+  if (!StartHTTPRPC(context, observer)) {
     remove_observer_cookie();
     InterruptHTTPServer();
     StopHTTPServer();
     return false;
   }
 
+  start_node_io_session();
   StartHTTPServer();
   SetRPCWarmupFinished();
   g_started = true;

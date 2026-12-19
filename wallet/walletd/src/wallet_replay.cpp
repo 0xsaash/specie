@@ -90,17 +90,19 @@ std::optional<std::vector<ReservedReplayInput>> resolve_replay_inputs(const KeyM
   if (!payment.consistent || inputs.empty() || binding.input_slots.size() != inputs.size())
     return std::nullopt;
   std::vector<ReservedReplayInput> resolved;
-  std::set<const Coin*> matched_coins;
+  std::set<uint32_t> matched_slots;
   std::set<Path> matched_paths;
   for (size_t i = 0; i < inputs.size(); ++i) {
     const auto entry = coins.find(inputs[i]);
     if (entry == coins.end())
       return std::nullopt;
     const auto& candidates = entry->second;
-    const auto coin = std::find_if(candidates.begin(), candidates.end(), [&](const Coin& c) {
-      return c.slot.value_or(0) == binding.input_slots[i] && !matched_coins.contains(&c);
-    });
-    if (coin == candidates.end())
+    const auto slot = binding.input_slots[i];
+    if (!matched_slots.insert(slot).second)
+      return std::nullopt;
+    const auto matches = [slot](const Coin& c) { return c.slot == slot; };
+    const auto coin = std::find_if(candidates.begin(), candidates.end(), matches);
+    if (coin == candidates.end() || std::any_of(std::next(coin), candidates.end(), matches))
       return std::nullopt;
     const auto address = km.locate_owner(coin->owner);
     if (!address)
@@ -108,7 +110,6 @@ std::optional<std::vector<ReservedReplayInput>> resolve_replay_inputs(const KeyM
     const auto path = payment.owners.find(*address);
     if (path == payment.owners.end())
       return std::nullopt;
-    matched_coins.insert(&*coin);
     matched_paths.insert(path->second);
     resolved.push_back({*coin, path->second});
   }
@@ -169,7 +170,6 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w,
   }
   if (got != payment.binding.dig)
     return std::nullopt;
-  record_paid_outputs(w, tx.outputs);
   SignedTx st;
   st.tx = tx;
   st.txid = got;
@@ -180,7 +180,9 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w,
       return std::nullopt;
     }
   }
-  return w.serialize_signed(st);
+  auto wire = w.serialize_signed(st);
+  record_paid_outputs(w, tx.outputs);
+  return wire;
 }
 
 ReplayOutcome classify_replay(bool threw, const std::string& msg) {

@@ -258,7 +258,8 @@ RPCMethod importmnemonic() {
           throw JSONRPCError(RPC_MISC_ERROR, "legacy --seed-hex mode: cannot restore");
         std::string mnemonic = bip39_canonicalize(req.params[0].get_str());
         ScopeWipe wipe_mnemonic(mnemonic);
-        const std::string passphrase = req.params[1].get_str();
+        std::string passphrase = req.params[1].get_str();
+        ScopeWipe wipe_passphrase(passphrase);
         const std::string pass_warning = vet_new_passphrase(passphrase);
         if (!specie::wallet::bip39_validate(mnemonic))
           throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid recovery phrase (unknown word or bad checksum)");
@@ -269,7 +270,10 @@ RPCMethod importmnemonic() {
           if (handoff || overwrite || sole_device)
             throw JSONRPCError(RPC_INVALID_PARAMETER,
                                "disaster recovery excludes overwrite, sole_device and prepare_handoff");
-          return prepare_recovery_wallet(w, _rpct, mnemonic, passphrase, req.params[5].get_str());
+          auto result = prepare_recovery_wallet(w, _rpct, mnemonic, passphrase, req.params[5].get_str());
+          if (!pass_warning.empty())
+            result.pushKV("warning", pass_warning);
+          return result;
         }
         if (handoff) {
           if (overwrite || sole_device)

@@ -245,8 +245,10 @@ static void HTTPReq_JSONRPC(const std::any& context, HTTPRequest* req)
     }
 }
 
-static bool InitRPCAuthentication()
+static bool InitRPCAuthentication(const std::optional<HTTPRPCUser>& extra_user)
 {
+    g_rpcauth.clear();
+    g_rpc_whitelist.clear();
     std::string user;
     std::string pass;
 
@@ -295,9 +297,11 @@ static bool InitRPCAuthentication()
         g_rpcauth.push_back({user, salt, hash});
     }
 
-    if (!gArgs.GetArgs("-rpcauth").empty()) {
+    auto credentials = gArgs.GetArgs("-rpcauth");
+    if (extra_user) credentials.push_back(extra_user->rpcauth);
+    if (!credentials.empty()) {
         LogInfo("Using rpcauth authentication.\n");
-        for (const std::string& rpcauth : gArgs.GetArgs("-rpcauth")) {
+        for (const std::string& rpcauth : credentials) {
             std::vector<std::string> fields{SplitString(rpcauth, ':')};
             const std::vector<std::string> salt_hmac{SplitString(fields.back(), '$')};
             if (fields.size() == 2 && salt_hmac.size() == 2) {
@@ -311,8 +315,10 @@ static bool InitRPCAuthentication()
         }
     }
 
-    g_rpc_whitelist_default = gArgs.GetBoolArg("-rpcwhitelistdefault", !gArgs.GetArgs("-rpcwhitelist").empty());
-    for (const std::string& strRPCWhitelist : gArgs.GetArgs("-rpcwhitelist")) {
+    auto whitelists = gArgs.GetArgs("-rpcwhitelist");
+    g_rpc_whitelist_default = gArgs.GetBoolArg("-rpcwhitelistdefault", !whitelists.empty());
+    if (extra_user) whitelists.push_back(extra_user->whitelist);
+    for (const std::string& strRPCWhitelist : whitelists) {
         auto pos = strRPCWhitelist.find(':');
         std::string strUser = strRPCWhitelist.substr(0, pos);
         bool intersect = g_rpc_whitelist.contains(strUser);
@@ -336,10 +342,10 @@ static bool InitRPCAuthentication()
     return true;
 }
 
-bool StartHTTPRPC(const std::any& context)
+bool StartHTTPRPC(const std::any& context, const std::optional<HTTPRPCUser>& extra_user)
 {
     LogDebug(BCLog::RPC, "Starting HTTP RPC server\n");
-    if (!InitRPCAuthentication())
+    if (!InitRPCAuthentication(extra_user))
         return false;
 
     auto handle_rpc = [context](HTTPRequest* req, const std::string&) { return HTTPReq_JSONRPC(context, req); };

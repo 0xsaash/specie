@@ -23,6 +23,8 @@ using namespace specie::wallet;
 
 // Seed-only recovery stops at the first receive index without an on-chain output (wr:gap).
 static OwnerRoot receive_address(WalletContext& w, bool request_rotation = false) {
+  if (w.signer && w.signer->recovery_destination())
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: use the independent receiving wallet for new payments");
   auto require_receipt = [&] {
     if (!w.chain || !w.tracker || !w.chain->node_network_synced())
       throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: connect to a synced node before rotating the address.");
@@ -222,8 +224,8 @@ RPCMethod createinvoice() {
         const int64_t amount = req.params[0].getInt<int64_t>();
         if (amount < FLOOR_UNITS)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount below FLOOR");
-        const Salt salt = w.salts->next();
         const OwnerRoot owner = receive_address(w);
+        const Salt salt = w.salts->next();
         Hash c{};
         if (specie_commit(uint64_t(amount), owner.data(), salt.data(), c.data()) != SPECIE_SIG_VALID)
           throw JSONRPCError(RPC_MISC_ERROR, "commit failed");

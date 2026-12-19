@@ -150,6 +150,11 @@ int main() {
     return false;
   };
   CHECK(known(A) && known(B) && known(C));
+  const auto reopened = KeyManager::open(dir.string(), SEED, 0);
+  CHECK_MSG(known(E) && reopened.locate_owner(E).has_value(),
+            "an immature address retains its derivation path on restart");
+  CHECK_MSG(known(F) && reopened.locate_owner(F).has_value(),
+            "a spent-only address retains its derivation path on restart");
   Msg msg{};
   msg[0] = 9;
   CHECK(!unsafe_sign_leaf0(km, A, msg).empty());

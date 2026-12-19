@@ -24,7 +24,7 @@ static void interrupted_bridge(Device& d, FakeChain& chain) {
   WBlock b;
   b.height = 5;
   WTx credit;
-  credit.outputs = {{50'000'000, owner, mksalt(17)}};
+  credit.outputs = {{50'000'000, owner, mksalt(17), 0}};
   b.txs.push_back(credit);
   d.tracker.process_block(b);
 

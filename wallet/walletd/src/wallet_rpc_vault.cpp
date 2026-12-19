@@ -183,6 +183,8 @@ RPCMethod vaultexport() {
         require_keys(w);
         if (!w.signer || !w.vault_key_ready)
           throw JSONRPCError(RPC_WALLET_ERROR, "vault unavailable (wallet locked?)");
+        if (w.signer->recovery_destination())
+          throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: a recovery wallet cannot export a writer snapshot");
         VaultContent vc;
         const std::vector<uint8_t> blob = seal_writer_snapshot(w, vc);
         UniValue r(UniValue::VOBJ);

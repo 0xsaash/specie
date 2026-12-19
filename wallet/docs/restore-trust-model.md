@@ -319,13 +319,18 @@ secure phrase and passphrase prompts. For example, run
 the complete receiving address with the independently backed-up destination
 wallet, check the network and account, and enter the displayed `PIN` challenge.
 
-The wallet checks the destination against the addresses discovered in a full
-recovery scan before recording it. The installation fixes the destination for
+Before recording the destination, the wallet checks both address branches of
+account 0, the requested account and every account in the installation record.
+It probes at least the first four indices on each branch and continues discovery
+past touched addresses. Spent payments and immature rewards count. A phrase
+cannot identify every unused address the operator might have derived outside
+those accounts or beyond the scan gap. Verify the destination on an independent
+receiving wallet. The installation fixes the destination for
 all accounts of the seed. Each account uses its own directory. On restart,
 `walletunlock` reopens the same recovery-only wallet and `getinfo` displays
 its destination. Wait for the tracker to sync or run `rescan` before requesting
 a new quote. Copying that directory does not transfer its authority.
-Ordinary payments, end-of-life sweeps and device enrolment are disabled.
+The recovery wallet can display its current address. It refuses to issue receiving addresses or invoices, export a vault writer snapshot, enrol a device or make an ordinary payment or end-of-life sweep.
 
 Use `vaultimport` to add records from an authenticated passive backup. It can
 supply an eligible exact replay or identify previously reserved leaves. A new reservation requires a separate terminal confirmation.

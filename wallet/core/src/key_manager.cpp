@@ -275,8 +275,9 @@ std::vector<uint32_t> KeyManager::allocated_indices(uint32_t change) const {
 
 RecoveryResult KeyManager::recover_against(const RecoveryChainView& chain,
                                            uint32_t coinbase_maturity,
-                                           int gap_limit) const {
-  return specie::wallet::recover(seed_, {account_}, chain, coinbase_maturity, gap_limit);
+                                           int gap_limit,
+                                           const OwnerRoot* excluded_destination) const {
+  return specie::wallet::recover(seed_, {account_}, chain, coinbase_maturity, gap_limit, excluded_destination);
 }
 
 // Fences every cursor, then records recovered roots as signable and persists the keychain.
@@ -289,19 +290,22 @@ void KeyManager::adopt_recovered(const RecoveryResult& r) {
     apply_leaf_fence(key.change, key.index, fence);
   }
 
-  for (const auto& c : r.spendable) {
-    if (c.account != account_)
-      continue;
-    if (c.change == 0) {
-      roots_[c.index] = c.owner;
-      if (c.index > active_)
-        active_ = c.index;
+  auto remember = [&](const FenceKey& key, const OwnerRoot& owner) {
+    if (key.account != account_)
+      return;
+    if (key.change == 0) {
+      roots_[key.index] = owner;
+      active_ = std::max(active_, key.index);
     } else {
-      change_roots_[c.index] = c.owner;
-      if (c.index + 1 > change_active_)
-        change_active_ = c.index + 1;
+      change_roots_[key.index] = owner;
+      change_active_ = std::max(change_active_, key.index + 1);
     }
-  }
+  };
+  for (const auto& [key, owner] : r.touched_roots)
+    remember(key, owner);
+  for (const auto& coin : r.spendable)
+    if (!r.touched_roots.contains({coin.account, coin.change, coin.index}))
+      remember({coin.account, coin.change, coin.index}, coin.owner);
 
   persist();
 }

@@ -9,6 +9,7 @@
 #include <functional>
 #include <stdexcept>
 #include <memory>
+#include <set>
 #include <string>
 
 namespace specie::walletd {
@@ -80,6 +81,11 @@ std::string prepare_wallet_handoff(const std::filesystem::path& directory,
                                    wallet::Network network,
                                    bool fresh);
 
+// All known accounts must be checked before pinning a seed-wide recovery destination.
+std::set<uint32_t> recovery_probe_accounts(const std::filesystem::path& directory,
+                                           const wallet::Bip39Seed& seed,
+                                           uint32_t account);
+
 // An authenticated, installation-wide recovery destination survives replacement of local wallet files.
 void prepare_disaster_recovery(const std::filesystem::path& directory,
                                const std::filesystem::path& keys,
@@ -87,7 +93,8 @@ void prepare_disaster_recovery(const std::filesystem::path& directory,
                                wallet::Network network,
                                uint32_t account,
                                const wallet::OwnerRoot& destination,
-                               bool fresh);
+                               bool fresh,
+                               const std::set<uint32_t>& examined_accounts);
 SigningIdentity open_disaster_recovery(const std::filesystem::path& directory,
                                        const std::filesystem::path& keys,
                                        const wallet::Bip39Seed& seed,

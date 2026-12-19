@@ -353,9 +353,17 @@ int main() {
     peerc.ranges = ctx.ranges;
     peerc.bindings[Path{0, 0, 40000}] = Binding{mkdig(0x7A), mkreplay(777)};
     const auto height = int64_t(chain.count - 2);
-    peerc.writer = VaultWriter{"peer", 7, height, chain.get_block_hash(height)};
+    peerc.writer = VaultWriter{"phoneB", 7, height, chain.get_block_hash(height)};
+    auto unregistered = peerc;
+    unregistered.writer->device_id = "not-enrolled";
+    unregistered.bindings.clear();
+    const auto refused =
+        specie::walletd::import_vault(ctx, Vault::seal(ctx.vault_key, ctx.vault_scope(), unregistered));
+    Check(!refused.tier1_armed && refused.checkpoint_note.find("signing grant") != std::string::npos &&
+              ctx.vault_sync_height == int64_t(h4),
+          "a synced snapshot from an unenrolled writer cannot advance freshness");
     auto network_peer = peerc;
-    network_peer.writer->device_id = "network-peer";
+    network_peer.writer->sequence = 0;
     network_peer.bindings.clear();
     for (const std::string network : {"", "testnet"}) {
       chain.network = network;
@@ -370,7 +378,7 @@ int main() {
     }
     chain.network = "regtest";
     auto unavailable = peerc;
-    unavailable.writer->device_id = "unverified-peer";
+    unavailable.writer->sequence = network_peer.writer->sequence + 1;
     unavailable.writer->scanned_hash[0] ^= 1;
     const auto wrong_fork =
         specie::walletd::import_vault(ctx, Vault::seal(ctx.vault_key, ctx.vault_scope(), unavailable));

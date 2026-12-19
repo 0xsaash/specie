@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -35,6 +36,15 @@ struct FenceKey {
   }
 };
 
+// Probe a minimum prefix on each branch even when an unused address precedes the destination.
+inline constexpr uint32_t RECOVERY_DESTINATION_PROBE = 4;
+struct RecoveryDestinationOwned : std::runtime_error {
+  explicit RecoveryDestinationOwned(FenceKey path)
+      : std::runtime_error("RECOVERY_DESTINATION_OWNED: the destination belongs to the recovered seed"), address(path) {
+  }
+  FenceKey address;
+};
+
 // An unspent coin found by recovery, with the HD path that owns it.
 struct RecoveredCoin {
   uint32_t account = 0, change = 0, index = 0;
@@ -44,6 +54,7 @@ struct RecoveredCoin {
 
 // Coins, balances, quarantine, leaf fences and unfenced addresses found by recovery.
 struct RecoveryResult {
+  std::map<FenceKey, OwnerRoot> touched_roots;
   std::vector<RecoveredCoin> spendable;
   uint64_t balance = 0;
   uint64_t immature = 0;

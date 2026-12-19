@@ -178,7 +178,7 @@ int main() {
     WBlock b;
     b.height = 5;
     WTx t;
-    t.outputs = {{50'000'000, R1, mksalt(2)}, {50'000'000, R1, mksalt(3)}, {50'000'000, R1, mksalt(4)}};
+    t.outputs = {{50'000'000, R1, mksalt(2), 0}, {50'000'000, R1, mksalt(3), 1}, {50'000'000, R1, mksalt(4), 2}};
     b.txs = {t};
     tracker.process_block(b);
     for (const auto& c : tracker.coins()) {
@@ -356,7 +356,7 @@ int main() {
       WBlock b;
       b.height = 5;
       WTx t;
-      t.outputs = {{50'000'000, R1, mksalt(3)}};
+      t.outputs = {{50'000'000, R1, mksalt(3), 1}};
       b.txs = {t};
       tracker2.process_block(b);
     }
@@ -460,7 +460,7 @@ int main() {
       WBlock b;
       b.height = 5;
       WTx t;
-      t.outputs = {{50'000'000, R1, mksalt(2)}, {50'000'000, R1, mksalt(3)}, {50'000'000, R1, mksalt(4)}};
+      t.outputs = {{50'000'000, R1, mksalt(2), 0}, {50'000'000, R1, mksalt(3), 1}, {50'000'000, R1, mksalt(4), 2}};
       b.txs = {t};
       t4.process_block(b);
     }

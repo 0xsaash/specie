@@ -22,7 +22,7 @@ struct FundingChain : FakeChain {
 static void fund(Device& device, FundingChain& chain) {
   chain.funding.height = 5;
   WTx credit;
-  credit.outputs = {{50'000'000, device.ctx.km->active_receive_address(), mksalt(17)}};
+  credit.outputs = {{50'000'000, device.ctx.km->active_receive_address(), mksalt(17), 0}};
   chain.funding.txs = {credit};
   device.tracker.process_block(chain.funding);
 }

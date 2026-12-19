@@ -32,6 +32,7 @@ MODIFIED_FILES = {
     "rpc/server.cpp",
     "rpc/server.h",
     "httprpc.cpp",
+    "httprpc.h",
     "headerssync.h",
     "headerssync.cpp",
     "protocol.h",
