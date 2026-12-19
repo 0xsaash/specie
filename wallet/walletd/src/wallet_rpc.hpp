@@ -12,6 +12,7 @@
 #define SPECIE_WALLETD_WALLET_RPC_HPP
 
 #include "installation.hpp"
+#include "wallet_coins.hpp"
 #include "wallet_payments.hpp"
 #include "specie/wallet/address.h"
 #include "specie/wallet/binding.h"
@@ -133,24 +134,6 @@ void load_vault_fresh(WalletContext& w);
 
 // Restore tier: 0 never restored, 1 vault-assisted, 2 vault-less blanket cool-down.
 int restore_tier(const WalletContext& w);
-bool coin_vault_cleared(const WalletContext& w, const specie::wallet::Coin& c);
-bool coin_quarantined(const WalletContext& w, const specie::wallet::Coin& c, uint64_t tip);
-bool coin_unlocking(const specie::wallet::Coin& c, uint64_t tip);
-// True if the send path will not select the coin because it is pending, frozen or bound.
-bool coin_committed(const WalletContext& w, const specie::wallet::Coin& c);
-const char* listcoins_status(const specie::wallet::Coin& c,
-                             uint64_t tip,
-                             bool maturing,
-                             bool settling,
-                             bool committed = false);
-
-struct SpendableSplit {
-  uint64_t spendable = 0;
-  uint64_t settling = 0;
-};
-SpendableSplit split_spendable(const WalletContext& w,
-                               const std::vector<specie::wallet::Coin>& spendable,
-                               uint64_t tip);
 
 // Throws if the connected node cannot confirm the configured network.
 void require_wallet_network(const WalletContext& w);
@@ -186,12 +169,6 @@ size_t load_watchonly(WalletContext& w);
 // Takes an exclusive datadir lock, returning its fd or -1 with err set; keep it open.
 int lock_datadir(const std::string& datadir, std::string& err);
 
-inline constexpr uint64_t EXPIRY_RELEASE_MARGIN_BLOCKS = specie::wallet::RECOVERY_SETTLE_BLOCKS;
-inline bool binding_expired(const specie::wallet::ReplayBlob& rb, uint64_t synced_tip) {
-  return rb.expiry_height != 0 && synced_tip >= rb.expiry_height + EXPIRY_RELEASE_MARGIN_BLOCKS;
-}
-// Releases frozen inputs whose bindings have all expired and are unspent; returns the count.
-size_t release_expired_freezes(WalletContext& w, uint64_t tip);
 enum class ReplayOutcome { Resent, Confirmed, StillPending, Abandoned, Failed, Expired };
 // Classifies the result of a rebroadcast attempt, mapping tx-expired to Expired.
 ReplayOutcome classify_replay(bool threw, const std::string& msg);
@@ -272,8 +249,6 @@ void guard_withheld_risk(const WalletContext& w, const specie::wallet::Tx& tx, b
 
 // Refuses a spend of a recovered coin if the node mempool shows a spend of it.
 void guard_inputs_no_pending_spend(WalletContext& w, const specie::wallet::Tx& tx);
-
-std::vector<specie::wallet::Coin> unattended_pool(const WalletContext& w, uint64_t tip);
 
 // Decrypts the seed, builds the key manager and watches the owner; false and err on failure.
 bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string& err);

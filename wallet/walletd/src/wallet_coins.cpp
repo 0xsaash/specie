@@ -1,0 +1,177 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Determine which coins the wallet can select and release expired input freezes.
+#include "wallet_coins.hpp"
+
+#include "wallet_log.hpp"
+#include "wallet_replay.hpp"
+#include "wallet_rpc.hpp"
+#include "wallet_spend.hpp"
+
+#include <crypto/hex_base.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+
+namespace specie::walletd {
+using namespace specie::wallet;
+
+bool coin_pre_recovery(const WalletContext& w, uint64_t coin_height) {
+  return w.recovered_height >= 0 && int64_t(coin_height) <= w.recovered_height;
+}
+static bool coin_settling(const WalletContext& w, uint64_t coin_height, uint64_t tip) {
+  return coin_pre_recovery(w, coin_height) && tip < uint64_t(w.recovered_height) + RECOVERY_SETTLE_BLOCKS;
+}
+int64_t settle_blocks_left(const WalletContext& w, uint64_t tip) {
+  const int64_t target = w.recovered_height + int64_t(RECOVERY_SETTLE_BLOCKS);
+  return tip < uint64_t(target) ? target - int64_t(tip) : 0;
+}
+bool coin_vault_cleared(const WalletContext& w, const Coin& c) {
+  if (!w.vault_synced || !w.signer || !w.km)
+    return false;
+  auto p = w.km->locate_owner(c.owner);
+  return p && !w.signer->is_address_used(p->first, p->second);
+}
+bool coin_quarantined(const WalletContext& w, const Coin& c, uint64_t tip) {
+  return coin_settling(w, c.height, tip) && !coin_vault_cleared(w, c);
+}
+bool coin_unlocking(const Coin& c, uint64_t tip) {
+  return !c.confirmed(tip, CONFIRM_DEPTH_D);
+}
+const char* listcoins_status(const Coin& c, uint64_t tip, bool maturing, bool settling, bool committed) {
+  if (maturing)
+    return "maturing";
+  if (settling)
+    return "settling";
+  if (committed)
+    return "in_flight";
+  return coin_unlocking(c, tip) ? "unlocking" : "spendable";
+}
+SpendableSplit split_spendable(const WalletContext& w, const std::vector<Coin>& spendable, uint64_t tip) {
+  SpendableSplit s;
+  for (const auto& c : spendable) {
+    s.spendable += c.amount;
+    if (coin_quarantined(w, c, tip))
+      s.settling += c.amount;
+  }
+  return s;
+}
+bool coin_warns_withheld(const WalletContext& w, const Coin& c) {
+  return coin_pre_recovery(w, c.height) && !coin_vault_cleared(w, c);
+}
+bool spends_withheld_risk(const WalletContext& w, const Tx& tx) {
+  for (const auto& in : tx.inputs)
+    if (coin_warns_withheld(w, in.coin))
+      return true;
+  return false;
+}
+
+bool coin_bound_in_replay(const WalletContext& w, const Hash& commitment) {
+  if (!w.signer)
+    return false;
+  const uint64_t synced_tip = w.highwater.last_scanned_height;
+  for (const auto& [path, b] : w.signer->bindings()) {
+    (void)path;
+    if (binding_expired(b.replay, synced_tip))
+      continue;
+    for (const auto& cin : b.replay.inputs)
+      if (cin == commitment)
+        return true;
+  }
+  return false;
+}
+
+bool coin_committed(const WalletContext& w, const Coin& c) {
+  if (w.km && w.signer) {
+    auto owner = w.km->locate_owner(c.owner);
+    if (owner && w.signer->owner_conflicted(owner->first, owner->second))
+      return true;
+  }
+  return w.pending_spends.count(c.commitment) != 0 || w.used_coins.count(c.commitment) != 0 ||
+         coin_bound_in_replay(w, c.commitment);
+}
+
+std::vector<Coin> exclude_pending(std::vector<Coin> coins, const WalletContext& w) {
+  std::map<Hash, size_t> available;
+  for (const auto& coin : coins)
+    ++available[coin.commitment];
+  std::set<Hash> incomplete;
+  for (const auto& [commitment, count] : available)
+    if (w.tracker && count != w.tracker->live_count(commitment))
+      incomplete.insert(commitment);
+  coins.erase(std::remove_if(coins.begin(),
+                             coins.end(),
+                             [&](const Coin& c) { return incomplete.count(c.commitment) || coin_committed(w, c); }),
+              coins.end());
+  return coins;
+}
+
+std::vector<Coin> unattended_pool(const WalletContext& w, uint64_t tip) {
+  std::vector<Coin> pool = w.tracker->spendable(tip);
+  pool.erase(std::remove_if(pool.begin(),
+                            pool.end(),
+                            [&](const Coin& c) { return coin_quarantined(w, c, tip) || coin_warns_withheld(w, c); }),
+             pool.end());
+  return exclude_pending(pool, w);
+}
+
+size_t release_expired_freezes(WalletContext& w, uint64_t tip) {
+  if (!w.signer || !w.tracker)
+    return 0;
+  std::map<Hash, uint64_t> latest_expiry;
+  std::set<Hash> unprovable;
+  std::set<std::string> dead_txids;
+  for (const auto& [path, b] : w.signer->bindings()) {
+    (void)path;
+    const ReplayBlob& rb = b.replay;
+    for (const auto& cin : rb.inputs) {
+      if (rb.expiry_height == 0)
+        unprovable.insert(cin);
+      else {
+        auto& e = latest_expiry[cin];
+        if (rb.expiry_height > e)
+          e = rb.expiry_height;
+      }
+    }
+    if (binding_expired(rb, tip))
+      dead_txids.insert(HexStr(b.dig));
+  }
+  std::map<Hash, bool> spent_of;
+  for (const auto& c : w.tracker->coins())
+    spent_of[c.commitment] = c.spent;
+  std::vector<Hash> release;
+  auto consider = [&](const Hash& c) {
+    auto it = latest_expiry.find(c);
+    if (it == latest_expiry.end() || unprovable.count(c))
+      return;
+    if (tip < it->second + EXPIRY_RELEASE_MARGIN_BLOCKS)
+      return;
+    auto k = spent_of.find(c);
+    if (k == spent_of.end() || k->second)
+      return;
+    release.push_back(c);
+  };
+  for (const auto& c : w.used_coins)
+    consider(c);
+  for (const auto& c : w.pending_spends)
+    if (!w.used_coins.count(c))
+      consider(c);
+  for (const auto& txid : dead_txids)
+    prune_wire(w, txid);
+  if (release.empty())
+    return 0;
+  for (const auto& c : release) {
+    w.used_coins.erase(c);
+    w.pending_spends.erase(c);
+  }
+  persist_used(w);
+  wlog(LogLevel::Info,
+       "expiry",
+       "released " + std::to_string(release.size()) +
+           " frozen input(s) whose spend expired >= " + std::to_string(EXPIRY_RELEASE_MARGIN_BLOCKS) +
+           " blocks below the synced tip " + std::to_string(tip) + " — re-spendable under a fresh leaf");
+  return release.size();
+}
+}
