@@ -1,12 +1,12 @@
 {
   "profile_version": 1,
-  "profile_id": "specie-v1.7-k32-072f22f4a-f5ae6516c",
+  "profile_id": "specie-v1.7-k32-072f22f4a-ba48ffe5e",
   "source_revision": "see source_tree_objects",
   "source_tree_objects": {
-    "prover/fold": "072f22f4a81781dfc5422ef43fdd779851251000",
-    "prover/validity": "f5ae6516c92c12af29a93678414a45aae42be4a0",
-    "conformance/mainnet/fold_vk.json": "d5d1ce5c20f1e3517d76fb1c0269cd22a3bfa2fd",
-    "conformance/regtest/fold_vk.json": "c447ebd03ea9121491b9624ffa8d97839a2ab66f"
+    "prover/fold": "ba48ffe5ef3b6838f87a5e6da5c32060a18a4205",
+    "prover/validity": "a999fff810ba7db5c5ef5bc6417e23eb8af1363b",
+    "conformance/mainnet/fold_vk.json": "ea858240e2823b7ce9d5efcddf34e8c549234cb6",
+    "conformance/regtest/fold_vk.json": "fb94d6ad073d470602232bfdd5fe00555fd8da1c"
   },
   "source_overlay": [],
   "dependency_lock": {
@@ -36,11 +36,11 @@
   },
   "reference_binary": {
     "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
-    "bytes": 2683215,
-    "sha256": "27c714301f87944c5176a5d7fcec6edba57a77d2f4f513605adc453c966dc570",
+    "bytes": 2698210,
+    "sha256": "eb7e15ca3b07496a314eab3fc38fac6cb74f118d4abbd2f5113cd5362401fbba",
     "format": "gzip; ELF shared library, Linux x86-64 C ABI",
-    "uncompressed_bytes": 9166584,
-    "uncompressed_sha256": "341223911fbc6e1c11db2afc0fee2b788a27062cb33fc125f85d171ba9a0b7e8"
+    "uncompressed_bytes": 9099168,
+    "uncompressed_sha256": "ab4f7ae153e241583c28861fe3ae87086f058c4c2c3669fceb771ce9d0f90f33"
   },
   "entry_points": {
     "aggregate": "specie_verify_aggregate",
@@ -76,14 +76,14 @@
         "ring_depth": 7,
         "path": "conformance/mainnet/fold_vk.bin",
         "bytes": 1525,
-        "sha256": "e1582045e24bfd72a414ce0948d380df28c267569a03d452fb0df5c2c771830f",
+        "sha256": "88b1534cc8c88aece467a6ebe4acd9c1f55216bd8b6db10364ce7795ede7e5ad",
         "format": "VerifierCircuitData"
       },
       {
         "ring_depth": 3,
         "path": "conformance/regtest/fold_vk.bin",
         "bytes": 1525,
-        "sha256": "060db0266c21b2bc11541edb35824ac6e33112934b27bb5d7140ac9e4d7eb67e",
+        "sha256": "4277a3ecc342f4ca672dbd9a9a5d82ac20900cc7ce3cec56f1f3ae11d0e679b3",
         "format": "VerifierCircuitData"
       }
     ],
@@ -129,8 +129,8 @@
   "acceptance_scope": "Proof decoding, cryptographic verification and public-input checks at the named entry points. Native block validity, registered trust inputs and network selection are independently required. Local process failure is not an acceptance verdict.",
   "acceptance_evidence": {
     "path": "docs/spec/verifier-profile/acceptance.json",
-    "sha256": "02e3eb4ef0cc7e537ba9fc5336b7d56f603d3a13c3c54de893cb8ce06509d7cd",
-    "bytes": 2320,
+    "sha256": "d43e7008809d643858a3496d8234917cd0e6a47cb668c7dceb63736d18ad2f3b",
+    "bytes": 2887,
     "format": "JSON executed C-ABI cases; informative evidence"
   }
 }
