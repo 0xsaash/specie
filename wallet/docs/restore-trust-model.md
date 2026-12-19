@@ -310,6 +310,29 @@ Check them and the payment status before requesting an exact replay with
 An observation or standalone reservation contributes to `known_recovery_leaves`
 without adding a payment. A passive backup can omit later batches.
 
+### Opening a replacement wallet for disaster recovery
+
+Start a fresh local wallet directory with the operator console enabled. Use
+`importmnemonic` with the named `recovery_destination` argument and your
+secure phrase and passphrase prompts. For example, run
+`specie-wallet-cli --named importmnemonic recovery_destination="$destination_address"`. On the daemon terminal, compare
+the complete receiving address with the independently backed-up destination
+wallet, check the network and account, and enter the displayed `PIN` challenge.
+
+The wallet checks the destination against the addresses discovered in a full
+recovery scan before recording it. The installation fixes the destination for
+all accounts of the seed. Each account uses its own directory. On restart,
+`walletunlock` reopens the same recovery-only wallet and `getinfo` displays
+its destination. Wait for the tracker to sync or run `rescan` before requesting
+a new quote. Copying that directory does not transfer its authority.
+Ordinary payments, end-of-life sweeps and device enrolment are disabled.
+
+Use `vaultimport` to add records from an authenticated passive backup. It can
+supply an eligible exact replay or identify previously reserved leaves. Each
+new batch still needs its own review. The current recovery-only wallet supports
+discovery, preview, review and eligible exact replay. Fresh disaster-sweep
+signing is pending.
+
 ### Confirming a recovery review on the operator terminal
 
 For a first recovery or a blind repeat after device loss, start

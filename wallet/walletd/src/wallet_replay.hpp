@@ -30,6 +30,7 @@ struct ReplayReservation {
   wallet::Binding binding;
   std::map<std::pair<uint32_t, uint32_t>, wallet::Path> owners;
   bool consistent = true;
+  bool permitted_by(const wallet::BindOnceSigner& signer, const wallet::KeyManager& km) const;
 };
 
 std::vector<ReplayReservation> group_replay_reservations(std::map<wallet::Path, wallet::Binding> bindings);

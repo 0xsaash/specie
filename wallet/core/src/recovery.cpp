@@ -88,7 +88,8 @@ RecoveryResult recover(const Bip39Seed& seed,
                        const std::vector<uint32_t>& accounts,
                        const RecoveryChainView& chain,
                        uint32_t coinbase_maturity,
-                       int gap_limit) {
+                       int gap_limit,
+                       const OwnerRoot* excluded_destination) {
   RecoveryResult r;
   const uint64_t tip = chain.tip_height();
 
@@ -97,6 +98,8 @@ RecoveryResult recover(const Bip39Seed& seed,
       int gap = 0;
       for (uint32_t index = 0; gap < gap_limit; index++) {
         OwnerRoot owner = derive_owner(seed, account, change, index);
+        if (excluded_destination && owner == *excluded_destination)
+          throw std::runtime_error("RECOVERY_DESTINATION_OWNED: the destination belongs to the recovered seed");
         auto outs = chain.received_by(owner);
         bool touched = !outs.empty() || chain.ever_signed(owner);
         if (const auto hi = chain.highest_leaf_used(owner)) {

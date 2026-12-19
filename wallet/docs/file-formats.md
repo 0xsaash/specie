@@ -58,6 +58,12 @@ A prepared receiver's passphrase-encrypted `seed.enc` payload starts with `H`
 and contains its canonical recovery phrase. Ordinary wallet unlock refuses this
 role, including when a backup contains only the sealed file.
 
+A disaster recovery wallet uses `R` followed by its canonical phrase. Its
+installation record holds the 48-byte fixed destination for the seed and an
+account inventory whose entries identify recovery directory placements. Its
+recovery ticket binds the network, placement and account. Unlock requires the
+matching installation record and ticket. This role grants no ordinary leaves.
+
 The separate `keys/seed.fp` used during mnemonic import is SHA-256 of the nine ASCII
 bytes `SPCSEEDFP` followed by all 64 BIP39 seed bytes. Wallet unlock refreshes the
 file after authenticating the signing state. Import also checks the authenticated range and binding stores.

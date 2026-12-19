@@ -59,8 +59,54 @@ static bool try_spend(const std::filesystem::path& dir, Spend spend, uint32_t le
   return true;
 }
 
+static void check_recovery_only(const std::filesystem::path& dir) {
+  std::filesystem::create_directories(dir);
+  Bip39Seed seed{};
+  auto km = KeyManager::open(dir.string(), seed, 1);
+  OwnerRoot destination{};
+  destination[0] = 8;
+  BindOnceSigner signer([&](const Path& p) { return km.derive_path_seed(p.change, p.index); }, "", destination);
+  Coin coin;
+  coin.owner = km.generate(0);
+  coin.amount = 1000;
+  Tx tx;
+  tx.inputs.push_back({coin});
+  tx.outputs.push_back({1000, destination, {}});
+  tx.network_id = 3;
+  tx.expiry_height = 200;
+  auto refused = [&](auto action) {
+    try {
+      action();
+      return false;
+    } catch (const std::exception& e) {
+      return std::string_view(e.what()).starts_with("RECOVERY_ONLY:");
+    }
+  };
+  ReplayBlob replay;
+  replay.network_id = tx.network_id;
+  replay.expiry_height = tx.expiry_height;
+  replay.inputs = {coin.commitment};
+  replay.outputs = tx.outputs;
+  const auto dig = mock::digest_tx(tx);
+  CHECK_MSG(refused([&] { signer.bind_and_sign({0, 0, 0}, dig, replay); }), "explicit fresh reservation refused");
+  for (const bool eol : {false, true}) {
+    if (eol)
+      tx.outputs.front().owner = km.commit_change_address();
+    CHECK_MSG(refused([&] { sign_tx(tx, km, mock::digest_tx, &signer, eol); }), "ordinary and EOL transaction refused");
+  }
+  CHECK_MSG(signer.size() == 0 && signer.recovery_leaves().empty(), "ordinary refusals preserve the recovery journal");
+  const Path disaster{0, 0, DISASTER_LEAF_BEGIN};
+  CHECK_MSG(signer.permits_replay(disaster, replay) && !signer.permits_replay({0, 0, DISASTER_LEAF_BEGIN - 1}, replay),
+            "only disaster reservations can replay in recovery mode");
+  replay.outputs.push_back({10, coin.owner, {}});
+  signer.adopt_bindings({{disaster, Binding{dig, replay}}});
+  CHECK_MSG(refused([&] { signer.resign(disaster); }) && refused([&] { signer.bind_and_sign(disaster, dig, replay); }),
+            "both exact replay entry points refuse change outside the fixed destination");
+}
+
 int main() {
   const auto base = std::filesystem::temp_directory_path() / ("specie-leaf-bands-" + std::to_string(::getpid()));
+  check_recovery_only(base / "disaster");
   for (const uint32_t leaf : {48127u, 48128u, 49151u, 49152u, 65535u, 65536u}) {
     for (Spend spend : {Spend::Explicit, Spend::Payment, Spend::Sweep}) {
       const char* method = spend == Spend::Sweep ? "sweep" : spend == Spend::Payment ? "payment" : "explicit";

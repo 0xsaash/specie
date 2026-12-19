@@ -33,6 +33,10 @@ RPCMethod getinfo() {
           {
               {RPCResult::Type::STR, "network", "the HRP/network"},
               {RPCResult::Type::NUM, "tip", "node tip height"},
+              {RPCResult::Type::STR,
+               "recovery_destination",
+               true,
+               "fixed external address when unlocked for recovery only"},
               {RPCResult::Type::BOOL,
                "backup_pending",
                "true while the recovery-phrase backup has not been confirmed (createwallet sets it; markbackupdone clears it)"},
@@ -85,6 +89,8 @@ RPCMethod getinfo() {
         const uint64_t node_tip = count > 0 ? count - 1 : 0;
         r.pushKV("tip", int64_t(node_tip));
         r.pushKV("backup_pending", backup_pending(w));
+        if (w.signer && w.signer->recovery_destination())
+          r.pushKV("recovery_destination", encode_address(w.net, *w.signer->recovery_destination()));
         r.pushKV("scanned_height", int64_t(w.highwater.last_scanned_height));
         r.pushKV("syncing", w.highwater.last_scanned_height < node_tip);
         r.pushKV("chain_check_pending", w.chain_check_pending);

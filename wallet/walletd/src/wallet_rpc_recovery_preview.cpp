@@ -46,10 +46,13 @@ UniValue current_recovery_quote(WalletContext& w,
   const auto path = owner ? w.km->locate_owner(*owner) : std::nullopt;
   if (!path || !to)
     throw JSONRPCError(RPC_INVALID_PARAMETER, "Supply a wallet source address and a destination on this network");
+  if (w.signer && w.signer->recovery_destination() && *w.signer->recovery_destination() != *to)
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_DESTINATION_MISMATCH: use the fixed recovery destination");
   if (w.km->locate_owner(*to))
     throw JSONRPCError(RPC_INVALID_PARAMETER,
                        "RECOVERY_DESTINATION_OWNED: choose a destination independent of the recovered seed");
   if (!w.signer || !w.tracker || !w.chain || w.provenance_unknown || w.chain_check_pending || w.chain_diverged ||
+      (w.signer->recovery_destination() && w.recovered_height < 0) ||
       (w.recovered_height >= 0 && !w.restore_fence_applied))
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_SCAN_REQUIRED: finish the recovery scan before requesting a quote");
   if (frozen_branches_of(w).count(path->first) || w.signer->owner_conflicted(path->first, path->second))

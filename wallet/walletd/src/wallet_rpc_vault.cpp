@@ -154,7 +154,7 @@ RPCMethod vaultstatus() {
           fingerprint = HexStr(std::span(digest).first(4));
         }
         r.pushKV("vault_key_fp", fingerprint);
-        r.pushKV("autosaved", !w.vault_path.empty());
+        r.pushKV("autosaved", !w.vault_path.empty() && !(w.signer && w.signer->recovery_destination()));
         return r;
       }};
 }
@@ -307,7 +307,7 @@ RPCMethod vaultlocation() {
         UniValue r(UniValue::VOBJ);
         r.pushKV("dir", cur_dir);
         r.pushKV("path", w.vault_path);
-        r.pushKV("autosaved", !w.vault_path.empty());
+        r.pushKV("autosaved", !w.vault_path.empty() && !(w.signer && w.signer->recovery_destination()));
         r.pushKV("candidates", cands);
         return r;
       }};

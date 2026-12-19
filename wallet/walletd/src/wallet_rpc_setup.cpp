@@ -8,6 +8,7 @@
 #include "wallet_state_files.hpp"
 #include "handoff_request.hpp"
 #include "handoff_activation.hpp"
+#include "wallet_disaster_restore.hpp"
 #include "node_tx.hpp"
 #include <rpc/protocol.h>
 #include <rpc/request.h>
@@ -230,14 +231,20 @@ RPCMethod importmnemonic() {
         RPCArg::Type::BOOL,
         RPCArg::Optional::OMITTED,
         "Prepare a locked receiving installation in a fresh wallet directory. Returns the destination ID and scoped receiver request. "
-        "Requires overwrite and sole_device to be false."}},
+        "Requires overwrite and sole_device to be false."},
+       {"recovery_destination",
+        RPCArg::Type::STR,
+        RPCArg::Optional::OMITTED,
+        "Restore for disaster recovery in a fresh directory. Confirm a fixed independent address on the daemon terminal. "
+        "Excludes overwrite, sole_device and prepare_handoff."}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
                 {{RPCResult::Type::BOOL, "restored", true, "ordinary import completed"},
                  {RPCResult::Type::STR, "address", true, "active address after ordinary import"},
-                 {RPCResult::Type::STR, "status", true, "awaiting_handoff for a prepared receiver"},
+                 {RPCResult::Type::STR, "status", true, "awaiting_handoff or recovery_only"},
                  {RPCResult::Type::STR, "destination_id", true, "prepared receiver ID"},
+                 {RPCResult::Type::STR, "recovery_destination", true, "fixed disaster recovery address"},
                  {RPCResult::Type::NUM, "account", true, "prepared receiver account"},
                  {RPCResult::Type::STR_HEX, "receiver_request", true, "authenticated request for source preview"},
                  {RPCResult::Type::STR, "network", true, "prepared receiver network"}}},
@@ -257,7 +264,14 @@ RPCMethod importmnemonic() {
           throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid recovery phrase (unknown word or bad checksum)");
         const bool overwrite = req.params.size() > 2 && !req.params[2].isNull() && req.params[2].get_bool();
         const bool sole_device = req.params.size() > 3 && !req.params[3].isNull() && req.params[3].get_bool();
-        if (!req.params[4].isNull() && req.params[4].get_bool()) {
+        const bool handoff = !req.params[4].isNull() && req.params[4].get_bool();
+        if (!req.params[5].isNull()) {
+          if (handoff || overwrite || sole_device)
+            throw JSONRPCError(RPC_INVALID_PARAMETER,
+                               "disaster recovery excludes overwrite, sole_device and prepare_handoff");
+          return prepare_recovery_wallet(w, _rpct, mnemonic, passphrase, req.params[5].get_str());
+        }
+        if (handoff) {
           if (overwrite || sole_device)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "handoff preparation excludes overwrite and sole_device");
           return prepare_receiver(w, mnemonic, passphrase);
@@ -300,7 +314,9 @@ RPCMethod exportmnemonic() {
         }
         note_passphrase_ok(w);
         std::string mnemonic;
-        if (!blob->empty() && blob->front() == 'H' && w.installation_device && w.installation_device->primary)
+        if (!blob->empty() && w.installation_device &&
+            ((blob->front() == 'H' && w.installation_device->primary) ||
+             (blob->front() == 'R' && w.installation_device->recovery_destination)))
           blob->front() = 'M';
         auto seed_opt = seed_from_blob(*blob, &mnemonic);
         sodium_memzero(blob->data(), blob->size());

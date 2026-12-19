@@ -30,6 +30,8 @@ static void require_spend_leaf(uint64_t leaf, bool sweeping_out) {
 
 std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p, const Msg& dig, const ReplayBlob& replay) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (recovery_destination_)
+    throw std::runtime_error("RECOVERY_ONLY: ordinary and end-of-life signing are disabled");
   require_unfrozen(p.change, p.index);
   const auto it = map_.find(p);
   if (it != map_.end()) {
@@ -55,6 +57,8 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
     std::optional<uint32_t> sweep_change_index,
     const std::function<void()>& on_reserved) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (recovery_destination_)
+    throw std::runtime_error("RECOVERY_ONLY: ordinary and end-of-life signing are disabled");
   if (binding.request && find_request(binding.request->id))
     throw std::runtime_error("PAYMENT_ID_RESERVED: this payment ID is already recorded");
   const auto& replay = binding.replay;

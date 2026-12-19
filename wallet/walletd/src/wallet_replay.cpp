@@ -117,6 +117,16 @@ std::optional<std::vector<ReservedReplayInput>> resolve_replay_inputs(const KeyM
   return resolved;
 }
 
+bool ReplayReservation::permitted_by(const BindOnceSigner& signer, const KeyManager& km) const {
+  const auto& destination = signer.recovery_destination();
+  if (!destination)
+    return true;
+  return consistent && !owners.empty() && !km.locate_owner(*destination) &&
+         std::all_of(owners.begin(), owners.end(), [&](const auto& owner) {
+           return signer.permits_replay(owner.second, binding.replay);
+         });
+}
+
 static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w,
                                                             const ReplayReservation& payment,
                                                             const std::map<Hash, std::vector<Coin>>& coins) {
@@ -220,7 +230,11 @@ std::vector<ReplayResult> replay_payments(WalletContext& w, uint64_t tip, std::o
     if (coin.spent)
       included.insert(HexStr(coin.spent_txid));
   }
-  auto targets = load_pending_wires(w);
+  if (!w.signer && has_recovery_ticket(w.keys_dir))
+    throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Open the recovery wallet to verify the recorded batch");
+  // A loose signed wire cannot establish its journal paths or the fixed destination.
+  const bool recovering = w.signer && w.signer->recovery_destination();
+  auto targets = recovering ? decltype(load_pending_wires(w)){} : load_pending_wires(w);
   if (requested_txid) {
     *requested_txid = ToLower(*requested_txid);
     std::erase_if(targets, [&](const auto& wire) { return wire.first != *requested_txid; });
@@ -241,6 +255,8 @@ std::vector<ReplayResult> replay_payments(WalletContext& w, uint64_t tip, std::o
     }
     for (const auto& payment : group_replay_reservations(std::move(bindings))) {
       const auto txid = HexStr(payment.binding.dig);
+      if (recovering && !payment.permitted_by(*w.signer, *w.km))
+        continue;
       if (have.contains(txid))
         continue;
       if (auto wire = reconstruct_wire(w, payment, coins))

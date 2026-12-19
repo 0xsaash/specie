@@ -66,10 +66,13 @@ static Hash synced_recovery_tip(WalletContext& w) {
 RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   const Hash start_hash = is_restore ? synced_recovery_tip(w) : Hash{};
   specie::wallet::ScanRecoveryView view(*w.chain);
-  const uint64_t tip = view.tip_height();
   if (is_restore && view.tip_hash() != start_hash)
     throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
-  specie::wallet::RecoveryResult rr = w.km->recover_against(view, specie::wallet::g_coinbase_maturity);
+  return apply_wallet_scan(w, is_restore, view, w.km->recover_against(view, g_coinbase_maturity));
+}
+
+RecoveryResult apply_wallet_scan(WalletContext& w, bool is_restore, const ScanRecoveryView& view, RecoveryResult rr) {
+  const uint64_t tip = view.tip_height();
   if (is_restore && !rr.unfenced_spent.empty())
     throw JSONRPCError(RPC_WALLET_ERROR,
                        "RESTORE_UNFENCED: the node did not report a valid leaf_index for a spend of an address this "
@@ -86,7 +89,8 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   }
   // On a first vault-less (Tier-2) single-device restore, jump every touched address past
   // leaves that may have signed expired unconfirmed or unbroadcast transactions.
-  if (is_restore && !w.vault_synced && (!w.restore_fence_applied || w.provenance_unknown) && whole_tree_owned) {
+  if (is_restore && !(w.signer && w.signer->recovery_destination()) && !w.vault_synced &&
+      (!w.restore_fence_applied || w.provenance_unknown) && whole_tree_owned) {
     size_t strided = 0;
     for (uint32_t change = 0; change <= 1; ++change) {
       const auto it = rr.highest_index.find({w.account, change});

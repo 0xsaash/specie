@@ -13,6 +13,8 @@ add_library(
   specie_walletd STATIC
   src/installation_record.cpp
   src/installation.cpp
+  src/installation_storage.cpp
+  src/installation_recovery.cpp
   src/installation_lock.cpp
   src/handoff_activation.cpp
   src/installation_directory.cpp
@@ -33,6 +35,7 @@ add_library(
   src/wallet_request.cpp
   src/wallet_rpc_recovery_preview.cpp
   src/wallet_recovery_console.cpp
+  src/wallet_disaster_restore.cpp
   src/wallet_rpc_recovery_review.cpp
   src/wallet_rpc.cpp
   src/handoff_retirement.cpp

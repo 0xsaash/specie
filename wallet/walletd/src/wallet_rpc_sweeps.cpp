@@ -96,7 +96,8 @@ static UniValue sweep_selected(WalletContext& w,
 }
 
 void sweep_ready_twins(WalletContext& w, uint64_t tip) {
-  if (!w.km || !w.signer || !w.serialize_signed || !w.salts || !w.tracker->duplicate_commitments() || backup_pending(w))
+  if (!w.km || !w.signer || w.signer->recovery_destination() || !w.serialize_signed || !w.salts ||
+      !w.tracker->duplicate_commitments() || backup_pending(w))
     return;
   std::map<Hash, std::vector<Coin>> groups;
   for (const auto& coin : unattended_pool(w, tip))

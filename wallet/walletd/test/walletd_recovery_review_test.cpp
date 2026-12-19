@@ -4,6 +4,8 @@
 #include "bbox_harness.hpp"
 #include "wallet_recovery_review.hpp"
 #include "wallet_scan.hpp"
+#include "wallet_replay.hpp"
+#include "specie/wallet/bip39.h"
 
 #include <atomic>
 #include <csignal>
@@ -65,6 +67,160 @@ struct Reply {
   UniValue result;
   std::string error;
 };
+
+static void check_replacement(const sfs::path& base,
+                              Terminal& tty,
+                              Rpc& rpc,
+                              const std::shared_ptr<RecoveryConsole>& console) {
+  ReviewChain chain;
+  constexpr uint32_t account = 7;
+  const auto phrase = bip39_generate(128);
+  const auto seed = bip39_to_seed(phrase);
+  const auto source_dir = base / "source-keys";
+  sfs::create_directories(source_dir);
+  auto source_keys = KeyManager::open(source_dir.string(), seed, account);
+  const auto owner = source_keys.generate(0);
+  WTx fund;
+  fund.outputs = {{uint64_t(A_MAX), owner, mksalt(51), 5}, {uint64_t(A_MAX), owner, mksalt(51), 9}};
+  chain.receipt.height = 5;
+  chain.receipt.txs = {fund};
+  const auto dir = base / "recovery";
+  const auto registry = base / "installation";
+  auto open = [&](Device& d, const sfs::path& location) {
+    sfs::create_directories(location / "keys");
+    d.reopen("disaster", location, chain, rpc, "");
+    d.ctx.installation_dir = registry;
+    d.ctx.account = account;
+  };
+  Device d;
+  open(d, dir);
+  const auto source = encode_address(d.ctx.net, owner);
+  // This unused higher change address is outside the initial recovery gap.
+  const auto receiving_root = source_keys.generate_change(1);
+  const auto dest = encode_address(d.ctx.net, receiving_root);
+  const auto other = encode_address(d.ctx.net, mksalt(56));
+  auto prepare = [&](const std::string& to) {
+    UniValue params(UniValue::VARR);
+    params.push_back(phrase);
+    params.push_back(PASS);
+    for (int i = 0; i < 3; ++i)
+      params.push_back(false);
+    params.push_back(to);
+    Reply reply;
+    reply.result = rpc.call(d.ctx, "importmnemonic", params, reply.error);
+    return reply;
+  };
+  Check(prepare(dest).error.starts_with("RECOVERY_CONSOLE_REQUIRED:") && !sfs::exists(registry),
+        "a remote request alone cannot establish recovery policy");
+  d.ctx.recovery_console = console;
+  auto confirm = [&](const std::string& to, bool accept) {
+    auto task = std::async(std::launch::async, prepare, to);
+    const auto screen = tty.prompt();
+    Check(screen.find(to) != std::string::npos && screen.find("regtest, account 7") != std::string::npos,
+          "operator sees the full destination, account and network");
+    const auto at = screen.rfind("PIN ");
+    tty.answer(accept ? "PIN " + screen.substr(at + 4, 8) + "\n" : "no\n");
+    return task.get();
+  };
+  Check(confirm(dest, false).error.starts_with("RECOVERY_REVIEW_DECLINED:") && !sfs::exists(registry),
+        "declining preserves the empty installation");
+  Check(confirm(source, true).error.starts_with("RECOVERY_DESTINATION_OWNED:") && !sfs::exists(registry),
+        "discovery rejects an owned destination before pinning");
+  const auto prepared = confirm(dest, true);
+  if (!prepared.result.isObject()) {
+    Check(false, "prepare recovery-only wallet: " + prepared.error);
+    return;
+  }
+  Check(prepared.result["status"].get_str() == "recovery_only" && !sfs::exists(dir / "vault.bin") &&
+            d.ctx.signer->recovery_destination() == decode_address(d.ctx.net, dest) && d.ctx.ranges.empty(),
+        "phrase restore pins the external destination without issuing normal grants");
+  auto preview = [&](Device& wallet, const std::string& to) {
+    UniValue params(UniValue::VARR);
+    params.push_back(source);
+    params.push_back(to);
+    Reply reply;
+    reply.result = rpc.call(wallet.ctx, "previewrecoverysweep", params, reply.error);
+    return reply;
+  };
+  Check(preview(d, dest).result["inputs"].size() == 2 &&
+            preview(d, other).error.starts_with("RECOVERY_DESTINATION_MISMATCH:"),
+        "both twins are discoverable only in a quote for the fixed destination");
+  std::string error;
+  Check(!d.pay(error) && error.starts_with("RECOVERY_ONLY:") && d.ctx.signer->size() == 0 && chain.broadcasts == 0,
+        "an ordinary payment refuses before reserving leaves or broadcasting");
+  VaultContent passive;
+  passive.writer = VaultWriter{"first-backup", 1, 0, {}};
+  passive.recovery_leaves[{0, 0}].set(17);
+  const auto blob = Vault::seal(d.ctx.vault_key, d.ctx.vault_scope(), passive);
+  UniValue backup(UniValue::VARR);
+  backup.push_back(hex(blob));
+  const auto imported = rpc.call(d.ctx, "vaultimport", backup, error);
+  Check(imported.isObject() && !d.ctx.vault_synced && d.ctx.signer->recovery_records_for(0, 0).leaves.test(17) &&
+            !d.pay(error) && d.ctx.signer->size() == 0,
+        "an authenticated passive import contributes exclusions and grants no ordinary authority");
+  persist_wire(d.ctx, std::string(96, 'a'), {1, 2, 3});
+  const auto pending = rpc.call(d.ctx, "rebroadcast", UniValue(UniValue::VARR), error);
+  Check(pending.isArray() && pending.size() == 0 && chain.broadcasts == 0,
+        "a file without a pinned recovery binding is excluded from replay");
+  d.lock();
+  Check(confirm(other, true).error.starts_with("RECOVERY_DESTINATION_MISMATCH:"),
+        "re-import cannot change the approved destination");
+  Device restarted;
+  open(restarted, dir);
+  if (!restarted.unlock()) {
+    Check(false, "unlock the recovery-only wallet on a new daemon");
+    return;
+  }
+  Check(preview(restarted, dest).error.starts_with("RECOVERY_SCAN_REQUIRED:") &&
+            preview(restarted, other).error.starts_with("RECOVERY_DESTINATION_MISMATCH:"),
+        "restart enforces the pin before the fresh tracker has scanned");
+  const auto rescanned = rpc.call(restarted.ctx, "rescan", UniValue(UniValue::VARR), error);
+  const auto ready = preview(restarted, dest);
+  Check(rescanned.isObject() && ready.result["inputs"].size() == 2 && !restarted.pay(error) &&
+            error.starts_with("RECOVERY_ONLY:"),
+        "after rescan both twins are visible and ordinary spending stays disabled");
+  ReplayReservation batch;
+  batch.owners[{0, 0}] = {0, 0, DISASTER_LEAF_BEGIN};
+  batch.binding.replay.outputs = {{1000, receiving_root, {}}};
+  Check(batch.permitted_by(*restarted.ctx.signer, *restarted.ctx.km),
+        "the recorded batch initially passes destination checks");
+  restarted.ctx.km->generate_change(1);
+  Check(!batch.permitted_by(*restarted.ctx.signer, *restarted.ctx.km) &&
+            preview(restarted, dest).error.starts_with("RECOVERY_DESTINATION_OWNED:"),
+        "later discovery that the destination belongs to the seed blocks both quote and replay");
+  restarted.lock();
+  UniValue ordinary(UniValue::VARR);
+  ordinary.push_back(phrase);
+  ordinary.push_back(PASS);
+  ordinary.push_back(false);
+  ordinary.push_back(true);
+  rpc.call(restarted.ctx, "importmnemonic", ordinary, error);
+  Check(error.find("RECOVERY_ONLY:") != std::string::npos,
+        "sole-device reclaim cannot reopen a recovery wallet for signing");
+  const auto copy = base / "copied-recovery";
+  sfs::copy(dir, copy, sfs::copy_options::recursive);
+  Device copied;
+  open(copied, copy);
+  Check(!wallet_unlock(copied.ctx, PASS, error) && error.starts_with("RECOVERY_INSTALLATION_MISMATCH:"),
+        "a directory copy cannot become a recovery writer");
+  copied.ctx.installation_dir = base / "fresh-installation";
+  Check(!wallet_unlock(copied.ctx, PASS, error) && !copied.ctx.signer,
+        "a copied sealed recovery wallet cannot bootstrap a fresh installation");
+  const auto next_account = base / "another-account";
+  sfs::create_directories(next_account / "keys");
+  const auto to = *decode_address(d.ctx.net, dest);
+  prepare_disaster_recovery(registry, next_account / "keys", seed, d.ctx.net, account + 1, to, true);
+  Check(open_disaster_recovery(registry, next_account / "keys", seed, d.ctx.net, account + 1).recovery_destination ==
+            to,
+        "another account has its own recovery directory and the same destination");
+  try {
+    register_wallet_device(registry, next_account / "keys", seed, d.ctx.net, account + 1, DeviceRegistration::Reclaim);
+    Check(false, "ordinary device registration refused for the entire seed");
+  } catch (const std::runtime_error& e) {
+    Check(std::string_view(e.what()).starts_with("RECOVERY_ONLY:"),
+          "ordinary device registration refused for the entire seed");
+  }
+}
 
 static void check_review(const sfs::path& dir) {
   bool headless = false;
@@ -188,6 +344,7 @@ static void check_review(const sfs::path& dir) {
   Check(wallet.ctx.used_coins.empty() && wallet.ctx.signer->size() == 0 &&
             wallet.ctx.signer->next_leaf_for(0, 0) == cursor && chain.broadcasts == 0,
         "terminal decisions leave coins, bindings, the signing cursor and broadcasts untouched");
+  check_replacement(dir / "replacement", tty, rpc, wallet.ctx.recovery_console);
 }
 
 int main() {

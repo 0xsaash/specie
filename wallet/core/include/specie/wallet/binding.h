@@ -157,7 +157,12 @@ struct SigningReservation;
 class BindOnceSigner {
 public:
   // Takes a per-path seed function and the map file (empty means in-memory); loads existing bindings.
-  BindOnceSigner(std::function<Seed(const Path&)> seed_for, std::string store_path);
+  BindOnceSigner(std::function<Seed(const Path&)> seed_for,
+                 std::string store_path,
+                 std::optional<OwnerRoot> recovery_destination = std::nullopt);
+  const std::optional<OwnerRoot>& recovery_destination() const { return recovery_destination_; }
+
+  bool permits_replay(const Path& path, const ReplayBlob& replay) const;
 
   // Enables static-address mode: signs leaf p.leaf of an address tree and persists its state.
   void set_tree_provider(
@@ -242,6 +247,7 @@ private:
   void require_fresh() const;
   void reserve(std::map<Path, Binding> batch);
   std::vector<uint8_t> sign_reserved(const Path& p);
+  const std::optional<OwnerRoot> recovery_destination_;
   RecoveryLeafMap recovery_leaves_;
   bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;

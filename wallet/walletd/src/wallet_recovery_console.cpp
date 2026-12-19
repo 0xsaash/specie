@@ -61,7 +61,10 @@ void RecoveryConsole::require_current(uint64_t session) const {
     throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: the wallet session ended");
 }
 
-std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
+std::string RecoveryConsole::prompt(const std::string& message,
+                                    const std::string& first,
+                                    const std::string& second,
+                                    uint64_t session) {
   std::unique_lock lock(prompt_, std::try_to_lock);
   if (!lock.owns_lock())
     throw std::runtime_error("RECOVERY_REVIEW_BUSY: another recovery review is on the operator terminal");
@@ -96,17 +99,7 @@ std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
     }
   };
 
-  const bool prior = quote["account_recovery_observed"].get_bool();
-  display("\nRecovery sweep review\n" + quote.write(2) + "\n");
-  display("Verify independent control of every receiving address and check each minimum amount and the fee.\n"
-          "Review the recorded payments first. Cancel to replay an eligible original payment with rebroadcast.\n"
-          "A lost device may have reserved a recovery leaf that the chain and backup cannot show. "
-          "A blind repeat can reuse that leaf and put funds at risk.\n");
-  if (prior)
-    display("This account has evidence of earlier recovery. Only a warned repeat can be reviewed here.\n");
-  else
-    display("Choose FIRST only if you know this seed has had no previous or concurrent recovery.\n");
-  display("Choose REPEAT to acknowledge the risk after losing a recovery device. Any other answer cancels.\n");
+  display(message);
   // Discard queued input and use a new code even when repeating the same quote.
   std::array<unsigned char, 4> nonce;
   randombytes_buf(nonce.data(), nonce.size());
@@ -114,7 +107,7 @@ std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
   wait_ready(POLLOUT);
   if (tcflush(fd_, TCIFLUSH) != 0)
     throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: could not clear queued terminal input");
-  const std::string choices = prior ? "REPEAT " + code : "FIRST " + code + " or REPEAT " + code;
+  const std::string choices = first + " " + code + (second.empty() ? "" : " or " + second + " " + code);
   display("Enter " + choices + "\nDecision> ");
   std::array<char, 64> reply;
   ssize_t n;
@@ -125,11 +118,37 @@ std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
   require_current(session);
   if (n > 0) {
     const std::string_view line(reply.data(), size_t(n));
-    if (!prior && line == "FIRST " + code + "\n")
-      return "first_recovery";
-    if (line == "REPEAT " + code + "\n")
-      return "blind_repeat";
+    if (line == first + " " + code + "\n")
+      return first;
+    if (!second.empty() && line == second + " " + code + "\n")
+      return second;
   }
   throw std::runtime_error("RECOVERY_REVIEW_DECLINED: the operator did not confirm this quote");
 }
+std::string RecoveryConsole::review(const UniValue& quote, uint64_t session) {
+  const bool prior = quote["account_recovery_observed"].get_bool();
+  std::string message = "\nRecovery sweep review\n" + quote.write(2) + "\n";
+  message += "Verify independent control of every receiving address and check each minimum amount and the fee.\n"
+             "Review the recorded payments first. Cancel to replay an eligible original payment with rebroadcast.\n"
+             "A lost device may have reserved a recovery leaf that the chain and backup cannot show. "
+             "A blind repeat can reuse that leaf and put funds at risk.\n";
+  message += prior ? "This account has evidence of earlier recovery. Only a warned repeat can be reviewed here.\n"
+                   : "Choose FIRST only if you know this seed has had no previous or concurrent recovery.\n";
+  message += "Choose REPEAT to acknowledge the risk after losing a recovery device. Any other answer cancels.\n";
+  return prompt(message, prior ? "REPEAT" : "FIRST", prior ? "" : "REPEAT", session) == "FIRST" ? "first_recovery"
+                                                                                                : "blind_repeat";
+}
+
+void RecoveryConsole::confirm_destination(const std::string& network,
+                                          uint32_t account,
+                                          const std::string& address,
+                                          uint64_t session) {
+  const auto message =
+      "\nPrepare a recovery-only installation on " + network + ", account " + std::to_string(account) +
+      ".\nFixed destination for every evacuation batch and account of this seed:\n" + address +
+      "\nVerify this full address on the independently backed-up receiving wallet. "
+      "Ordinary signing for this seed will be disabled here. Each spending batch needs a separate review.\n";
+  prompt(message, "PIN", "", session);
+}
+
 }

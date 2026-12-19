@@ -95,6 +95,11 @@ bool restore_from_mnemonic(WalletContext& w,
                            std::string& err,
                            bool overwrite,
                            bool sole_device) {
+  if (has_recovery_ticket(w.keys_dir)) {
+    secure_wipe(mnemonic);
+    err = "RECOVERY_ONLY: ordinary restore cannot replace a disaster recovery wallet";
+    return false;
+  }
   if (has_handoff_receiver_ticket(w.keys_dir)) {
     secure_wipe(mnemonic);
     err = "HANDOFF_AWAITING_ACTIVATION: ordinary restore cannot replace a prepared receiver";
@@ -120,6 +125,10 @@ bool restore_from_mnemonic(WalletContext& w,
   if (sealed_wallet) {
     if (auto blob = at_rest_read(w.seed_path, passphrase)) {
       ScopeWipe wipe_blob(*blob);
+      if (!blob->empty() && blob->front() == 'R') {
+        err = "RECOVERY_ONLY: ordinary restore cannot replace the sealed recovery wallet";
+        return false;
+      }
       if (!blob->empty() && blob->front() == 'H') {
         err = "HANDOFF_AWAITING_ACTIVATION: ordinary restore cannot replace a sealed receiver";
         return false;

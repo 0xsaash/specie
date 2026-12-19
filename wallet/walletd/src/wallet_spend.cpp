@@ -17,6 +17,8 @@ namespace specie::walletd {
 using namespace specie::wallet;
 
 void require_sign_freshness(WalletContext& w, uint64_t tip) {
+  if (w.signer && w.signer->recovery_destination())
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: ordinary and end-of-life spending are disabled");
   if (w.provenance_unknown)
     throw JSONRPCError(
         RPC_WALLET_ERROR,

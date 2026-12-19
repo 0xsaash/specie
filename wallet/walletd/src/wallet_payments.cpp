@@ -310,8 +310,10 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
   }
   for (const auto& payment : group_replay_reservations(w.signer->bindings())) {
     const std::string txid = HexStr(payment.binding.dig);
-    const bool cached = wires.contains(txid);
+    const bool cached = !w.signer->recovery_destination() && wires.contains(txid);
     auto status = classify_payment(payment.binding, observations, mempool_txids, tip, cached);
+    if (w.signer->recovery_destination() && (!w.km || !payment.permitted_by(*w.signer, *w.km)))
+      status.resendable = false;
     if (status.resendable && !cached)
       status.resendable = w.km && resolve_replay_inputs(*w.km, payment, observations.by_commit).has_value();
     out.emplace(txid, std::move(status));

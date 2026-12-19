@@ -178,7 +178,7 @@ RPCMethod rescan() {
         if (!w.km)
           throw JSONRPCError(RPC_WALLET_ERROR, "rescan requires an unlocked seed wallet (watch-only cannot derive)");
         const bool is_restore = !req.params.empty() && !req.params[0].isNull() && req.params[0].get_bool();
-        return rescan_result(w, scan_wallet(w, is_restore));
+        return rescan_result(w, scan_wallet(w, is_restore || (w.signer && w.signer->recovery_destination())));
       }};
 }
 

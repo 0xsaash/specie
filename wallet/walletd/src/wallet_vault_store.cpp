@@ -218,6 +218,8 @@ void load_replica_set(WalletContext& w, const VaultReplicas& replicas) {
 }
 
 void refresh_signing_replicas(WalletContext& w) {
+  if (w.signer && w.signer->recovery_destination())
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: ordinary and end-of-life spending are disabled");
   if (!w.signer || !w.vault_replica_expected)
     return;
   const auto replicas = read_replicas(w, w.vault_path);
@@ -275,6 +277,8 @@ bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& 
 }
 
 void select_vault_directory(WalletContext& w, const std::string& dir) {
+  if (w.signer && w.signer->recovery_destination())
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: a recovery wallet cannot become a replica writer");
   const std::string new_path = writer_replica(w, dir).string();
   const std::string selected = dir == sfs::canonical(sfs::path(w.keys_dir).parent_path()) ? "" : dir;
   try {
@@ -327,6 +331,21 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
   res.conflicts = merge_and_freeze(w, local, *incoming, rconf, &res.frozen_coins);
   res.added = adopt_vault_payments(w, local);
+  if (w.signer->recovery_destination()) {
+    // Passive backups contribute bindings, exclusions and freezes. Their writers cannot grant signing authority.
+    if (local.ranges.size() != ranges_before) {
+      w.ranges = std::move(local.ranges);
+      try {
+        store_ranges(w);
+      } catch (...) {
+        wallet_lock(w);
+        throw;
+      }
+    }
+    res.range_conflicts = rconf.size();
+    res.checkpoint_note = "Passive recovery evidence cannot establish the last signing reservation.";
+    return res;
+  }
   w.ranges = local.ranges;
   const bool ranges_changed = w.ranges.size() != ranges_before;
   if (ranges_changed)

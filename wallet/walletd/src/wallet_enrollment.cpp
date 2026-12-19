@@ -117,6 +117,8 @@ void save_range_assignment(WalletContext& w, bool checkpoint) {
 }
 
 std::vector<specie::wallet::RangeGrant> enroll_device(WalletContext& w, const std::string& peer, uint64_t leaves) {
+  if (w.signer && w.signer->recovery_destination())
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: a recovery wallet cannot grant signing ranges");
   if (peer == w.device_id)
     throw JSONRPCError(RPC_INVALID_PARAMETER, "refusing to enrol THIS device: a device may not assign itself a range");
   std::vector<specie::wallet::RangeGrant> grants;

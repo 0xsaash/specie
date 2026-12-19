@@ -9,8 +9,10 @@
 #include <stdexcept>
 
 namespace specie::wallet {
-BindOnceSigner::BindOnceSigner(std::function<Seed(const Path&)> seed_for, std::string store_path)
-    : seed_for_(std::move(seed_for)), store_path_(std::move(store_path)) {
+BindOnceSigner::BindOnceSigner(std::function<Seed(const Path&)> seed_for,
+                               std::string store_path,
+                               std::optional<OwnerRoot> recovery_destination)
+    : recovery_destination_(recovery_destination), seed_for_(std::move(seed_for)), store_path_(std::move(store_path)) {
   load();
 }
 
@@ -132,6 +134,8 @@ void BindOnceSigner::require_unfrozen(uint32_t change, uint32_t index) const {
 // Returns the next unused leaf for an address within this device's enrolled range.
 uint64_t BindOnceSigner::next_leaf_for(uint32_t change, uint32_t index) const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (recovery_destination_)
+    throw std::runtime_error("RECOVERY_ONLY: ordinary and end-of-life signing are disabled");
   require_unfrozen(change, index);
   if (!tree_for_)
     throw CursorUnavailable();
@@ -176,12 +180,26 @@ bool BindOnceSigner::is_address_used(uint32_t change, uint32_t index) const {
   return false;
 }
 
+bool BindOnceSigner::permits_replay(const Path& p, const ReplayBlob& replay) const {
+  if (!recovery_destination_)
+    return true;
+  return p.leaf >= DISASTER_LEAF_BEGIN && p.leaf < LEAF_CAPACITY && replay.version == 1 && !replay.outputs.empty() &&
+         std::all_of(
+             replay.outputs.begin(),
+             replay.outputs.end(),
+             [&](const auto& out) { return out.owner == *recovery_destination_; });
+}
+
 std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) const {
+  if (!permits_replay(p, map_.at(p).replay))
+    throw std::runtime_error("RECOVERY_ONLY: replay requires a recorded recovery batch to the fixed destination");
   if (!tree_for_)
     throw CursorUnavailable();
+  const auto owner = expected_owner(p);
+  if (recovery_destination_ && owner == *recovery_destination_)
+    throw std::runtime_error("RECOVERY_DESTINATION_OWNED: the recovery output belongs to the source");
   auto cached = sig_cache_.find(p);
   if (cached != sig_cache_.end()) {
-    const auto owner = expected_owner(p);
     try {
       verify_signed_leaf(owner, dig, p.leaf, cached->second, cached->second.size());
     } catch (...) {
@@ -193,7 +211,7 @@ std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) 
   Seed rseed = seed_for_(Path{p.change, p.index, 0});
   ScopeWipe _r(rseed);
   XmssTree replay_tree(rseed);
-  auto sig = replay_tree.sign_at(p.leaf, dig, [](const std::vector<uint8_t>&) {}, expected_owner(p));
+  auto sig = replay_tree.sign_at(p.leaf, dig, [](const std::vector<uint8_t>&) {}, owner);
   sig_cache_[p] = sig;
   return sig;
 }

@@ -99,7 +99,8 @@ RecoveryResult recover(const Bip39Seed& seed,
                        const std::vector<uint32_t>& accounts,
                        const RecoveryChainView& chain,
                        uint32_t coinbase_maturity = 128,
-                       int gap_limit = 1);
+                       int gap_limit = 1,
+                       const OwnerRoot* excluded_destination = nullptr);
 
 // Test hook: true if the owner-derivation cache holds the raw seed; must be false.
 bool owner_cache_retains_seed(const Bip39Seed& seed);

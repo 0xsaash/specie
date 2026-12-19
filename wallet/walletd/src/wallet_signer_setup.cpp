@@ -47,7 +47,8 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
       w.chain_diverged = false;
     }
   }
-  w.signer = std::make_unique<specie::wallet::BindOnceSigner>(seed_for, w.binding_path);
+  const auto destination = w.installation_device ? w.installation_device->recovery_destination : std::nullopt;
+  w.signer = std::make_unique<specie::wallet::BindOnceSigner>(seed_for, w.binding_path, destination);
   w.signer->set_tree_provider(
       [kmp](uint32_t change, uint32_t index) -> specie::wallet::XmssTree& { return kmp->tree_for(change, index); },
       [kmp, wp](uint32_t change, uint32_t index, const std::vector<uint8_t>& st) {
@@ -66,6 +67,18 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
         const auto seed = kmp->derive_path_seed(change, index);
         return specie::wallet::XmssTree::owner_root_for_seed(seed);
       });
+  if (destination) {
+    load_ranges(w);
+    if (w.vault_directory)
+      throw std::runtime_error("RECOVERY_ONLY: a recovery wallet cannot use a shared vault directory");
+    w.vault_synced = false;
+    w.vault_replica_expected = false;
+    w.vault_sync_height = -1;
+    w.device_id = w.installation_device->id;
+    if (!w.km->has_root(initial_receive_index))
+      w.km->generate(initial_receive_index);
+    return;
+  }
   if (w.vault_path.empty() && !w.keys_dir.empty())
     w.vault_path = (sfs::path(w.keys_dir).parent_path() / "vault.bin").string();
   const std::string idp = w.keys_dir.empty() ? std::string() : w.keys_dir + "/device_id";

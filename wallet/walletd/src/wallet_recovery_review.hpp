@@ -28,8 +28,10 @@ public:
   void require_current(uint64_t session) const;
   // Only terminal input can attest first recovery or acknowledge a blind repeat.
   std::string review(const UniValue& quote, uint64_t session);
+  void confirm_destination(const std::string& network, uint32_t account, const std::string& address, uint64_t session);
 
 private:
+  std::string prompt(const std::string& message, const std::string& first, const std::string& second, uint64_t session);
   int fd_;
   std::atomic<uint64_t> session_{0};
   std::mutex prompt_;

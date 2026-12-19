@@ -34,7 +34,9 @@ using namespace specie::wallet;
 bool installation_refuses_unlock(std::string_view error) {
   return error.starts_with("SEED_NETWORK_MISMATCH:") || error.starts_with("DEVICE_ENROLMENT_REQUIRED:") ||
          error.starts_with("SIGNER_BUSY:") || error.starts_with("SOLE_DEVICE_CONFLICT:") ||
-         error.starts_with("HANDOFF_SOURCE_RETIRED:") || error.starts_with("HANDOFF_AWAITING_ACTIVATION:");
+         error.starts_with("HANDOFF_SOURCE_RETIRED:") || error.starts_with("HANDOFF_AWAITING_ACTIVATION:") ||
+         error.starts_with("HANDOFF_STATE_INCOMPLETE:") || error.starts_with("HANDOFF_DESTINATION_MISMATCH:") ||
+         error.starts_with("RECOVERY_ONLY:") || error.starts_with("RECOVERY_INSTALLATION_");
 }
 
 std::optional<specie::wallet::Bip39Seed> seed_from_blob(const std::vector<uint8_t>& b, std::string* out_mnemonic) {
@@ -70,7 +72,8 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     return false;
   }
   const bool receiver = !blob->empty() && blob->front() == 'H';
-  if (receiver)
+  const bool disaster = !blob->empty() && blob->front() == 'R';
+  if (receiver || disaster)
     blob->front() = 'M';
   auto seed_opt = seed_from_blob(*blob, nullptr);
   sodium_memzero(blob->data(), blob->size());
@@ -79,7 +82,10 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     return false;
   }
   ScopeWipe wipe_seed(*seed_opt);
-  return unlock_seed_wallet(w, *seed_opt, err, receiver ? DeviceRegistration::Receiver : DeviceRegistration::Open);
+  const auto mode = disaster   ? DeviceRegistration::Disaster
+                    : receiver ? DeviceRegistration::Receiver
+                               : DeviceRegistration::Open;
+  return unlock_seed_wallet(w, *seed_opt, err, mode);
 }
 
 bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, DeviceRegistration mode) {
@@ -97,6 +103,9 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
       w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net, w.account, mode);
+    if (mode == DeviceRegistration::Disaster &&
+        (!w.installation_device || !w.installation_device->recovery_destination))
+      throw std::runtime_error("RECOVERY_INSTALLATION_REQUIRED: a registered recovery installation is required");
     if (mode == DeviceRegistration::Receiver) {
       if (!w.installation_device)
         throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: a registered installation is required");
