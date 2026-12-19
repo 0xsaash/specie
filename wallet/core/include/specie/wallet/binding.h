@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "specie/wallet/signer.h"
-#include "specie/wallet/leaf_cursor.h"
+#include "specie/wallet/recovery_leaves.h"
 #include "specie/wallet/xmss_tree.h"
 #include "specie/wallet/tx.h"
 
@@ -150,7 +150,8 @@ public:
   std::optional<ReplayBlob> replay_of(const Path& p) const;
 
   // Merges vault bindings by set union, keeping existing paths; returns the number added.
-  size_t adopt_bindings(const std::map<Path, Binding>& incoming);
+  size_t adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed = {});
+  RecoveryLeafMap recovery_leaves() const;
 
   // Latch vault alarms before a write-merge can replace the conflicting replica.
   void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);
@@ -188,6 +189,7 @@ private:
   void require_fresh() const;
   void reserve(std::map<Path, Binding> batch);
   std::vector<uint8_t> sign_reserved(const Path& p);
+  RecoveryLeafMap recovery_leaves_;
   bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
   void persist() const;

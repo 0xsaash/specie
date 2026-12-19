@@ -280,6 +280,7 @@ void BindOnceSigner::persist() const {
     put_u32(v, branch);
     put_u32(v, index);
   }
+  append_recovery_leaves(v, recovery_leaves_);
   wallet_mac_append(v, seed_for_);
   atomic_write(store_path_, v);
 }
@@ -340,7 +341,9 @@ void BindOnceSigner::load() {
     const auto branch = read_word();
     frozen_owners_.emplace(branch, read_word());
   }
-  if (p != end)
-    throw std::runtime_error("BindOnceSigner: unexpected data in binding store");
+  auto leaves = read_recovery_leaves(p, end);
+  if (!leaves)
+    throw std::runtime_error("BindOnceSigner: invalid recovery leaf records");
+  recovery_leaves_ = std::move(*leaves);
 }
 }

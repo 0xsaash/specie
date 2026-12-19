@@ -12,9 +12,8 @@
 #define SPECIE_WALLET_RECOVERY_H
 
 #include <array>
-#include <bitset>
 #include <set>
-#include "specie/wallet/leaf_cursor.h"
+#include "specie/wallet/recovery_leaves.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -42,9 +41,6 @@ struct RecoveredCoin {
   OwnerRoot owner{};
   uint64_t amount = 0;
 };
-
-// An index into the 16,384-leaf recovery band. A clear bit only means no use was observed.
-using RecoveryLeafSet = std::bitset<LEAF_CAPACITY - DISASTER_LEAF_BEGIN>;
 
 // Coins, balances, quarantine, leaf fences and unfenced addresses found by recovery.
 struct RecoveryResult {

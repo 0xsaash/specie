@@ -109,6 +109,8 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u32(v, uint32_t(r.range.lo));
     put_u32(v, uint32_t(r.range.hi));
   }
+  if (c.writer)
+    append_recovery_leaves(v, c.recovery_leaves);
   return v;
 }
 
@@ -195,8 +197,14 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
       return std::nullopt;
     c.ranges.push_back(std::move(r));
   }
-  if (p != end)
+  if (writer_snapshot) {
+    auto leaves = read_recovery_leaves(p, end);
+    if (!leaves)
+      return std::nullopt;
+    c.recovery_leaves = std::move(*leaves);
+  } else if (p != end) {
     return std::nullopt;
+  }
   return c;
 }
 
@@ -368,6 +376,7 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
                                         const VaultContent& incoming,
                                         std::vector<RangeConflict>* out_range_conflicts) {
   std::vector<MergeConflict> conflicts;
+  merge_recovery_leaves(into.recovery_leaves, incoming.recovery_leaves);
   for (const auto& [path, b] : incoming.bindings) {
     auto it = into.bindings.find(path);
     if (it == into.bindings.end()) {

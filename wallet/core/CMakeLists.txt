@@ -61,6 +61,7 @@ add_library(
   src/address.cpp
   src/kdf_derive.cpp
   src/sweep.cpp
+  src/recovery_leaves.cpp
   src/recovery.cpp
   src/keychain_manifest.cpp
   src/at_rest.cpp)

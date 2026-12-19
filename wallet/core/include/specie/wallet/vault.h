@@ -62,6 +62,7 @@ struct VaultContent {
   // losing or corrupting a range can cause leaf reuse.
   std::vector<RangeRecord> ranges;
   std::optional<VaultWriter> writer;
+  RecoveryLeafMap recovery_leaves;
 };
 
 // Overlapping leaf ranges on one branch; reuse may already have occurred, so signing must freeze.

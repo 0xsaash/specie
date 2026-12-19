@@ -673,6 +673,13 @@ int main() {
       CHECK_MSG(threw, "the injected tree-persist crash propagates out of bind_and_sign");
       CHECK(s.is_bound({0, 0, uint32_t(leaf1)}) == mkdig(0x72));
       s.adopt_bindings({{Path{1, 0, 0}, Binding{dig1, rb}}});
+      bool still_blocked = false;
+      try {
+        (void)s.next_leaf_for(0, 0);
+      } catch (const std::runtime_error& e) {
+        still_blocked = std::string(e.what()).find("storage write failed") != std::string::npos;
+      }
+      CHECK_MSG(still_blocked, "a successful reservation import cannot re-enable signing after a failed cursor write");
     }
 
     {

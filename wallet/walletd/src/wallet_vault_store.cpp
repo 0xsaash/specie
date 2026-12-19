@@ -164,11 +164,12 @@ static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow
   const bool verified = allow_checkpoint && vault_checkpoint_issue(w, disk).empty();
   VaultContent local;
   local.bindings = w.signer->bindings();
+  local.recovery_leaves = w.signer->recovery_leaves();
   local.ranges = w.ranges;
   std::vector<RangeConflict> range_conflicts;
   const auto conflicts = Vault::merge(local, disk, &range_conflicts);
   record_vault_conflicts(w, conflicts, range_conflicts);
-  const auto added = w.signer->adopt_bindings(local.bindings);
+  const auto added = w.signer->adopt_bindings(local.bindings, local.recovery_leaves);
   const bool ranges_changed = w.ranges.size() != local.ranges.size();
   if (ranges_changed) {
     w.ranges = std::move(local.ranges);
@@ -227,6 +228,7 @@ static std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::strin
   content.pending_allocs.erase(std::unique(content.pending_allocs.begin(), content.pending_allocs.end()),
                                content.pending_allocs.end());
   content.bindings = w.signer->bindings();
+  content.recovery_leaves = w.signer->recovery_leaves();
   content.ranges = w.ranges;
   return seal_writer_snapshot(w, content);
 }
@@ -317,6 +319,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
     throw JSONRPCError(RPC_INVALID_PARAMETER, "vault open failed (wrong key / tampered / malformed)");
   VaultContent local;
   local.bindings = w.signer->bindings();
+  local.recovery_leaves = w.signer->recovery_leaves();
   const size_t ranges_before = w.ranges.size();
   local.ranges = w.ranges;
   std::vector<specie::wallet::RangeConflict> rconf;
@@ -324,7 +327,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
   res.conflicts = Vault::merge(local, *incoming, &rconf);
   record_vault_conflicts(w, res.conflicts, rconf);
-  res.added = w.signer->adopt_bindings(local.bindings);
+  res.added = w.signer->adopt_bindings(local.bindings, local.recovery_leaves);
   w.ranges = local.ranges;
   const bool ranges_changed = w.ranges.size() != ranges_before;
   if (ranges_changed)

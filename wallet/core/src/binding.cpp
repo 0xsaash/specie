@@ -191,15 +191,28 @@ std::vector<uint8_t> BindOnceSigner::resign(const Path& p) const {
   return regenerate_(p, it->second.dig);
 }
 
-// Merges incoming bindings by set union without overwriting local ones; returns the count added.
-size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming) {
+RecoveryLeafMap BindOnceSigner::recovery_leaves() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (storage_failed_)
+    throw std::runtime_error("signer storage write failed; reopen before exporting recovery records");
+  return recovery_leaves_;
+}
+
+// Merges incoming bindings by set union without overwriting local ones; returns the count added.
+size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed) {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  const bool observations_changed = merge_recovery_leaves(recovery_leaves_, observed);
   size_t added = 0;
   for (const auto& [path, b] : incoming)
     if (map_.emplace(path, b).second)
       ++added;
-  if (added)
+  if (added || observations_changed) {
+    // A union can preserve more reservations after a failed write. It cannot repair the tree cursor.
+    const bool require_reopen = storage_failed_;
+    storage_failed_ = true;
     persist();
+    storage_failed_ = require_reopen;
+  }
   return added;
 }
 }

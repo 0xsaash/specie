@@ -185,6 +185,7 @@ RPCMethod vaultexport() {
           throw JSONRPCError(RPC_WALLET_ERROR, "vault unavailable (wallet locked?)");
         VaultContent vc;
         vc.bindings = w.signer->bindings();
+        vc.recovery_leaves = w.signer->recovery_leaves();
         vc.ranges = w.ranges;
         const std::vector<uint8_t> blob = seal_writer_snapshot(w, vc);
         UniValue r(UniValue::VOBJ);

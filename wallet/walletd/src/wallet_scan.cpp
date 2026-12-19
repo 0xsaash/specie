@@ -128,6 +128,17 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   next.last_scanned_height = tip;
   next.last_scanned_hash = view.tip_hash();
   try {
+    if (!rr.observed_recovery_leaves.empty()) {
+      RecoveryLeafMap observed;
+      for (const auto& [key, bits] : rr.observed_recovery_leaves) {
+        if (key.account != w.account || key.change > 1)
+          throw std::runtime_error("recovery observation belongs to another account or branch");
+        observed.emplace(std::pair{key.change, key.index}, bits);
+      }
+      if (!w.signer)
+        throw std::runtime_error("cannot persist observed recovery leaves without the signing journal");
+      w.signer->adopt_bindings({}, observed);
+    }
     checkpoint_highwater(w, std::move(next));
     w.km->adopt_recovered(rr);
   } catch (...) {

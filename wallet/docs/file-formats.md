@@ -25,6 +25,13 @@ the original placement, even when those coins share the same commitment. When th
 two 32-byte SHA-256 digests follow the slots. They identify the caller's payment ID
 and authorized send parameters. These fields commit with the input reservations.
 
+The local binding journal and writer snapshot can end with recovery-leaf records.
+Each record has a little-endian 32-bit branch, a little-endian 32-bit address
+index, and a 2,048-byte bitmap. Bit zero of the first byte represents leaf
+49,152. A set bit preserves known use on that address. An absent bit or record
+cannot establish that another installation has never used the leaf. An observation
+alone carries no replay intent or signing authority.
+
 The first three files carry a 32-byte seed fingerprint as well as a keyed
 MAC. `keys/highwater` uses the keyed MAC without a separate fingerprint. The
 loaders reject a wrong magic, bad authentication or malformed records. A MAC

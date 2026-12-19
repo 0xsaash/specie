@@ -51,7 +51,8 @@ ReplayBlob mkreplay(uint64_t fee) {
   return r;
 }
 bool same_content(const VaultContent& x, const VaultContent& y) {
-  if (x.bindings.size() != y.bindings.size() || x.pending_allocs.size() != y.pending_allocs.size())
+  if (x.recovery_leaves != y.recovery_leaves || x.bindings.size() != y.bindings.size() ||
+      x.pending_allocs.size() != y.pending_allocs.size())
     return false;
   for (const auto& [p, b] : x.bindings) {
     auto it = y.bindings.find(p);
@@ -112,6 +113,8 @@ int main() {
     c.bindings.at(Path{0, 0}).request = request;
     c.pending_allocs = {Path{0, 5}, Path{1, 4}};
 
+    c.recovery_leaves[{0, 3}].set(0).set(16383);
+    c.recovery_leaves[{1, 0}].set(7).set(8);
     auto blob = Vault::seal(vkey, test_scope, c);
     auto back = Vault::open(vkey, test_scope, blob);
     CHECK_MSG(back.has_value() && same_content(*back, c), "seal -> open round-trips the content");
