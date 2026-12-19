@@ -518,8 +518,10 @@ int main() {
         "an unreadable local replica prevents promotion from an otherwise eligible import");
   sfs::remove(cold.ctx.vault_path);
   sfs::rename(saved_vault, cold.ctx.vault_path);
-  Check(import(next_export)["tier1_enabled"].get_bool() && cold.ctx.vault_synced,
-        "a verified export can authorize recovery after the local replica is available again");
+  const auto repaired = import(next_export);
+  Check(err.empty() && cold.ctx.provenance_unknown && !repaired["tier1_enabled"].get_bool() &&
+            !cold.ctx.vault_synced && repaired["note"].get_str().find("last signing reservation") != std::string::npos,
+        "after replica repair, import succeeds while a receiver with unknown provenance stays fenced");
 
   const auto before_restart = Vault::open(cold.ctx.vault_key, cold.ctx.vault_scope(), current_export(cold));
   cold.lock();

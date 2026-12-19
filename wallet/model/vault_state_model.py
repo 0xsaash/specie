@@ -194,17 +194,21 @@ class Model:
         f = replace(w.folder(d), frozen_branches=m.frozen_sticky, frozen_owners=m.frozen_owners)
         return w.with_mem(d, m).with_folder(d, f)
 
+    def merge_visible_replica(self, w: World, d: str, folder: Folder) -> World:
+        if folder.replica is None: return w
+        m = w.mem(d)
+        claims, ranges = merge_claims(m.claims, folder.replica[0], self.knobs)
+        bindings, _, owners = merge_bindings(m.bindings, folder.replica[1])
+        w = self.record_conflicts(w, d, ranges, owners)
+        w = w.with_folder(d, replace(w.folder(d), local_ranges=claims, bindings_dat=bindings))
+        return w.with_mem(d, replace(w.mem(d), claims=claims, bindings=bindings))
+
     def save_replica(self, w: World, d: str, target: str) -> World:
+        w = self.merge_visible_replica(w, d, w.folder(target))
         m = w.mem(d); f = w.folder(target)
-        claims, bindings = m.claims, m.bindings
-        if f.replica is not None:
-            claims, ranges = merge_claims(claims, f.replica[0], self.knobs)
-            bindings, _, owners = merge_bindings(bindings, f.replica[1])
-            w = self.record_conflicts(w, d, ranges, owners)
-        blob = (claims, bindings)
-        w = w.with_folder(target, replace(w.folder(target), replica=blob, own_ids=f.own_ids | {blob}))
-        w = w.with_folder(d, replace(w.folder(d), local_ranges=claims))
-        return w.with_mem(d, replace(w.mem(d), claims=claims))
+        blob = (m.claims, m.bindings)
+        w = w.with_folder(target, replace(f, replica=blob, own_ids=f.own_ids | {blob}))
+        return w.with_folder(d, replace(w.folder(d), local_ranges=m.claims))
 
     def autosave(self, w: World, d: str, checkpoint: bool = True) -> World:
         m = w.mem(d); target = m.vault_folder or d
@@ -308,6 +312,8 @@ class Model:
     def pay(self, w: World, d: str, trace_note: List[str]) -> Tuple[World, str]:
         m = w.mem(d)
         if not m.unlocked: return w, "LOCKED"
+        w = self.merge_visible_replica(w, d, w.folder(m.vault_folder or d))
+        m = w.mem(d)
         peer_visible = not alone(m, d, self.K)
         if 0 in frozen_branches_of(m, self.knobs) or 0 in m.frozen_owners:
             return w, "REFUSED_FROZEN"
@@ -366,14 +372,16 @@ class Model:
         m = w.mem(d)
         w = w.with_mem(d, m)
         w = w.with_folder(d, replace(w.folder(d), bindings_dat=bindings))
-        tier2 = m.recovered and not m.vault_synced
         own = f.replica in w.folder(d).own_ids
-        tier1_armed = not (tier2 and own)
         evidence = added > 0 or grew
-        if tier1_armed:
+        if not m.recovered:
             w = w.with_mem(d, replace(w.mem(d), vault_synced=True))
             if evidence: w = w.with_mem(d, replace(w.mem(d), evidence_height=w.tip))
             w = self.persist_synced(w, d, advance=evidence)
+        elif not own and evidence:
+            # Peer evidence refreshes eligible coins without clearing the restore hold.
+            w = w.with_mem(d, replace(m, height=w.tip, evidence_height=w.tip))
+            w = w.with_folder(d, replace(w.folder(d), fresh_marker=w.tip))
         w = self.autosave(w, d)
         if bconf: trace_note.append("DOUBLE-SIGN ALARM on import")
         return w, ("CONFLICT" if rconf else ("ADDED" if evidence else "NOTHING"))

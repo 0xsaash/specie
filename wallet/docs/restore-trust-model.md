@@ -75,6 +75,13 @@ A successful save confirms a local write. Your sync client determines when other
 
 ## Spending after a restore
 
+During phrase recovery, importing an authenticated vault can recover its recorded
+payments for exact replay. It also keeps their signing leaves reserved. A recent
+block hash and an unseen writer sequence cannot establish that the backup
+includes the last payment. Importing it does not clear the restore restrictions.
+For an enrolled device, new peer bindings or ranges at a verified checkpoint can
+still refresh the clock used to spend eligible post-restore coins.
+
 Restore from a recovery phrase through `specie-wallet-cli importmnemonic` (the CLI prompts for the
 phrase and the new passphrase; it never takes those values as arguments) or through the same
 `importmnemonic` JSON-RPC on `specie-walletd`.

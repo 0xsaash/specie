@@ -1298,6 +1298,11 @@ void remember_writer(WalletContext& w, const VaultContent& content) {
   }
 }
 
+bool has_restore_history_gap(const WalletContext& w) {
+  return w.provenance_unknown || w.recovered_height >= 0 || has_state_file(w.recovered_path) ||
+         has_state_file(restore_pending_path(w));
+}
+
 std::string vault_checkpoint_issue(const WalletContext& w, const VaultContent& content) {
   const auto& writer = *content.writer;
   if (writer.device_id == w.device_id)
@@ -1429,8 +1434,7 @@ void merge_replica(WalletContext& w, const VaultContent& disk, bool allow_checkp
   remember_writer(w, disk);
   if (!range_conflicts.empty() || !conflicts.empty())
     wlog(LogLevel::Info, "vault", "Conflicting vault claims or bindings found; affected branches or owners frozen");
-  if (verified && w.recovered_height < 0 && !has_state_file(w.recovered_path) &&
-      !has_state_file(restore_pending_path(w))) {
+  if (verified && !has_restore_history_gap(w)) {
     store_vault_checkpoint(w, added || ranges_changed ? disk.writer->scanned_height : -1);
     w.vault_synced = true;
   }
@@ -4771,7 +4775,7 @@ bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& bl
 }
 bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob) {
   const auto content = Vault::open(w.vault_key, w.vault_scope(), blob);
-  return content && vault_checkpoint_issue(w, *content).empty();
+  return content && !has_restore_history_gap(w) && vault_checkpoint_issue(w, *content).empty();
 }
 
 void autosave_vault(WalletContext& w, bool checkpoint, bool required) {
@@ -4873,12 +4877,21 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   if (incoming->writer && incoming->writer->sequence < last_sequence(w, incoming->writer->device_id))
     res.checkpoint_note = "Vault writer sequence has been superseded.";
   remember_writer(w, *incoming);
-  res.tier1_armed = res.checkpoint_note.empty();
-  if (res.tier1_armed) {
-    const bool evidence = res.added || ranges_changed;
-    store_vault_checkpoint(w, evidence ? incoming->writer->scanned_height : -1);
-    w.vault_synced = true;
-  } else {
+  if (res.checkpoint_note.empty()) {
+    const int64_t height = res.added || ranges_changed ? incoming->writer->scanned_height : -1;
+    if (has_restore_history_gap(w)) {
+      res.checkpoint_note = "A backup cannot establish the last signing reservation after restore.";
+      if (height > w.vault_sync_height) {
+        persist_vault_fresh(w, uint64_t(height));
+        w.vault_sync_height = height;
+      }
+    } else {
+      store_vault_checkpoint(w, height);
+      w.vault_synced = true;
+      res.tier1_armed = true;
+    }
+  }
+  if (!res.checkpoint_note.empty()) {
     wlog(LogLevel::Info, "vault", res.checkpoint_note + " Records merged without advancing recovery authority.");
   }
   if (!res.conflicts.empty() && w.tracker && w.km) {
@@ -5693,6 +5706,9 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   if (!replicas.own && previously_enrolled && (!new_writer || replicas.contents.empty()))
     throw std::runtime_error("configured signing-range vault is missing: restore this wallet's vault at " +
                              w.vault_path);
+  // With no replica, first-time creation still has to write its fresh-origin record.
+  if (!replicas.contents.empty())
+    load_recovered(w);
   load_vault_synced(w);
   load_vault_fresh(w);
   load_replica_set(w, replicas);
