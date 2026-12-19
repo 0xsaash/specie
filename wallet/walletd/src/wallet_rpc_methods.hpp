@@ -36,6 +36,14 @@ RPCMethod listmaturing();
 
 RPCMethod minetowallet();
 RPCMethod generatetoaddress();
+
+RPCMethod generatemnemonic();
+RPCMethod startkeygen();
+RPCMethod keygenstatus();
+RPCMethod createwallet();
+RPCMethod importmnemonic();
+RPCMethod exportmnemonic();
+RPCMethod markbackupdone();
 }
 
 #endif
