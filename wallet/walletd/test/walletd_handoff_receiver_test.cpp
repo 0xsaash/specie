@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // A destination can prepare and restart without opening a signing wallet.
 #include "bbox_harness.hpp"
+#include "wallet_scan.hpp"
 #include "installation.hpp"
 #include "specie/wallet/bip39.h"
 
@@ -126,6 +127,61 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
             review["network"].get_str() == "regtest" && review["receive_addresses"].getInt<int64_t>() == 1 &&
             source.ctx.signer->next_leaf_for(0, 0) == before && source.own_blob() == source_backup,
         "an exclusive source preview leaves its backup and signing state untouched");
+  const auto keychain_path = (sfs::path(source.ctx.keys_dir) / "keychain").string();
+  std::vector<uint8_t> earlier_keychain;
+  Check(read_file(keychain_path, earlier_keychain), "read the original address inventory");
+  source.ctx.km->generate(1);
+  source.ctx.km->generate_change(0);
+  source.ctx.km->apply_leaf_fence(0, 1, 7);
+  auto highwater = source.ctx.highwater;
+  highwater.raise(1, 0, 11);
+  checkpoint_highwater(source.ctx, highwater);
+  const auto change_tree = sfs::path(source.ctx.keys_dir) / "tree1";
+  const bool had_tree = sfs::exists(change_tree);
+  source.ctx.signer->adopt_bindings({{Path{0, 0, 12}, Binding{}}});
+  const auto floor_review = preview(id);
+  Check(floor_review.isObject() && floor_review["address_floors"].isArray() &&
+            floor_review["address_floors"].size() == 3 &&
+            floor_review["address_floors"][0]["cursor_floor"].getInt<int64_t>() == 13 &&
+            floor_review["address_floors"][1]["branch"].getInt<int64_t>() == 0 &&
+            floor_review["address_floors"][1]["index"].getInt<int64_t>() == 1 &&
+            floor_review["address_floors"][1]["cursor_floor"].getInt<int64_t>() == 7 &&
+            floor_review["address_floors"][2]["branch"].getInt<int64_t>() == 1 &&
+            floor_review["address_floors"][2]["index"].getInt<int64_t>() == 0 &&
+            floor_review["address_floors"][2]["cursor_floor"].getInt<int64_t>() == 11 &&
+            sfs::exists(change_tree) == had_tree,
+        "review retains the inactive receive cursor and change high water without creating a change tree");
+  const auto tree = sfs::path(source.ctx.keys_dir) / "tree0_1";
+  sfs::rename(tree, tree.string() + ".saved");
+  Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos,
+        "an already loaded cursor cannot conceal loss of its durable file during handoff review");
+  sfs::rename(tree.string() + ".saved", tree);
+  std::vector<uint8_t> current_keychain;
+  Check(read_file(keychain_path, current_keychain), "read the expanded address inventory");
+  atomic_write(keychain_path, earlier_keychain);
+  Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos,
+        "an older authenticated keychain cannot hide the inactive receive or change address");
+  atomic_write(keychain_path, current_keychain);
+  for (const auto& file : {source.ctx.highwater_path, source.ctx.binding_path, keychain_path}) {
+    sfs::rename(file, file + ".saved");
+    Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos && !sfs::exists(file),
+          "preview requires the saved address and signing records and cannot recreate a missing file");
+    sfs::rename(file + ".saved", file);
+  }
+  WInput observed;
+  observed.owner = source.ctx.km->root(1);
+  observed.leaf_index = 18;
+  WTx spend;
+  spend.inputs.push_back(observed);
+  WBlock block;
+  block.height = 1;
+  block.txs.push_back(spend);
+  source.tracker.watch_owner(observed.owner);
+  source.tracker.process_block(block);
+  const auto with_spend = preview(id);
+  Check(with_spend.isObject() && with_spend["address_floors"].isArray() &&
+            with_spend["address_floors"][1]["cursor_floor"].getInt<int64_t>() == 19,
+        "an observed spend raises the preview above the durable tree cursor");
   auto disk = Vault::open(source.ctx.vault_key, source.ctx.vault_scope(), source_backup);
   if (!disk) {
     Check(false, "open the source backup to exercise exact coverage");
@@ -135,6 +191,12 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   atomic_write(source.ctx.vault_path, Vault::seal(source.ctx.vault_key, source.ctx.vault_scope(), *disk));
   Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos,
         "an authenticated reservation missing locally prevents a handoff preview");
+  atomic_write(source.ctx.vault_path, source_backup);
+  disk->recovery_leaves.clear();
+  disk->pending_allocs = {{0, 6, 0}};
+  atomic_write(source.ctx.vault_path, Vault::seal(source.ctx.vault_key, source.ctx.vault_scope(), *disk));
+  Check(!preview(id).isObject() && error.find("HANDOFF_SOURCE_INCOMPLETE") != std::string::npos,
+        "an address discovery entry absent from the source keychain prevents review");
   atomic_write(source.ctx.vault_path, source_backup);
   const auto saved_ranges = source.ctx.ranges;
   source.ctx.ranges.push_back({"another-device", 0, {5, 6}});

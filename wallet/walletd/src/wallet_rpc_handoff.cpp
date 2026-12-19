@@ -56,6 +56,48 @@ void require_backup_coverage(const SigningJournalSnapshot& journal, const VaultC
                      backup.freezes.branches.end()))
     incomplete();
 }
+// Keep a floor for every allocated address, including inactive receive and change roots.
+UniValue inspect_address_floors(const WalletContext& w, const SigningJournalSnapshot& journal) {
+  if (!w.tracker || w.highwater_path.empty() || w.binding_path.empty())
+    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: a local scan journal is required");
+  w.km->verify_durable_keychain();
+  const auto seed_for = [&](const Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+  const auto durable = BindOnceSigner(seed_for, w.binding_path).journal_snapshot();
+  if (durable.bindings != journal.bindings || durable.recovery_leaves != journal.recovery_leaves ||
+      durable.freezes.owners != journal.freezes.owners || durable.freezes.branches != journal.freezes.branches)
+    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the saved and live signing journals disagree");
+  const auto saved = highwater_load(w.highwater_path, seed_for);
+  if (saved.value_or(HighWater{}) != w.highwater)
+    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the saved and live scan journals disagree");
+  auto floors = w.highwater.hw;
+  for (const auto& [path, binding] : journal.bindings) {
+    auto& floor = floors[{path.change, path.index}];
+    floor = std::max(floor, uint64_t(path.leaf) + 1);
+  }
+  for (const auto& [address, leaves] : journal.recovery_leaves)
+    floors.try_emplace(address, 0);
+  for (const auto& address : journal.freezes.owners)
+    floors.try_emplace(address, 0);
+  for (const auto& [address, floor] : floors)
+    if (address.first > 1 || !w.km->allocated_roots(address.first).count(address.second) || floor > LEAF_CAPACITY)
+      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: address records do not match the keychain");
+  UniValue out(UniValue::VARR);
+  for (const auto change : {0u, 1u}) {
+    for (const auto& [index, owner] : w.km->allocated_roots(change)) {
+      if (w.tracker->has_unindexed_spend(owner))
+        throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: a confirmed spend has no valid leaf index");
+      const auto floor = std::max({floors[{change, index}],
+                                   w.km->durable_cursor(change, index),
+                                   w.tracker->observed_leaf_floor(owner, {{0, LEAF_CAPACITY}})});
+      UniValue row(UniValue::VOBJ);
+      row.pushKV("branch", uint64_t(change));
+      row.pushKV("index", uint64_t(index));
+      row.pushKV("cursor_floor", floor);
+      out.push_back(std::move(row));
+    }
+  }
+  return out;
+}
 UniValue inspect_source(WalletContext& w, const std::string& destination) {
   require_keys(w);
   if (!w.signer || !w.installation_device || !w.installation_device->primary || !w.installation_device->lease)
@@ -82,6 +124,10 @@ UniValue inspect_source(WalletContext& w, const std::string& destination) {
         if (sequence == w.vault_sequences.end() || sequence->second < copy.writer->sequence)
           throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the backup writer sequence is ahead");
         require_backup_coverage(journal, copy);
+        for (const auto& allocation : copy.pending_allocs)
+          if (!w.km->allocated_roots(allocation.change).contains(allocation.index))
+            throw JSONRPCError(RPC_WALLET_ERROR,
+                               "HANDOFF_SOURCE_INCOMPLETE: an address allocation is missing from the source keychain");
       }
       out.pushKV("network", std::string(node_chain_name(w.net)));
       out.pushKV("account", uint64_t(w.account));
@@ -89,6 +135,7 @@ UniValue inspect_source(WalletContext& w, const std::string& destination) {
       out.pushKV("destination_id", destination);
       out.pushKV("receive_addresses", uint64_t(w.km->allocated_roots(0).size()));
       out.pushKV("change_addresses", uint64_t(w.km->allocated_roots(1).size()));
+      out.pushKV("address_floors", inspect_address_floors(w, journal));
       out.pushKV("bound_leaves", uint64_t(journal.bindings.size()));
       out.pushKV("frozen_branches", uint64_t(frozen_branches_of(w).size()));
       out.pushKV("frozen_addresses", uint64_t(journal.freezes.owners.size()));
@@ -106,7 +153,7 @@ RPCMethod previewhandoff() {
   return RPCMethod{
       "previewhandoff",
       "Review the source and destination of a planned normal signing handoff. The source checks seed-wide access for "
-      "this call, its restored-state markers and its recorded signing grants. It remains active. A preview grants no "
+      "this call, its recorded signing grants and the saved cursor floors for all allocated addresses. It remains active. A preview grants no "
       "authority to the destination and cannot be used to activate it.",
       {{"destination_id", RPCArg::Type::STR, RPCArg::Optional::NO, "destination ID returned by receiver preparation"}},
       RPCResult{RPCResult::Type::OBJ,
@@ -118,6 +165,15 @@ RPCMethod previewhandoff() {
                  {RPCResult::Type::STR, "destination_id", "operator-selected receiver"},
                  {RPCResult::Type::NUM, "receive_addresses", "allocated receive addresses"},
                  {RPCResult::Type::NUM, "change_addresses", "allocated change addresses"},
+                 {RPCResult::Type::ARR,
+                  "address_floors",
+                  "lower bounds on the monotonic cursor for this source",
+                  {{RPCResult::Type::OBJ,
+                    "",
+                    "",
+                    {{RPCResult::Type::NUM, "branch", "receive (0) or change (1)"},
+                     {RPCResult::Type::NUM, "index", "address index"},
+                     {RPCResult::Type::NUM, "cursor_floor", "lower bound in leaves"}}}}},
                  {RPCResult::Type::NUM, "bound_leaves", "local leaf reservations including historical transactions"},
                  {RPCResult::Type::NUM, "frozen_branches", "known frozen branches"},
                  {RPCResult::Type::NUM, "frozen_addresses", "known individually frozen addresses"}}},

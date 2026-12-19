@@ -94,6 +94,12 @@ public:
   // Returns the live tree for an address, reloading persisted state or building it once.
   XmssTree& tree_for(uint32_t change, uint32_t index);
 
+  // Checks the active indices and allocated roots against the existing authenticated keychain.
+  void verify_durable_keychain() const;
+
+  // Reads and authenticates the saved cursor for a move without allocating a new tree.
+  uint64_t durable_cursor(uint32_t change, uint32_t index) const;
+
   // Durably records an address's post-sign cursor state.
   void persist_tree_state(uint32_t change, uint32_t index, const std::vector<uint8_t>& state);
 
@@ -134,9 +140,14 @@ public:
   KeychainManifest export_manifest(Network net) const;
 
 private:
+  static KeyManager open_keychain(const std::string& dir,
+                                  const Bip39Seed& seed,
+                                  uint32_t account,
+                                  bool create_if_missing);
   KeyManager(std::string dir, Bip39Seed seed, uint32_t account);
 
   SecretSeed seed_for(uint32_t change, uint32_t address_index) const;
+  std::unique_ptr<XmssTree> read_tree(uint32_t change, uint32_t index) const;
   XmssTree* load_tree(uint32_t change, uint32_t index, bool create_if_missing);
   std::string tree_path(uint32_t change, uint32_t index) const;
   uint32_t active_change_index();

@@ -57,6 +57,7 @@ add_library(
   src/salt_source.cpp
   src/tx_builder.cpp
   src/consolidation.cpp
+  src/key_manager_store.cpp
   src/key_manager.cpp
   src/tx_sign.cpp
   src/address.cpp
