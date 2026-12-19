@@ -149,6 +149,10 @@ if(BUILD_TESTING)
   target_link_libraries(walletd_recovery_leaf_journal_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_leaf_journal_test COMMAND walletd_recovery_leaf_journal_test)
 
+  add_executable(walletd_vault_freeze_transfer_test test/walletd_vault_freeze_transfer_test.cpp)
+  target_link_libraries(walletd_vault_freeze_transfer_test PRIVATE specie_walletd)
+  add_test(NAME walletd_vault_freeze_transfer_test COMMAND walletd_vault_freeze_transfer_test)
+
   add_executable(walletd_recovery_preview_test test/walletd_recovery_preview_test.cpp)
   target_link_libraries(walletd_recovery_preview_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_preview_test COMMAND walletd_recovery_preview_test)

@@ -20,20 +20,6 @@ namespace specie::walletd {
 using namespace specie::wallet;
 namespace sfs = std::filesystem;
 
-static void record_vault_conflicts(WalletContext& w,
-                                   const std::vector<MergeConflict>& bindings,
-                                   const std::vector<RangeConflict>& ranges) {
-  if (bindings.empty() && ranges.empty())
-    return;
-  std::set<uint32_t> branches;
-  std::set<std::pair<uint32_t, uint32_t>> owners;
-  for (const auto& conflict : ranges)
-    branches.insert(conflict.change);
-  for (const auto& conflict : bindings)
-    owners.emplace(conflict.path.change, conflict.path.index);
-  w.signer->freeze_conflicts(branches, owners);
-}
-
 static uint64_t last_sequence(const WalletContext& w, const std::string& id) {
   const auto it = w.vault_sequences.find(id);
   return it == w.vault_sequences.end() ? 0 : it->second;
@@ -76,6 +62,8 @@ static std::string vault_checkpoint_issue(const WalletContext& w, const VaultCon
 }
 
 std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& content) {
+  content.freezes = w.signer->signing_freezes();
+  content.freezes.branches = frozen_branches_of(w);
   const auto last = last_sequence(w, w.device_id);
   if (last == UINT64_MAX)
     throw std::runtime_error("vault writer sequence exhausted");
@@ -168,7 +156,7 @@ static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow
   local.ranges = w.ranges;
   std::vector<RangeConflict> range_conflicts;
   const auto conflicts = Vault::merge(local, disk, &range_conflicts);
-  record_vault_conflicts(w, conflicts, range_conflicts);
+  w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
   const auto added = w.signer->adopt_bindings(local.bindings, local.recovery_leaves);
   const bool ranges_changed = w.ranges.size() != local.ranges.size();
   if (ranges_changed) {
@@ -326,7 +314,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   VaultImportResult res;
   res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
   res.conflicts = Vault::merge(local, *incoming, &rconf);
-  record_vault_conflicts(w, res.conflicts, rconf);
+  w.signer->freeze_conflicts(local.freezes.branches, local.freezes.owners);
   res.added = w.signer->adopt_bindings(local.bindings, local.recovery_leaves);
   w.ranges = local.ranges;
   const bool ranges_changed = w.ranges.size() != ranges_before;

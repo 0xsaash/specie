@@ -25,7 +25,7 @@ namespace specie::wallet {
 namespace {
 
 constexpr char PT_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'P', 'F'};
-constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '2'};
+constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '3'};
 constexpr char LOCAL_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'L', '1'};
 constexpr char BLOB_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', '2'};
 constexpr char UNSCOPED_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
@@ -113,8 +113,10 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u32(v, uint32_t(r.range.lo));
     put_u32(v, uint32_t(r.range.hi));
   }
-  if (c.writer)
+  if (c.writer) {
+    append_signing_freezes(v, c.freezes);
     append_recovery_leaves(v, reserved);
+  }
   return v;
 }
 
@@ -202,6 +204,10 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     c.ranges.push_back(std::move(r));
   }
   if (writer_snapshot) {
+    auto freezes = read_signing_freezes(p, end);
+    if (!freezes)
+      return std::nullopt;
+    c.freezes = std::move(*freezes);
     auto leaves = read_recovery_leaves(p, end);
     if (!leaves)
       return std::nullopt;
@@ -417,6 +423,12 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
       throw UnhandledRangeConflict();
     out_range_conflicts->insert(out_range_conflicts->end(), rconf.begin(), rconf.end());
   }
+  into.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
+  into.freezes.owners.insert(incoming.freezes.owners.begin(), incoming.freezes.owners.end());
+  for (const auto& conflict : merged.conflicts)
+    into.freezes.owners.emplace(conflict.path.change, conflict.path.index);
+  for (const auto& conflict : rconf)
+    into.freezes.branches.insert(conflict.change);
   return std::move(merged.conflicts);
 }
 

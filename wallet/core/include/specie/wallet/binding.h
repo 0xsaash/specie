@@ -170,6 +170,7 @@ public:
   // Latch vault alarms before a write-merge can replace the conflicting replica.
   void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);
   std::set<uint32_t> frozen_branches() const;
+  SigningFreezes signing_freezes() const;
   bool owner_conflicted(uint32_t change, uint32_t index) const;
 
   // A zero expiry stays reserved. Positive expiries through settled_expiry are released.
@@ -211,6 +212,7 @@ private:
 
   void require_unfrozen(uint32_t change, uint32_t index) const;
   SigningFreezes freezes_;
+  bool freezes_pending_ = false;
   std::function<Seed(const Path&)> seed_for_;
   std::function<uint64_t(uint32_t, uint32_t, bool)> floor_for_;
   std::string device_id_;

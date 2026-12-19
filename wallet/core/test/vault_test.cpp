@@ -176,6 +176,8 @@ int main() {
 
     auto conflicts = Vault::merge(local, incoming);
 
+    CHECK_MSG(local.freezes.owners.count({p01.change, p01.index}) == 1,
+              "the merged snapshot retains the affected owner when it keeps only the local binding");
     CHECK_MSG(conflicts.size() == 1, "one double-sign conflict");
     const bool conflict_ok =
         conflicts[0].path == p01 && conflicts[0].local == mkdig(0x0A) && conflicts[0].incoming == mkdig(0xFF);

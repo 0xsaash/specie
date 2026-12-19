@@ -64,6 +64,7 @@ struct VaultContent {
   std::vector<RangeRecord> ranges;
   std::optional<VaultWriter> writer;
   RecoveryLeafMap recovery_leaves;
+  SigningFreezes freezes;
 };
 
 // Overlapping leaf ranges on one branch; reuse may already have occurred, so signing must freeze.

@@ -87,15 +87,27 @@ void BindOnceSigner::set_device(std::string device_id, std::function<std::vector
 void BindOnceSigner::freeze_conflicts(const std::set<uint32_t>& branches,
                                       const std::set<std::pair<uint32_t, uint32_t>>& owners) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  const auto previous = std::pair{freezes_.branches.size(), freezes_.owners.size()};
   freezes_.branches.insert(branches.begin(), branches.end());
   freezes_.owners.insert(owners.begin(), owners.end());
-  // Keep the live freeze on I/O failure. A retry must persist it before publishing the merge.
+  if (!freezes_pending_ && previous == std::pair{freezes_.branches.size(), freezes_.owners.size()})
+    return;
+  // A retry must persist the same freeze when its preceding write failed.
+  freezes_pending_ = true;
   persist();
+  freezes_pending_ = false;
 }
 
 std::set<uint32_t> BindOnceSigner::frozen_branches() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   return freezes_.branches;
+}
+
+SigningFreezes BindOnceSigner::signing_freezes() const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (storage_failed_ || freezes_pending_)
+    throw std::runtime_error("cannot export signing freezes before the journal is durable");
+  return freezes_;
 }
 
 bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {
