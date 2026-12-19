@@ -18,6 +18,7 @@
 #include "test_util.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/highwater.h"
+#include "specie/wallet/wallet_mac.h"
 
 using namespace specie::wallet;
 namespace fs = std::filesystem;
@@ -53,6 +54,27 @@ int main() {
   CHECK_MSG(back && back->high_water_for(9, 9) == 0, "unknown address -> 0");
   CHECK_MSG(back && back->birthday == 100 && back->last_scanned_height == 5000,
             "birthday + last_scanned_tip preserved (the freshness proof)");
+
+  {
+    HighWater limits;
+    limits.raise(0, 0, LEAF_CAPACITY);
+    limits.raise(1, 0, 0);
+    const auto valid = highwater_serialize(limits, A);
+    CHECK_MSG(highwater_deserialize(valid, A) == limits, "zero and fully exhausted cursors remain representable");
+    constexpr size_t first_record = 8 + 8 + 8 + Hash{}.size() + 4;
+    constexpr size_t record_size = 4 + 4 + 8;
+    auto bad_field = [&](size_t offset, uint8_t value) {
+      auto bytes = valid;
+      CHECK(wallet_mac_verify_strip(bytes, A));
+      bytes.at(offset) = value;
+      wallet_mac_append(bytes, A);
+      return !highwater_deserialize(bytes, A);
+    };
+    CHECK_MSG(bad_field(first_record + record_size, 0),
+              "a second cursor cannot replace the earlier floor for an address");
+    CHECK_MSG(bad_field(first_record, 2), "an unknown address branch is refused");
+    CHECK_MSG(bad_field(first_record + 8, 1), "a cursor beyond the exhausted tree is refused");
+  }
 
   CHECK_MSG(!highwater_deserialize(blob, B).has_value(),
             "wrong seed -> MAC verify fails -> nullopt (the file is seed-bound)");
@@ -126,6 +148,18 @@ int main() {
   highwater_store(path, h, A);
   auto loaded = highwater_load(path, A);
   CHECK_MSG(loaded.has_value() && *loaded == h, "store -> load round-trips on disk");
+  for (const auto& [branch, floor] :
+       {std::pair<uint32_t, uint64_t>{2, 0}, std::pair<uint32_t, uint64_t>{0, LEAF_CAPACITY + 1}}) {
+    auto invalid = h;
+    invalid.raise(branch, 0, floor);
+    bool refused = false;
+    try {
+      highwater_store(path, invalid, A);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    CHECK_MSG(refused && highwater_load(path, A) == h, "invalid state cannot overwrite the saved signing floors");
+  }
   bool foreign_threw = false;
   try {
     (void)highwater_load(path, B);

@@ -6,7 +6,7 @@
 // immutable birthday) that the per-sign gate compares against the node's current tip.
 // The file carries a keyed MAC, mac_key = sha256("SPCHWMAC" || seed_for(0,0,0)). The MAC stops
 // forgery and binds the file to the seed, but not rollback of the whole file; the chain floor and
-// the freshness gate cover that. A file that fails the MAC is treated as absent, never trusted.
+// the freshness gate cover that. The file loader refuses an invalid MAC or malformed address floors.
 #ifndef SPECIE_WALLET_HIGHWATER_H
 #define SPECIE_WALLET_HIGHWATER_H
 
@@ -57,10 +57,10 @@ std::array<uint8_t, 32> highwater_mac_key(const std::function<Seed(const Path&)>
 
 // Serializes the state and appends the keyed MAC.
 std::vector<uint8_t> highwater_serialize(const HighWater& h, const std::function<Seed(const Path&)>& seed_for);
-// Verifies magic and MAC; returns nullopt on any failure so the caller treats it as absent.
+// Returns the decoded state only when the MAC, framing and address floors are valid.
 std::optional<HighWater> highwater_deserialize(const std::vector<uint8_t>& b,
                                                const std::function<Seed(const Path&)>& seed_for);
-// Reads from disk; nullopt if the file is absent or fails the MAC.
+// Returns nullopt for an absent file and throws if an existing file cannot be read or verified.
 std::optional<HighWater> highwater_load(const std::string& path, const std::function<Seed(const Path&)>& seed_for);
 // Writes the MAC'd state atomically.
 void highwater_store(const std::string& path, const HighWater& h, const std::function<Seed(const Path&)>& seed_for);
