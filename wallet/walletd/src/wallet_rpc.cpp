@@ -9,6 +9,7 @@
 // closed. See wallet_rpc.hpp for the exported helpers and WalletContext.
 
 #include "wallet_rpc.hpp"
+#include "wallet_bridge_plan.hpp"
 #include "wallet_payment_plan.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_spend.hpp"
@@ -2057,84 +2058,20 @@ RPCMethod bridgelock() {
           });
         }
         const bool change_is_own = !(req.params.size() > 5 && !req.params[5].isNull());
-        std::optional<std::pair<uint32_t, uint32_t>> change_path;
         if (!change_is_own) {
           auto chg = decode_address(w.net, req.params[5].get_str());
           if (!chg)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "INVALID_ADDRESS: change_to malformed");
           br.change_owner = *chg;
         } else {
-          auto pc = w.km->peek_change();
-          br.change_owner = pc.owner;
-          change_path = {pc.change, pc.index};
+          br.change_owner = w.km->peek_change().owner;
         }
 
         refresh_signing_replicas(w);
         const uint64_t tip = sync_logged(w);
-        br.height = tip;
-        br.base_fee = required_base_fee(w);
-        br.fee = fee_ceiling_for(1, 1, br.base_fee, 2);
-        auto spend = unattended_pool(w, tip);
-        std::sort(spend.begin(), spend.end(), [](const Coin& a, const Coin& b) {
-          return a.amount != b.amount ? a.amount > b.amount : a.commitment < b.commitment;
-        });
-        std::vector<Coin> picked;
-        uint64_t sum = 0;
-        for (auto first = spend.begin(); first != spend.end();) {
-          if (!picked.empty()) {
-            const uint64_t cur_fee = fee_ceiling_for(picked.size(), 1, br.base_fee, 2);
-            const uint64_t cur_sec = security_fee_ceiling(sum, tip);
-            // Cover more than a_lock plus fee: the lock's only output is floating change and must meet FLOOR.
-            if (sum >= br.a_lock + cur_fee + cur_sec + uint64_t(FLOOR_UNITS))
-              break;
-          }
-          auto end = std::find_if(first, spend.end(), [&](const Coin& c) { return c.commitment != first->commitment; });
-          if (picked.size() + size_t(end - first) > size_t(MAX_INPUTS))
-            throw JSONRPCError(RPC_INVALID_PARAMETER,
-                               "INPUT_LIMIT: bridge selection including all twins exceeds MAX_INPUTS.");
-          for (; first != end; ++first) {
-            picked.push_back(*first);
-            sum += first->amount;
-          }
-        }
-        br.fee = fee_ceiling_for(picked.size() ? picked.size() : 1, 1, br.base_fee, 2);
-        if (picked.empty())
-          throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "INSUFFICIENT_FUNDS: no spendable coins for the lock");
-        uint64_t tx_leaf = 0;
-        {
-          auto np = w.km->locate_owner(picked[0].owner);
-          if (!np)
-            throw JSONRPCError(RPC_MISC_ERROR, "cannot derive bridge nonce: first input's owner not in keychain");
-          tx_leaf = w.signer ? w.signer->next_leaf_for(np->first, np->second) : np->second;
-          br.nonce =
-              specie::wallet::derive_bridge_nonce(w.km->derive_path_seed(np->first, np->second), uint32_t(tx_leaf));
-        }
-        if (change_path)
-          if (auto np0 = w.km->locate_owner(picked[0].owner))
-            br.change_salt = specie::wallet::derive_recipient_salt(w.km->derive_path_seed(np0->first, np0->second),
-                                                                   uint32_t(tx_leaf),
-                                                                   0);
-        Tx tx;
-        try {
-          tx = TxBuilder(*w.salts).build_bridge_lock(picked, br);
-          specie::walletd::stamp_signing_domain(tx, w.net, tip);
-        } catch (const BuildError& e) {
-          const std::string m = e.what();
-          if (m.find("cover") != std::string::npos)
-            throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, std::string("INSUFFICIENT_FUNDS: ") + m);
-          throw JSONRPCError(RPC_INVALID_PARAMETER, m);
-        }
-        const uint64_t change_units = tx.outputs.empty() ? 0 : tx.outputs.back().amount;
-
-        Hash derived_commitment{};
-        specie_mint_commitment(tx.chain_id.data(),
-                               tx.mint_selector,
-                               tx.dest.data(),
-                               tx.nonce.data(),
-                               derived_commitment.data());
-        const std::string derived_mc = hexa(derived_commitment);
-
-        guard_output_collisions(w, tx);
+        const auto plan = plan_bridge_lock(w, br, tip, change_is_own);
+        const auto& tx = plan.tx;
+        const std::string derived_mc = hexa(plan.mint_commitment);
         if (preview) {
           UniValue p(UniValue::VOBJ);
           p.pushKV("preview", true);
@@ -2143,10 +2080,10 @@ RPCMethod bridgelock() {
           p.pushKV("chain_id", hexa(tx.chain_id));
           p.pushKV("mint_selector", int64_t(br.mint_selector));
           p.pushKV("fee_units", int64_t(tx.fee));
-          p.pushKV("change_units", int64_t(change_units));
+          p.pushKV("change_units", int64_t(tx.outputs.empty() ? 0 : tx.outputs.back().amount));
           p.pushKV("inputs", int64_t(tx.inputs.size()));
           p.pushKV("outputs", int64_t(tx.outputs.size()));
-          p.pushKV("nonce", hexa(br.nonce));
+          p.pushKV("nonce", hexa(tx.nonce));
           if (spends_withheld_risk(w, tx))
             p.pushKV("recovery_warning", RECOVERY_WARNING);
           return p;
@@ -2178,8 +2115,8 @@ RPCMethod bridgelock() {
         UniValue r(UniValue::VOBJ);
         r.pushKV("txid", hexa(prepared.txid()));
         r.pushKV("mint_commitment", derived_mc);
-        r.pushKV("nonce", hexa(br.nonce));
-        r.pushKV("nonce_leaf", int64_t(tx_leaf));
+        r.pushKV("nonce", hexa(tx.nonce));
+        r.pushKV("nonce_leaf", int64_t(plan.nonce_leaf));
         r.pushKV("locked_units", int64_t(tx.a_lock));
         r.pushKV("chain_id", hexa(tx.chain_id));
         r.pushKV("fee_units", int64_t(tx.fee));
