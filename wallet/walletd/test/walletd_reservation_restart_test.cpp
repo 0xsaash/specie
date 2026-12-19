@@ -219,6 +219,17 @@ static void check_payment_requests(const sfs::path& dir, Rpc& rpc) {
   Check(err.empty() && mined["status"].get_str() == "confirming" &&
             mined["height"].getInt<int64_t>() == int64_t(inclusion),
         "identified payment reflects its active-chain inclusion");
+  CoinTracker unwatched;
+  w.tracker = &unwatched;
+  const auto saved_count = chain.count;
+  for (const auto count : {saved_count, binding.replay.expiry_height + 1}) {
+    chain.count = count;
+    const auto incomplete = status_by_id(rpc, w, "invoice-42", err);
+    Check(err.empty() && incomplete["status"].get_str() == "recorded" && incomplete["txid"].get_str() == txid,
+          "an unwatched input provides no negative confirmation evidence, even after expiry");
+  }
+  chain.count = saved_count;
+  w.tracker = &original.tracker;
   --chain.count;
   original.tracker.disconnect_block(inclusion);
   const auto removed = status_by_id(rpc, w, "invoice-42", err);

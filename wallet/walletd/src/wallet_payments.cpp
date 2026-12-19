@@ -164,12 +164,14 @@ static PaymentStatus classify_payment(const Binding& b,
     ps.status = "unknown";
     return ps;
   }
-  bool by_this = false, by_other = false;
+  bool by_this = false, by_other = false, complete = true;
   uint64_t h = 0;
   for (size_t i = 0; i < rb.inputs.size(); ++i) {
     auto it = by_commit.find(rb.inputs[i]);
-    if (it == by_commit.end())
+    if (it == by_commit.end()) {
+      complete = false;
       continue;
+    }
     bool spent_elsewhere = false, live = false;
     for (const Coin& coin : it->second) {
       if (coin.spent && coin.spent_txid == b.dig) {
@@ -181,6 +183,7 @@ static PaymentStatus classify_payment(const Binding& b,
       spent_elsewhere |= coin.spent && coin.spent_txid != b.dig;
       live |= !coin.spent;
     }
+    complete &= live || spent_elsewhere;
     by_other |= spent_elsewhere && !live;
   }
   if (by_this) {
@@ -189,6 +192,8 @@ static PaymentStatus classify_payment(const Binding& b,
     ps.status = (ps.depth >= CONFIRM_DEPTH_D) ? "settled" : "confirming";
   } else if (by_other) {
     ps.status = "replaced";
+  } else if (!complete) {
+    ps.status = mempool_txids && mempool_txids->contains(txid) ? "pending" : "recorded";
   } else if (rb.expiry_height != 0 && tip >= rb.expiry_height) {
     ps.status = "expired";
     ps.release_height = rb.expiry_height + EXPIRY_RELEASE_MARGIN_BLOCKS;
