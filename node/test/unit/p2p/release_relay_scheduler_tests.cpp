@@ -323,4 +323,32 @@ BOOST_AUTO_TEST_CASE(global_announced_cap_evicts_the_oldest_batch) {
     BOOST_CHECK_NE(a.peer_id, 1);
 }
 
+BOOST_AUTO_TEST_CASE(timed_out_sybils_do_not_starve_responsive_peer) {
+  ReleaseRelayScheduler sched;
+  const int64_t t0 = 7'000'000;
+
+  // Eight silent sybils announce 8 fake batches each (64 total) BEFORE honest peer 99 announces.
+  for (int64_t p = 1; p <= 8; ++p) {
+    for (uint32_t j = 0; j < 8; ++j) {
+      sched.OnInv(p, BatchHash(static_cast<uint32_t>(p * 1000 + j)), t0);
+    }
+  }
+  const uint256 honest_batch = BatchHash(99'001);
+  sched.OnInv(99, honest_batch, t0);
+
+  // Initial pass fills all 32 slots with the 8 sybils.
+  auto wave1 = sched.TickAndSchedule(t0, NeverSkip);
+  BOOST_REQUIRE_EQUAL(wave1.size(), MAX_P2P_VERIFY_QUEUE_SLOTS);
+
+  // All 32 sybil pulls time out silently; honest peer 99 (0 timeouts) must jump ahead of the
+  // sybils' remaining 32 queued announcements immediately on the timeout tick.
+  const int64_t t_exp = t0 + SOLICITATION_TIMEOUT_MS;
+  auto wave2 = sched.TickAndSchedule(t_exp, NeverSkip);
+  BOOST_REQUIRE(!wave2.empty());
+  BOOST_CHECK_EQUAL(wave2[0].peer_id, 99);
+  BOOST_CHECK(wave2[0].batch_id == honest_batch);
+  BOOST_CHECK(sched.OnDelivery(99, honest_batch, t_exp) == DeliveryDisposition::Solicited);
+  sched.OnP2pVerifyFinished(honest_batch);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

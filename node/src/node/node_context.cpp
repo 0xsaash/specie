@@ -2942,18 +2942,23 @@ specie::chainstate::BlockSubmitOutcome NodeContext::SubmitBlock(const std::vecto
   ::CBlockIndex* pindex = m_chainstate->AcceptBlockHeader(h, state);
   bool activation_ok = true;
   if (pindex) {
+    if (!(pindex->nStatus & BLOCK_HAVE_DATA)) {
+      const FlatFilePos pos = m_bodies->WriteBody(body);
+      if (pos.IsNull()) {
+        LOG_ERROR("SubmitBlock: failed to write block body for {} at height {} — halting fail-closed",
+                  self_hash.ToString().substr(0, 16),
+                  pindex->nHeight);
+        EmitFatalError("SubmitBlock: failed to write block body to disk (disk full or I/O error).");
+        return O::SYSTEM_ERROR;
+      }
+      pindex->nFile = pos.nFile;
+      pindex->nDataPos = pos.nPos;
+      pindex->nStatus |= BLOCK_HAVE_DATA;
+    }
     if (have_effects) {
       std::array<uint8_t, 32> hash{};
       std::memcpy(hash.data(), self_hash.data(), 32);
       m_sink->SetPendingPayload(hash, body, std::move(effects));
-    }
-    if (!(pindex->nStatus & BLOCK_HAVE_DATA)) {
-      const FlatFilePos pos = m_bodies->WriteBody(body);
-      if (!pos.IsNull()) {
-        pindex->nFile = pos.nFile;
-        pindex->nDataPos = pos.nPos;
-        pindex->nStatus |= BLOCK_HAVE_DATA;
-      }
     }
     const unsigned int ntx = static_cast<unsigned int>(bb.txs.size()) + 1;
     m_chainstate->ReceivedBlockTransactions(pindex, ntx);
@@ -4540,7 +4545,16 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
     }
     LOCK(::cs_main);
     const ::CBlockIndex* A = m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr;
+    bool bytes_still_match = false;
     if (A && HasAggregate(ancestor)) {
+      if (held_already_verified) {
+        bytes_still_match = m_agg_verified_ancestors.count(A) != 0;
+      } else {
+        std::vector<uint8_t> now_held;
+        bytes_still_match = m_agg_store && m_agg_store->Read(ancestor, now_held) && now_held == held_agg;
+      }
+    }
+    if (bytes_still_match) {
       m_agg_verified_ancestors.insert(A);
       const bool advanced = NoteAggregateAdopted(A);
       if (m_chainstate && advanced) {

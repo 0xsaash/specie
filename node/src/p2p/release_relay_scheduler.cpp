@@ -160,48 +160,58 @@ std::vector<GetDataAction> ReleaseRelayScheduler::TickAndSchedule(
       else
         --pit->second;
     }
-    RefundToken(inf.peer_id, now_ms);
+    ++m_peer_timeout_count[inf.peer_id];
     AddLateGrace(inf.peer_id, inf.batch_id, now_ms + LATE_REPLY_GRACE_MS);
     RemovePeerFromAnnounced(inf.peer_id, inf.batch_id);
   }
 
   std::vector<GetDataAction> actions;
   std::vector<uint256> to_drop;
-  for (auto it = m_announced_order.begin(); it != m_announced_order.end(); ++it) {
-    const uint256& bid = it->batch_id;
-    if (m_inflight.count(bid) != 0)
-      continue;
-    if (m_queued_p2p.count(bid) != 0 || (should_skip && should_skip(bid))) {
-      to_drop.push_back(bid);
-      continue;
-    }
-    if (m_inflight.size() >= MAX_INFLIGHT_RELEASE_BATCHES_GLOBAL ||
-        m_inflight.size() + m_queued_p2p.size() >= MAX_P2P_VERIFY_QUEUE_SLOTS) {
-      break;
-    }
-
-    int64_t chosen = -1;
-    for (int64_t pid : it->peers) {
-      const std::size_t peer_inf = m_peer_inflight_count.count(pid) ? m_peer_inflight_count.at(pid) : 0;
-      if (peer_inf >= MAX_INFLIGHT_RELEASE_BATCHES_PER_PEER)
+  for (int pass = 0; pass < 2; ++pass) {
+    const bool allow_timed_out = (pass == 1);
+    for (auto it = m_announced_order.begin(); it != m_announced_order.end(); ++it) {
+      const uint256& bid = it->batch_id;
+      if (m_inflight.count(bid) != 0)
         continue;
-      auto& bucket = RefillBucket(pid, now_ms);
-      if (bucket.tokens_milli < FRI_TOKEN_UNIT_MILLI)
+      if (pass == 0 && (m_queued_p2p.count(bid) != 0 || (should_skip && should_skip(bid)))) {
+        to_drop.push_back(bid);
         continue;
-      bucket.tokens_milli -= FRI_TOKEN_UNIT_MILLI;
-      chosen = pid;
-      break;
+      }
+      if (pass == 1 && m_queued_p2p.count(bid) != 0)
+        continue;
+      if (m_inflight.size() >= MAX_INFLIGHT_RELEASE_BATCHES_GLOBAL ||
+          m_inflight.size() + m_queued_p2p.size() >= MAX_P2P_VERIFY_QUEUE_SLOTS) {
+        break;
+      }
+
+      int64_t chosen = -1;
+      for (int64_t pid : it->peers) {
+        const bool timed_out = m_peer_timeout_count.count(pid) != 0;
+        if (timed_out != allow_timed_out)
+          continue;
+        const std::size_t peer_inf = m_peer_inflight_count.count(pid) ? m_peer_inflight_count.at(pid) : 0;
+        if (peer_inf >= MAX_INFLIGHT_RELEASE_BATCHES_PER_PEER)
+          continue;
+        auto& bucket = RefillBucket(pid, now_ms);
+        if (bucket.tokens_milli < FRI_TOKEN_UNIT_MILLI)
+          continue;
+        bucket.tokens_milli -= FRI_TOKEN_UNIT_MILLI;
+        chosen = pid;
+        break;
+      }
+      if (chosen < 0)
+        continue;
+
+      m_inflight.emplace(bid, InFlightEntry{chosen, bid, now_ms + SOLICITATION_TIMEOUT_MS});
+      ++m_peer_inflight_count[chosen];
+      actions.push_back(GetDataAction{chosen, bid});
     }
-    if (chosen < 0)
-      continue;
-
-    m_inflight.emplace(bid, InFlightEntry{chosen, bid, now_ms + SOLICITATION_TIMEOUT_MS});
-    ++m_peer_inflight_count[chosen];
-    actions.push_back(GetDataAction{chosen, bid});
-  }
-
-  for (const auto& bid : to_drop) {
-    RemoveAnnouncedBatch(bid);
+    if (pass == 0) {
+      for (const auto& bid : to_drop) {
+        RemoveAnnouncedBatch(bid);
+      }
+      to_drop.clear();
+    }
   }
   return actions;
 }
@@ -251,6 +261,7 @@ void ReleaseRelayScheduler::OnPeerDisconnected(int64_t peer_id) {
     }
   }
   m_buckets.erase(peer_id);
+  m_peer_timeout_count.erase(peer_id);
 }
 
 DeliveryDisposition ReleaseRelayScheduler::OnDelivery(int64_t peer_id, const uint256& batch_id, int64_t now_ms) {
@@ -264,6 +275,7 @@ DeliveryDisposition ReleaseRelayScheduler::OnDelivery(int64_t peer_id, const uin
       else
         --pit->second;
     }
+    m_peer_timeout_count.erase(peer_id);
     m_queued_p2p.emplace(batch_id, true);
     RemoveAnnouncedBatch(batch_id);
     return DeliveryDisposition::Solicited;

@@ -1644,6 +1644,57 @@ BOOST_AUTO_TEST_CASE(commit_aggregate_invalidates_verified_memo_and_forces_rever
   BOOST_CHECK(!fx.has(a2));
 }
 
+BOOST_AUTO_TEST_CASE(readopt_does_not_vouch_for_bytes_overwritten_during_verify) {
+  using MintOutcome = specie::node::NodeContext::MintOutcome;
+  F4Fixture fx("specie-aggproof-readopt-race");
+  const int LAG = fx.LAG;
+  const uint256 a2 = fx.at(2);
+
+  struct RacingVerifier final : specie::consensus::fold::AggregateVerifier {
+    specie::node::NodeContext* node{nullptr};
+    uint256 target{};
+    bool injected{false};
+    std::vector<std::vector<uint8_t>> seen;
+    int32_t Verify(uint32_t,
+                   std::span<const uint8_t>,
+                   uint64_t,
+                   std::span<const uint8_t>,
+                   std::span<const uint8_t>,
+                   std::span<const uint8_t>,
+                   std::span<const uint8_t> agg) override {
+      std::vector<uint8_t> key(agg.begin(), agg.end());
+      seen.push_back(key);
+      if (!injected && key == std::vector<uint8_t>{0x60, 0x0D}) {
+        injected = true;
+        // Producer overwrites stored bytes while VerifyStoreAggImpl holds no cs_main lock.
+        (void)node->CommitAggregate(target, std::vector<uint8_t>{0xBA, 0xD0});
+        return 0;
+      }
+      return (key == std::vector<uint8_t>{0x60, 0x0D}) ? 0 : 4;
+    }
+  };
+
+  RacingVerifier v;
+  v.node = fx.node.get();
+  v.target = a2;
+  fx.node->SetAggregateVerifier(&v);
+
+  // Stage {0x60, 0x0D} unverified (like a producer write), then trigger the already-held readopt
+  // path via VerifyAndStoreAggregate; during off-lock verification, CommitAggregate replaces it
+  // with invalid bytes {0xBA, 0xD0}.
+  BOOST_REQUIRE(fx.node->CommitAggregate(a2, std::vector<uint8_t>{0x60, 0x0D}));
+  BOOST_CHECK_EQUAL(fx.node->VerifyAndStoreAggregate(a2, std::vector<uint8_t>{0x60, 0x0D}),
+                    specie::chainstate::AGG_ALREADY_HELD);
+  BOOST_REQUIRE(v.injected);
+
+  // VerifyStoreAggImpl must NOT have vouched for {0xBA, 0xD0}; connecting LAG + 2 (floor_h = 2)
+  // must re-verify {0xBA, 0xD0}, reject it, and refuse to connect.
+  BOOST_CHECK(fx.mint() != MintOutcome::Connected);
+  BOOST_CHECK_EQUAL(fx.node->Height(), LAG);
+  BOOST_CHECK(std::find(v.seen.begin(), v.seen.end(), std::vector<uint8_t>{0xBA, 0xD0}) != v.seen.end());
+  BOOST_CHECK(!fx.has(a2));
+}
+
 BOOST_AUTO_TEST_CASE(unknown_ancestor_rc_distinct_and_offbranch_preserves_acquiring_target) {
   const auto dirA = std::filesystem::temp_directory_path() / "specie-agg-hyg-A";
   const auto dirB2 = std::filesystem::temp_directory_path() / "specie-agg-hyg-B2";
