@@ -73,16 +73,33 @@ bool has_state_file(const std::string& path) {
   return ::lstat(path.c_str(), &st) == 0 || errno != ENOENT;
 }
 
-void write_range_state(const WalletContext& w,
-                       const VaultSequences& sequences,
-                       const std::optional<std::string>& directory) {
+static std::vector<uint8_t> range_payload(const WalletContext& w,
+                                          const VaultSequences& sequences,
+                                          const std::optional<std::string>& directory) {
   std::vector<uint8_t> payload{uint8_t(w.net), uint8_t(directory.has_value())};
   if (directory)
     payload.insert(payload.end(), directory->begin(), directory->end());
   payload.push_back(0);
   const auto ranges = Vault::encode_ranges(w.ranges, sequences);
   payload.insert(payload.end(), ranges.begin(), ranges.end());
-  marker_frame_write(range_store_path(w), RANGE_LOCATION_MAGIC, payload, marker_seed_for(w));
+  return payload;
+}
+
+void write_range_state(const WalletContext& w,
+                       const VaultSequences& sequences,
+                       const std::optional<std::string>& directory) {
+  marker_frame_write(range_store_path(w),
+                     RANGE_LOCATION_MAGIC,
+                     range_payload(w, sequences, directory),
+                     marker_seed_for(w));
+}
+
+bool durable_ranges_match(const WalletContext& w) {
+  std::vector<uint8_t> raw;
+  if (read_file_status(range_store_path(w), raw) != ReadStatus::Ok)
+    return false;
+  return marker_frame_read(std::move(raw), RANGE_LOCATION_MAGIC, marker_seed_for(w)) ==
+         range_payload(w, w.vault_sequences, w.vault_directory);
 }
 
 void store_ranges(const WalletContext& w) {

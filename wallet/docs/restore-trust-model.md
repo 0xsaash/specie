@@ -205,8 +205,13 @@ Check the returned network, account, destination ID and `receiver_verified`.
 A value of `true` means the request authenticated under this wallet's seed
 and matched all three fields. An ID-only preview returns `false`. Anyone with
 the phrase can produce a request, so the operator's destination check matters.
-The original remains the signer during review. Keep it until the replacement
-has been activated and checked.
+The preview checks the current account's signing journal, address floors, payment
+holds, and cached payment wires. `cached_payments` counts the checked wires,
+including a payment whose broadcast reply was lost. `paid_invoices` counts
+known paid output commitments. If an older payment has neither its original
+input slots nor its cached wire, preview requires a synced node to verify
+that payment has settled. The original remains the signer during review.
+Keep it until the replacement has been activated and checked.
 
 ### Reviewing an evacuation batch
 

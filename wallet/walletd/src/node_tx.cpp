@@ -92,18 +92,19 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   return nt;
 }
 
-static std::optional<uint64_t> height_where_fork_applies(uint32_t network_id, uint32_t fork_id) {
+static bool designated_network(uint32_t id) {
+  return id == specie_core::NET_MAINNET || id == specie_core::NET_TESTNET || id == specie_core::NET_REGTEST;
+}
+
+}
+
+std::optional<uint64_t> height_where_fork_applies(uint32_t network_id, uint32_t fork_id) {
   size_t n = 0;
   const specie_core::ForkEntry* s = specie_core::fork_schedule_of(network_id, &n);
   for (size_t i = 0; i < n; ++i)
     if (s[i].fork_id == fork_id)
       return s[i].height;
   return std::nullopt;
-}
-static bool designated_network(uint32_t id) {
-  return id == specie_core::NET_MAINNET || id == specie_core::NET_TESTNET || id == specie_core::NET_REGTEST;
-}
-
 }
 
 // Maps a wallet network to the consensus network id used in the signing domain.

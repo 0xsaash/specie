@@ -68,14 +68,20 @@ void persist_used(const WalletContext& w, const std::set<Hash>& used) {
     throw std::runtime_error("cannot persist used coins while locked");
   write_set(w, w.used_path, USED_MAGIC, used);
 }
+std::set<Hash> read_used_coins(const WalletContext& w) {
+  return read_set(w, w.used_path, USED_MAGIC);
+}
 void load_used(WalletContext& w) {
-  w.used_coins = read_set(w, w.used_path, USED_MAGIC);
+  w.used_coins = read_used_coins(w);
 }
 void persist_invoices(const WalletContext& w) {
   if (!w.invoices_path.empty() && w.km)
     write_set(w, w.invoices_path, INVOICE_MAGIC, w.paid_invoices);
 }
+std::set<Hash> read_paid_invoices(const WalletContext& w) {
+  return read_set(w, w.invoices_path, INVOICE_MAGIC);
+}
 void load_invoices(WalletContext& w) {
-  w.paid_invoices = read_set(w, w.invoices_path, INVOICE_MAGIC);
+  w.paid_invoices = read_paid_invoices(w);
 }
 }

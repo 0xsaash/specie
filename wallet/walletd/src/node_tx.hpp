@@ -29,6 +29,8 @@ struct SigningDomain {
 uint32_t signing_network_id(specie::wallet::Network net);
 // Returns the chain name the node reports for that network: main, test or regtest.
 const char* node_chain_name(specie::wallet::Network net);
+// Finds a height for checking a payment in its recorded signing domain, including after a fork.
+std::optional<uint64_t> height_where_fork_applies(uint32_t network_id, uint32_t fork_id);
 // Returns the pair for a tx built at tip, using the fork in force at height tip+1.
 SigningDomain prospective_signing_domain(specie::wallet::Network net, uint64_t tip);
 void stamp_signing_domain(specie::wallet::Tx& tx, specie::wallet::Network net, uint64_t tip);

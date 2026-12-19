@@ -21,8 +21,10 @@ inline constexpr char RANGE_LOCATION_MAGIC[8] = {'S', 'P', 'C', 'R', 'N', 'G', '
 using MarkerSeedFor = std::function<specie::wallet::Seed(const specie::wallet::Path&)>;
 void persist_used(const WalletContext& w, const std::set<wallet::Hash>& used);
 void persist_used(const WalletContext& w);
+std::set<wallet::Hash> read_used_coins(const WalletContext& w);
 void load_used(WalletContext& w);
 void persist_invoices(const WalletContext& w);
+std::set<wallet::Hash> read_paid_invoices(const WalletContext& w);
 void load_invoices(WalletContext& w);
 MarkerSeedFor marker_seed_for(const WalletContext& w);
 void marker_frame_write(const std::string& path,
@@ -46,6 +48,7 @@ void write_range_state(const WalletContext& w,
                        const std::optional<std::string>& directory);
 void store_ranges(const WalletContext& w);
 bool load_ranges(WalletContext& w);
+bool durable_ranges_match(const WalletContext& w);
 std::string seed_fp_path(const WalletContext& w);
 bool seed_fp_matches(const WalletContext& w, const wallet::Bip39Seed& seed);
 }
