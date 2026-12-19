@@ -61,7 +61,8 @@ RPCMethod walletunlock() {
         std::string err;
         if (!wallet_unlock(w, req.params[0].get_str(), err)) {
           if (specie::walletd::unlock_failure_is_demo_refusal(err) || err.starts_with("SEED_NETWORK_MISMATCH:") ||
-              err.starts_with("DEVICE_ENROLMENT_REQUIRED:") || err.starts_with("SIGNER_BUSY:"))
+              err.starts_with("DEVICE_ENROLMENT_REQUIRED:") || err.starts_with("HANDOFF_SOURCE_RETIRED:") ||
+              err.starts_with("SIGNER_BUSY:"))
             throw JSONRPCError(RPC_WALLET_ERROR, err);
           note_passphrase_miss(w);
           throw JSONRPCError(RPC_WALLET_PASSPHRASE_INCORRECT, err);

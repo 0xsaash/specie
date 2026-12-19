@@ -133,12 +133,12 @@ void require_handoff_participants(WalletContext& w,
 void with_handoff_source(WalletContext& w,
                          const std::string& destination,
                          const std::optional<std::string>& request,
-                         const std::function<void(HandoffAccountState)>& consume) {
+                         const std::function<void(HandoffAccountState, const ExclusiveSource&)>& consume) {
   require_handoff_participants(w, destination, request);
   if (has_restore_history_gap(w) || !w.vault_key_ready || !w.vault_replica_expected)
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the original signing history is required");
   try {
-    with_exclusive_source(*w.installation_device, w.account, [&] {
+    with_exclusive_source(*w.installation_device, w.account, [&](const ExclusiveSource& lease) {
       if (w.vault_sequences.size() != 1 || !w.vault_sequences.contains(w.device_id))
         throw JSONRPCError(
             RPC_WALLET_ERROR,
@@ -164,7 +164,7 @@ void with_handoff_source(WalletContext& w,
       }
       auto state = collect_handoff_state(w, destination, std::move(journal));
       state.receiver_verified = request.has_value();
-      consume(std::move(state));
+      consume(std::move(state), lease);
     });
   } catch (const SigningLeaseLost& e) {
     wallet_lock(w);
@@ -178,7 +178,9 @@ HandoffAccountState inspect_handoff_source(WalletContext& w,
                                            const std::string& destination,
                                            const std::optional<std::string>& request) {
   HandoffAccountState result{};
-  with_handoff_source(w, destination, request, [&](HandoffAccountState state) { result = std::move(state); });
+  with_handoff_source(w, destination, request, [&](HandoffAccountState state, const ExclusiveSource&) {
+    result = std::move(state);
+  });
   return result;
 }
 }

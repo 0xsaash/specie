@@ -342,7 +342,7 @@ static void check_overlapping_registration(const sfs::path& base) {
   first.lease.reset();
   bool refused = false;
   try {
-    with_exclusive_source(second, 2, [] {});
+    with_exclusive_source(second, 2, [](const ExclusiveSource&) {});
   } catch (const std::exception& e) {
     refused = std::string(e.what()).starts_with("HANDOFF_ACCOUNT_COVERAGE");
   }

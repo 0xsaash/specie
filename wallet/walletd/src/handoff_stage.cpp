@@ -72,6 +72,30 @@ HandoffAccountState open_staged_handoff(const Bytes& file,
   return s;
 }
 
+StagedHandoff read_pinned_handoff(const std::filesystem::path& keys, const std::string& id) {
+  if (keys.empty())
+    throw std::runtime_error("HANDOFF_SOURCE_INCOMPLETE: a wallet directory is required");
+  const auto dir = std::filesystem::absolute(keys).parent_path();
+  auto saved = read_stage(dir / "handoff.stage");
+  if (saved.empty() || HexStr(sha256(saved)) != id)
+    throw std::runtime_error("HANDOFF_STAGE_MISMATCH: no saved transfer matches this ID");
+  sync_directory(dir.string());
+  return {id, std::move(saved)};
+}
+
+void require_current_stage(const WalletContext& w, const HandoffAccountState& state, const std::string& id) {
+  const auto saved = read_pinned_handoff(w.keys_dir, id);
+  auto prior = open_body(saved.bytes, scope_header(state.scope, state.source, state.destination), marker_seed_for(w));
+  if (!prior)
+    throw std::runtime_error("HANDOFF_STAGE_MISMATCH: package scope differs");
+  ScopeWipe wipe_prior(*prior);
+  Bytes current;
+  ScopeWipe wipe_current(current);
+  encode_snapshot(current, state);
+  if (current != *prior)
+    throw std::runtime_error("HANDOFF_STAGE_STALE: stage the current account and review its new transfer ID");
+}
+
 StagedHandoff stage_handoff(WalletContext& w,
                             const std::string& destination,
                             const std::string& request,
@@ -84,14 +108,11 @@ StagedHandoff stage_handoff(WalletContext& w,
   const auto path = std::filesystem::absolute(w.keys_dir).parent_path() / "handoff.stage";
   StagedHandoff result;
   if (id) {
-    auto saved = read_stage(path);
-    if (saved.empty() || HexStr(sha256(saved)) != *id)
-      throw std::runtime_error("HANDOFF_STAGE_MISMATCH: no saved transfer matches this ID");
-    (void)open_staged_handoff(saved, w.vault_scope(), w.installation_device->id, destination, marker_seed_for(w));
-    sync_directory(path.parent_path().string());
-    return {*id, std::move(saved)};
+    auto saved = read_pinned_handoff(w.keys_dir, *id);
+    (void)open_staged_handoff(saved.bytes, w.vault_scope(), w.installation_device->id, destination, marker_seed_for(w));
+    return saved;
   }
-  with_handoff_source(w, destination, request, [&](HandoffAccountState state) {
+  with_handoff_source(w, destination, request, [&](HandoffAccountState state, const ExclusiveSource&) {
     const auto header = scope_header(state.scope, state.source, destination);
     const auto seed_for = marker_seed_for(w);
     Bytes body;

@@ -10,6 +10,7 @@
 
 namespace specie::walletd {
 struct WalletContext;
+class ExclusiveSource;
 
 struct HandoffAccountState {
   wallet::VaultScope scope;
@@ -30,7 +31,7 @@ void require_handoff_participants(WalletContext& w,
 void with_handoff_source(WalletContext& w,
                          const std::string& destination,
                          const std::optional<std::string>& request,
-                         const std::function<void(HandoffAccountState)>& consume);
+                         const std::function<void(HandoffAccountState, const ExclusiveSource&)>& consume);
 
 // The caller holds the daemon wallet lock. Inspect under an exclusive seed lease.
 // The returned account state describes this instant and grants no activation authority.

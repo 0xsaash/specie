@@ -1,6 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 #include "installation.hpp"
+#include "handoff_request.hpp"
 #include "installation_record.hpp"
 #include "specie/wallet/specie_wallet.h"
 #include "specie/wallet/binding.h"
@@ -72,7 +73,9 @@ constexpr size_t id_size = 16;
 constexpr size_t placement_size = 32;
 constexpr size_t ticket_size = 2 + placement_size + id_size;
 constexpr uint8_t receiver_ticket = 2;
-enum Bootstrap : uint8_t { Unclaimed, Assigned, Closed, Reclaimed, AwaitingHandoff };
+enum Bootstrap : uint8_t { Unclaimed, Assigned, Closed, Reclaimed, AwaitingHandoff, Retired };
+constexpr size_t identity_header = 2 + 2 * id_size;
+constexpr size_t retirement_tail = 32 + 64;
 
 std::string hex_id(const uint8_t* bytes, size_t size) {
   std::string hex(size * 2 + 1, '\0');
@@ -154,7 +157,8 @@ InstallationRecord network_record(const fs::path& dir, Network net, const SeedFo
   if (data.front() != static_cast<uint8_t>(net))
     throw std::runtime_error("SEED_NETWORK_MISMATCH: this installation already uses this seed on another network");
   const auto state = data[1];
-  if (state > AwaitingHandoff || (state == AwaitingHandoff && data.size() != header + placement_size) ||
+  if (state > Retired || (state == Retired && data.size() != header + retirement_tail) ||
+      (state == AwaitingHandoff && data.size() != header + placement_size) ||
       (state == Reclaimed && data.size() == header) || (state < Reclaimed && data.size() != header))
     throw std::runtime_error("malformed wallet installation identity");
   // These states have never issued a signing lease.
@@ -192,6 +196,8 @@ InstallationRecord active_network_record(const fs::path& directory,
   if (ticket && (*ticket)[1] == receiver_ticket)
     throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
   auto record = network_record(directory, network, seed_for);
+  if (record.data[1] == Retired)
+    throw std::runtime_error("HANDOFF_SOURCE_RETIRED: the source has permanently transferred signing authority");
   if (record.data[1] == AwaitingHandoff)
     throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
   return record;
@@ -259,13 +265,78 @@ void admit_signing_account(const SigningIdentity& identity) {
   identity.lease->admit_account();
 }
 
-void with_exclusive_source(const SigningIdentity& identity, uint32_t account, const std::function<void()>& inspect) {
+void with_exclusive_source(const SigningIdentity& identity,
+                           uint32_t account,
+                           const std::function<void(const ExclusiveSource&)>& inspect) {
   if (!identity.primary || identity.reclaiming || !identity.lease)
     throw std::runtime_error("HANDOFF_SOURCE_REQUIRED: no primary signing lease");
   identity.lease->exclusive([&] {
     identity.lease->require_account(account);
-    inspect();
+    inspect(ExclusiveSource(identity, account));
   });
+}
+
+namespace {
+std::string primary_at(const InstallationRecord& record,
+                       const fs::path& keys,
+                       Network net,
+                       const SeedFor& seed_for,
+                       uint32_t account) {
+  const auto ticket = read_ticket(keys, seed_for, net);
+  const auto here = placement(keys.parent_path(), record.data);
+  const auto primary = record.data.begin() + 2 + id_size;
+  if (!ticket || (*ticket)[1] == receiver_ticket || !std::equal(here.begin(), here.end(), ticket->begin() + 2) ||
+      !std::equal(primary, primary + id_size, ticket->end() - id_size) || !record.known_history ||
+      record.accounts.size() != 1 || record.accounts.begin()->first != account ||
+      !std::equal(primary, primary + id_size, record.accounts.begin()->second.begin()))
+    throw std::runtime_error(
+        "HANDOFF_SOURCE_REQUIRED: the original installation, placement and signing account are required");
+  return hex_id(&*primary, id_size);
+}
+void check_selection(const std::string& destination, const std::string& id) {
+  if (!valid_destination_id(destination) || id.size() != 64 ||
+      id.find_first_not_of("0123456789abcdef") != std::string::npos)
+    throw std::runtime_error("HANDOFF_STAGE_MISMATCH: invalid receiver or transfer ID");
+}
+}
+
+void ExclusiveSource::retire(const fs::path& keys,
+                             const Bip39Seed& seed,
+                             Network network,
+                             const std::string& destination,
+                             const std::string& transfer_id) const {
+  check_selection(destination, transfer_id);
+  const auto seed_for = installation_seed(seed);
+  auto record = network_record(identity.lease->directory, network, seed_for, false);
+  if ((record.data[1] != Assigned && record.data[1] != Reclaimed) ||
+      primary_at(record, keys, network, seed_for, account) != identity.id || destination == identity.id)
+    throw std::runtime_error("HANDOFF_SOURCE_REQUIRED: expected the current primary");
+  record.data.resize(identity_header);
+  record.data[1] = Retired;
+  record.data.insert(record.data.end(), destination.begin(), destination.end());
+  record.data.insert(record.data.end(), transfer_id.begin(), transfer_id.end());
+  record.save(seed_for);
+}
+
+std::string retired_handoff_source(const fs::path& directory,
+                                   const fs::path& keys,
+                                   const Bip39Seed& seed,
+                                   Network network,
+                                   uint32_t account,
+                                   const std::string& destination,
+                                   const std::string& transfer_id) {
+  check_selection(destination, transfer_id);
+  DirectoryLock control(directory);
+  const auto seed_for = installation_seed(seed);
+  const auto record = network_record(directory, network, seed_for, false);
+  const auto selection = destination + transfer_id;
+  if (record.data[1] != Retired ||
+      !std::equal(selection.begin(), selection.end(), record.data.begin() + identity_header))
+    throw std::runtime_error("HANDOFF_RETIREMENT_MISMATCH: no retirement for this receiver and transfer");
+  const auto source = primary_at(record, keys, network, seed_for, account);
+  // A prior save may have failed after rename and before the parent directory sync.
+  sync_directory(directory.string());
+  return source;
 }
 
 // This tag only denies replacement. The authenticated record and placement are

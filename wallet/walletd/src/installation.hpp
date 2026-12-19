@@ -14,6 +14,8 @@
 namespace specie::walletd {
 
 class SigningLease;
+struct WalletContext;
+struct RetiredHandoff;
 struct SigningIdentity {
   std::string id;
   bool primary = false;
@@ -26,8 +28,39 @@ struct SigningLeaseLost : std::runtime_error {
   SigningLeaseLost() : std::runtime_error("SIGNING_LEASE_LOST: lock and reopen the wallet") {}
 };
 
-// Serialize all conversions against device registration. The callback must not register another device.
-void with_exclusive_source(const SigningIdentity& identity, uint32_t account, const std::function<void()>& inspect);
+// A source can commit retirement only during the exclusive, account-checked callback.
+class ExclusiveSource {
+  const SigningIdentity& identity;
+  uint32_t account;
+  ExclusiveSource(const SigningIdentity& source, uint32_t selected) : identity(source), account(selected) {}
+  friend void with_exclusive_source(const SigningIdentity&,
+                                    uint32_t,
+                                    const std::function<void(const ExclusiveSource&)>&);
+  friend RetiredHandoff retire_handoff(WalletContext&,
+                                       const wallet::Bip39Seed&,
+                                       const std::string&,
+                                       const std::string&,
+                                       const std::string&);
+  void retire(const std::filesystem::path& keys,
+              const wallet::Bip39Seed& seed,
+              wallet::Network network,
+              const std::string& destination,
+              const std::string& transfer_id) const;
+
+public:
+  ExclusiveSource(const ExclusiveSource&) = delete;
+};
+void with_exclusive_source(const SigningIdentity& identity,
+                           uint32_t account,
+                           const std::function<void(const ExclusiveSource&)>& inspect);
+// Verify the pinned decision and its durability without opening a signing lease.
+std::string retired_handoff_source(const std::filesystem::path& directory,
+                                   const std::filesystem::path& keys,
+                                   const wallet::Bip39Seed& seed,
+                                   wallet::Network network,
+                                   uint32_t account,
+                                   const std::string& destination,
+                                   const std::string& transfer_id);
 std::filesystem::path installation_directory();
 
 // Reserve the seed's network before creating or replacing signing state.

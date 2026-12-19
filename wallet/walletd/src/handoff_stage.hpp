@@ -5,6 +5,7 @@
 #define SPECIE_WALLETD_HANDOFF_STAGE_HPP
 
 #include "handoff_state.hpp"
+#include <filesystem>
 
 namespace specie::walletd {
 struct StagedHandoff {
@@ -17,6 +18,9 @@ StagedHandoff stage_handoff(WalletContext& w,
                             const std::string& destination,
                             const std::string& request,
                             const std::optional<std::string>& id);
+
+StagedHandoff read_pinned_handoff(const std::filesystem::path& keys, const std::string& id);
+void require_current_stage(const WalletContext& w, const HandoffAccountState& state, const std::string& id);
 
 // Authenticate the staged snapshot against the expected participants, seed, network and account.
 HandoffAccountState open_staged_handoff(const std::vector<uint8_t>& bytes,
