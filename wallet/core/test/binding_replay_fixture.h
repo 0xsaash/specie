@@ -14,6 +14,14 @@ inline Seed seed_for(const Path& p) {
   return s;
 }
 
+inline Seed seed_for_other(const Path& p) {
+  std::array<uint8_t, 64> bip39{};
+  bip39[0] = 0x99;
+  Seed s{};
+  specie_derive_seed(bip39.data(), 0, p.change, p.index, s.data());
+  return s;
+}
+
 inline Msg mkdig(uint8_t b) {
   Msg m{};
   m[0] = b;

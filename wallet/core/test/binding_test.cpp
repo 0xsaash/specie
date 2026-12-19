@@ -11,7 +11,6 @@
 
 #include <array>
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -25,9 +24,7 @@
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/testutil/binding_trees.h"
-#include "specie/wallet/sha256.h"
 #include "specie/wallet/xmss_tree.h"
-#include "specie/wallet/wallet_mac.h"
 
 using specie::wallet::test::mkreplay;
 using specie::wallet::test::seed_for;
@@ -35,50 +32,13 @@ using specie::wallet::test::mkdig;
 namespace fs = std::filesystem;
 using namespace specie::wallet;
 
-namespace {
-Seed seed_for_other(const Path& p) {
-  std::array<uint8_t, 64> bip39{};
-  bip39[0] = 0x99;
-  Seed s{};
-  specie_derive_seed(bip39.data(), 0, p.change, p.index, s.data());
-  return s;
-}
-
-}
+using specie::wallet::test::seed_for_other;
 
 int main() {
   const fs::path dir = fs::temp_directory_path() / ("specie_bind_" + std::to_string(::getpid()));
   fs::remove_all(dir);
   fs::create_directories(dir);
   const std::string store = (dir / "bindings.dat").string();
-
-  {
-    const auto file = (dir / "conflicts.dat").string();
-    BindOnceSigner signer(seed_for, file);
-    signer.freeze_conflicts({0}, {{1, 7}});
-    BindOnceSigner reopened(seed_for, file);
-    CHECK(reopened.frozen_branches().contains(0) && reopened.owner_conflicted(1, 7));
-    std::vector<uint8_t> good;
-    CHECK(read_file(file, good) && wallet_mac_verify_strip(good, seed_for));
-    for (bool duplicate : {false, true}) {
-      auto bytes = good;
-      if (duplicate) {
-        bytes[bytes.size() - 12] = 2;
-        bytes.insert(bytes.end(), good.end() - 8, good.end());
-      } else {
-        bytes[bytes.size() - 8] = 2;
-      }
-      wallet_mac_append(bytes, seed_for);
-      atomic_write(file, bytes);
-      bool refused = false;
-      try {
-        BindOnceSigner bad(seed_for, file);
-      } catch (const std::runtime_error& e) {
-        refused = std::string(e.what()).find("conflict record") != std::string::npos;
-      }
-      CHECK_MSG(refused, "an authenticated duplicate or invalid frozen address refuses reopen");
-    }
-  }
 
   const Path pA{0, 0}, pB{0, 1}, pC{1, 0}, pD{1, 5};
   const Msg dig1 = mkdig(0x01), dig2 = mkdig(0x02);
@@ -292,30 +252,6 @@ int main() {
   }
 
   {
-    const std::string oldstore = (dir / "bindings_old.dat").string();
-    std::vector<uint8_t> v = {'S', 'P', 'C', 'B', 'I', 'N', 'D', '1'};
-    auto pu32 = [&](uint32_t x) {
-      for (int i = 0; i < 4; i++)
-        v.push_back(uint8_t(x >> (8 * i)));
-    };
-    pu32(0);
-    const auto ck = sha256(v);
-    v.insert(v.end(), ck.begin(), ck.end());
-    {
-      std::ofstream f(oldstore, std::ios::binary);
-      f.write(reinterpret_cast<const char*>(v.data()), v.size());
-    }
-
-    bool refused = false;
-    try {
-      BindOnceSigner s(seed_for, oldstore);
-    } catch (const std::exception&) {
-      refused = true;
-    }
-    CHECK_MSG(refused, "an old-magic (non-current) binding store is REFUSED — no migration, single format");
-  }
-
-  {
     BindOnceSigner s(seed_for, "");
     std::map<Path, Binding> incoming;
     incoming[Path{0, 3, 5}] = Binding{mkdig(0x77), mkreplay(10)};
@@ -325,99 +261,6 @@ int main() {
     CHECK_MSG(!s.is_address_used(0, 2), "a different address index on the branch is NOT used");
     CHECK_MSG(!s.is_address_used(0, 4), "another different address index is NOT used");
     CHECK_MSG(!s.is_address_used(1, 3), "the same index on a DIFFERENT branch is NOT used");
-  }
-
-  {
-    const std::string fpstore = (dir / "bindings_fp.dat").string();
-    {
-      BindOnceSigner a(seed_for, fpstore);
-      a.adopt_bindings({{Path{0, 0, 3}, Binding{dig1, rb}}});
-    }
-    {
-      char magic[8] = {};
-      std::ifstream rf(fpstore, std::ios::binary);
-      rf.read(magic, 8);
-      CHECK_MSG(std::string(magic, 8) == "SPCBINDP", "a fresh persist writes the fingerprinted magic");
-    }
-    {
-      BindOnceSigner ok(seed_for, fpstore);
-      CHECK_MSG(ok.is_bound(Path{0, 0, 3}).has_value(), "same-seed load succeeds (fingerprint matches)");
-    }
-    bool refused = false;
-    try {
-      BindOnceSigner bad(seed_for_other, fpstore);
-    } catch (const std::exception&) {
-      refused = true;
-    }
-    CHECK_MSG(refused, "different-seed load is REFUSED (was: silently loaded the wrong freeze -> reuse risk)");
-  }
-
-  {
-    const std::string tstore = (dir / "bindings_tamper.dat").string();
-    {
-      BindOnceSigner a(seed_for, tstore);
-      a.adopt_bindings({{Path{0, 0, 7}, Binding{dig1, rb}}});
-    }
-    auto slurp = [&] {
-      std::ifstream f(tstore, std::ios::binary);
-      return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    };
-    auto spew = [&](const std::vector<uint8_t>& v) {
-      std::ofstream f(tstore, std::ios::binary);
-      f.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size()));
-    };
-    const std::vector<uint8_t> good = slurp();
-
-    {
-      BindOnceSigner ok(seed_for, tstore);
-      CHECK_MSG(ok.is_bound(Path{0, 0, 7}).has_value(), "control: untampered store loads");
-    }
-
-    auto rejects = [&](std::vector<uint8_t> v, const char* what) {
-      spew(v);
-      bool threw = false;
-      try {
-        BindOnceSigner b(seed_for, tstore);
-      } catch (const std::exception&) {
-        threw = true;
-      }
-      CHECK_MSG(threw, what);
-    };
-    {
-      auto v = good;
-      v[8 + 32 + 4] ^= 0x01;
-      rejects(v, "tampered body (a self-checksummed record edit) is REJECTED");
-    }
-    {
-      auto v = good;
-      v.back() ^= 0x01;
-      rejects(v, "tampered MAC trailer is REJECTED");
-    }
-    {
-      auto v = good;
-      v.pop_back();
-      rejects(v, "truncated store is REJECTED");
-    }
-    {
-      auto body = good;
-      CHECK(wallet_mac_verify_strip(body, seed_for));
-      auto trailing = body;
-      trailing.push_back(1);
-      wallet_mac_append(trailing, seed_for);
-      rejects(trailing, "an authenticated store must end after its records");
-
-      const size_t count_offset = 8 + 32;
-      const size_t record_offset = count_offset + 4;
-      auto duplicate = body;
-      duplicate[count_offset] = 2;
-      const size_t record_length = 12 + 48 + 4 + rb.serialize().size();
-      duplicate.insert(duplicate.begin() + record_offset,
-                       body.begin() + record_offset,
-                       body.begin() + record_offset + record_length);
-      wallet_mac_append(duplicate, seed_for);
-      rejects(duplicate, "an authenticated store contains each signing path only once");
-    }
-    spew(good);
   }
 
   {
@@ -453,34 +296,6 @@ int main() {
       refused3 = true;
     }
     CHECK_MSG(refused3, "once durably bound, a different dig is still refused");
-  }
-
-  {
-    const std::string tstore = (dir / "tristate.dat").string();
-    {
-      BindOnceSigner s(seed_for, tstore);
-      s.adopt_bindings({{Path{0, 0}, Binding{mkdig(0x55), mkreplay(1)}}});
-    }
-    CHECK_MSG(binding_store_seed_matches(tstore, seed_for) == SeedStoreMatch::Match,
-              "MATCH: a store sealed under this seed");
-    CHECK_MSG(binding_store_seed_matches(tstore, seed_for_other) == SeedStoreMatch::Foreign,
-              "FOREIGN: a store under a DIFFERENT seed's fingerprint");
-    CHECK_MSG(binding_store_seed_matches((dir / "nope.dat").string(), seed_for) == SeedStoreMatch::Absent,
-              "ABSENT: no file (a fresh restore — nothing to lose)");
-    std::vector<uint8_t> damaged;
-    CHECK_MSG(read_file(tstore, damaged), "read the authenticated binding store");
-    damaged.back() ^= 1;
-    atomic_write(tstore, damaged);
-    CHECK_MSG(binding_store_seed_matches(tstore, seed_for) == SeedStoreMatch::Unreadable,
-              "a matching header with a damaged MAC cannot authorize import");
-    const std::string trunc = (dir / "truncated.dat").string();
-    {
-      std::ofstream f(trunc, std::ios::binary);
-      f << "short";
-    }
-    CHECK_MSG(
-        binding_store_seed_matches(trunc, seed_for) == SeedStoreMatch::Unreadable,
-        "UNREADABLE: present-but-truncated is Unreadable, NOT Foreign (a transient IO error must not read as a different seed)");
   }
 
   fs::remove_all(dir);

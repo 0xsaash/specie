@@ -83,6 +83,7 @@ if(BUILD_TESTING)
       bip39_test
       binding_test
       binding_crash_test
+      binding_store_test
       replay_codec_test
       vault_test
       tx_bind_test
