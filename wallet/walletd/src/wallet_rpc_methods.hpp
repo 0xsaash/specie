@@ -44,6 +44,13 @@ RPCMethod createwallet();
 RPCMethod importmnemonic();
 RPCMethod exportmnemonic();
 RPCMethod markbackupdone();
+
+RPCMethod walletunlock();
+RPCMethod walletlock();
+RPCMethod walletreconcile();
+RPCMethod noteactivity();
+RPCMethod rescan();
+RPCMethod exportwatchonly();
 }
 
 #endif
