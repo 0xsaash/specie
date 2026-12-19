@@ -232,7 +232,8 @@ The node ships with no built-in seed addresses. To join `-testnet`, give it at l
 `-seednode=<ip:port>` (used to learn other addresses) or `-addnode=<ip:port>` (kept connected). It
 remembers the peers it learns across restarts.
 
-For wallet operation, see [wallet/core/README.md](wallet/core/README.md) and
+For payments, backups and recovery, see the [wallet operator guide](wallet/docs/operator-guide.md).
+For implementation details, see [wallet/core/README.md](wallet/core/README.md) and
 [wallet/ui/README.md](wallet/ui/README.md) (desktop shell backed by `specie-walletd`). To preview
 the desktop wallet UI in a browser without compiling the node or daemon, run
 `cd wallet/ui && npm install && npm run dev` (uses built-in fixture data).
@@ -260,11 +261,12 @@ for the passphrase; it never takes a passphrase or mnemonic on the command line.
 ./build/wallet/walletd/specie-wallet-cli createwallet 24
 ```
 
-Write the recovery phrase down; it is shown once. It can restore the wallet after loss of the data
-directory or passphrase. The daemon stores the encrypted seed in `<datadir>/seed.enc`. The optional
-argument selects a 12- or 24-word phrase and defaults to 24. Restarting the daemon locks the wallet;
-unlock it again with `specie-wallet-cli walletunlock`. To move a wallet to a new machine, run
-`specie-wallet-cli importmnemonic` and enter the phrase at the prompt. `specie-wallet-cli help`
+Write the recovery phrase down when it is shown. It recovers the addresses. Back up the encrypted
+vault as well to preserve the record of prior signatures. The daemon stores the encrypted seed in
+`<datadir>/seed.enc`. The optional argument selects a 12- or 24-word phrase and defaults to 24.
+Restarting the daemon locks the wallet. Unlock it again with `specie-wallet-cli walletunlock`.
+To move a wallet, follow the [device and vault recovery procedure](wallet/docs/restore-trust-model.md).
+`specie-wallet-cli help`
 and `specie-wallet-cli help <method>` list the daemon's RPC methods. The desktop wallet uses the
 same create/unlock/restore flow on first run.
 
