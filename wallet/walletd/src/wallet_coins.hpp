@@ -39,8 +39,11 @@ std::vector<wallet::Coin> exclude_pending(std::vector<wallet::Coin> coins, const
 std::vector<wallet::Coin> unattended_pool(const WalletContext& w, uint64_t tip);
 
 inline constexpr uint64_t EXPIRY_RELEASE_MARGIN_BLOCKS = wallet::RECOVERY_SETTLE_BLOCKS;
+inline uint64_t settled_expiry_height(uint64_t synced_tip) {
+  return synced_tip > EXPIRY_RELEASE_MARGIN_BLOCKS ? synced_tip - EXPIRY_RELEASE_MARGIN_BLOCKS : 0;
+}
 inline bool binding_expired(const wallet::ReplayBlob& rb, uint64_t synced_tip) {
-  return rb.expiry_height != 0 && synced_tip >= rb.expiry_height + EXPIRY_RELEASE_MARGIN_BLOCKS;
+  return rb.expiry_height != 0 && rb.expiry_height <= settled_expiry_height(synced_tip);
 }
 // Releases frozen inputs whose bindings have all expired and are unspent; returns the count.
 size_t release_expired_freezes(WalletContext& w, uint64_t tip);

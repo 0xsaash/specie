@@ -147,6 +147,9 @@ public:
   std::set<uint32_t> frozen_branches() const;
   bool owner_conflicted(uint32_t change, uint32_t index) const;
 
+  // A zero expiry stays reserved. Positive expiries through settled_expiry are released.
+  bool has_input_reservation(const Hash& commitment, uint64_t settled_expiry) const;
+
   // Returns a snapshot copy of the binding map, taken under the lock.
   std::map<Path, Binding> bindings() const;
   size_t size() const {

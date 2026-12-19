@@ -224,6 +224,18 @@ std::optional<Msg> BindOnceSigner::is_bound(const Path& p) const {
   return it->second.dig;
 }
 
+bool BindOnceSigner::has_input_reservation(const Hash& commitment, uint64_t settled_expiry) const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  for (const auto& [path, binding] : map_) {
+    const auto& replay = binding.replay;
+    if (replay.expiry_height != 0 && replay.expiry_height <= settled_expiry)
+      continue;
+    if (std::find(replay.inputs.begin(), replay.inputs.end(), commitment) != replay.inputs.end())
+      return true;
+  }
+  return false;
+}
+
 std::map<Path, Binding> BindOnceSigner::bindings() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   return map_;

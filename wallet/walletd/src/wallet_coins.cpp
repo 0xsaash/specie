@@ -90,18 +90,8 @@ bool spends_withheld_risk(const WalletContext& w, const Tx& tx) {
 }
 
 bool coin_bound_in_replay(const WalletContext& w, const Hash& commitment) {
-  if (!w.signer)
-    return false;
-  const uint64_t synced_tip = w.highwater.last_scanned_height;
-  for (const auto& [path, b] : w.signer->bindings()) {
-    (void)path;
-    if (binding_expired(b.replay, synced_tip))
-      continue;
-    for (const auto& cin : b.replay.inputs)
-      if (cin == commitment)
-        return true;
-  }
-  return false;
+  return w.signer &&
+         w.signer->has_input_reservation(commitment, settled_expiry_height(w.highwater.last_scanned_height));
 }
 
 bool coin_committed(const WalletContext& w, const Coin& c) {
@@ -167,7 +157,7 @@ size_t release_expired_freezes(WalletContext& w, uint64_t tip) {
     auto it = latest_expiry.find(c);
     if (it == latest_expiry.end() || unprovable.count(c))
       return;
-    if (tip < it->second + EXPIRY_RELEASE_MARGIN_BLOCKS)
+    if (it->second > settled_expiry_height(tip))
       return;
     auto k = spent_of.find(c);
     if (k == spent_of.end() || k->second)
