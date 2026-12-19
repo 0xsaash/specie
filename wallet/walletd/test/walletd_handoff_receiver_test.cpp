@@ -79,6 +79,19 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   Check(!prepare(third, phrase, error).isObject() && !sfs::exists(third.ctx.seed_path),
         "a second directory cannot replace a prepared destination");
   sfs::remove(dir / "seed.enc");
+  // The ticket is durable before seed.enc. A competing create must not seal a
+  // different mnemonic during this gap or disturb the retryable receiver.
+  UniValue create(UniValue::VARR);
+  create.push_back(PASS);
+  create.push_back(int64_t(12));
+  Check(!rpc.call(restarted.ctx, "createwallet", create, error).isObject() && !error.empty() &&
+            !sfs::exists(restarted.ctx.seed_path) && !sfs::exists(restarted.ctx.backup_pending_path) &&
+            !sfs::exists(created_pending_path(restarted.ctx)),
+        "new wallet creation preserves an interrupted handoff before writing any seed or markers");
+  const auto repaired = prepare(restarted, phrase, error);
+  Check(repaired.isObject() && repaired["destination_id"].get_str() == id,
+        "the receiving wallet can still complete preparation with the original identity");
+  sfs::remove(dir / "seed.enc");
   sfs::remove(dir / "keys/device.ticket");
   const auto interrupted = prepare(restarted, phrase, error);
   Check(error.empty() && interrupted.isObject() && interrupted["destination_id"].get_str() == id &&

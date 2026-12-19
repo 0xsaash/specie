@@ -207,7 +207,7 @@ static bool write_marker_under_seed(const WalletContext& w,
 bool declare_wallet_creation(const WalletContext& w, const specie::wallet::Bip39Seed& seed, std::string& err) {
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
-      reserve_wallet_network(dir, seed, w.net);
+      reserve_wallet_network(dir, seed, w.net, w.keys_dir);
   } catch (const std::exception& e) {
     err = e.what();
     return false;
