@@ -5,6 +5,7 @@
 #define SPECIE_WALLETD_WALLET_SCAN_HPP
 
 #include "specie/wallet/recovery.h"
+#include <chrono>
 
 namespace specie::wallet {
 class CoinTracker;
@@ -13,6 +14,10 @@ struct HighWater;
 
 namespace specie::walletd {
 struct WalletContext;
+
+inline constexpr uint64_t SYNC_CHUNK_BLOCKS = 20000;
+inline constexpr auto SYNC_WALL_BUDGET = std::chrono::seconds(20);
+uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget = SYNC_WALL_BUDGET);
 
 bool raise_observed_floors(const WalletContext& w, const wallet::CoinTracker& tracker, wallet::HighWater& next);
 void checkpoint_highwater(WalletContext& w, wallet::HighWater next);

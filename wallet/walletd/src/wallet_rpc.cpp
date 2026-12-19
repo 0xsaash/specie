@@ -9,6 +9,7 @@
 // closed. See wallet_rpc.hpp for the exported helpers and WalletContext.
 
 #include "wallet_rpc.hpp"
+#include "wallet_rpc_context.hpp"
 #include "wallet_bridge_plan.hpp"
 #include "wallet_payment_plan.hpp"
 #include "wallet_scan.hpp"
@@ -118,25 +119,6 @@ namespace {
 
 using namespace specie::wallet;
 
-WalletContext& EnsureWalletContext(const std::any& context) {
-  if (context.has_value()) {
-    if (auto** p = std::any_cast<WalletContext*>(&const_cast<std::any&>(context))) {
-      if (*p)
-        return **p;
-    }
-  }
-  throw JSONRPCError(RPC_INTERNAL_ERROR, "Wallet context not available");
-}
-
-void require_unlocked(WalletContext& w) {
-  if (!w.km)
-    throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "wallet is locked; call walletunlock");
-}
-void require_keys(WalletContext& w) {
-  require_unlocked(w);
-  note_wallet_activity();
-}
-
 void require_regtest(const WalletContext& w) {
   if (w.net != specie::wallet::Network::Regtest)
     throw JSONRPCError(RPC_METHOD_NOT_FOUND, "this RPC is REGTEST-only (demo mining); refused on this network");
@@ -177,83 +159,11 @@ std::optional<specie::wallet::Bip39Seed> seed_from_blob(const std::vector<uint8_
 
 namespace {
 
-std::mutex g_wallet_mtx;
-std::chrono::steady_clock::time_point g_last_activity = std::chrono::steady_clock::now();
-
-struct RpcTrace {
-  std::unique_lock<std::mutex> lk_;
-  std::string method;
-  std::chrono::steady_clock::time_point t0;
-  explicit RpcTrace(const JSONRPCRequest& req)
-      : lk_(g_wallet_mtx), method(req.strMethod), t0(std::chrono::steady_clock::now()) {
-    wlog(LogLevel::Debug, "rpc", "<- " + method);
-  }
-  ~RpcTrace() {
-    const auto ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    const bool failed = std::uncaught_exceptions() > 0;
-    wlog(LogLevel::Debug, "rpc", method + (failed ? " FAILED (" : " ok (") + std::to_string(ms) + "ms)");
-  }
-};
-
-constexpr uint64_t SYNC_CHUNK_BLOCKS = 20000;
-constexpr auto SYNC_WALL_BUDGET = std::chrono::seconds(20);
-
-uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget = SYNC_WALL_BUDGET) {
-  const uint64_t tip = w.tracker->sync(*w.chain, SYNC_CHUNK_BLOCKS, std::chrono::steady_clock::now() + budget);
-  wlog(LogLevel::Debug,
-       "scan",
-       "body-scan to tip " + std::to_string(tip) + "; coins known=" + std::to_string(w.tracker->coins().size()));
-  if (!w.pending_spends.empty())
-    for (const auto& c : w.tracker->coins())
-      if (c.spent)
-        w.pending_spends.erase(c.commitment);
-  maybe_mark_recovery_pending(w);
-  release_expired_freezes(w, tip);
-  if (w.chain && w.chain_check_pending) {
-    try {
-      const specie::wallet::Hash at = w.chain->get_block(w.highwater.last_scanned_height).hash;
-      w.chain_check_pending = false;
-      if (at != w.highwater.last_scanned_hash) {
-        w.chain_diverged = true;
-        wlog(LogLevel::Info,
-             "scan",
-             "NODE_FORKED: the node's block at height " + std::to_string(w.highwater.last_scanned_height) +
-                 " is not the block this wallet scanned — signing refused until a rescan re-establishes the record");
-      }
-    } catch (...) {
-    }
-  }
-  HighWater next = w.highwater;
-  const bool raised = raise_observed_floors(w, *w.tracker, next);
-  const bool advanced = tip > next.last_scanned_height && !w.chain_diverged && !w.chain_check_pending;
-  if (advanced) {
-    next.last_scanned_height = tip;
-    if (auto hh = w.tracker->scanned_hash_at(tip))
-      next.last_scanned_hash = *hh;
-    else
-      next.last_scanned_hash = w.chain->get_block(tip).hash;
-  }
-  if (raised || advanced)
-    checkpoint_highwater(w, std::move(next));
-  if (advanced && w.km && w.recovered_height < 0 && !w.provenance_unknown)
-    persist_origin_fresh(w, false);
-  return tip;
-}
-
 int64_t current_tip(const WalletContext& w);
-
-bool armed_recovery_risk(const JSONRPCRequest& req, size_t idx) {
-  return req.params.size() > idx && !req.params[idx].isNull() && req.params[idx].get_bool();
-}
 
 namespace sfs = std::filesystem;
 
 }
-void note_wallet_activity() {
-  g_last_activity = std::chrono::steady_clock::now();
-}
-namespace {}
 static constexpr char RCVR_MAGIC[8] = {'S', 'P', 'C', 'R', 'C', 'V', 'R', '1'};
 static constexpr char VSYN_MAGIC[8] = {'S', 'P', 'C', 'V', 'S', 'Y', 'N', '1'};
 static constexpr char FENC_MAGIC[8] = {'S', 'P', 'C', 'F', 'E', 'N', 'C', '1'};
@@ -2531,6 +2441,8 @@ UniValue sweep_selected(WalletContext& w,
   return r;
 }
 
+}
+
 void sweep_ready_twins(WalletContext& w, uint64_t tip) {
   if (!w.km || !w.signer || !w.serialize_signed || !w.salts || !w.tracker->duplicate_commitments() || backup_pending(w))
     return;
@@ -2554,6 +2466,7 @@ void sweep_ready_twins(WalletContext& w, uint64_t tip) {
   }
 }
 
+namespace {
 RPCMethod sweepowner() {
   return RPCMethod{
       "sweepowner",
@@ -4488,18 +4401,6 @@ void wallet_lock(WalletContext& w) {
   w.vault_key_ready = false;
 }
 
-void wallet_idle_lock_tick(WalletContext& w, int64_t idle_ms) {
-  std::unique_lock<std::mutex> lk(g_wallet_mtx, std::try_to_lock);
-  if (!lk.owns_lock() || !w.km)
-    return;
-  const auto idle =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_last_activity).count();
-  if (idle < idle_ms)
-    return;
-  wallet_lock(w);
-  wlog(LogLevel::Info, "lock", "auto-locked after idle (" + std::to_string(idle / 1000) + "s)");
-}
-
 void load_durable_state(WalletContext& w) {
   load_outbound(w);
   recover_paid_from_bindings(w);
@@ -4540,43 +4441,6 @@ void note_passphrase_miss(WalletContext& w) {
 void note_passphrase_ok(WalletContext& w) {
   w.unlock_fails = 0;
   w.unlock_cooldown_until = {};
-}
-
-bool wallet_sync_tick(WalletContext& w, int64_t interval_ms) {
-  const auto now = std::chrono::steady_clock::now();
-  if (now < w.sync_tick_next)
-    return false;
-  std::unique_lock<std::mutex> lk(g_wallet_mtx, std::try_to_lock);
-  if (!lk.owns_lock())
-    return false;
-  if (!w.chain || !w.tracker)
-    return false;
-  w.sync_tick_next = now + std::chrono::milliseconds(interval_ms);
-  const uint64_t before = w.highwater.last_scanned_height;
-  try {
-    const uint64_t reached = sync_logged(w, SYNC_TICK_BUDGET);
-    const uint64_t node_count = w.tracker->last_node_count();
-    const bool capped = node_count > 0 && reached < node_count - 1;
-    if (capped)
-      w.sync_tick_next = std::chrono::steady_clock::now() +
-                         std::chrono::milliseconds(std::min<int64_t>(interval_ms, SYNC_TICK_CATCHUP_GAP_MS));
-    if (!capped) {
-      try {
-        sweep_ready_twins(w, reached);
-      } catch (const UniValue& err) {
-        wlog(LogLevel::Debug, "sweep", err.write());
-      }
-    }
-    if (reached > before + 100)
-      wlog(LogLevel::Info,
-           "sync",
-           "catch-up: scanned " + std::to_string(before) + " -> " + std::to_string(reached) + " (" +
-               std::to_string(reached - before) + " blocks this tick" + (capped ? "; more to do" : "") + ")");
-  } catch (const std::exception& e) {
-    w.sync_tick_next = now + std::chrono::milliseconds(SYNC_TICK_BACKOFF_MS);
-    wlog(LogLevel::Debug, "sync", std::string("tick: node unavailable, backing off: ") + e.what());
-  }
-  return true;
 }
 
 void RegisterWalletRpc(CRPCTable& t) {

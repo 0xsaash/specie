@@ -11,7 +11,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_library(
   specie_walletd STATIC
-  src/installation.cpp src/installation_directory.cpp src/real_chain_client.cpp src/wallet_rpc.cpp src/wallet_server.cpp
+  src/installation.cpp src/installation_directory.cpp src/real_chain_client.cpp src/wallet_rpc_context.cpp src/wallet_rpc.cpp src/wallet_server.cpp
   src/wallet_bridge_plan.cpp src/wallet_coins.cpp src/wallet_log.cpp src/wallet_payment_plan.cpp src/wallet_payments.cpp
   src/wallet_replay.cpp src/wallet_scan.cpp src/wallet_spend.cpp src/node_tx.cpp)
 target_include_directories(specie_walletd

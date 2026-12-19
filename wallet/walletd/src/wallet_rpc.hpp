@@ -265,6 +265,7 @@ inline constexpr int64_t SYNC_TICK_INTERVAL_MS = 10000;
 inline constexpr int64_t SYNC_TICK_CATCHUP_GAP_MS = 500;
 inline constexpr int64_t SYNC_TICK_BACKOFF_MS = 30000;
 inline constexpr std::chrono::milliseconds SYNC_TICK_BUDGET{5000};
+void sweep_ready_twins(WalletContext& w, uint64_t tip);
 bool wallet_sync_tick(WalletContext& w, int64_t interval_ms);
 
 // Parses a decimal coin amount into units; throws on malformed or out-of-range input.

@@ -156,4 +156,46 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   return rr;
 }
 
+uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget) {
+  const uint64_t tip = w.tracker->sync(*w.chain, SYNC_CHUNK_BLOCKS, std::chrono::steady_clock::now() + budget);
+  wlog(LogLevel::Debug,
+       "scan",
+       "body-scan to tip " + std::to_string(tip) + "; coins known=" + std::to_string(w.tracker->coins().size()));
+  if (!w.pending_spends.empty())
+    for (const auto& c : w.tracker->coins())
+      if (c.spent)
+        w.pending_spends.erase(c.commitment);
+  maybe_mark_recovery_pending(w);
+  release_expired_freezes(w, tip);
+  if (w.chain && w.chain_check_pending) {
+    try {
+      const specie::wallet::Hash at = w.chain->get_block(w.highwater.last_scanned_height).hash;
+      w.chain_check_pending = false;
+      if (at != w.highwater.last_scanned_hash) {
+        w.chain_diverged = true;
+        wlog(LogLevel::Info,
+             "scan",
+             "NODE_FORKED: the node's block at height " + std::to_string(w.highwater.last_scanned_height) +
+                 " is not the block this wallet scanned — signing refused until a rescan re-establishes the record");
+      }
+    } catch (...) {
+    }
+  }
+  HighWater next = w.highwater;
+  const bool raised = raise_observed_floors(w, *w.tracker, next);
+  const bool advanced = tip > next.last_scanned_height && !w.chain_diverged && !w.chain_check_pending;
+  if (advanced) {
+    next.last_scanned_height = tip;
+    if (auto hh = w.tracker->scanned_hash_at(tip))
+      next.last_scanned_hash = *hh;
+    else
+      next.last_scanned_hash = w.chain->get_block(tip).hash;
+  }
+  if (raised || advanced)
+    checkpoint_highwater(w, std::move(next));
+  if (advanced && w.km && w.recovered_height < 0 && !w.provenance_unknown)
+    persist_origin_fresh(w, false);
+  return tip;
+}
+
 }
