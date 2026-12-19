@@ -323,7 +323,7 @@ void BindOnceSigner::load() {
     path.leaf = get_u32(p);
     p += 4;
     auto binding = read_binding_record(p, end);
-    if (!binding)
+    if (!path.valid() || !binding)
       throw std::runtime_error("BindOnceSigner: malformed binding record");
     if (!map_.emplace(path, std::move(*binding)).second)
       throw std::runtime_error("BindOnceSigner: duplicate signing path");
@@ -345,5 +345,7 @@ void BindOnceSigner::load() {
   if (!leaves)
     throw std::runtime_error("BindOnceSigner: invalid recovery leaf records");
   recovery_leaves_ = std::move(*leaves);
+  for (const auto& entry : map_)
+    record_recovery_path(recovery_leaves_, entry.first);
 }
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Leaf allocation, durable binding lookups, conflict freezes, and exact signature replay.
-#include "specie/wallet/binding.h"
+#include "binding_record.hpp"
 
 #include "specie/wallet/secure_wipe.h"
 
@@ -201,7 +201,10 @@ RecoveryLeafMap BindOnceSigner::recovery_leaves() const {
 // Merges incoming bindings by set union without overwriting local ones; returns the count added.
 size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
-  const bool observations_changed = merge_recovery_leaves(recovery_leaves_, observed);
+  auto known = observed;
+  for (const auto& entry : incoming)
+    record_recovery_path(known, entry.first);
+  const bool observations_changed = merge_recovery_leaves(recovery_leaves_, known);
   size_t added = 0;
   for (const auto& [path, b] : incoming)
     if (map_.emplace(path, b).second)

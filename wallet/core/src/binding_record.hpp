@@ -7,6 +7,7 @@
 #include "specie/wallet/binding.h"
 
 namespace specie::wallet {
+void record_recovery_path(RecoveryLeafMap& into, const Path& path);
 void append_recovery_leaves(std::vector<uint8_t>& out, const RecoveryLeafMap& leaves);
 std::optional<RecoveryLeafMap> read_recovery_leaves(const uint8_t* p, const uint8_t* end);
 void append_binding_record(std::vector<uint8_t>& out, const Binding& binding);

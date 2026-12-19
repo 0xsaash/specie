@@ -3,6 +3,13 @@
 // Encode recovery evidence in the authenticated wallet journal and passive backup.
 #include "binding_record.hpp"
 namespace specie::wallet {
+void record_recovery_path(RecoveryLeafMap& into, const Path& path) {
+  if (!path.valid())
+    throw std::invalid_argument("invalid wallet signing coordinate");
+  if (path.leaf >= DISASTER_LEAF_BEGIN)
+    into[{path.change, path.index}].set(path.leaf - DISASTER_LEAF_BEGIN);
+}
+
 bool merge_recovery_leaves(RecoveryLeafMap& into, const RecoveryLeafMap& incoming) {
   bool changed = false;
   for (const auto& [address, bits] : incoming) {

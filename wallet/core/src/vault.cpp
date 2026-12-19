@@ -88,8 +88,10 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u64(v, uint64_t(w.scanned_height));
     v.insert(v.end(), w.scanned_hash.begin(), w.scanned_hash.end());
   }
+  auto reserved = c.recovery_leaves;
   put_u32(v, uint32_t(c.bindings.size()));
   for (const auto& [path, b] : c.bindings) {
+    record_recovery_path(reserved, path);
     put_u32(v, path.change);
     put_u32(v, path.index);
     put_u32(v, path.leaf);
@@ -97,6 +99,7 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
   }
   put_u32(v, uint32_t(c.pending_allocs.size()));
   for (const auto& p : c.pending_allocs) {
+    record_recovery_path(reserved, p);
     put_u32(v, p.change);
     put_u32(v, p.index);
     put_u32(v, p.leaf);
@@ -110,7 +113,7 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u32(v, uint32_t(r.range.hi));
   }
   if (c.writer)
-    append_recovery_leaves(v, c.recovery_leaves);
+    append_recovery_leaves(v, reserved);
   return v;
 }
 
@@ -147,7 +150,7 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     p += 4;
     path.leaf = get_u32(p);
     p += 4;
-    return true;
+    return path.valid();
   };
   if (!need(4))
     return std::nullopt;
@@ -202,6 +205,10 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     if (!leaves)
       return std::nullopt;
     c.recovery_leaves = std::move(*leaves);
+    for (const auto& entry : c.bindings)
+      record_recovery_path(c.recovery_leaves, entry.first);
+    for (const auto& path : c.pending_allocs)
+      record_recovery_path(c.recovery_leaves, path);
   } else if (p != end) {
     return std::nullopt;
   }

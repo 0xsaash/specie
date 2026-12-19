@@ -35,6 +35,7 @@ struct Path {
   uint32_t change = 0;
   uint32_t index = 0;
   uint32_t leaf = 0;
+  bool valid() const { return change <= 1 && leaf < LEAF_CAPACITY; }
   bool operator<(const Path& o) const { return std::tie(change, index, leaf) < std::tie(o.change, o.index, o.leaf); }
   bool operator==(const Path& o) const { return change == o.change && index == o.index && leaf == o.leaf; }
 };
