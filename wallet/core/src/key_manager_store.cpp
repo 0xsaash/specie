@@ -5,10 +5,10 @@
 #include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/binding.h"
+#include "specie/wallet/secure_wipe.h"
 #include "specie/wallet/sha256.h"
 #include "specie/wallet/wallet_mac.h"
 #include <cstring>
-#include <sodium.h>
 #include <stdexcept>
 
 namespace specie::wallet {
@@ -18,17 +18,15 @@ constexpr char MAGIC[8] = {'S', 'P', 'C', 'K', 'E', 'Y', 'C', 'H'};
 constexpr char TREE_MAGIC[8] = {'S', 'P', 'C', 'T', 'R', 'E', 'E', 'F'};
 std::array<uint8_t, 32> tree_fp(const std::array<uint8_t, 48>& seed00) {
   std::vector<uint8_t> pre = {'S', 'P', 'C', 'T', 'R', 'E', 'E', 'F', 'P'};
+  ScopeWipe wipe_input(pre);
   pre.insert(pre.end(), seed00.begin(), seed00.end());
-  const auto h = sha256(pre);
-  sodium_memzero(pre.data(), pre.size());
-  return h;
+  return sha256(pre);
 }
 std::array<uint8_t, 32> key_fp(const std::array<uint8_t, 48>& seed00) {
   std::vector<uint8_t> pre = {'S', 'P', 'C', 'K', 'E', 'Y', 'F', 'P'};
+  ScopeWipe wipe_input(pre);
   pre.insert(pre.end(), seed00.begin(), seed00.end());
-  const auto h = sha256(pre);
-  sodium_memzero(pre.data(), pre.size());
-  return h;
+  return sha256(pre);
 }
 
 void put_u32(std::vector<uint8_t>& v, uint32_t x) {
@@ -86,8 +84,8 @@ std::unique_ptr<XmssTree> KeyManager::read_tree(uint32_t change, uint32_t index)
                                ") could not be decrypted — foreign "
                                "seed, corrupt, a cursor swapped from another address, or a "
                                "pre-encryption cleartext cursor; refusing to resume at an untrusted cursor");
+    ScopeWipe wipe_plaintext(*body);
     auto loaded = XmssTree::from_state(*body);
-    sodium_memzero(body->data(), body->size());
     if (!loaded)
       throw std::runtime_error("KeyManager: tree state for address (" + std::to_string(change) + "," +
                                std::to_string(index) +

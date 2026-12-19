@@ -365,9 +365,11 @@ void BindOnceSigner::load() {
   const std::vector<uint8_t> header(raw.cbegin(), raw.cbegin() + (p - raw.data()));
   const std::vector<uint8_t> sealed(p, end);
   auto body = wallet_open(sealed, seed_for_, header);
-  if (!body || body->size() < 4)
+  if (!body)
     throw std::runtime_error("BindOnceSigner: cannot open encrypted signing journal");
   ScopeWipe wipe(*body);
+  if (body->size() < 4)
+    throw std::runtime_error("BindOnceSigner: cannot open encrypted signing journal");
   p = body->data();
   end = p + body->size();
   uint32_t n = get_u32(p);

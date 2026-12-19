@@ -9,33 +9,42 @@
 
 #include <sodium.h>
 
+#include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 #include "specie/wallet/binding.h"
 #include "specie/wallet/secure_wipe.h"
-#include "specie/wallet/sha256.h"
 
 namespace specie::wallet {
 
-static constexpr char WALLET_MAC_DOM[8] = {'S', 'P', 'C', 'H', 'W', 'M', 'A', 'C'};
+namespace {
+using Domain = std::array<uint8_t, 8>;
+using RecordKey = Zeroizing<std::array<uint8_t, crypto_hash_sha256_BYTES>>;
+constexpr Domain MAC_DOMAIN{'S', 'P', 'C', 'H', 'W', 'M', 'A', 'C'};
+constexpr Domain SEAL_DOMAIN{'S', 'P', 'C', 'T', 'R', 'E', 'E', 'K'};
+
+RecordKey derive_record_key(const Domain& domain, const std::function<Seed(const Path&)>& seed_for) {
+  auto seed = seed_for(Path{0, 0, 0});
+  ScopeWipe wipe_seed(seed);
+  std::array<uint8_t, Domain{}.size() + Seed{}.size()> input;
+  ScopeWipe wipe_input(input);
+  const auto after_domain = std::copy(domain.begin(), domain.end(), input.begin());
+  std::copy(seed.begin(), seed.end(), after_domain);
+  RecordKey key;
+  crypto_hash_sha256(key.data(), input.data(), input.size());
+  return key;
+}
+}
 
 std::array<uint8_t, 32> wallet_mac_key(const std::function<Seed(const Path&)>& seed_for) {
-  Seed s = seed_for(Path{0, 0, 0});
-  ScopeWipe _s(s);
-  std::vector<uint8_t> pre(WALLET_MAC_DOM, WALLET_MAC_DOM + 8);
-  pre.insert(pre.end(), s.begin(), s.end());
-  ScopeWipe _pre(pre);
-  return sha256(pre);
+  return derive_record_key(MAC_DOMAIN, seed_for).array();
 }
 
 void wallet_mac_append(std::vector<uint8_t>& body, const std::function<Seed(const Path&)>& seed_for) {
-  auto k = wallet_mac_key(seed_for);
-  struct WipeK {
-    std::array<uint8_t, 32>& k;
-    ~WipeK() { sodium_memzero(k.data(), k.size()); }
-  } _wk{k};
+  const auto key = derive_record_key(MAC_DOMAIN, seed_for);
   uint8_t mac[WALLET_MAC_LEN];
-  crypto_auth(mac, body.data(), body.size(), k.data());
+  crypto_auth(mac, body.data(), body.size(), key.data());
   body.insert(body.end(), mac, mac + WALLET_MAC_LEN);
 }
 
@@ -43,27 +52,11 @@ bool wallet_mac_verify_strip(std::vector<uint8_t>& body, const std::function<See
   if (body.size() < WALLET_MAC_LEN)
     return false;
   const size_t signed_len = body.size() - WALLET_MAC_LEN;
-  auto k = wallet_mac_key(seed_for);
-  struct WipeK {
-    std::array<uint8_t, 32>& k;
-    ~WipeK() { sodium_memzero(k.data(), k.size()); }
-  } _wk{k};
-  if (crypto_auth_verify(body.data() + signed_len, body.data(), signed_len, k.data()) != 0)
+  const auto key = derive_record_key(MAC_DOMAIN, seed_for);
+  if (crypto_auth_verify(body.data() + signed_len, body.data(), signed_len, key.data()) != 0)
     return false;
   body.resize(signed_len);
   return true;
-}
-
-static constexpr char WALLET_SEAL_DOM[8] = {'S', 'P', 'C', 'T', 'R', 'E', 'E', 'K'};
-
-static std::array<uint8_t, 32> wallet_seal_key(const std::function<Seed(const Path&)>& seed_for) {
-  Seed s = seed_for(Path{0, 0, 0});
-  std::vector<uint8_t> pre(WALLET_SEAL_DOM, WALLET_SEAL_DOM + 8);
-  pre.insert(pre.end(), s.begin(), s.end());
-  auto key = sha256(pre);
-  sodium_memzero(s.data(), s.size());
-  sodium_memzero(pre.data(), pre.size());
-  return key;
 }
 
 std::vector<uint8_t> wallet_seal(const std::vector<uint8_t>& plaintext,
@@ -71,7 +64,7 @@ std::vector<uint8_t> wallet_seal(const std::vector<uint8_t>& plaintext,
                                  const std::vector<uint8_t>& aad) {
   if (sodium_init() < 0)
     throw std::runtime_error("wallet_seal: sodium_init failed");
-  auto key = wallet_seal_key(seed_for);
+  const auto key = derive_record_key(SEAL_DOMAIN, seed_for);
   std::vector<uint8_t> out(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
   randombytes_buf(out.data(), out.size());
   std::vector<uint8_t> ct(plaintext.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
@@ -85,7 +78,6 @@ std::vector<uint8_t> wallet_seal(const std::vector<uint8_t>& plaintext,
                                              nullptr,
                                              out.data(),
                                              key.data());
-  sodium_memzero(key.data(), key.size());
   ct.resize(ct_len);
   out.insert(out.end(), ct.begin(), ct.end());
   return out;
@@ -100,8 +92,9 @@ std::optional<std::vector<uint8_t>> wallet_open(const std::vector<uint8_t>& seal
     return std::nullopt;
   if (sodium_init() < 0)
     return std::nullopt;
-  auto key = wallet_seal_key(seed_for);
+  const auto key = derive_record_key(SEAL_DOMAIN, seed_for);
   std::vector<uint8_t> pt(sealed.size() - NP - AB);
+  ScopeWipe wipe_plaintext(pt);
   unsigned long long pt_len = 0;
   const int rc = crypto_aead_xchacha20poly1305_ietf_decrypt(pt.data(),
                                                             &pt_len,
@@ -112,11 +105,10 @@ std::optional<std::vector<uint8_t>> wallet_open(const std::vector<uint8_t>& seal
                                                             aad.size(),
                                                             sealed.data(),
                                                             key.data());
-  sodium_memzero(key.data(), key.size());
   if (rc != 0)
     return std::nullopt;
   pt.resize(pt_len);
-  return pt;
+  return std::optional{std::move(pt)};
 }
 
 }

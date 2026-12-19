@@ -16,8 +16,10 @@ current implementation, not a cross-wallet interchange format.
 | Vault plaintext | `SPCVLTW3` | Writer checkpoint followed by bindings, pending allocations, leaf-range claims, signing freezes and known recovery leaves. |
 | Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
 
-The local journal uses the wallet's XChaCha20-Poly1305 seal. The eight-byte
-magic and 32-byte fingerprint form its associated data. A fresh 24-byte nonce
+The local journal and tree cursor files use the wallet's XChaCha20-Poly1305
+seal. They share the `SPCTREEK` key derivation label. Each uses its own
+eight-byte file magic and 32-byte seed fingerprint as associated data. Tree
+files append the branch and address index to that data. A fresh 24-byte nonce
 precedes the ciphertext and authentication tag. The outer seed-keyed MAC lets
 mnemonic import identify the file before opening the journal. Previous
 plaintext development journals are refused and preserved.

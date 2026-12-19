@@ -10,11 +10,13 @@
 
 #include "specie/wallet/binding.h"
 #include "specie/wallet/signer.h"
+#include "specie/wallet/secure_wipe.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <stdexcept>
 #include <vector>
 
 using namespace specie::wallet;
@@ -99,6 +101,40 @@ int main() {
 
   Check(wallet_mac_key(A) == wallet_mac_key(A), "wallet_mac_key is deterministic per seed");
   Check(wallet_mac_key(A) != wallet_mac_key(B), "distinct seeds derive distinct keys");
+
+  {
+    std::array<uint8_t, 48> scratch;
+    scratch.fill(0x5a);
+    try {
+      ScopeWipe guard(scratch);
+      throw std::runtime_error("interrupted operation");
+    } catch (const std::runtime_error&) {
+      Check(std::all_of(scratch.begin(), scratch.end(), [](auto byte) { return byte == 0; }),
+            "the scope guard clears secret bytes during exception unwinding");
+    }
+  }
+
+  {
+    // Fixed records for seed_a and plaintext {1, 2, 3, 4} pin the on-disk derivation labels.
+    const std::vector<uint8_t> plaintext{1, 2, 3, 4};
+    std::vector<uint8_t> authenticated{0x01, 0x02, 0x03, 0x04, 0x5d, 0x12, 0x00, 0xb5, 0x50, 0xbb, 0x2e, 0xae,
+                                       0xa4, 0xd3, 0xd7, 0xf5, 0xc9, 0x30, 0x73, 0xcd, 0xf3, 0x9b, 0x35, 0xe2,
+                                       0x18, 0xe9, 0xe7, 0x60, 0xa1, 0x8c, 0x55, 0x30, 0x97, 0x1a, 0x71, 0xb0};
+    Check(wallet_mac_verify_strip(authenticated, A) && authenticated == plaintext, "open the fixed wallet MAC record");
+    const std::vector<uint8_t> sealed{0xc3, 0x41, 0xa3, 0x6b, 0xe8, 0x9c, 0xc9, 0x4b, 0xad, 0x86, 0xd1,
+                                      0xbc, 0x30, 0xf3, 0x52, 0xb7, 0x96, 0x5c, 0x4a, 0xf8, 0x2a, 0xd4,
+                                      0xf5, 0x8b, 0xcc, 0x5e, 0x0b, 0xbc, 0x4e, 0x71, 0x80, 0x2d, 0x8c,
+                                      0x8f, 0xba, 0xa3, 0xaa, 0xa5, 0x26, 0x03, 0x7a, 0x73, 0xf0, 0x9d};
+    std::vector<uint8_t> journal_header{'S', 'P', 'C', 'B', 'I', 'N', 'D', 'E'};
+    journal_header.resize(40, 0x33);
+    Check(wallet_open(sealed, A, journal_header) == plaintext, "open the fixed journal seal");
+    std::vector<uint8_t> tree_header{'S', 'P', 'C', 'T', 'R', 'E', 'E', 'F'};
+    tree_header.resize(40, 0x33);
+    tree_header.resize(48, 0);  // Address (0,0), little-endian.
+    Check(!wallet_open(sealed, A, tree_header), "the tree context rejects a journal seal");
+    Check(!wallet_open(wallet_seal(plaintext, A, tree_header), A, journal_header),
+          "the journal context rejects a tree seal");
+  }
 
   auto contains = [](const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needle) {
     if (needle.empty() || hay.size() < needle.size())
