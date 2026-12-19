@@ -4,6 +4,9 @@
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
 #include "installation.hpp"
+#include "installation_record.hpp"
+#include "wallet_enrollment.hpp"
+#include "specie/wallet/wallet_mac.h"
 #include "handoff_request.hpp"
 #include "specie/wallet/bip39.h"
 
@@ -85,7 +88,7 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
       if (reserve)
         reserve_wallet_network(fresh_registry, seed, Network::Regtest, copy / "keys");
       else
-        (void)register_wallet_device(fresh_registry, copy / "keys", seed, Network::Regtest);
+        (void)register_wallet_device(fresh_registry, copy / "keys", seed, Network::Regtest, account);
     } catch (const std::runtime_error& e) {
       refused = std::string(e.what()).starts_with("HANDOFF_AWAITING_ACTIVATION:");
     }
@@ -169,7 +172,8 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   const auto peer_dir = base / "second-account";
   sfs::create_directories(peer_dir / "keys");
   {
-    auto peer = register_wallet_device(source.ctx.installation_dir, peer_dir / "keys", seed, Network::Regtest);
+    auto peer =
+        register_wallet_device(source.ctx.installation_dir, peer_dir / "keys", seed, Network::Regtest, account + 1);
     Check(!preview(id, request).isObject() && error.find("SIGNER_BUSY") != std::string::npos && source.ctx.signer,
           "another open account on the seed prevents exclusive source inspection");
   }
@@ -277,10 +281,121 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   source.lock();
 }
 
+static void check_signing_accounts(const sfs::path& base, Rpc& rpc, uint32_t guest_account) {
+  FakeChain chain;
+  Bip39Seed seed{};
+  seed.fill(0x5a);
+  const uint32_t account = 0x102;
+  const auto registry = base / "registry";
+  Device source;
+  source.setup("source", base / "source", seed, chain, rpc, "", account);
+  source.ctx.installation_dir = registry;
+  if (!source.unlock())
+    return;
+  std::string err;
+  UniValue args(UniValue::VARR);
+  args.push_back(std::string(32, '9'));
+  auto preview = [&] { return rpc.call(source.ctx, "previewhandoff", args, err); };
+
+  Device guest;
+  guest.setup("guest", base / "guest", seed, chain, rpc, "", guest_account);
+  guest.ctx.installation_dir = registry;
+  Check(!wallet_unlock(guest.ctx, PASS, err) && err.find("DEVICE_ENROLMENT_REQUIRED") != std::string::npos,
+        "an account without grants cannot open its signer");
+  Check(preview().isObject(), "a refused enrolment leaves the source eligible for handoff");
+
+  // Give the guest real grants from the wallet that administers its account.
+  Device grantor;
+  grantor.setup("grantor", base / "grantor", seed, chain, rpc, "", guest_account);
+  grantor.ctx.installation_dir = base / "other-installation";
+  if (!grantor.unlock())
+    return;
+  enroll_device(grantor.ctx, guest.ctx.device_id, 2048);
+  sfs::copy_file(grantor.ctx.vault_path, guest.ctx.vault_path, sfs::copy_options::overwrite_existing);
+  if (!guest.unlock())
+    return;
+  guest.lock();
+  Check(preview().isNull() && err.find("HANDOFF_ACCOUNT_COVERAGE") != std::string::npos,
+        "a closed signer with separate signing records prevents an incomplete handoff");
+  source.restart();
+  Check(preview().isNull() && err.find("HANDOFF_ACCOUNT_COVERAGE") != std::string::npos && source.ctx.signer,
+        "the account inventory survives restart and the original remains active");
+}
+
+static void check_overlapping_registration(const sfs::path& base) {
+  const auto registry = base / "registry";
+  const auto keys = base / "wallet/keys";
+  sfs::create_directories(keys);
+  Bip39Seed seed{};
+  auto first = register_wallet_device(registry, keys, seed, Network::Regtest, 1);
+  auto second = register_wallet_device(registry, keys, seed, Network::Regtest, 2);
+  admit_signing_account(first);
+  bool retry = false;
+  try {
+    admit_signing_account(second);
+  } catch (const std::exception& e) {
+    retry = std::string(e.what()).starts_with("SIGNER_BUSY");
+  }
+  Check(retry, "a concurrent account admission cannot overwrite an intervening record");
+  second = register_wallet_device(registry, keys, seed, Network::Regtest, 2);
+  admit_signing_account(second);
+  first.lease.reset();
+  bool refused = false;
+  try {
+    with_exclusive_source(second, 2, [] {});
+  } catch (const std::exception& e) {
+    refused = std::string(e.what()).starts_with("HANDOFF_ACCOUNT_COVERAGE");
+  }
+  Check(refused, "retrying a concurrent admission preserves both accounts on the same ticket");
+}
+
+static void check_older_installation(const sfs::path& base, Rpc& rpc) {
+  FakeChain chain;
+  Bip39Seed seed{};
+  seed.fill(0x5a);
+  Device source;
+  source.setup("source", base / "source", seed, chain, rpc, "", 7);
+  const auto registry = base / "registry";
+  source.ctx.installation_dir = registry;
+  if (!source.unlock())
+    return;
+  source.lock();
+  InstallationSeedFor seed_for = [&](const Path& p) {
+    Seed derived{};
+    if (specie_derive_seed(seed.data(), 0, p.change, p.index, derived.data()) != 1)
+      throw std::runtime_error("installation seed derivation failed");
+    return derived;
+  };
+  sfs::path path;
+  for (const auto& entry : sfs::directory_iterator(registry))
+    if (entry.path().extension().empty())
+      path = entry.path();
+  const auto record = read_installation_record(path, seed_for);
+  std::vector<uint8_t> legacy{'S', 'P', 'C', 'I', 'N', 'S', 'T', '1'};
+  legacy.insert(legacy.end(), record.data.begin(), record.data.end());
+  wallet_mac_append(legacy, seed_for);
+  atomic_write(path.string(), legacy);
+  if (!source.unlock())
+    return;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    UniValue args(UniValue::VARR);
+    args.push_back(std::string(32, '8'));
+    std::string err;
+    Check(rpc.call(source.ctx, "previewhandoff", args, err).isNull() &&
+              err.find("HANDOFF_ACCOUNT_COVERAGE") != std::string::npos && source.ctx.signer,
+          "an older signer retains ordinary access and unknown account history across restart");
+    source.restart();
+  }
+}
+
 int main() {
   const auto base = sfs::temp_directory_path() / ("specie-handoff-receiver-" + std::to_string(::getpid()));
   Rpc rpc;
   check_receiver(base, rpc);
+  check_signing_accounts(base / "two-accounts", rpc, 0x01000002);
+  check_signing_accounts(base / "two-stores", rpc, 0x102);
+  check_older_installation(base / "older", rpc);
+  check_overlapping_registration(base / "overlap");
   sfs::remove_all(base);
   return g_fail ? 1 : 0;
 }

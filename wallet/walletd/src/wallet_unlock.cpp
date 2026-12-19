@@ -91,7 +91,7 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
   const bool creation_state_before_unlock = datadir_in_creation_state(w);
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
-      w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net, mode);
+      w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net, w.account, mode);
     // Keep recovery pending before autoload can consume a peer checkpoint. The
     // ticket is already durable so a failed grant check can retry the same ID.
     if (mode == DeviceRegistration::Enrol && !w.recovered_path.empty())

@@ -27,7 +27,7 @@ struct SigningLeaseLost : std::runtime_error {
 };
 
 // Serialize all conversions against device registration. The callback must not register another device.
-void with_exclusive_source(const SigningIdentity& identity, const std::function<void()>& inspect);
+void with_exclusive_source(const SigningIdentity& identity, uint32_t account, const std::function<void()>& inspect);
 std::filesystem::path installation_directory();
 
 // Reserve the seed's network before creating or replacing signing state.
@@ -53,7 +53,11 @@ SigningIdentity register_wallet_device(const std::filesystem::path& directory,
                                        const std::filesystem::path& keys,
                                        const wallet::Bip39Seed& seed,
                                        wallet::Network network,
+                                       uint32_t account,
                                        DeviceRegistration mode = DeviceRegistration::Open);
+
+// Commit this account to the seed inventory before exposing its configured signer.
+void admit_signing_account(const SigningIdentity& identity);
 
 // Publish the successor only after the recovery scan and its fences are durable.
 void finish_wallet_reclaim(SigningIdentity& identity,

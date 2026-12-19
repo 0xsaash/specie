@@ -132,7 +132,7 @@ HandoffAccountState inspect_handoff_source(WalletContext& w,
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the original signing history is required");
   HandoffAccountState state{};
   try {
-    with_exclusive_source(*w.installation_device, [&] {
+    with_exclusive_source(*w.installation_device, w.account, [&] {
       if (w.vault_sequences.size() != 1 || !w.vault_sequences.contains(w.device_id))
         throw JSONRPCError(
             RPC_WALLET_ERROR,

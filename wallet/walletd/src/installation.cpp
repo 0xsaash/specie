@@ -1,6 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 #include "installation.hpp"
+#include "installation_record.hpp"
 #include "specie/wallet/specie_wallet.h"
 #include "specie/wallet/binding.h"
 #include "specie/wallet/atomic_file.h"
@@ -24,7 +25,7 @@ using namespace specie::wallet;
 // record itself is atomically replaced, so locking its inode would race a reclaim.
 class SigningLease {
 public:
-  SigningLease(const fs::path& record, bool exclusive) : directory(record.parent_path()) {
+  SigningLease(const fs::path& record, bool exclusive) : directory(record.parent_path()), record_path(record) {
     fd = ::open((record.string() + ".lock").c_str(), O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR, 0600);
     if (fd < 0)
       throw std::runtime_error("cannot open wallet signing lock");
@@ -41,15 +42,31 @@ public:
       throw std::runtime_error("cannot retain wallet signing lock");
   }
   void exclusive(const std::function<void()>& inspect);
+  // Prepare the authenticated update while the seed is available. Signer setup can
+  // then erase the seed and check grants before committing the account under the lock.
+  void prepare_account(InstallationRecord& record, const SigningAccount& scope, const InstallationSeedFor& seed_for) {
+    selected = scope.first;
+    expected = sha256(record.authenticated);
+    record.accounts.insert(scope);
+    proposed = record.encode(seed_for);
+    fully_covered = record.known_history && record.accounts.size() == 1;
+  }
+  void admit_account();
+  void require_account(uint32_t account) const;
+  void saved_reclaim(const InstallationRecord& record) { expected = sha256(record.authenticated); }
   const fs::path directory;
 
 private:
+  const fs::path record_path;
+  uint32_t selected{};
+  bool fully_covered = false;
+  std::array<uint8_t, 32> expected{};
+  std::vector<uint8_t> proposed;
   int fd;
 };
 namespace {
 using Bytes = std::vector<uint8_t>;
 using SeedFor = std::function<Seed(const Path&)>;
-constexpr std::string_view network_magic = "SPCINST1";
 constexpr std::string_view ticket_magic = "SPCDEVC1";
 constexpr size_t id_size = 16;
 constexpr size_t placement_size = 32;
@@ -85,11 +102,7 @@ private:
   int fd;
 };
 
-std::optional<Bytes> read_record(const fs::path& file,
-                                 std::string_view magic,
-                                 size_t size,
-                                 const SeedFor& seed_for,
-                                 size_t extra = 0) {
+std::optional<Bytes> read_record(const fs::path& file, std::string_view magic, size_t size, const SeedFor& seed_for) {
   const auto type = fs::symlink_status(file).type();
   if (type == fs::file_type::not_found)
     return std::nullopt;
@@ -97,8 +110,8 @@ std::optional<Bytes> read_record(const fs::path& file,
     throw std::runtime_error("wallet identity record is not a regular file: " + file.string());
   Bytes bytes;
   const auto status = read_file_status(file.string(), bytes);
-  if (status != ReadStatus::Ok || !wallet_mac_verify_strip(bytes, seed_for) || bytes.size() < magic.size() + size ||
-      bytes.size() > magic.size() + size + extra || !std::equal(magic.begin(), magic.end(), bytes.begin()))
+  if (status != ReadStatus::Ok || !wallet_mac_verify_strip(bytes, seed_for) || bytes.size() != magic.size() + size ||
+      !std::equal(magic.begin(), magic.end(), bytes.begin()))
     throw std::runtime_error("unreadable or unauthenticated wallet identity record: " + file.string());
   return Bytes(bytes.begin() + magic.size(), bytes.end());
 }
@@ -121,35 +134,36 @@ SeedFor installation_seed(const Bip39Seed& seed) {
   };
 }
 
-struct NetworkRecord {
-  fs::path path;
-  // Network, bootstrap state, random installation salt, and primary device ID.
-  Bytes data;
-};
-
-NetworkRecord network_record(const fs::path& dir, Network net, const SeedFor& seed_for, bool create = true) {
+InstallationRecord network_record(const fs::path& dir, Network net, const SeedFor& seed_for, bool create = true) {
   Bytes index{'S', 'P', 'C', 'I', 'N', 'D', 'X', '1'};
   wallet_mac_append(index, seed_for);
-  const auto path = dir / hex_id(index.data() + 8, WALLET_MAC_LEN);
+  auto record = read_installation_record(dir / hex_id(index.data() + 8, WALLET_MAC_LEN), seed_for);
   constexpr size_t header = 2 + 2 * id_size;
-  auto data = read_record(path, network_magic, header, seed_for, 255);
-  if (!data) {
+  auto& data = record.data;
+  if (record.authenticated.empty()) {
     if (!create)
       throw std::runtime_error("HANDOFF_DESTINATION_MISMATCH: the receiving installation has no matching record");
-    // Make the directory entry itself durable before depending on its contents.
     sync_directory(dir.parent_path().string());
-    data.emplace(2 + 2 * id_size, 0);
-    data->front() = static_cast<uint8_t>(net);
-    randombytes_buf(data->data() + 2, id_size);
-    write_record(path, network_magic, *data, seed_for);
+    data.resize(header);
+    data.front() = static_cast<uint8_t>(net);
+    randombytes_buf(data.data() + 2, id_size);
+    record.save(seed_for);
   }
-  if (data->front() != static_cast<uint8_t>(net))
-    throw std::runtime_error("SEED_NETWORK_MISMATCH: this installation already uses this seed on another network");
-  const auto state = (*data)[1];
-  if (state > AwaitingHandoff || (state == AwaitingHandoff && data->size() != header + placement_size) ||
-      (state == Reclaimed && data->size() == header) || (state < Reclaimed && data->size() != header))
+  if (data.size() < header || data.size() > header + 255)
     throw std::runtime_error("malformed wallet installation identity");
-  return {path, std::move(*data)};
+  if (data.front() != static_cast<uint8_t>(net))
+    throw std::runtime_error("SEED_NETWORK_MISMATCH: this installation already uses this seed on another network");
+  const auto state = data[1];
+  if (state > AwaitingHandoff || (state == AwaitingHandoff && data.size() != header + placement_size) ||
+      (state == Reclaimed && data.size() == header) || (state < Reclaimed && data.size() != header))
+    throw std::runtime_error("malformed wallet installation identity");
+  // These states have never issued a signing lease.
+  if (state == Unclaimed || state == AwaitingHandoff) {
+    if (!record.accounts.empty())
+      throw std::runtime_error("unexpected signing accounts in an inactive installation");
+    record.known_history = true;
+  }
+  return record;
 }
 
 std::array<uint8_t, 32> placement(const fs::path& directory, const Bytes& network) {
@@ -171,10 +185,10 @@ std::optional<Bytes> read_ticket(const fs::path& keys, const SeedFor& seed_for, 
     throw std::runtime_error("malformed wallet device ticket");
   return ticket;
 }
-NetworkRecord active_network_record(const fs::path& directory,
-                                    Network network,
-                                    const SeedFor& seed_for,
-                                    const std::optional<Bytes>& ticket) {
+InstallationRecord active_network_record(const fs::path& directory,
+                                         Network network,
+                                         const SeedFor& seed_for,
+                                         const std::optional<Bytes>& ticket) {
   if (ticket && (*ticket)[1] == receiver_ticket)
     throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
   auto record = network_record(directory, network, seed_for);
@@ -217,10 +231,41 @@ void SigningLease::exclusive(const std::function<void()>& inspect) {
     std::rethrow_exception(failure);
 }
 
-void with_exclusive_source(const SigningIdentity& identity, const std::function<void()>& inspect) {
+void SigningLease::admit_account() {
+  DirectoryLock control(directory);
+  Bytes current;
+  if (proposed.empty() || fs::symlink_status(record_path).type() != fs::file_type::regular ||
+      !read_file(record_path.string(), current))
+    throw std::runtime_error("missing wallet signing-account registration");
+  if (current != proposed) {
+    if (sha256(current) != expected)
+      throw std::runtime_error("SIGNER_BUSY: signing accounts changed during unlock; retry unlock");
+    atomic_write(record_path.string(), proposed);
+  }
+  expected = sha256(proposed);
+  proposed.clear();
+}
+
+void SigningLease::require_account(uint32_t account) const {
+  Bytes current;
+  if (!proposed.empty() || !fully_covered || selected != account)
+    throw std::runtime_error("HANDOFF_ACCOUNT_COVERAGE: the account snapshot cannot cover this seed's signing history");
+  if (fs::symlink_status(record_path).type() != fs::file_type::regular || !read_file(record_path.string(), current) ||
+      sha256(current) != expected)
+    throw std::runtime_error("HANDOFF_ACCOUNT_COVERAGE: the installation record changed; reopen the source wallet");
+}
+
+void admit_signing_account(const SigningIdentity& identity) {
+  identity.lease->admit_account();
+}
+
+void with_exclusive_source(const SigningIdentity& identity, uint32_t account, const std::function<void()>& inspect) {
   if (!identity.primary || identity.reclaiming || !identity.lease)
     throw std::runtime_error("HANDOFF_SOURCE_REQUIRED: no primary signing lease");
-  identity.lease->exclusive(inspect);
+  identity.lease->exclusive([&] {
+    identity.lease->require_account(account);
+    inspect();
+  });
 }
 
 // This tag only denies replacement. The authenticated record and placement are
@@ -255,7 +300,7 @@ std::string prepare_wallet_handoff(const fs::path& directory,
     randombytes_buf(record.data.data() + id_offset, id_size);
     record.data.insert(record.data.end(), here.begin(), here.end());
     // Refuse all signer registration for this seed before publishing the portable ticket.
-    write_record(record.path, network_magic, record.data, seed_for);
+    record.save(seed_for);
   }
   if (record.data[1] != AwaitingHandoff)
     throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: this installation already knows a signer for the seed");
@@ -285,6 +330,7 @@ SigningIdentity register_wallet_device(const fs::path& directory,
                                        const fs::path& keys,
                                        const Bip39Seed& seed,
                                        Network network,
+                                       uint32_t account,
                                        DeviceRegistration mode) {
   DirectoryLock lock(directory);
   const auto seed_for = installation_seed(seed);
@@ -312,7 +358,7 @@ SigningIdentity register_wallet_device(const fs::path& directory,
     record.data[1] = (*ticket)[1] ? Assigned : Closed;
     if (record.data[1] == Assigned)
       std::copy(id, ticket->end(), primary);
-    write_record(record.path, network_magic, record.data, seed_for);
+    record.save(seed_for);
   }
   const bool is_primary =
       (record.data[1] == Assigned || record.data[1] == Reclaimed) && std::equal(id, ticket->end(), primary);
@@ -325,7 +371,11 @@ SigningIdentity register_wallet_device(const fs::path& directory,
     else if (record.data[1] == Assigned)
       owner = hex_id(&*primary, id_size);
   }
-  return {ticket_id, is_primary, reclaim, owner, std::make_shared<SigningLease>(record.path, reclaim)};
+  auto lease = std::make_shared<SigningLease>(record.path, reclaim);
+  SigningAccount scope{account, {}};
+  std::copy(id, ticket->end(), scope.second.begin());
+  lease->prepare_account(record, scope, seed_for);
+  return {ticket_id, is_primary, reclaim, owner, std::move(lease)};
 }
 
 void finish_wallet_reclaim(SigningIdentity& identity, const fs::path& keys, const Bip39Seed& seed, Network network) {
@@ -349,7 +399,8 @@ void finish_wallet_reclaim(SigningIdentity& identity, const fs::path& keys, cons
   write_record(keys / "device.ticket", ticket_magic, *ticket, seed_for);
   record.data[1] = Reclaimed;
   record.data.insert(record.data.end(), identity.range_owner.begin(), identity.range_owner.end());
-  write_record(record.path, network_magic, record.data, seed_for);
+  record.save(seed_for);
+  identity.lease->saved_reclaim(record);
   identity.lease->share();
   identity.reclaiming = false;
   identity.primary = true;

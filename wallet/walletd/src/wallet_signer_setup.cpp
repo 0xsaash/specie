@@ -223,5 +223,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     return std::max(floor,
                     wp->tracker->observed_leaf_floor(owner, effective_ranges(wp->ranges, wp->device_id, change)));
   });
+  if (w.installation_device)
+    admit_signing_account(*w.installation_device);
 }
 }

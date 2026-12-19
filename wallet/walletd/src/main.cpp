@@ -409,7 +409,8 @@ int main(int argc, char** argv) {
     }
     try {
       const bool legacy_creation_state = specie::walletd::datadir_in_creation_state(ctx);
-      ctx.installation_device = specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net);
+      ctx.installation_device =
+          specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net, account);
       ctx.km_store =
           std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(keys_dir, seed, account));
       ctx.set_vault_key(seed);

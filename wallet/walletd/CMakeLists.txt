@@ -11,6 +11,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_library(
   specie_walletd STATIC
+  src/installation_record.cpp
   src/installation.cpp
   src/installation_directory.cpp
   src/node_rpc_transport.cpp

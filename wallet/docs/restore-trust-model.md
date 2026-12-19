@@ -205,6 +205,10 @@ Check the returned network, account, destination ID and `receiver_verified`.
 A value of `true` means the request authenticated under this wallet's seed
 and matched all three fields. An ID-only preview returns `false`. Anyone with
 the phrase can produce a request, so the operator's destination check matters.
+Preview requires the installation to have admitted a signer only for this account
+and ticket. Closing another signer preserves its entry. An older installation
+with unknown signing-account history can continue spending but cannot establish
+coverage for a planned move.
 The preview checks the current account's signing journal, address floors, payment
 holds, and cached payment wires. `cached_payments` counts the checked wires,
 including a payment whose broadcast reply was lost. `paid_invoices` counts
