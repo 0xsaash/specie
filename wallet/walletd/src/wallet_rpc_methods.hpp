@@ -17,6 +17,12 @@ RPCMethod listpending();
 RPCMethod rebroadcast();
 
 RPCMethod bridgelock();
+
+RPCMethod getaddress();
+RPCMethod getnewaddress();
+RPCMethod rotateaddress();
+RPCMethod createinvoice();
+RPCMethod decodeinvoice();
 }
 
 #endif
