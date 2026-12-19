@@ -41,13 +41,17 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
       w.used_path.empty() || w.invoices_path.empty() || w.pending_dir.empty() || w.origin_fresh_path.empty())
     throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: a locked receiver with local signing storage is required");
   require_synced_chain(w);
-  const ScanRecoveryView view(*w.chain);
-  if (view.tip_height() < state.floors.last_scanned_height)
+  auto& floors = state.floors;
+  const ScanRecoveryView view(*w.chain, floors.last_scanned_height);
+  if (view.tip_height() < floors.last_scanned_height)
     throw std::runtime_error("HANDOFF_CHAIN_BEHIND: wait for the node to reach the transferred checkpoint");
+  if ((floors.last_scanned_height != 0 || floors.last_scanned_hash != Hash{}) &&
+      view.checkpoint_hash() != floors.last_scanned_hash)
+    throw std::runtime_error("NODE_FORKED: the receiving chain differs from the transferred checkpoint at height " +
+                             std::to_string(floors.last_scanned_height));
   auto km = KeyManager::open(w.keys_dir, seed, w.account);
   km.mlock_seed();
   const auto seed_for = [&](const Path& p) { return km.derive_path_seed(p.change, p.index); };
-  auto& floors = state.floors;
   if (auto previous = highwater_load(w.highwater_path, seed_for))
     for (const auto& [address, floor] : previous->hw)
       floors.raise(address.first, address.second, floor);

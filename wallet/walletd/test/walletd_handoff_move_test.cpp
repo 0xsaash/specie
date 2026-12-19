@@ -16,7 +16,21 @@ struct Chain : FakeChain {
   std::promise<void> broadcasting, release;
   bool synced = true;
   bool node_network_synced() override { return synced; }
-  WBlock get_block(uint64_t h) override { return h == credit.height ? credit : FakeChain::get_block(h); }
+  uint64_t fork_height = UINT64_MAX;
+  Hash get_block_hash(uint64_t height) override {
+    Hash hash{};
+    hash[0] = uint8_t(height + 1);
+    hash[1] = height >= fork_height;
+    return hash;
+  }
+  Hash get_best_block_hash() override { return get_block_hash(count - 1); }
+  WBlock get_block(uint64_t h) override {
+    auto block = h == credit.height ? credit : FakeChain::get_block(h);
+    block.hash = get_block_hash(h);
+    if (h)
+      block.prev_hash = get_block_hash(h - 1);
+    return block;
+  }
   Hash broadcast(const std::vector<uint8_t>& wire) override {
     if (!broadcasts) {
       ++broadcasts;
@@ -111,6 +125,15 @@ void check_move(const sfs::path& base) {
   chain.synced = false;
   Check(refuses(b, "activatehandoff", activate, "HANDOFF_CHAIN_UNAVAILABLE"), "offline receiver remains locked");
   chain.synced = true;
+  const uint64_t source_height = chain.count - 1;
+  chain.fork_height = source_height;
+  for (const uint64_t tip : {source_height, source_height + 1}) {
+    chain.count = tip + 1;
+    Check(refuses(b, "activatehandoff", activate, "NODE_FORKED") && !sfs::exists(b.ctx.highwater_path) &&
+              !sfs::exists(b.dir / "keys/keychain"),
+          "a competing fork at tip " + std::to_string(tip) + " cannot install the source checkpoint");
+  }
+  chain.fork_height = UINT64_MAX;
   set_crash_hook([&](const char* point) {
     if (std::string_view(point) == "post_rename" && sfs::exists(b.ctx.binding_path))
       throw std::runtime_error("install interrupted");

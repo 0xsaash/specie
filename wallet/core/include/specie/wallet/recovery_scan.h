@@ -44,7 +44,7 @@ inline std::set<Hash> pending_spend_commitments(ChainClient& chain) {
 // Recovery chain view built from a full block scan and the mempool of one ChainClient.
 class ScanRecoveryView : public RecoveryChainView {
 public:
-  explicit ScanRecoveryView(ChainClient& chain) {
+  explicit ScanRecoveryView(ChainClient& chain, std::optional<uint64_t> checkpoint_height = std::nullopt) {
     const uint64_t count = chain.get_block_count();
     tip_ = count ? count - 1 : 0;
     struct Rec {
@@ -59,6 +59,8 @@ public:
     for (uint64_t h = 0; count && h <= tip_; h++) {
       WBlock b = chain.get_linked_block(h, tip_hash_);
       tip_hash_ = b.hash;
+      if (h == checkpoint_height)
+        checkpoint_hash_ = b.hash;
       if (h >= g_coinbase_maturity) {
         auto mature = immature.find(h - g_coinbase_maturity);
         if (mature != immature.end()) {
@@ -127,6 +129,8 @@ public:
   bool ever_signed(const OwnerRoot& owner) const override {
     return highest_leaf_.count(owner) || spent_without_leaf_.count(owner);
   }
+  // The requested checkpoint on the same linked history as tip_hash(), if reached.
+  const std::optional<Hash>& checkpoint_hash() const { return checkpoint_hash_; }
   const Hash& tip_hash() const { return tip_hash_; }
   uint64_t tip_height() const override { return tip_; }
   bool has_pending_spend(const OwnerRoot& owner) const override { return pending_owners_.count(owner) != 0; }
@@ -160,6 +164,7 @@ private:
   std::set<OwnerRoot> spent_without_leaf_;
   uint64_t tip_ = 0;
   Hash tip_hash_{};
+  std::optional<Hash> checkpoint_hash_;
 };
 
 }
