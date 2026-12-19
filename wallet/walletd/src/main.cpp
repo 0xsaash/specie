@@ -11,6 +11,7 @@
 #include "node_tx.hpp"
 #include "real_chain_client.hpp"
 #include "seed_boot_policy.hpp"
+#include "wallet_boot_secrets.hpp"
 #include "wallet_log.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_server.hpp"
@@ -33,7 +34,6 @@
 #include <cstdlib>
 #include <filesystem>
 
-#include <fcntl.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -69,26 +69,6 @@ const char* NetChain(specie::wallet::Network n) {
     return "regtest";
   }
 }
-bool ParseHexSeed(const std::string& h, specie::wallet::Bip39Seed& out) {
-  if (h.size() != 128)
-    return false;
-  auto nib = [](char c) -> int {
-    if (c >= '0' && c <= '9')
-      return c - '0';
-    if (c >= 'a' && c <= 'f')
-      return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-      return c - 'A' + 10;
-    return -1;
-  };
-  for (int i = 0; i < 64; i++) {
-    int hi = nib(h[2 * i]), lo = nib(h[2 * i + 1]);
-    if (hi < 0 || lo < 0)
-      return false;
-    out[i] = uint8_t((hi << 4) | lo);
-  }
-  return true;
-}
 void Log(const std::string& m) {
   wlog(specie::walletd::LogLevel::Info, "daemon", m);
 }
@@ -121,31 +101,6 @@ int main(int argc, char** argv) {
   bool seed_from_cli = false;
   bool passphrase_from_cli = false;
   bool allow_insecure_seed = false;
-
-  auto read_pw_file = [](const std::string& path) -> std::string {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-      return {};
-    struct stat st{};
-    if (::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & (S_IRWXG | S_IRWXO))) {
-      ::close(fd);
-      return {};
-    }
-    std::string s;
-    char buf[1024];
-    ssize_t n;
-    while ((n = ::read(fd, buf, sizeof(buf))) > 0)
-      s.append(buf, size_t(n));
-    sodium_memzero(buf, sizeof(buf));
-    ::close(fd);
-    if (n < 0) {
-      sodium_memzero(s.data(), s.size());
-      return {};
-    }
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
-      s.pop_back();
-    return s;
-  };
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -199,7 +154,7 @@ int main(int argc, char** argv) {
     else if (a == "--allow-insecure-node-rpc")
       allow_insecure_node_rpc = true;
     else if (a.rfind("--seed-hex=", 0) == 0) {
-      if (!ParseHexSeed(val("--seed-hex="), seed)) {
+      if (!specie::walletd::parse_hex_seed(val("--seed-hex="), seed)) {
         Log("bad --seed-hex");
         return 1;
       }
@@ -214,7 +169,7 @@ int main(int argc, char** argv) {
       Log("WARNING: --passphrase is a SECRET on the command line — visible in `ps` and shell history. "
           "Prefer --passphrase-file=<path> (headless) instead.");
     } else if (a.rfind("--passphrase-file=", 0) == 0) {
-      passphrase = read_pw_file(val("--passphrase-file="));
+      passphrase = specie::walletd::read_passphrase_file(val("--passphrase-file="));
       if (passphrase.empty()) {
         Log("--passphrase-file must be a nonempty regular file owned and readable only by this user");
         return 1;
