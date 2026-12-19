@@ -73,6 +73,7 @@ struct Binding {
   // Wire indices in input order. Direct bindings without a built transaction have no placement record.
   std::vector<uint32_t> input_slots{};
   std::optional<PaymentRequest> request{};
+  bool operator==(const Binding&) const = default;
 };
 
 // Same path bound to two different digests across replicas: a double-sign that discloses the key.

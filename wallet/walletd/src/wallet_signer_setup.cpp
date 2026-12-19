@@ -21,6 +21,16 @@ static bool whole_tree_claim(const RangeRecord& r, const std::string& owner) {
   return r.device_id == owner && r.range.lo == 0 && r.range.hi == LEAF_CAPACITY;
 }
 
+static bool backup_needs_refresh(const WalletContext& w, const VaultReplicas& replicas) {
+  if (!replicas.own)
+    return true;
+  const auto journal = w.signer->journal_snapshot();
+  const auto& own = replicas.contents.front();
+  return own.bindings != journal.bindings || own.recovery_leaves != journal.recovery_leaves ||
+         own.freezes.owners != journal.freezes.owners || own.freezes.branches != frozen_branches_of(w) ||
+         own.ranges.size() != w.ranges.size();
+}
+
 void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants) {
   if (!w.km_store)
     return;
@@ -163,9 +173,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
         return whole_tree_claim(r, w.device_id);
       }))
     throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded device grants require enrolment");
-  if (!w.vault_replica_expected ||
-      (!replicas.contents.empty() && (replicas.contents.front().bindings.size() < w.signer->size() ||
-                                      replicas.contents.front().ranges.size() < w.ranges.size())))
+  if (backup_needs_refresh(w, replicas))
     autosave_vault(w, false, true);
   if (save_device_id) {
     if (!have_range_record)

@@ -43,9 +43,14 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
             original.ctx.signer && original.ctx.signer->recovery_leaves().empty(),
         "a malformed indexed spend cannot complete a recovery scan or persist a false fence");
   chain.funding.txs.front().inputs.front().leaf_index = good_leaf;
+  const auto higher = original.ctx.km->generate(3);
+  auto higher_spend = spend;
+  higher_spend.inputs.front().owner = higher;
+  higher_spend.inputs.front().leaf_index = DISASTER_LEAF_BEGIN + 4;
+  chain.funding.txs.push_back(higher_spend);
   const auto scanned = rpc.call(original.ctx, "rescan", UniValue(UniValue::VARR), err);
-  Check(err.empty() && scanned.isObject() && scanned["observed_recovery_leaves"].getInt<int64_t>() == 1,
-        "an owned spend creates a recovery observation during the scan");
+  Check(err.empty() && scanned.isObject() && scanned["observed_recovery_leaves"].getInt<int64_t>() == 2,
+        "rescan reports observations for allocated owners beyond the discovery gap");
   if (!err.empty())
     return;
   chain.funding.txs.clear();
@@ -95,6 +100,9 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
     Check(false, "reopen with an empty in-memory tracker");
     return;
   }
+  const auto saved = Vault::open(reopened.ctx.vault_key, reopened.ctx.vault_scope(), reopened.own_blob());
+  Check(saved && saved->recovery_leaves.contains({0, 0}) && saved->recovery_leaves.at({0, 0}).test(7),
+        "unlock refreshes the automatic backup after only the observed leaves changed");
   const auto after_disconnect = reopened.ctx.signer->recovery_leaves();
   Check(after_disconnect.contains({0, 0}) && after_disconnect.at({0, 0}).test(7) &&
             after_disconnect.at({0, 0}).count() == 3 && reopened.ctx.signer->size() == 0,

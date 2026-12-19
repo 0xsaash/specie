@@ -34,7 +34,7 @@ std::set<Hash> read_set(const WalletContext& w, const std::string& path, const c
   if (status == ReadStatus::Absent)
     return {};
   if (status != ReadStatus::Ok)
-    throw std::runtime_error(path + " is unreadable; restore an authenticated copy");
+    throw std::runtime_error(path + " is UNREADABLE; restore an authenticated copy");
   if (!w.km)
     return {};
   const auto payload = marker_frame_read(std::move(bytes), magic, marker_seed_for(w));

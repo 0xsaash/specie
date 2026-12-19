@@ -139,6 +139,8 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
         throw std::runtime_error("recovery observation belongs to another account or branch");
       observed[{key.change, key.index}] |= bits;
     }
+    for (const auto& [address, bits] : observed)
+      rr.observed_recovery_leaves[{w.account, address.first, address.second}] = bits;
     if (!observed.empty()) {
       if (!w.signer)
         throw std::runtime_error("cannot persist observed recovery leaves without the signing journal");

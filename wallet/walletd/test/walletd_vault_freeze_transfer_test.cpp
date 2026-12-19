@@ -57,7 +57,7 @@ int main() {
   incoming.bindings = {{metadata, bound}, {doubled, bound}, {extra, bound}};
   ++incoming.bindings[metadata].replay.fee_max;
   ++incoming.bindings[doubled].dig[0];
-  incoming.ranges.push_back({"other", 1, {0, 32}});
+  incoming.ranges.push_back({"other", 1, {0, LEAF_CAPACITY}});
   const auto mixed_blob = Vault::seal(mixed.ctx.vault_key, mixed.ctx.vault_scope(), incoming);
   Check(mixed.import_blob(mixed_blob, err) == -1 && err.find("VAULT_REPLAY_CONFLICT") != std::string::npos,
         "an inconsistent replay rejects the imported batch");
