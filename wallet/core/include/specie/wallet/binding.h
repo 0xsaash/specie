@@ -77,6 +77,12 @@ struct Binding {
   bool operator==(const Binding&) const = default;
 };
 
+// Recovery evidence for one address. An observed leaf need not have a payment binding.
+struct AddressRecoveryRecords {
+  RecoveryLeafSet leaves;
+  std::map<uint32_t, Binding> bindings;
+};
+
 // Same path bound to two different digests across replicas: a double-sign that discloses the key.
 struct MergeConflict {
   Path path;
@@ -195,6 +201,7 @@ public:
   }
   size_t adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed = {});
   RecoveryLeafMap recovery_leaves() const;
+  AddressRecoveryRecords recovery_records_for(uint32_t change, uint32_t index) const;
 
   // Latch vault alarms before a write-merge can replace the conflicting replica.
   void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);

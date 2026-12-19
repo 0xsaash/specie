@@ -257,6 +257,15 @@ of prior recovery use or reservation for that source. A zero count leaves first
 use unverified. An ordinary backup can carry a known freeze even when it contains
 only one side of the conflicting payment history. Import retains that freeze.
 
+`recorded_payments` lists the journal's v1 payments bound to recovery leaves of the
+selected source address on this network. Each entry gives the leaf, transaction
+ID, original receiving addresses, expiry height, and observed payment status.
+The original addresses can differ from the destination in the current quote.
+Check them and the payment status before requesting an exact replay with
+`rebroadcast <txid>`. That command checks the wire for the prospective block.
+An observation or standalone reservation contributes to `known_recovery_leaves`
+without adding a payment. A passive backup can omit later batches.
+
 ### Reading recovery observations
 
 The `rescan` result includes `observed_recovery_leaves`, the number of distinct

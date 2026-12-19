@@ -4,6 +4,7 @@
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
 #include "specie/wallet/fee_model.h"
+#include <crypto/hex_base.h>
 
 using namespace specie::walletd;
 
@@ -13,6 +14,7 @@ struct QuoteChain : FakeChain {
   uint64_t base_fee = 0;
   uint64_t get_base_fee() override { return base_fee; }
   std::vector<WTx> pending;
+  unsigned mempool_reads = 0;
   bool unavailable = false;
   bool changed = false;
   WBlock get_block(uint64_t height) override {
@@ -27,6 +29,7 @@ struct QuoteChain : FakeChain {
     return hash;
   }
   std::vector<WTx> get_mempool() override {
+    ++mempool_reads;
     if (unavailable)
       throw std::runtime_error("node unavailable");
     return pending;
@@ -83,7 +86,8 @@ static void check_preview(const sfs::path& dir, Rpc& rpc) {
   chain.pending = {contested};
   const auto held = quote(to);
   Check(held.isObject() && held["inputs"].empty() && held["pending_inputs"].getInt<int64_t>() == 2 &&
-            held["known_recovery_leaves"].getInt<int64_t>() == 1,
+            held["known_recovery_leaves"].getInt<int64_t>() == 1 && held["recorded_payments"].isArray() &&
+            held["recorded_payments"].empty(),
         "a pending spend holds the entire twin group and records the recovery index");
   chain.pending.clear();
   const auto later = quote(to);
@@ -128,10 +132,132 @@ static void check_preview(const sfs::path& dir, Rpc& rpc) {
             device.ctx.signer->next_leaf_for(0, 0) == before,
         "quoting does not pay, freeze inputs or allocate signing leaves");
 }
+
+static void check_recorded_payments(const sfs::path& dir, Rpc& rpc) {
+  QuoteChain chain;
+  Device device;
+  Bip39Seed seed{};
+  seed.fill(0x5a);
+  device.setup("journal", dir, seed, chain, rpc, "primary");
+  if (!device.unlock()) {
+    Check(false, "open a wallet to review its recovery journal");
+    return;
+  }
+  const auto source = device.ctx.km->active_root();
+  const auto change = device.ctx.km->generate_change(0);
+  device.tracker.watch_owner(change);
+  WTx fund;
+  fund.txid = mksalt(1);
+  fund.outputs = {{50'000'000, source, mksalt(2), 5}, {30'000'000, change, mksalt(3), 9}};
+  chain.receipt.height = 5;
+  chain.receipt.txs = {fund};
+  device.tracker.rewind_scan();
+  sync_logged(device.ctx);
+  const auto coins = device.tracker.coins();
+  const auto from = std::find_if(coins.begin(), coins.end(), [&](const Coin& c) { return c.owner == source; });
+  const auto other = std::find_if(coins.begin(), coins.end(), [&](const Coin& c) { return c.owner == change; });
+  if (from == coins.end() || other == coins.end()) {
+    Check(false, "scan both funded addresses for the imported records");
+    return;
+  }
+  const auto tip = chain.count - 1;
+  const auto saved_destination = mksalt(4);
+  auto record = [&](const Coin& coin, uint64_t expiry) {
+    Tx tx;
+    stamp_signing_domain(tx, Network::Regtest, tip);
+    tx.inputs = {{coin}};
+    tx.fee = 500'000;
+    tx.expiry_height = expiry;
+    tx.outputs = {{coin.amount - tx.fee, saved_destination, mksalt(5)}};
+    Binding binding;
+    binding.dig = node_digest(tx);
+    binding.replay.network_id = tx.network_id;
+    binding.replay.fork_id = tx.fork_id;
+    binding.replay.fee_max = tx.fee;
+    binding.replay.expiry_height = expiry;
+    binding.replay.inputs = {coin.commitment};
+    binding.replay.outputs = tx.outputs;
+    binding.input_slots = {*coin.slot};
+    return binding;
+  };
+  constexpr uint32_t leaf = LEAF_CAPACITY - 1;
+  const auto saved = record(*from, tip + 2);
+  VaultContent backup;
+  backup.writer = VaultWriter{"archive", 1};
+  backup.bindings.emplace(Path{0, 0, leaf}, saved);
+  backup.bindings.emplace(Path{0, 0, DISASTER_LEAF_BEGIN + 4}, Binding{mksalt(6), {}});
+  backup.bindings.emplace(Path{0, 0, DISASTER_LEAF_BEGIN - 1}, record(*from, tip + 1));
+  backup.bindings.emplace(Path{1, 0, leaf}, record(*other, tip + 2));
+  backup.recovery_leaves[{0, 0}].set(1);
+  std::string err;
+  if (device.import_blob(Vault::seal(device.ctx.vault_key, device.ctx.vault_scope(), backup), err) != 4) {
+    Check(false, "import the passive backup with four bindings: " + err);
+    return;
+  }
+  device.lock();
+  Device reopened;
+  reopened.reopen("reopened", dir, chain, rpc, "primary");
+  if (!reopened.unlock()) {
+    Check(false, "reopen the wallet from its durable records");
+    return;
+  }
+  sync_logged(reopened.ctx);
+  const auto cursor = reopened.ctx.km->durable_cursor(0, 0);
+  const auto original = reopened.ctx.signer->bindings();
+  UniValue args(UniValue::VARR);
+  args.push_back(encode_address(Network::Regtest, source));
+  args.push_back(encode_address(Network::Regtest, mksalt(7)));
+  auto quote = [&] { return rpc.call(reopened.ctx, "previewrecoverysweep", args, err); };
+  const auto first = quote();
+  if (!first.isObject() || !first["recorded_payments"].isArray() || first["recorded_payments"].size() != 1) {
+    Check(false, "a passive journal exposes only the selected source's recorded recovery payment: " + err);
+    return;
+  }
+  const auto& row = first["recorded_payments"][0];
+  const auto& to = row["destinations"];
+  Check(first["known_recovery_leaves"].getInt<int>() == 3 && row["leaf"].getInt<int64_t>() == leaf &&
+            row["txid"].get_str() == HexStr(saved.dig) && row["expiry_height"].getInt<int64_t>() == int64_t(tip + 2) &&
+            row["status"].get_str() == "unobserved" && to.size() == 1 &&
+            to[0].get_str() == encode_address(Network::Regtest, saved_destination),
+        "the quote identifies the stored payment and its original destination after restart");
+  WTx spend;
+  spend.txid = saved.dig;
+  spend.inputs = {{from->commitment, source, leaf, from->slot}};
+  chain.pending = {spend};
+  const auto reads = chain.mempool_reads;
+  const auto pending = quote();
+  Check(pending["recorded_payments"][0]["status"].get_str() == "pending" &&
+            pending["pending_inputs"].getInt<int>() == 1 && chain.mempool_reads == reads + 1,
+        "one mempool read identifies the journaled payment and its contested input");
+  chain.pending.clear();
+  chain.count = saved.replay.expiry_height + 1;
+  sync_logged(reopened.ctx);
+  Check(quote()["recorded_payments"][0]["status"].get_str() == "expired",
+        "the record remains visible at its exact expiry boundary");
+  auto& block = chain.later_receipts[tip + 1];
+  block.height = tip + 1;
+  block.txs = {spend};
+  chain.count += CONFIRM_DEPTH_D;
+  reopened.tracker.rewind_scan();
+  sync_logged(reopened.ctx);
+  Check(quote()["recorded_payments"][0]["status"].get_str() == "settled",
+        "a settled recovery payment stays settled past expiry");
+  chain.later_receipts.clear();
+  chain.count = tip + 1;
+  reopened.tracker.rewind_scan();
+  sync_logged(reopened.ctx);
+  Check(quote()["recorded_payments"][0].write() == row.write(),
+        "a reorg before expiry restores the original record and its unobserved status");
+  Check(chain.broadcasts == 0 && reopened.ctx.signer->bindings() == original &&
+            reopened.ctx.km->durable_cursor(0, 0) == cursor,
+        "reviewing prior payments preserves every binding and the signing cursor");
+}
+
 int main() {
   const auto dir = sfs::temp_directory_path() / ("specie-recovery-preview-" + std::to_string(::getpid()));
   Rpc rpc;
   check_preview(dir, rpc);
+  check_recorded_payments(dir / "journal", rpc);
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;
 }

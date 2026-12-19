@@ -215,6 +215,19 @@ RecoveryLeafMap BindOnceSigner::recovery_leaves() const {
   return recovery_leaves_;
 }
 
+AddressRecoveryRecords BindOnceSigner::recovery_records_for(uint32_t change, uint32_t index) const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (storage_failed_ || freezes_pending_)
+    throw std::runtime_error("cannot read recovery records before the signing journal is durable");
+  AddressRecoveryRecords records;
+  if (const auto it = recovery_leaves_.find({change, index}); it != recovery_leaves_.end())
+    records.leaves = it->second;
+  const auto end = map_.upper_bound({change, index, LEAF_CAPACITY - 1});
+  for (auto it = map_.lower_bound({change, index, DISASTER_LEAF_BEGIN}); it != end; ++it)
+    records.bindings.emplace(it->first.leaf, it->second);
+  return records;
+}
+
 // Merges incoming bindings by set union without overwriting local ones; returns the count added.
 size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed) {
   std::lock_guard<std::recursive_mutex> lk(mu_);

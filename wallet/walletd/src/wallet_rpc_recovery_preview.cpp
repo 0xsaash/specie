@@ -5,12 +5,14 @@
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
 #include "wallet_payment_plan.hpp"
+#include "wallet_payments.hpp"
 #include "wallet_scan.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/recovery_scan.h"
 #include "specie/wallet/sweep.h"
 #include "specie/wallet/tx_builder.h"
 #include <algorithm>
+#include <crypto/hex_base.h>
 #include <numeric>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
@@ -43,12 +45,12 @@ UniValue preview(WalletContext& w, const std::string& source, const std::string&
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_SCAN_REQUIRED: the wallet has not scanned the node tip");
   const auto tip = count - 1;
   bool missing_index = w.tracker->has_unindexed_spend(*owner);
-  const auto known = w.signer->recovery_leaves();
+  const auto records = w.signer->recovery_records_for(path->first, path->second);
   auto bits = w.tracker->observed_recovery_leaves(*owner).value_or(RecoveryLeafSet{});
-  if (const auto it = known.find(*path); it != known.end())
-    bits |= it->second;
+  bits |= records.leaves;
   std::set<Hash> pending;
-  for (const auto& tx : recovery_mempool(*w.chain))
+  const auto mempool = recovery_mempool(*w.chain);
+  for (const auto& tx : mempool)
     for (const auto& input : tx.inputs) {
       pending.insert(input.commitment);
       if (input.owner == *owner) {
@@ -59,7 +61,7 @@ UniValue preview(WalletContext& w, const std::string& source, const std::string&
       }
     }
   // Mempool entries may disappear before the next scan. Keep observed indices before returning the quote.
-  if (bits.any() && (known.find(*path) == known.end() || bits != known.at(*path)))
+  if (bits != records.leaves)
     w.signer->adopt_bindings({}, {{*path, bits}});
   if (missing_index)
     throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_UNFENCED: a spend of this owner has no valid signing index");
@@ -119,6 +121,19 @@ UniValue preview(WalletContext& w, const std::string& source, const std::string&
   out.pushKV("remaining_inputs", int64_t(live - selected.size()));
   out.pushKV("pending_inputs", int64_t(contested));
   out.pushKV("known_recovery_leaves", int64_t(bits.count()));
+  UniValue payments(UniValue::VARR);
+  for (const auto& payment : recorded_recovery_payments(w, records, mempool, tip)) {
+    UniValue row(UniValue::VOBJ), destinations(UniValue::VARR);
+    for (const auto& owner_root : payment.destinations)
+      destinations.push_back(encode_address(w.net, owner_root));
+    row.pushKV("leaf", uint64_t(payment.leaf));
+    row.pushKV("txid", HexStr(payment.txid));
+    row.pushKV("destinations", std::move(destinations));
+    row.pushKV("expiry_height", payment.observation.expiry_height);
+    row.pushKV("status", payment.observation.status);
+    payments.push_back(std::move(row));
+  }
+  out.pushKV("recorded_payments", std::move(payments));
   return out;
 }
 }
@@ -146,7 +161,23 @@ RPCMethod previewrecoverysweep() {
                  {RPCResult::Type::NUM, "fee_ceiling_units", "maximum total fee"},
                  {RPCResult::Type::NUM, "remaining_inputs", "live inputs outside this batch, including pending inputs"},
                  {RPCResult::Type::NUM, "pending_inputs", "live inputs contested in the current mempool"},
-                 {RPCResult::Type::NUM, "known_recovery_leaves", "distinct recovery indices seen for this source"}}},
+                 {RPCResult::Type::NUM, "known_recovery_leaves", "distinct recovery indices seen for this source"},
+                 {RPCResult::Type::ARR,
+                  "recorded_payments",
+                  "journaled v1 payments for this source's recovery leaves",
+                  {{RPCResult::Type::OBJ,
+                    "",
+                    "",
+                    {{RPCResult::Type::NUM, "leaf", "reserved recovery index"},
+                     {RPCResult::Type::STR_HEX, "txid", "recorded transaction ID"},
+                     {RPCResult::Type::ARR,
+                      "destinations",
+                      "distinct recorded receiving addresses",
+                      {{RPCResult::Type::STR, "", "address"}}},
+                     {RPCResult::Type::NUM, "expiry_height", "last eligible inclusion height"},
+                     {RPCResult::Type::STR,
+                      "status",
+                      "recorded | unobserved | pending | confirming | settled | expired | replaced"}}}}}}},
       RPCExamples{HelpExampleCli("previewrecoverysweep", "\"source\" \"destination\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) {
         RpcTrace trace{req};

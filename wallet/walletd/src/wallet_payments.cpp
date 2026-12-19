@@ -242,6 +242,32 @@ std::optional<std::set<std::string>> mempool_ids(ChainClient& chain) {
   }
 }
 
+std::vector<RecordedRecoveryPayment> recorded_recovery_payments(const WalletContext& w,
+                                                                const AddressRecoveryRecords& records,
+                                                                const std::vector<WTx>& mempool,
+                                                                uint64_t tip) {
+  std::vector<RecordedRecoveryPayment> out;
+  if (records.bindings.empty())
+    return out;
+  const PaymentObservations observations(*w.tracker);
+  std::optional<std::set<std::string>> ids(std::in_place);
+  for (const auto& tx : mempool)
+    ids->insert(HexStr(tx.txid));
+  for (const auto& [leaf, binding] : records.bindings) {
+    const auto& replay = binding.replay;
+    if (replay.version != 1 || replay.inputs.empty() || replay.outputs.empty() || !replay.expiry_height ||
+        replay.network_id != signing_network_id(w.net) || !height_where_fork_applies(replay.network_id, replay.fork_id))
+      continue;
+    RecordedRecoveryPayment payment{leaf, binding.dig, {}, classify_payment(binding, observations, ids, tip, false)};
+    if (payment.observation.status == "dropped")
+      payment.observation.status = "unobserved";
+    for (const auto& output : replay.outputs)
+      payment.destinations.insert(output.owner);
+    out.push_back(std::move(payment));
+  }
+  return out;
+}
+
 PaymentStatus observe_payment(const WalletContext& w, const Binding& binding) {
   const PaymentStatus recorded{"recorded", 0, 0, binding.replay.expiry_height};
   if (!w.chain || !w.tracker)

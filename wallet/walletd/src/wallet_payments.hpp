@@ -15,6 +15,7 @@
 
 namespace specie::wallet {
 struct Binding;
+struct AddressRecoveryRecords;
 class ChainClient;
 }
 
@@ -56,6 +57,16 @@ struct PaymentStatus {
   bool resendable = false;
 };
 std::optional<std::set<std::string>> mempool_ids(wallet::ChainClient& chain);
+struct RecordedRecoveryPayment {
+  uint32_t leaf;
+  wallet::Hash txid;
+  std::set<wallet::OwnerRoot> destinations;
+  PaymentStatus observation;
+};
+std::vector<RecordedRecoveryPayment> recorded_recovery_payments(const WalletContext& w,
+                                                                const wallet::AddressRecoveryRecords& records,
+                                                                const std::vector<wallet::WTx>& mempool,
+                                                                uint64_t tip);
 PaymentStatus observe_payment(const WalletContext& w, const wallet::Binding& binding);
 std::map<std::string, PaymentStatus> outbound_payment_statuses(
     WalletContext& w,
