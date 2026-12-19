@@ -281,11 +281,16 @@ def DOM_CHAIN_ID : Int := 1128810820
 /-- Domain tag for bridge salts, in the form the constants gate scans. -/
 def DOM_BRIDGE_SALT : Int := 1112755284
 
+/-- The minimum bridge lock is one protocol-wide value (`MIN_LOCK_AMOUNT`, 21,084 units), not a
+`Params` field: the protocol source defines it once (`ValidBlock.MIN_LOCK_AMOUNT` here;
+`MIN_LOCK_AMOUNT` in the circuit and `MIN_LOCK_AMOUNT_UNITS` in the node agree), and it does not
+differ per network. Only the fee schedule that calibrates it (so the net of a minimum lock clears
+`FLOOR` at the terminal release fee) varies by height. Recorded before any `Params` change. -/
 def Qprod : Params :=
   { netId := 1, forkSchedule := [(0, 0)], FLOOR := 21000, A_MAX := 4294967295,
     MAX_INPUTS := 32, MAX_OUTPUTS := 32, MAXCB := 2,
     CAPACITY := 1073741824, AGG_LAG := 6,
-    MAX_RELEASE_AMOUNT := 1000000000, REGISTRATION_FEE := 210000,
+    MAX_RELEASE_AMOUNT := Specie.Protocol.ValidBlock.MAX_RELEASE_AMOUNT, REGISTRATION_FEE := 210000,
     DOM_DIGEST := 1397773400, DOM_LAST_OUTPUT := 1279349588, DOM_BRIDGE_MINT := 1112362580,
     DOM_REGISTRY := 1380271945, DOM_NULLIFIER := Specie.RefChainPrim.DOM_NULLIFIER,
     DOM_BRIDGE_ROOT := 1112690516,
