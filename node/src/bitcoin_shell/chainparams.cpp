@@ -130,44 +130,6 @@ const CChainParams &Params() {
     return *globalChainParams;
 }
 
-std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, const ChainType chain)
-{
-    switch (chain) {
-    case ChainType::MAIN: {
-        auto opts = CChainParams::MainNetOptions{};
-        ReadMainNetArgs(args, opts);
-        return CChainParams::Main(opts);
-    }
-    case ChainType::TESTNET: {
-        auto opts = CChainParams::TestNetOptions{};
-        ReadTestNetArgs(args, opts);
-        return CChainParams::TestNet(opts);
-    }
-    case ChainType::TESTNET4: {
-        auto opts = CChainParams::TestNetOptions{};
-        ReadTestNetArgs(args, opts);
-        return CChainParams::TestNet4(opts);
-    }
-    case ChainType::SIGNET: {
-        auto opts = CChainParams::SigNetOptions{};
-        ReadSigNetArgs(args, opts);
-        return CChainParams::SigNet(opts);
-    }
-    case ChainType::REGTEST: {
-        auto opts = CChainParams::RegTestOptions{};
-        ReadRegTestArgs(args, opts);
-        return CChainParams::RegTest(opts);
-    }
-    }
-    assert(false);
-}
-
-void SelectParams(const ChainType chain)
-{
-    SelectBaseParams(chain);
-    globalChainParams = CreateChainParams(gArgs, chain);
-}
-
 // SPECIE: install caller-built params as the global Params(), bypassing Bitcoin's genesis assertions.
 void SetGlobalChainParams(std::unique_ptr<const CChainParams> params)
 {

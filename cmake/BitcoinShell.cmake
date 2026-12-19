@@ -131,7 +131,6 @@ set(BITCOIN_SHELL_SOURCES
     node/src/bitcoin_shell/addrman.cpp
     node/src/bitcoin_shell/banman.cpp
     node/src/bitcoin_shell/net.cpp
-    node/src/bitcoin_shell/validationinterface.cpp
     node/src/bitcoin_shell/dbwrapper.cpp
     node/src/bitcoin_shell/crypto/sha512.cpp
     node/src/bitcoin_shell/crypto/hex_base.cpp
@@ -158,7 +157,6 @@ set(BITCOIN_SHELL_SOURCES
     node/src/bitcoin_shell/util/chaintype.cpp
     node/src/bitcoin_shell/chainparams.cpp
     node/src/bitcoin_shell/chainparamsbase.cpp
-    node/src/bitcoin_shell/kernel/chainparams.cpp
     node/src/bitcoin_shell/kernel/mempool_removal_reason.cpp
     node/src/bitcoin_shell/net_permissions.cpp
     node/src/bitcoin_shell/net_types.cpp
@@ -173,8 +171,6 @@ set(BITCOIN_SHELL_SOURCES
     node/src/bitcoin_shell/univalue/lib/univalue_get.cpp
     node/src/bitcoin_shell/univalue/lib/univalue_read.cpp
     node/src/bitcoin_shell/univalue/lib/univalue_write.cpp
-    node/src/bitcoin_shell/consensus/merkle.cpp
-    node/src/bitcoin_shell/primitives/block.cpp
     node/src/bitcoin_shell/primitives/transaction.cpp
     node/src/bitcoin_shell/script/script.cpp
     node/src/bitcoin_shell/script/solver.cpp
