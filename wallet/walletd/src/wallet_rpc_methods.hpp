@@ -33,6 +33,9 @@ RPCMethod getinfo();
 RPCMethod getbalance();
 RPCMethod listcoins();
 RPCMethod listmaturing();
+
+RPCMethod minetowallet();
+RPCMethod generatetoaddress();
 }
 
 #endif
