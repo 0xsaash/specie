@@ -23,6 +23,9 @@ SignedTx sign_tx(const Tx& tx,
   for (const auto& out : tx.outputs)
     if (!canonical_word(out.owner) || !canonical_word(out.salt))
       throw std::invalid_argument("sign_tx: noncanonical output owner or salt");
+  Binding binding;
+  for (const auto& in : tx.inputs)
+    binding.input_slots.push_back(in.coin.placement_slot());
   Msg dig = digest(tx);
 
   SignedTx st;
@@ -31,7 +34,6 @@ SignedTx sign_tx(const Tx& tx,
 
   if (!signer)
     throw std::runtime_error("sign_tx requires a BindOnceSigner");
-  Binding binding;
   binding.dig = dig;
   binding.request = reservation.request;
   auto& rb = binding.replay;
@@ -54,7 +56,6 @@ SignedTx sign_tx(const Tx& tx,
       throw std::runtime_error("sign_tx: unknown owner root");
     addresses.push_back(*loc);
     rb.inputs.push_back(in.coin.commitment);
-    binding.input_slots.push_back(in.coin.slot.value_or(0));
   }
   std::optional<uint32_t> sweep_change_index;
   if (allow_reserve) {

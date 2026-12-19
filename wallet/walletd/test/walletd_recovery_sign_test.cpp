@@ -4,6 +4,7 @@
 #include "bbox_harness.hpp"
 #include "recovery_terminal.hpp"
 #include "wallet_recovery_review.hpp"
+#include "wallet_scan.hpp"
 #include "wallet_vault_store.hpp"
 #include "specie/wallet/bip39.h"
 #include <atomic>
@@ -41,6 +42,19 @@ UniValue invoke(Device& d, const char* method, UniValue params) {
     throw std::runtime_error(std::string(method) + " " + err);
   return result;
 }
+// Fail a specific file before rename; the journal and the secondary coin holds use separate writes.
+struct FailReplacement {
+  explicit FailReplacement(const sfs::path& path) {
+    set_crash_hook([dir = path.parent_path(), prefix = path.filename().string() + ".tmp."](const char* point) {
+      if (std::string_view(point) != "pre_rename")
+        return;
+      for (const auto& entry : sfs::directory_iterator(dir))
+        if (entry.path().filename().string().starts_with(prefix))
+          throw std::runtime_error("injected replacement failure");
+    });
+  }
+  ~FailReplacement() { clear_crash_hook(); }
+};
 void exercise(const sfs::path& base) {
   Rpc rpc;
   Terminal tty;
@@ -122,6 +136,18 @@ void exercise(const sfs::path& base) {
       "changed fee cancels the exact reviewed batch");
   chain.rate = 0;
   Check(b.ctx.signer->size() == 0 && chain.wires.empty(), "declined or changed quote reserves nothing");
+  {
+    FailReplacement failure(b.ctx.binding_path + ".next");
+    Check(refusal([&] { prompt(b, "signrecoverysweep", first, "FIRST", check_destination); },
+                  "injected replacement failure"),
+          "a failed candidate write returns a storage error");
+  }
+  Check(!b.ctx.signer && chain.wires.empty(), "an ambiguous journal write locks the installation before broadcast");
+  if (!b.unlock())
+    throw std::runtime_error("failed to reopen after the candidate write");
+  invoke(b, "rescan", args({}));
+  Check(b.ctx.signer->size() == 0 && b.ctx.signer->recovery_use() == RecoveryUse::First,
+        "an uncommitted candidate neither holds inputs nor changes first use");
   const auto recorded = prompt(b, "signrecoverysweep", first, "FIRST", check_destination);
   const auto original_wire = chain.wires.at(0);
   const auto cursor = b.ctx.km->durable_cursor(0, 0);
@@ -157,9 +183,41 @@ void exercise(const sfs::path& base) {
             refusal([&] { invoke(reopened, "createinvoice", args({1'000'000})); }, "RECOVERY_ONLY") &&
             invoke(reopened, "getaddress", args({})).write() == address.write(),
         "the old receiving address stays readable and recovery cannot issue an invoice or address");
+  --chain.count;
+  sync_logged(reopened.ctx);
+  Check(refusal([&] { quoted(reopened, 1); }, "NODE_REGRESSED") && reopened.ctx.signer->size() == 1,
+        "a tracker caught up to a shorter ancestor cannot quote below its durable scan height");
+  ++chain.count;
+  sync_logged(reopened.ctx);
   const auto second = quoted(reopened, 1);
-  Check(prompt(reopened, "signrecoverysweep", second, "RESUME", check_destination)["status"].get_str() == "broadcast",
-        "verified local resumption signs a separate reviewed batch");
+  Check(
+      refusal(
+          [&] { prompt(reopened, "signrecoverysweep", second, "RESUME", [&](const std::string&) { --chain.count; }); },
+          "NODE_REGRESSED") &&
+          reopened.ctx.signer->size() == 1 && chain.wires.size() == 2,
+      "a tip regression during terminal confirmation prevents the reservation");
+  ++chain.count;
+  const auto holds = reopened.ctx.used_coins;
+  UniValue saved;
+  {
+    FailReplacement failure(reopened.ctx.used_path);
+    saved = prompt(reopened, "signrecoverysweep", second, "RESUME", check_destination);
+  }
+  Check(saved["status"].get_str() == "recorded" && saved["txid"].get_str().size() == 96 && !reopened.ctx.signer &&
+            holds == reopened.ctx.used_coins && chain.wires.size() == 2,
+        "a failed secondary write returns the committed txid, preserves live holds and sends nothing");
+  if (!reopened.unlock())
+    throw std::runtime_error("failed to reopen after the hold write");
+  invoke(reopened, "rescan", args({}));
+  Check(invoke(reopened, "signrecoverysweep", second).write() == saved.write() && reopened.ctx.signer->size() == 2 &&
+            reopened.ctx.signer->recovery_use() == RecoveryUse::Resume,
+        "retrying a recorded batch returns its original receipt and consumes no leaf");
+  const auto retry = invoke(reopened, "rebroadcast", args({saved["txid"]}));
+  Check(retry.size() == 1 && retry[0]["status"].get_str() == "resent", "the recorded batch is replayable");
+
+  auto floors = reopened.ctx.highwater;
+  floors.raise(0, 1, DISASTER_LEAF_BEGIN - 1);
+  checkpoint_highwater(reopened.ctx, floors);
   const auto stage = invoke(reopened, "stagehandoff", args({receiver["destination_id"], receiver["receiver_request"]}));
   const auto retire = args({PASS, receiver["destination_id"], receiver["receiver_request"], stage["transfer_id"]});
   const auto delivery = invoke(reopened, "retirehandoff", retire);
@@ -169,9 +227,14 @@ void exercise(const sfs::path& base) {
   Check(invoke(reopened, "retirehandoff", retire).write() == delivery.write(),
         "retirement redelivers the identical recovery package");
   const auto activation = args({PASS, delivery});
+  WTx ordinary_spend;
+  ordinary_spend.inputs.push_back({{}, km.generate(1), uint32_t(DISASTER_LEAF_BEGIN - 2), {}});
+  chain.credit.txs.push_back(ordinary_spend);
   invoke(c, "activatehandoff", activation);
   if (!c.unlock())
     throw std::runtime_error("could not reopen the activated recovery receiver");
+  Check(c.ctx.km->durable_cursor(0, 1) == 0 && c.ctx.highwater.high_water_for(0, 1) == 0,
+        "a recovery-only handoff does not materialize transferred or observed ordinary cursors");
   invoke(c, "rescan", args({}));
   Check(c.ctx.signer->recovery_use() == RecoveryUse::Resume && !c.ctx.installation_device->primary &&
             c.ctx.signer->size() == 2 && c.ctx.ranges.empty() && !c.pay(error),
@@ -199,6 +262,34 @@ void exercise(const sfs::path& base) {
         "an unexplained disaster index on another account address prevents a fresh draw");
   Check(c.ctx.signer->size() == 3 && c.ctx.signer->recovery_use() == RecoveryUse::Unverified,
         "mempool evidence is durably excluded");
+  chain.pending.clear();
+  const auto head = c.ctx.installation_device->recovery_head;
+  const auto leaves = c.ctx.signer->recovery_records_for(0, 1).leaves;
+  uint32_t index = 0;
+  while (leaves.test(index))
+    ++index;
+  c.lock();
+  *observed.inputs[0].leaf_index = DISASTER_LEAF_BEGIN + index;
+  WBlock disconnected;
+  disconnected.height = chain.count;
+  disconnected.txs = {observed};
+  c.tracker.process_block(disconnected);
+  c.tracker.disconnect_block(disconnected.height);
+  if (!c.unlock())
+    throw std::runtime_error("could not reopen with a locked-time observation");
+  Check(c.ctx.signer->recovery_records_for(0, 1).leaves.test(index),
+        "unlock persists an observed leaf even after its block was disconnected while locked");
+
+  c.lock();
+  Check(sfs::remove(head), "removed the activated receiver's recovery head");
+  if (!c.unlock())
+    throw std::runtime_error("could not reopen the surviving bindings for replay");
+  Check(c.ctx.signer->recovery_use() == RecoveryUse::Unverified &&
+            c.ctx.signer->recovery_records_for(0, 1).leaves.test(index),
+        "a missing head retains the durable leaf evidence and cannot authorize fresh signing");
+  const auto passive = invoke(c, "rebroadcast", args({recorded["txid"]}));
+  Check(passive.size() == 1 && passive[0]["status"].get_str() == "resent" && chain.wires.back() == original_wire,
+        "the activated receiver can still replay the exact recorded transaction without a head");
 }
 }
 int main() {

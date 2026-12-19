@@ -35,7 +35,7 @@ RPCMethod signrecoverysweep() {
       [](const RPCMethod&, const JSONRPCRequest& req) {
         RpcTrace trace(req);
         auto& w = EnsureWalletContext(req.context);
-        require_unlocked(w);
+        require_keys(w);
         auto* signer = w.signer.get();
         const auto source = req.params[0].get_str(), destination = req.params[1].get_str();
         const auto& id = req.params[2];
@@ -60,25 +60,26 @@ RPCMethod signrecoverysweep() {
           result.pushKV("quote_id", normalized);
           return result;
         };
-        if (const auto saved = signer->find_request(request)) {
-          const auto records = signer->recovery_records_for(address->first, address->second);
-          const bool matches = std::any_of(records.bindings.begin(), records.bindings.end(), [&](const auto& entry) {
-            return entry.second == *saved &&
-                   signer->permits_replay({address->first, address->second, entry.first}, saved->replay);
-          });
-          if (!matches)
-            throw JSONRPCError(RPC_WALLET_ERROR,
-                               "RECOVERY_BATCH_CONFLICT: the recorded request does not match this evacuation");
-          return receipt("recorded", saved->dig);
-        }
-        const auto console = w.recovery_console;
-        if (!console)
-          throw JSONRPCError(
-              RPC_WALLET_ERROR,
-              "RECOVERY_CONSOLE_REQUIRED: start walletd on the operator's terminal with --recovery-console");
-        if (!w.digest || !w.serialize_signed)
-          throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_BATCH_UNAVAILABLE: transaction services are unavailable");
+        bool signing_started = false;
         try {
+          if (const auto saved = signer->find_request(request)) {
+            const auto records = signer->recovery_records_for(address->first, address->second);
+            const bool matches = std::any_of(records.bindings.begin(), records.bindings.end(), [&](const auto& entry) {
+              return entry.second == *saved &&
+                     signer->permits_replay({address->first, address->second, entry.first}, saved->replay);
+            });
+            if (!matches)
+              throw JSONRPCError(RPC_WALLET_ERROR,
+                                 "RECOVERY_BATCH_CONFLICT: the recorded request does not match this evacuation");
+            return receipt("recorded", saved->dig);
+          }
+          const auto console = w.recovery_console;
+          if (!console)
+            throw JSONRPCError(
+                RPC_WALLET_ERROR,
+                "RECOVERY_CONSOLE_REQUIRED: start walletd on the operator's terminal with --recovery-console");
+          if (!w.digest || !w.serialize_signed)
+            throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_BATCH_UNAVAILABLE: transaction services are unavailable");
           Tx tx;
           const auto quote = current_recovery_quote(w, source, destination, id, &tx);
           const auto use = signer->recovery_use();
@@ -92,6 +93,7 @@ RPCMethod signrecoverysweep() {
           if (w.signer.get() != signer)
             throw std::runtime_error("RECOVERY_REVIEW_CANCELLED: the wallet session ended");
           current_recovery_quote(w, source, destination, id);
+          signing_started = true;
           const auto spend = PreparedSpend::recovery(w, tx, tip, std::move(*approval));
           try {
             if (spend.broadcast())
@@ -101,6 +103,17 @@ RPCMethod signrecoverysweep() {
           }
           return receipt("recorded", spend.txid());
         } catch (const std::exception& e) {
+          if (w.signer.get() == signer) {
+            if (signer->needs_reopen()) {
+              wallet_lock(w);
+            } else if (signing_started) {
+              if (const auto saved = signer->find_request(request)) {
+                // A failed secondary write can already have renamed its file. Reload before further use.
+                wallet_lock(w);
+                return receipt("recorded", saved->dig);
+              }
+            }
+          }
           throw JSONRPCError(RPC_WALLET_ERROR, e.what());
         }
       }};

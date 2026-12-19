@@ -230,6 +230,7 @@ int main() {
   OwnerRoot recipient{};
   recipient[0] = 0x99;
   Coin coin;
+  coin.slot = cli.get_block(1 + MATURITY).matured_slots.at(0);
   coin.commitment = C;
   coin.amount = EMISSION;
   coin.owner = mine;
@@ -270,6 +271,7 @@ int main() {
   specie::tx::Word cw3{};
   specie::tx::Commitment(EMISSION, toW(mine2), cb_salt3, cw3);
   Coin coin3;
+  coin3.slot = cli.get_block(h3 + MATURITY).matured_slots.at(0);
   coin3.commitment = toH(cw3);
   coin3.amount = EMISSION;
   coin3.owner = mine2;

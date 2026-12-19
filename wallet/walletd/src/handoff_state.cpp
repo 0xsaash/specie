@@ -81,7 +81,7 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
   auto& floors = state.floors.hw;
   for (const auto& [path, binding] : journal.bindings) {
     auto& floor = floors[{path.change, path.index}];
-    if (!state.recovery_destination || path.leaf < DISASTER_LEAF_BEGIN)
+    if (!state.recovery_destination)
       floor = std::max(floor, uint64_t(path.leaf) + 1);
   }
   for (const auto& [address, leaves] : journal.recovery_leaves)
@@ -97,11 +97,11 @@ HandoffAccountState collect_handoff_state(const WalletContext& w,
       if (w.tracker->has_unindexed_spend(owner))
         throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: a confirmed spend has no valid leaf index");
       auto& floor = floors[{change, index}];
-      floor = std::max(
-          {floor,
-           w.km->durable_cursor(change, index),
-           w.tracker->observed_leaf_floor(owner,
-                                          {{0, state.recovery_destination ? DISASTER_LEAF_BEGIN : LEAF_CAPACITY}})});
+      if (state.recovery_destination)
+        floor = 0;
+      else
+        floor = std::max(
+            {floor, w.km->durable_cursor(change, index), w.tracker->observed_leaf_floor(owner, {{0, LEAF_CAPACITY}})});
       if (const auto observed = w.tracker->observed_recovery_leaves(owner))
         journal.recovery_leaves[{change, index}] |= *observed;
     }

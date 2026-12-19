@@ -50,6 +50,11 @@ OwnerRoot destination_of(const InstallationRecord& record) {
 fs::path installation::recovery_head_path(const fs::path& directory, const std::string& id) {
   return directory / ("recovery-" + id + ".head");
 }
+fs::path installation::existing_recovery_head(const fs::path& directory, const std::string& id) {
+  const auto head = recovery_head_path(directory, id);
+  return fs::symlink_status(head).type() == fs::file_type::not_found ? fs::path{} : head;
+}
+
 void installation::initialize_recovery_head(const fs::path& directory,
                                             const std::string& id,
                                             const Bip39Seed& seed,
@@ -161,10 +166,6 @@ SigningIdentity open_disaster_recovery(const fs::path& directory,
   const auto id = hex_id(expected.data() + expected.size() - id_size, id_size);
   auto lease = std::make_shared<SigningLease>(record.path, false);
   lease->observe_recovery_account(record, account);
-  auto head = recovery_head_path(directory, id);
-  // A pre-signing installation or a lost head can still inspect evidence and replay existing records.
-  if (fs::symlink_status(head).type() == fs::file_type::not_found)
-    head.clear();
-  return {id, false, false, {}, std::move(lease), destination, head};
+  return {id, false, false, {}, std::move(lease), destination, existing_recovery_head(directory, id)};
 }
 }

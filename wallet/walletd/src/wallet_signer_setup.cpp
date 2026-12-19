@@ -33,6 +33,18 @@ static bool backup_needs_refresh(const WalletContext& w, const VaultReplicas& re
          own.ranges.size() != w.ranges.size();
 }
 
+static void adopt_tracker_observations(WalletContext& w) {
+  if (!w.tracker)
+    return;
+  HighWater next = w.highwater;
+  RecoveryLeafMap observed;
+  const bool raised = collect_observed_leaves(w, *w.tracker, next, observed);
+  if (!observed.empty())
+    w.signer->adopt_bindings({}, observed);
+  if (raised)
+    checkpoint_highwater(w, std::move(next));
+}
+
 void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants) {
   if (!w.km_store)
     return;
@@ -84,6 +96,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     w.device_id = w.installation_device->id;
     if (!w.km->has_root(initial_receive_index))
       w.km->generate(initial_receive_index);
+    adopt_tracker_observations(w);
     return;
   }
   if (w.vault_path.empty() && !w.keys_dir.empty())
@@ -195,15 +208,7 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
         return whole_tree_claim(r, w.device_id);
       }))
     throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded device grants require enrolment");
-  HighWater next = w.highwater;
-  if (w.tracker) {
-    RecoveryLeafMap observed;
-    const bool raised = collect_observed_leaves(w, *w.tracker, next, observed);
-    if (!observed.empty())
-      w.signer->adopt_bindings({}, observed);
-    if (raised)
-      checkpoint_highwater(w, std::move(next));
-  }
+  adopt_tracker_observations(w);
   if (backup_needs_refresh(w, replicas))
     autosave_vault(w, false, true);
   if (save_device_id) {

@@ -195,7 +195,7 @@ int main() {
     b.height = 5;
     WTx t;
     t.coinbase = false;
-    t.outputs = {{50'000'000, R, mksalt(0x01)}};
+    t.outputs = {{50'000'000, R, mksalt(0x01), 0}};
     b.txs = {t};
     tracker.process_block(b);
   }

@@ -242,7 +242,7 @@ SigningIdentity register_wallet_device(const fs::path& directory,
       const auto id = hex_id(&*primary, id_size);
       auto lease = std::make_shared<SigningLease>(record.path, false);
       lease->observe_recovery_account(record, account);
-      return {id, false, false, {}, std::move(lease), to, recovery_head_path(directory, id)};
+      return {id, false, false, {}, std::move(lease), to, existing_recovery_head(directory, id)};
     }
   }
   const bool unclaimed = record.data[1] == Unclaimed;

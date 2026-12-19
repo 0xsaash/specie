@@ -64,9 +64,10 @@ UniValue current_recovery_quote(WalletContext& w,
   if (w.signer->recovery_destination() && w.chain->node_prune_height() > 0)
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_SCAN_REQUIRED: use a synced node with full block history");
   const auto count = w.chain->get_block_count();
-  if (!count || w.tracker->last_scanned() < 0 || uint64_t(w.tracker->last_scanned()) != count - 1)
+  const auto tip = count ? count - 1 : 0;
+  require_wallet_tip_floor(w, tip);
+  if (!count || w.tracker->last_scanned() < 0 || uint64_t(w.tracker->last_scanned()) != tip)
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_SCAN_REQUIRED: the wallet has not scanned the node tip");
-  const auto tip = count - 1;
   bool missing_index = w.tracker->has_unindexed_spend(*owner);
   const auto records = w.signer->recovery_records_for(path->first, path->second);
   auto bits = w.tracker->observed_recovery_leaves(*owner).value_or(RecoveryLeafSet{});

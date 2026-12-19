@@ -145,7 +145,7 @@ int main() {
     WBlock b;
     b.height = 5;
     WTx t;
-    t.outputs = {{50'000'000, R, mksalt(1)}};
+    t.outputs = {{50'000'000, R, mksalt(1), 0}};
     b.txs = {t};
     tracker.process_block(b);
   }

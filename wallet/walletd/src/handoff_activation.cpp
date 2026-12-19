@@ -36,10 +36,23 @@ void require_empty_handoff_receiver(const WalletContext& w) {
 }
 
 namespace {
-void require_synced_chain(const WalletContext& w) {
-  if (!w.chain || !w.chain->node_network_synced() || !w.chain->get_block_count() || w.chain->node_prune_height() > 0)
+uint64_t require_synced_chain(const WalletContext& w) {
+  const auto count = w.chain ? w.chain->get_block_count() : 0;
+  if (!count || !w.chain->node_network_synced() || w.chain->node_prune_height() > 0)
     throw std::runtime_error("HANDOFF_CHAIN_UNAVAILABLE: activation requires a synced node with full block history");
   require_wallet_network(w);
+  return count - 1;
+}
+
+void require_checkpoint_height(const HighWater& floors, uint64_t tip) {
+  if (tip < floors.last_scanned_height)
+    throw std::runtime_error("HANDOFF_CHAIN_BEHIND: wait for the node to reach the transferred checkpoint");
+}
+
+void require_checkpoint_hash(const HighWater& floors, const std::optional<Hash>& hash) {
+  if ((floors.last_scanned_height != 0 || floors.last_scanned_hash != Hash{}) && hash != floors.last_scanned_hash)
+    throw std::runtime_error("NODE_FORKED: the receiving chain differs from the transferred checkpoint at height " +
+                             std::to_string(floors.last_scanned_height));
 }
 
 void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& state) {
@@ -47,45 +60,60 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
       w.invoices_path.empty() || w.pending_dir.empty() || w.origin_fresh_path.empty())
     throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: a locked receiver with local signing storage is required");
   const auto vault = receiver_vault_path(w);
-  require_synced_chain(w);
+  const auto tip = require_synced_chain(w);
   const auto transferred_coverage =
       state.recovery_started ? std::optional{recovery_coverage(state.journal.recovery_leaves, state.journal.bindings)}
                              : std::nullopt;
   auto& floors = state.floors;
-  const ScanRecoveryView view(*w.chain, floors.last_scanned_height);
-  if (view.tip_height() < floors.last_scanned_height)
-    throw std::runtime_error("HANDOFF_CHAIN_BEHIND: wait for the node to reach the transferred checkpoint");
-  if ((floors.last_scanned_height != 0 || floors.last_scanned_hash != Hash{}) &&
-      view.checkpoint_hash() != floors.last_scanned_hash)
-    throw std::runtime_error("NODE_FORKED: the receiving chain differs from the transferred checkpoint at height " +
-                             std::to_string(floors.last_scanned_height));
+  std::optional<ScanRecoveryView> snapshot;
+  auto scan = [&] {
+    snapshot.emplace(*w.chain, floors.last_scanned_height);
+    require_checkpoint_height(floors, snapshot->tip_height());
+    require_checkpoint_hash(floors, snapshot->checkpoint_hash());
+  };
+  if (state.recovery_destination) {
+    require_checkpoint_height(floors, tip);
+    require_checkpoint_hash(floors, w.chain->get_block_hash(floors.last_scanned_height));
+  } else {
+    scan();
+  }
   auto km = KeyManager::open(w.keys_dir, seed, w.account);
   km.mlock_seed();
+  if (state.recovery_destination) {
+    // Checking all transferred roots can span several blocks. Pin the scan tip after this work.
+    km.adopt_handoff_addresses(state.roots, state.active_receive, state.active_change);
+    scan();
+  }
+  const auto& view = *snapshot;
   const auto seed_for = [&](const Path& p) { return km.derive_path_seed(p.change, p.index); };
-  if (auto previous = highwater_load(w.highwater_path, seed_for))
+  if (auto previous = highwater_load(w.highwater_path, seed_for); previous && !state.recovery_destination)
     for (const auto& [address, floor] : previous->hw)
       floors.raise(address.first, address.second, floor);
   for (uint32_t branch : {0u, 1u}) {
     for (const auto& [index, owner] : state.roots[branch]) {
       if (!floors.hw.contains({branch, index}) || view.spent_without_leaf_index(owner))
         throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: cannot establish the cursor floor for an address");
-      if (auto leaf = view.highest_leaf_used(owner);
-          leaf && (!state.recovery_destination || *leaf < DISASTER_LEAF_BEGIN))
-        floors.raise(branch, index, *leaf + 1);
+      if (!state.recovery_destination) {
+        if (auto leaf = view.highest_leaf_used(owner))
+          floors.raise(branch, index, *leaf + 1);
+      }
       for (auto leaf : view.recovery_leaves(owner))
         state.journal.recovery_leaves[{branch, index}].set(leaf - DISASTER_LEAF_BEGIN);
     }
   }
-  for (const auto& [address, floor] : floors.hw) {
+  for (auto& [address, floor] : floors.hw) {
     if (address.first > 1 || !state.roots[address.first].contains(address.second) || floor > LEAF_CAPACITY)
       throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: invalid transferred address floor");
-    if (floor)
+    if (state.recovery_destination)
+      floor = 0;
+    else if (floor)
       km.apply_leaf_fence(address.first, address.second, floor);
   }
   floors.last_scanned_height = view.tip_height();
   floors.last_scanned_hash = view.tip_hash();
   highwater_store(w.highwater_path, floors, seed_for);
-  km.adopt_handoff_addresses(state.roots, state.active_receive, state.active_change);
+  if (!state.recovery_destination)
+    km.adopt_handoff_addresses(state.roots, state.active_receive, state.active_change);
   const auto head = state.recovery_destination
                         ? installation::recovery_head_path(w.signing_installation(), state.destination)
                         : fs::path{};
@@ -141,9 +169,7 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
     persist_origin_fresh(local, false);
   }
   sync_directory(fs::absolute(vault).parent_path().string());
-  require_synced_chain(w);
-  if (w.chain->get_block_count() - 1 != view.tip_height() ||
-      w.chain->get_block_hash(view.tip_height()) != view.tip_hash())
+  if (require_synced_chain(w) != view.tip_height() || w.chain->get_block_hash(view.tip_height()) != view.tip_hash())
     throw std::runtime_error("HANDOFF_CHAIN_CHANGED: retry activation against the current tip");
 }
 }

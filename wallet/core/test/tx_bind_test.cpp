@@ -46,6 +46,7 @@ OwnerRoot mkowner(uint8_t b) {
 }
 Coin mkcoin(uint64_t amount, uint8_t id, const OwnerRoot& owner) {
   Coin c;
+  c.slot = id;
   c.amount = amount;
   c.commitment[0] = id;
   c.owner = owner;
@@ -81,7 +82,17 @@ int main() {
     }
     CHECK(refused && signer.size() == 0);
   }
+  tx.inputs.front().coin.slot.reset();
+  bool missing_slot = false;
+  try {
+    sign_tx(tx, km, mock::digest_tx, &signer);
+  } catch (const std::invalid_argument& e) {
+    missing_slot = std::string_view(e.what()).starts_with("INPUT_SLOT_REQUIRED");
+  }
+  CHECK(missing_slot && signer.size() == 0 && km.durable_cursor(0, 0) == 0);
+  tx.inputs.front().coin.slot = 0;
   SignedTx st = sign_tx(tx, km, mock::digest_tx, &signer);
+  CHECK(signer.bindings().at(p00).input_slots == std::vector<uint32_t>{0});
   CHECK(st.sigs.size() == 1);
   CHECK_MSG(signer.is_bound(p00).has_value() && *signer.is_bound(p00) == st.txid, "v1 sign binds the key to dig(tx)");
 

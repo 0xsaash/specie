@@ -195,6 +195,12 @@ int main() {
   chain.funding.height = 5;
   chain.funding.txs = {credit};
   std::string err;
+  chain.funding.txs.front().outputs.front().slot.reset();
+  Check(!source.pay(err) && err.find("INPUT_SLOT_REQUIRED") != std::string::npos && source.ctx.signer->size() == 0 &&
+            chain.last_wire.empty() && source.ctx.used_coins.empty() && source.ctx.km->durable_cursor(0, 0) == 0,
+        "an ordinary payment refuses an unplaced input before reserving or broadcasting");
+  chain.funding.txs.front().outputs.front().slot = 0;
+  source.tracker.rewind_scan();
   if (!source.pay(err) || chain.last_wire.empty()) {
     Check(false, "make the original payment: " + err);
     return 1;

@@ -56,12 +56,12 @@ void check_journal(const fs::path& dir) {
   const auto seed_for = [&](const Path& p) { return km.derive_path_seed(p.change, p.index); };
   OwnerRoot dest{};
   dest[0] = 43;
-  auto batch = [&](uint32_t slot) {
+  auto batch = [&](uint32_t slot, uint64_t amount = 2'000'000) {
     Coin coin;
     coin.slot = slot;
     coin.owner = owner;
     coin.salt[0] = uint8_t(slot);
-    coin.amount = 2'000'000;
+    coin.amount = amount;
     CHECK(specie_commit(coin.amount, owner.data(), coin.salt.data(), coin.commitment.data()) == SPECIE_SIG_VALID);
     Tx tx;
     tx.inputs.push_back({coin});
@@ -79,6 +79,12 @@ void check_journal(const fs::path& dir) {
                               [](auto, auto, const auto&) {});
     return signer;
   };
+  const auto relative = fs::path("recovery-head-" + std::to_string(getpid()));
+  RecoveryJournal::initialize(relative, dest, seed_for);
+  RecoveryJournal::initialize(relative, dest, seed_for);
+  RecoveryJournal(relative, dest, seed_for).reconcile((dir / "empty").string());
+  fs::remove(relative);
+  fs::remove(relative.string() + ".lock");
   RecoveryJournal::initialize(head, dest, seed_for);
   auto signer = open();
   CHECK(signer->recovery_use() == RecoveryUse::First);
@@ -97,6 +103,9 @@ void check_journal(const fs::path& dir) {
   CHECK(refuses([&] { sign(changed, TestOperator::approve(*signer, RecoveryUse::First, changed, 2)); },
                 "RECOVERY_OUTPUT_INVALID"));
   CHECK(signer->size() == 0 && !fs::exists(store));
+  const auto overflow = batch(35, uint64_t(A_MAX) / 2 + 1);
+  CHECK(refuses([&] { sign(overflow, TestOperator::approve(*signer, RecoveryUse::First, overflow, 8)); },
+                "RECOVERY_OUTPUT_INVALID"));
   auto stale = open();
   auto signed_tx = sign(first, TestOperator::approve(*signer, RecoveryUse::First, first, 3));
   auto journal = signer->journal_snapshot();
@@ -115,8 +124,23 @@ void check_journal(const fs::path& dir) {
 
   highest_rank = false;
   const auto second = batch(12);
-  const auto lower_tx = sign(second, TestOperator::approve(*signer, RecoveryUse::Resume, second, 5));
+  set_crash_hook([](const char* point) {
+    if (std::string_view(point) == "pre_rename")
+      throw std::runtime_error("reservation write failed");
+  });
+  CHECK(refuses([&] { sign(second, TestOperator::approve(*signer, RecoveryUse::Resume, second, 5)); },
+                "reservation write failed"));
+  clear_crash_hook();
   const Path lower{0, 0, 49152};
+  CHECK(signer->needs_reopen() && signer->size() == 1 && !signer->is_bound(lower));
+  RecoveryLeafMap observation;
+  observation[{0, 0}].set(1);
+  CHECK(refuses([&] { signer->adopt_bindings({}, observation); }, "signer storage write failed"));
+  CHECK(refuses([&] { signer->checkpoint_journal(); }, "signer storage write failed"));
+  CHECK(refuses([&] { signer->resign(path); }, "signer storage write failed"));
+  signer = open();
+  CHECK(signer->recovery_use() == RecoveryUse::Resume && signer->recovery_records_for(0, 0).leaves.count() == 1);
+  const auto lower_tx = sign(second, TestOperator::approve(*signer, RecoveryUse::Resume, second, 5));
   CHECK(signer->is_bound(lower) == mock::digest_tx(second));
   verify_signed_leaf(owner, lower_tx.txid, lower.leaf, lower_tx.sigs.front(), lower_tx.sigs.front().size());
 
@@ -138,12 +162,26 @@ void check_journal(const fs::path& dir) {
 
   const auto current = dir / "intact";
   fs::copy_file(store, current);
+  // A portable replay uses only its recorded binding. A stale store invalidates even a verified cache hit.
+  BindOnceSigner portable(seed_for, store, dest, head);
+  CHECK(portable.resign(lower) == lower_tx.sigs.front());
   fs::copy_file(after_first, store, fs::copy_options::overwrite_existing);
+  CHECK(refuses([&] { signer->resign(lower); }, "RECOVERY_JOURNAL_UNVERIFIED"));
+  CHECK(refuses([&] { portable.resign(path); }, "RECOVERY_JOURNAL_UNVERIFIED"));
   CHECK(refuses([&] { open(); }, "RECOVERY_JOURNAL_UNVERIFIED"));
   fs::remove(store);
   CHECK(refuses([&] { open(); }, "RECOVERY_JOURNAL_UNVERIFIED"));
   fs::copy_file(current, store);
   signer = open();
+  set_crash_hook([](const char* point) {
+    if (std::string_view(point) == "pre_rename")
+      throw std::runtime_error("freeze write failed");
+  });
+  CHECK(refuses([&] { signer->freeze_conflicts({1}, {}); }, "freeze write failed"));
+  clear_crash_hook();
+  CHECK(refuses([&] { signer->resign(path); }, "signer freeze write is pending"));
+  signer->freeze_conflicts({1}, {});
+  CHECK(signer->resign(path) == signed_tx.sigs.front());
   RecoveryLeafMap passive;
   const auto unknown = sample_recovery_leaf(signer->recovery_records_for(0, 0).leaves);
   passive[{0, 0}].set(unknown - DISASTER_LEAF_BEGIN);

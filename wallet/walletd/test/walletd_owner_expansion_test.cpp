@@ -214,7 +214,7 @@ int main() {
     WTx t;
     t.coinbase = false;
     for (int i = 0; i < N; ++i)
-      t.outputs.push_back({50'000'000, R, mksalt(uint8_t(1 + i))});
+      t.outputs.push_back({50'000'000, R, mksalt(uint8_t(1 + i)), uint32_t(i)});
     b.txs = {t};
     tracker.process_block(b);
   }

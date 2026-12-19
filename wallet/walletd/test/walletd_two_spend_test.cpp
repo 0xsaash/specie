@@ -204,7 +204,7 @@ int main() {
     b.height = height;
     WTx t;
     t.coinbase = false;
-    t.outputs = {{50'000'000, R, mksalt(salt_tag)}};
+    t.outputs = {{50'000'000, R, mksalt(salt_tag), salt_tag}};
     b.txs = {t};
     tracker.process_block(b);
   };

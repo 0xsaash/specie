@@ -373,7 +373,13 @@ SigningJournalSnapshot decode_signing_journal(std::span<const uint8_t> body) {
   return journal;
 }
 
-void BindOnceSigner::persist(std::optional<RecoveryHash> new_coverage) const {
+void BindOnceSigner::persist() const {
+  persist_records(map_, recovery_leaves_, std::nullopt);
+}
+
+void BindOnceSigner::persist_records(const std::map<Path, Binding>& bindings,
+                                     const RecoveryLeafMap& leaves,
+                                     std::optional<RecoveryHash> new_coverage) const {
   if (store_path_.empty())
     return;
   std::vector<uint8_t> header(MAGIC, MAGIC + sizeof(MAGIC));
@@ -381,7 +387,7 @@ void BindOnceSigner::persist(std::optional<RecoveryHash> new_coverage) const {
   header.insert(header.end(), fp.begin(), fp.end());
   std::vector<uint8_t> v;
   ScopeWipe wipe(v);
-  append_journal(v, map_, freezes_, recovery_leaves_);
+  append_journal(v, bindings, freezes_, leaves);
   const auto sealed = wallet_seal(v, seed_for_, header);
   header.insert(header.end(), sealed.begin(), sealed.end());
   wallet_mac_append(header, seed_for_);

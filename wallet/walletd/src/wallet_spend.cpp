@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // Freeze each signed input and complete the required vault save before releasing the transaction.
 #include "wallet_spend.hpp"
+#include "wallet_scan.hpp"
 
 #include "wallet_rpc.hpp"
 #include "wallet_replay.hpp"
@@ -39,14 +40,7 @@ void require_sign_freshness(WalletContext& w, uint64_t tip) {
                        "refusing to sign until it catches up so the anti-rollback chain floor is complete. Read-only "
                        "RPCs remain available.");
   require_wallet_network(w);
-  if (w.highwater.last_scanned_height > tip)
-    throw JSONRPCError(RPC_WALLET_ERROR,
-                       "NODE_REGRESSED: the node tip (" + std::to_string(tip) +
-                           ") is below the height the wallet already "
-                           "scanned (" +
-                           std::to_string(w.highwater.last_scanned_height) +
-                           ") — the node rolled back. Refusing "
-                           "to sign until it re-syncs past that height (never signing against a shorter chain).");
+  require_wallet_tip_floor(w, tip);
   if (w.chain_check_pending)
     throw JSONRPCError(
         RPC_WALLET_ERROR,
@@ -85,8 +79,11 @@ void require_sign_freshness(WalletContext& w, uint64_t tip) {
 
 void guard_complete_inputs(const WalletContext& w, const Tx& tx) {
   std::map<Hash, size_t> counts;
-  for (const auto& in : tx.inputs)
+  for (const auto& in : tx.inputs) {
+    if (!in.coin.slot)
+      throw JSONRPCError(RPC_WALLET_ERROR, "INPUT_SLOT_REQUIRED: the wallet has no confirmed placement for this input");
     ++counts[in.coin.commitment];
+  }
   for (const auto& [commitment, count] : counts) {
     if (w.tracker->live_count(commitment) != count)
       throw JSONRPCError(RPC_WALLET_ERROR, "TWIN_GROUP_INCOMPLETE: all live instances must be spent together.");
@@ -175,13 +172,16 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
 }
 
 PreparedSpend PreparedSpend::recovery(WalletContext& w, const Tx& tx, uint64_t tip, RecoveryApproval&& approval) {
+  require_wallet_tip_floor(w, tip);
   guard_inputs_unused(w, tx);
   guard_inputs_no_pending_spend(w, tx);
   guard_output_collisions(w, tx);
   auto signed_tx = w.signer->sign_recovery_leaf(tx, *w.km, w.digest, tip, std::move(approval));
+  auto updated = w.used_coins;
   for (const auto& input : tx.inputs)
-    w.used_coins.insert(input.coin.commitment);
-  persist_used(w);
+    updated.insert(input.coin.commitment);
+  persist_used(w, updated);
+  w.used_coins.swap(updated);
   return PreparedSpend(w, std::move(signed_tx));
 }
 

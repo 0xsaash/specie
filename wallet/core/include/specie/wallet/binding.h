@@ -211,12 +211,17 @@ public:
   // Returns the stored replay blob of a bound path, or nullopt.
   std::optional<ReplayBlob> replay_of(const Path& p) const;
 
-  // Merges vault bindings by set union, keeping existing paths; returns the number added.
+  bool needs_reopen() const {
+    std::lock_guard lock(mu_);
+    return storage_failed_;
+  }
   // Persist the complete journal, including an empty one, before admitting a handoff receiver.
   void checkpoint_journal() const {
     std::lock_guard<std::recursive_mutex> lk(mu_);
+    require_reconciled_recovery();
     persist();
   }
+  // Merges vault bindings by set union, keeping existing paths; returns the number added.
   size_t adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed = {});
   RecoveryLeafMap recovery_leaves() const;
   AddressRecoveryRecords recovery_records_for(uint32_t change, uint32_t index) const;
@@ -263,7 +268,14 @@ private:
   RecoveryLeafMap recovery_leaves_;
   bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
-  void persist(std::optional<RecoveryHash> new_coverage = std::nullopt) const;
+  void persist() const;
+  void persist_records(const std::map<Path, Binding>& bindings,
+                       const RecoveryLeafMap& leaves,
+                       std::optional<RecoveryHash> coverage) const;
+  void require_reconciled_recovery() const;
+  const std::vector<uint8_t>* checked_cached_signature(const Path& path,
+                                                       const Msg& digest,
+                                                       const OwnerRoot& owner) const;
   std::unique_ptr<RecoveryJournal> recovery_journal_;
   const RecoveryBackend recovery_backend_;
   std::vector<uint8_t> sign_bound_recovery(const Path& path) const;

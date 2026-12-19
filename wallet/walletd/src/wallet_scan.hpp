@@ -25,6 +25,7 @@ bool collect_observed_leaves(const WalletContext& w,
                              wallet::HighWater& next,
                              wallet::RecoveryLeafMap& observed);
 void checkpoint_highwater(WalletContext& w, wallet::HighWater next);
+void require_wallet_tip_floor(const WalletContext& w, uint64_t tip);
 
 // Rebuild the unlocked wallet's chain view. A restore verifies and commits the recovery fence.
 wallet::RecoveryResult scan_wallet(WalletContext& w, bool is_restore);

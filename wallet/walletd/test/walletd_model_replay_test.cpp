@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
       b.height = height;
       for (uint8_t i = 0; i < 12; ++i) {
         WTx t;
-        t.outputs = {{50'000'000, *R, mksalt(uint8_t(tag0 + i))}};
+        t.outputs = {{50'000'000, *R, mksalt(uint8_t(tag0 + i)), uint32_t(tag0 + i)}};
         b.txs.push_back(t);
       }
       ins.dev->tracker.watch_owner(*R);

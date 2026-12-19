@@ -30,6 +30,7 @@ enum Bootstrap : uint8_t {
 constexpr size_t identity_header = 2 + 2 * id_size;
 constexpr size_t retirement_tail = 32 + 64;
 
+fs::path existing_recovery_head(const fs::path& directory, const std::string& id);
 fs::path recovery_head_path(const fs::path& directory, const std::string& id);
 void initialize_recovery_head(const fs::path& directory,
                               const std::string& id,

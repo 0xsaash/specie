@@ -25,6 +25,7 @@ static bool try_spend(const std::filesystem::path& dir, Spend spend, uint32_t le
   Tx tx;
   for (uint32_t index = spend == Spend::Explicit ? 1 : 0; index <= 1; ++index) {
     Coin coin;
+    coin.slot = index;
     coin.owner = km.generate(index);
     coin.amount = 1000;
     coin.commitment.front() = uint8_t(index + 1);
@@ -67,6 +68,7 @@ static void check_recovery_only(const std::filesystem::path& dir) {
   destination[0] = 8;
   BindOnceSigner signer([&](const Path& p) { return km.derive_path_seed(p.change, p.index); }, "", destination);
   Coin coin;
+  coin.slot = 0;
   coin.owner = km.generate(0);
   coin.amount = 1000;
   Tx tx;

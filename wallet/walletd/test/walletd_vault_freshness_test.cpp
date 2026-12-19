@@ -184,7 +184,7 @@ int main() {
   {
     for (uint8_t i = 1; i <= 10; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R, mksalt(i)}};
+      t.outputs = {{50'000'000, R, mksalt(i), uint32_t(i)}};
       b5.txs.push_back(t);
     }
   }

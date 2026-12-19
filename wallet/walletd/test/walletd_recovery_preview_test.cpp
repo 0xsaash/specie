@@ -3,6 +3,7 @@
 // Recovery quotes expose every destination output without creating a payment.
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
+#include "wallet_payments.hpp"
 #include "specie/wallet/fee_model.h"
 #include <crypto/hex_base.h>
 
@@ -369,6 +370,7 @@ static void check_recorded_payments(const sfs::path& dir, Rpc& rpc) {
   block.height = tip + 1;
   block.txs = {spend};
   chain.count += CONFIRM_DEPTH_D;
+  const auto settled_count = chain.count;
   reopened.tracker.rewind_scan();
   sync_logged(reopened.ctx);
   Check(quote()["recorded_payments"][0]["status"].get_str() == "settled",
@@ -377,8 +379,14 @@ static void check_recorded_payments(const sfs::path& dir, Rpc& rpc) {
   chain.count = tip + 1;
   reopened.tracker.rewind_scan();
   sync_logged(reopened.ctx);
-  Check(quote()["recorded_payments"][0].write() == row.write(),
-        "a reorg before expiry restores the original record and its unobserved status");
+  Check(quote().isNull() && err.starts_with("NODE_REGRESSED:") &&
+            observe_payment(reopened.ctx, saved).status == "unobserved",
+        "the payment is unobserved before expiry but a regressed chain cannot quote a fresh sweep");
+  chain.count = settled_count;
+  sync_logged(reopened.ctx);
+  const auto caught_up = quote()["recorded_payments"][0];
+  Check(caught_up["txid"].get_str() == HexStr(saved.dig) && caught_up["status"].get_str() == "expired",
+        "once the node regains the durable height, the quote shows the expired record from the disconnected block");
   Check(chain.broadcasts == 0 && reopened.ctx.signer->bindings() == original &&
             reopened.ctx.km->durable_cursor(0, 0) == cursor,
         "reviewing prior payments preserves every binding and the signing cursor");

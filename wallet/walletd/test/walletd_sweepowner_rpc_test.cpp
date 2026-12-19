@@ -210,7 +210,8 @@ int main(int argc, char** argv) {
     b.height = height;
     WTx t;
     t.coinbase = false;
-    t.outputs = {{amount, R, mksalt(tag++)}};
+    t.outputs = {{amount, R, mksalt(tag), tag}};
+    ++tag;
     b.txs = {t};
     tracker.process_block(b);
   };

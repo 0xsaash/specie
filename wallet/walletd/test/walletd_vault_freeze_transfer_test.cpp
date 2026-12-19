@@ -63,7 +63,7 @@ int main() {
   const auto affected = mixed.ctx.km->generate(1);
   mixed.tracker.watch_owner(affected);
   WTx credit;
-  credit.outputs = {{5'000'000, healthy, mksalt(17)}, {6'000'000, affected, mksalt(18)}};
+  credit.outputs = {{5'000'000, healthy, mksalt(17), 0}, {6'000'000, affected, mksalt(18), 1}};
   chain.funding.height = 5;
   chain.funding.txs = {credit};
   specie::walletd::sync_logged(mixed.ctx);

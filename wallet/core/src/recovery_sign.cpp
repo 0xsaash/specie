@@ -87,8 +87,9 @@ RecoveryUse BindOnceSigner::recovery_use() const {
 std::vector<uint8_t> BindOnceSigner::sign_bound_recovery(const Path& path) const {
   const auto& binding = map_.at(path);
   const auto evidence = recovery_leaves_.find({path.change, path.index});
-  if (!recovery_destination_ || !permits_replay(path, binding.replay) || evidence == recovery_leaves_.end() ||
-      !evidence->second.test(path.leaf - DISASTER_LEAF_BEGIN))
+  if (!recovery_destination_ || !permits_replay(path, binding.replay))
+    throw std::runtime_error("RECOVERY_ONLY: replay requires a recorded recovery batch to the fixed destination");
+  if (evidence == recovery_leaves_.end() || !evidence->second.test(path.leaf - DISASTER_LEAF_BEGIN))
     throw std::runtime_error("RECOVERY_BINDING_REQUIRED: a durable recovery reservation is required");
   require_unfrozen(path.change, path.index);
   const auto verify_journal = [&] {
@@ -99,17 +100,23 @@ std::vector<uint8_t> BindOnceSigner::sign_bound_recovery(const Path& path) const
   const auto owner = expected_owner(path);
   if (owner == *recovery_destination_)
     throw std::runtime_error("RECOVERY_DESTINATION_OWNED: source and destination coincide");
+  if (auto cached = checked_cached_signature(path, binding.dig, owner)) {
+    verify_journal();
+    return *cached;
+  }
   auto seed = seed_for_({path.change, path.index, 0});
   ScopeWipe wipe(seed);
+  std::vector<uint8_t> signature;
   if (recovery_backend_) {
-    auto signature = recovery_backend_(ReservedRecoveryLeaf(seed, binding.dig, path.leaf));
+    signature = recovery_backend_(ReservedRecoveryLeaf(seed, binding.dig, path.leaf));
     verify_signed_leaf(owner, binding.dig, path.leaf, signature, signature.size());
-    verify_journal();
-    return signature;
+  } else {
+    XmssTree tree(seed);
+    signature = tree.sign_at(path.leaf, binding.dig, [&](const auto&) { verify_journal(); }, owner);
   }
-  // The portable backend traverses from zero in a temporary handle for this bound digest only.
-  XmssTree tree(seed);
-  return tree.sign_at(path.leaf, binding.dig, [&](const auto&) { verify_journal(); }, owner);
+  verify_journal();
+  sig_cache_[path] = signature;
+  return signature;
 }
 
 SignedTx BindOnceSigner::sign_recovery_leaf(const Tx& tx,
@@ -143,6 +150,9 @@ SignedTx BindOnceSigner::sign_recovery_leaf(const Tx& tx,
     if (out.owner != *recovery_destination_ || !canonical_word(out.owner) || !canonical_word(out.salt) ||
         out.amount < FLOOR_UNITS || out.amount > uint64_t(A_MAX))
       throw std::invalid_argument("RECOVERY_OUTPUT_INVALID: every output must pay the fixed destination");
+
+  if (tx.outputs.back().amount > uint64_t(A_MAX) - tx.fee)
+    throw std::invalid_argument("RECOVERY_OUTPUT_INVALID: the final output plus the fee exceeds the amount limit");
 
   using Address = std::pair<uint32_t, uint32_t>;
   std::vector<Address> input_addresses;
@@ -180,23 +190,23 @@ SignedTx BindOnceSigner::sign_recovery_leaf(const Tx& tx,
     throw std::runtime_error("RECOVERY_BATCH_RECORDED: replay the original transaction");
   validate_replay(replay);
   validate_input_slots(binding);
-  std::map<Path, Binding> batch;
-  RecoveryLeafMap selected;
+  auto next_bindings = map_;
+  auto next_leaves = recovery_leaves_;
   for (auto& [addr, path] : paths) {
-    const auto prior = recovery_leaves_.find(addr);
-    const auto& used = prior == recovery_leaves_.end() ? RecoveryLeafSet{} : prior->second;
+    auto& used = next_leaves[addr];
     path.leaf = sample_recovery_leaf(used);
     if (!path.valid() || path.leaf < DISASTER_LEAF_BEGIN || used.test(path.leaf - DISASTER_LEAF_BEGIN) ||
         map_.contains(path))
       throw std::logic_error("recovery leaf is already reserved");
-    record_recovery_path(selected, path);
-    batch.emplace(path, binding);
+    used.set(path.leaf - DISASTER_LEAF_BEGIN);
+    next_bindings.emplace(path, binding);
   }
   // From here an ambiguous failure disables this instance. The installation head selects the complete journal on reopen.
+  const auto coverage = recovery_coverage(next_leaves, next_bindings);
   storage_failed_ = true;
-  map_.merge(batch);
-  merge_recovery_leaves(recovery_leaves_, selected);
-  persist(recovery_coverage(recovery_leaves_, map_));
+  persist_records(next_bindings, next_leaves, coverage);
+  map_.swap(next_bindings);
+  recovery_leaves_.swap(next_leaves);
   storage_failed_ = false;
   SignedTx result{tx, {}, binding.dig};
   std::map<Address, size_t> signed_addresses;

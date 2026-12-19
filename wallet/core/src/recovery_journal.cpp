@@ -65,7 +65,7 @@ void publish_candidate(const std::string& store) {
 }
 
 RecoveryJournal::RecoveryJournal(fs::path head, OwnerRoot destination, JournalSeed seed_for)
-    : head_(std::move(head)), destination_(destination), seed_for_(std::move(seed_for)), state_(read()) {}
+    : head_(fs::absolute(head)), destination_(destination), seed_for_(std::move(seed_for)), state_(read()) {}
 
 void RecoveryJournal::initialize(const fs::path& head, const OwnerRoot& destination, const JournalSeed& seed_for) {
   // Initialization is called with the seed-wide installation lock before granting the new account.
@@ -76,7 +76,7 @@ void RecoveryJournal::initialize(const fs::path& head, const OwnerRoot& destinat
     atomic_write(head.string(), bytes);
   } else {
     (void)RecoveryJournal(head, destination, seed_for);
-    sync_directory(head.parent_path().string());
+    sync_directory(fs::absolute(head).parent_path().string());
   }
 }
 

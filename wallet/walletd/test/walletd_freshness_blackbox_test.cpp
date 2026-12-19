@@ -43,7 +43,7 @@ int main() {
     b5.height = 5;
     for (uint8_t i = 1; i <= 10; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R, mksalt(i)}};
+      t.outputs = {{50'000'000, R, mksalt(i), uint32_t(i)}};
       b5.txs.push_back(t);
     }
     d.tracker.process_block(b5);
@@ -122,7 +122,7 @@ int main() {
     nb.height = chain.count;
     for (uint8_t i = 0x77; i <= 0x7C; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R, mksalt(i)}};
+      t.outputs = {{50'000'000, R, mksalt(i), uint32_t(i)}};
       nb.txs.push_back(t);
     }
     B.tracker.process_block(nb);
@@ -202,7 +202,7 @@ int main() {
     b.height = chain.count;
     for (uint8_t i = 0x91; i <= 0x93; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R1, mksalt(i)}};
+      t.outputs = {{50'000'000, R1, mksalt(i), uint32_t(i)}};
       b.txs.push_back(t);
     }
     C.tracker.process_block(b);
@@ -355,7 +355,7 @@ int main() {
     nb.height = chain.count;
     for (uint8_t i = 0xB1; i <= 0xB2; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R, mksalt(i)}};
+      t.outputs = {{50'000'000, R, mksalt(i), uint32_t(i)}};
       nb.txs.push_back(t);
     }
     E2.tracker.watch_owner(R);
@@ -405,7 +405,7 @@ int main() {
     nb.height = chain.count;
     for (uint8_t i = 0xA1; i <= 0xA4; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R, mksalt(i)}};
+      t.outputs = {{50'000'000, R, mksalt(i), uint32_t(i)}};
       nb.txs.push_back(t);
     }
     I.tracker.watch_owner(R);
@@ -453,7 +453,7 @@ int main() {
     nb.height = chain.count;
     for (uint8_t i = 0xA5; i <= 0xA6; ++i) {
       WTx t;
-      t.outputs = {{50'000'000, R, mksalt(i)}};
+      t.outputs = {{50'000'000, R, mksalt(i), uint32_t(i)}};
       nb.txs.push_back(t);
     }
     I2.tracker.watch_owner(R);

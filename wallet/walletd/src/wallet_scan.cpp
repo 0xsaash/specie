@@ -48,6 +48,17 @@ void checkpoint_highwater(WalletContext& w, HighWater next) {
   w.highwater = std::move(next);
 }
 
+void require_wallet_tip_floor(const WalletContext& w, uint64_t tip) {
+  if (w.highwater.last_scanned_height > tip)
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "NODE_REGRESSED: the node tip (" + std::to_string(tip) +
+                           ") is below the height the wallet already "
+                           "scanned (" +
+                           std::to_string(w.highwater.last_scanned_height) +
+                           ") — the node rolled back. Refusing "
+                           "to sign until it re-syncs past that height (never signing against a shorter chain).");
+}
+
 // A recovery fence covers the history of the wallet's network through a synced tip.
 static void require_recovery_node(WalletContext& w) {
   if (!w.chain || !w.chain->node_network_synced())

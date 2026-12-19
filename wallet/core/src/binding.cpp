@@ -98,6 +98,7 @@ void BindOnceSigner::set_device(std::string device_id, std::function<std::vector
 void BindOnceSigner::freeze_conflicts(const std::set<uint32_t>& branches,
                                       const std::set<std::pair<uint32_t, uint32_t>>& owners) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_reconciled_recovery();
   const auto previous = std::pair{freezes_.branches.size(), freezes_.owners.size()};
   freezes_.branches.insert(branches.begin(), branches.end());
   freezes_.owners.insert(owners.begin(), owners.end());
@@ -131,9 +132,16 @@ bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {
   return freezes_.owners.count({change, index}) != 0;
 }
 
+void BindOnceSigner::require_reconciled_recovery() const {
+  if (recovery_journal_ && storage_failed_)
+    throw std::runtime_error("signer storage write failed; reopen to reconcile the recovery journal");
+}
+
 void BindOnceSigner::require_unfrozen(uint32_t change, uint32_t index) const {
   if (storage_failed_)
     throw std::runtime_error("signer storage write failed; reopen the wallet before signing");
+  if (freezes_pending_)
+    throw std::runtime_error("signer freeze write is pending; persist the freeze before signing");
   if (freezes_.branches.count(change))
     throw NoLeafRange();
   if (freezes_.owners.count({change, index}))
@@ -199,29 +207,29 @@ bool BindOnceSigner::permits_replay(const Path& p, const ReplayBlob& replay) con
              [&](const auto& out) { return out.owner == *recovery_destination_; });
 }
 
+const std::vector<uint8_t>* BindOnceSigner::checked_cached_signature(const Path& p,
+                                                                     const Msg& dig,
+                                                                     const OwnerRoot& owner) const {
+  const auto cached = sig_cache_.find(p);
+  if (cached == sig_cache_.end())
+    return nullptr;
+  try {
+    verify_signed_leaf(owner, dig, p.leaf, cached->second, cached->second.size());
+  } catch (...) {
+    sig_cache_.erase(cached);
+    throw;
+  }
+  return &cached->second;
+}
+
 std::vector<uint8_t> BindOnceSigner::regenerate_(const Path& p, const Msg& dig) const {
-  if (!permits_replay(p, map_.at(p).replay))
-    throw std::runtime_error("RECOVERY_ONLY: replay requires a recorded recovery batch to the fixed destination");
+  if (recovery_destination_)
+    return sign_bound_recovery(p);
   if (!tree_for_)
     throw CursorUnavailable();
   const auto owner = expected_owner(p);
-  if (recovery_destination_ && owner == *recovery_destination_)
-    throw std::runtime_error("RECOVERY_DESTINATION_OWNED: the recovery output belongs to the source");
-  auto cached = sig_cache_.find(p);
-  if (cached != sig_cache_.end()) {
-    try {
-      verify_signed_leaf(owner, dig, p.leaf, cached->second, cached->second.size());
-    } catch (...) {
-      sig_cache_.erase(cached);
-      throw;
-    }
-    return cached->second;
-  }
-  if (recovery_destination_ && recovery_backend_) {
-    auto signature = sign_bound_recovery(p);
-    sig_cache_[p] = signature;
-    return signature;
-  }
+  if (auto cached = checked_cached_signature(p, dig, owner))
+    return *cached;
   Seed rseed = seed_for_(Path{p.change, p.index, 0});
   ScopeWipe _r(rseed);
   XmssTree replay_tree(rseed);
@@ -264,6 +272,7 @@ AddressRecoveryRecords BindOnceSigner::recovery_records_for(uint32_t change, uin
 // Merges incoming bindings by set union without overwriting local ones; returns the count added.
 size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  require_reconciled_recovery();
   RecoveryLeafMap known;
   merge_recovery_leaves(known, observed);
   for (const auto& entry : incoming)
