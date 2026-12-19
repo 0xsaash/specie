@@ -10,8 +10,15 @@ namespace specie::walletd {
 struct WalletContext;
 enum class SpendKind { Payment, BridgeLock, Consolidation, OwnerSweep };
 
-// Call after spend eligibility checks. Only the owner sweep can use end-of-life leaves.
-wallet::SignedTx sign_and_backup(WalletContext& w, const wallet::Tx& tx, SpendKind kind);
+// Check spend eligibility before binding any leaf. Only the owner sweep can use end-of-life leaves.
+wallet::SignedTx sign_and_backup(WalletContext& w,
+                                 const wallet::Tx& tx,
+                                 SpendKind kind,
+                                 uint64_t tip,
+                                 bool allow_recovery_risk);
+
+// Also checked during payment planning so a preview cannot select only part of a group.
+void guard_complete_inputs(const WalletContext& w, const wallet::Tx& tx);
 
 void load_used(WalletContext& w);
 void persist_used(const WalletContext& w);

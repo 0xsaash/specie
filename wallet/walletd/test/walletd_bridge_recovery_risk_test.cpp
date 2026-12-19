@@ -7,6 +7,7 @@
 // send that sets allow_recovery_risk spends the same coin and reports the warning.
 #include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_spend.hpp"
 #include "node_tx.hpp"
 #include "specie/wallet/at_rest.h"
 #include "specie/wallet/coin_tracker.h"
@@ -151,6 +152,27 @@ int main() {
   ctx.recovered_height = 20;
   ctx.vault_synced = false;
   ctx.restore_fence_applied = true;
+  {
+    using specie::walletd::SpendKind;
+    Tx tx;
+    tx.inputs.push_back(TxIn{tracker.coins().at(0)});
+    tx.outputs.push_back({49'000'000, R, mksalt(2)});
+    tx.fee = 1'000'000;
+    const auto cursor = ctx.km->tree_for(0, 0).cursor();
+    for (const auto kind :
+         {SpendKind::Payment, SpendKind::BridgeLock, SpendKind::Consolidation, SpendKind::OwnerSweep}) {
+      bool refused = false;
+      try {
+        // An unattended consolidation cannot acknowledge the recovery risk.
+        sign_and_backup(ctx, tx, kind, chain.count - 1, kind == SpendKind::Consolidation);
+      } catch (const UniValue& error) {
+        refused = error["message"].get_str().starts_with("RECOVERY_RISK_NOT_ARMED");
+      }
+      Check(refused && ctx.signer->size() == 0 && ctx.used_coins.empty() && ctx.paid_invoices.empty() &&
+                ctx.km->tree_for(0, 0).cursor() == cursor,
+            "the signing entry point refuses an unapproved recovered input before recording or signing it");
+    }
+  }
   Rpc rpc;
   std::string e;
   const std::string chain_id = "01" + std::string(94, '0');
