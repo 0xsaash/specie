@@ -224,9 +224,10 @@ RPCMethod importmnemonic() {
         RPCArg::Optional::OMITTED,
         "confirm this is the ONLY device holding this phrase (default false — refused for a new seed). Without "
         "it, a restore that would claim the whole signing tree is refused (SECOND_DEVICE_UNCONFIRMED) to "
-        "prevent two devices double-signing. For a second device, place the existing wallet's vault.bin in the "
-        "new wallet directory and retry with its grants on both branches. On a moved sole wallet, this authorizes "
-        "reclaiming primary after a full recovery scan against a synced node. Retire all older copies."},
+        "prevent two devices double-signing. To move a wallet between devices, use planned handoff "
+        "(importmnemonic prepare_handoff=true, previewhandoff, stagehandoff, retirehandoff, activatehandoff). "
+        "On a moved sole wallet, sole_device=true authorizes reclaiming primary after a full recovery scan "
+        "against a synced node. Retire all older copies."},
        {"prepare_handoff",
         RPCArg::Type::BOOL,
         RPCArg::Optional::OMITTED,

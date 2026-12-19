@@ -99,22 +99,15 @@ int main() {
     Check(specie::walletd::wallet_unlock(w6b, PASS, e6) && w6b.km->tree_for(0, 0).cursor() == 3 &&
               w6b.signer->next_leaf_for(0, 0) == 51,
           "a reopened signer uses the durable chain floor before any new scan");
-    (void)specie::walletd::enroll_device(w6b, "peer", 128);
     later.height = 4;
     later.hash = fill(0xD4);
     later.txs[0].inputs[0].leaf_index = 59;
-    auto peer_input = later.txs[0].inputs[0];
-    peer_input.leaf_index = LEAF_CAPACITY - 1;
-    WTx peer_spend;
-    peer_spend.txid = fill(0xE4);
-    peer_spend.inputs = {peer_input};
-    later.txs.push_back(peer_spend);
     c6b.blocks.push_back(later);
     Check(specie::walletd::wallet_sync_tick(w6b, 0) && w6b.signer->next_leaf_for(0, 0) == 60,
-          "ordinary sync excludes a peer's higher leaf on the same address");
+          "ordinary sync advances the floor to the latest observed spend plus one");
     Check(!rpc.call(w6b, "rescan", params(true), re).isNull() && w6b.km->tree_for(0, 0).cursor() == 60 &&
               w6b.highwater.high_water_for(0, 0) == 60,
-          "recovery applies and checkpoints only this device's range");
+          "recovery applies and checkpoints the observed single-signer floor");
     specie::walletd::wallet_lock(w6b);
     sfs::remove_all(d6b);
   }

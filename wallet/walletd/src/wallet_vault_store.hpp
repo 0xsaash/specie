@@ -6,20 +6,20 @@
 
 #include "specie/wallet/vault.h"
 #include <filesystem>
+#include <optional>
 
 namespace specie::walletd {
 struct WalletContext;
 
 std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, wallet::VaultContent& content);
 void select_vault_directory(WalletContext& w, const std::string& dir);
-struct VaultReplicas {
-  std::vector<wallet::VaultContent> contents;
-  bool own = false;
-};
 std::filesystem::path writer_replica(const WalletContext& w, const std::filesystem::path& directory);
-VaultReplicas read_replicas(const WalletContext& w, const std::filesystem::path& own);
-void load_replica_set(WalletContext& w, const VaultReplicas& replicas);
-bool has_enrolment_vault(const std::filesystem::path& path, const wallet::Seed& key, wallet::VaultScope scope);
+std::filesystem::path writer_replica_for(const WalletContext& w,
+                                         const std::filesystem::path& directory,
+                                         const std::string& writer_id);
+std::optional<wallet::VaultContent> read_own_vault(const WalletContext& w, const std::filesystem::path& own);
+void load_own_vault(WalletContext& w, const wallet::VaultContent& own);
+void save_range_assignment(WalletContext& w, bool checkpoint);
 
 }
 

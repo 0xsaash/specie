@@ -61,10 +61,10 @@ its window ends. Use `specie-wallet-cli help send` for payment parameters.
 | What you see | What to do |
 |---|---|
 | An outgoing payment disappears after a reorg or drops from the mempool | Look up the original transaction. It can still confirm while valid. Keep its inputs reserved and use exact replay if eligible. After consensus expiry the wallet can release still-unspent inputs at the synced tip `expiry_height + 128`. Confirm that a replacement is still owed before paying again. |
-| A configured vault is missing, or a backup write failed | Keep the data directory intact. Reconnect the configured folder or restore its latest authenticated copy to the path walletd reports. Preserve all replicas if several devices are enrolled. Reconcile the original payment before attempting another. |
+| A configured vault is missing, or a backup write failed | Keep the data directory intact. Reconnect the configured folder or restore its latest authenticated backup to the path walletd reports. Reconcile the original payment before attempting another. |
 | A normal signing device was lost | Preserve the phrase and surviving encrypted backups. A synced scan discovers funds. For a first disaster recovery, prepare a separate wallet with a backed-up fresh seed, verify its receiving address and use the operator terminal for `FIRST` only if no prior or concurrent recovery took place. |
 | A disaster sweep was interrupted | An intact recovery installation or a retired recovery handoff can continue with `RESUME`. A passive backup can supply recorded batches for eligible exact replay. If the latest journal was lost, fresh signing returns `RECOVERY_BLIND_REPEAT_REFUSED`. Report unresolved funds to the operator. |
-| You are moving the signer to another machine | Prepare the receiver, verify its destination ID, stage the current snapshot, retire the source and activate the receiver with the retirement result. Keep the source records through successful activation. Concurrent enrolled wallets have a separate range-grant procedure. |
+| You are moving the signer to another machine | Prepare the receiver, verify its destination ID, stage the current snapshot, retire the source and activate the receiver with the retirement result. Keep the source records through successful activation. |
 
 For payment statuses and step-by-step recovery, see [Wallet restore and node trust](restore-trust-model.md).
 For initial setup, see [Creating a wallet](../../README.md#creating-a-wallet).

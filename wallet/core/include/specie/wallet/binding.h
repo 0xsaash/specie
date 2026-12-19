@@ -123,6 +123,7 @@ struct SigningFreezes {
 // A rejected payment metadata merge may still contain independent signing alarms.
 struct VaultReplayConflict : std::runtime_error {
   SigningFreezes freezes;
+  RecoveryLeafMap recovery_leaves;
   VaultReplayConflict()
       : std::runtime_error(
             "VAULT_REPLAY_CONFLICT: authenticated records disagree on the same payment; preserve both copies") {}

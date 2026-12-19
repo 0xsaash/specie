@@ -25,7 +25,6 @@ add_library(
   src/wallet_bridge_plan.cpp
   src/wallet_coins.cpp
   src/wallet_commitment_store.cpp
-  src/wallet_enrollment.cpp
   src/wallet_log.cpp
   src/wallet_payment_plan.cpp
   src/wallet_payments.cpp
@@ -199,22 +198,12 @@ if(BUILD_TESTING)
            COMMAND walletd_payment_status_test --restart-before-broadcast)
   add_test(NAME walletd_twin_replay_restart_test
            COMMAND walletd_payment_status_test --restart-with-twins)
-  add_executable(walletd_vault_freshness_test
-                 test/walletd_vault_freshness_test.cpp)
-  target_link_libraries(walletd_vault_freshness_test PRIVATE specie_walletd)
-  target_compile_options(walletd_vault_freshness_test PRIVATE -w -UNDEBUG)
-  add_test(NAME walletd_vault_freshness_test
-           COMMAND walletd_vault_freshness_test)
   add_executable(walletd_freshness_unavailable_test
                  test/walletd_freshness_unavailable_test.cpp)
   target_link_libraries(walletd_freshness_unavailable_test PRIVATE specie_walletd)
   target_compile_options(walletd_freshness_unavailable_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_freshness_unavailable_test
            COMMAND walletd_freshness_unavailable_test)
-  add_executable(walletd_freshness_blackbox_test test/walletd_freshness_blackbox_test.cpp)
-  target_link_libraries(walletd_freshness_blackbox_test PRIVATE specie_walletd)
-  target_compile_options(walletd_freshness_blackbox_test PRIVATE -w -UNDEBUG)
-  add_test(NAME walletd_freshness_blackbox_test COMMAND walletd_freshness_blackbox_test)
   add_executable(walletd_model_replay_test test/walletd_model_replay_test.cpp)
   target_link_libraries(walletd_model_replay_test PRIVATE specie_walletd)
   target_compile_options(walletd_model_replay_test PRIVATE -w -UNDEBUG)
@@ -361,9 +350,10 @@ if(BUILD_TESTING)
   target_compile_options(walletd_passive_backup_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_passive_backup_test COMMAND walletd_passive_backup_test)
 
-  add_executable(walletd_vault_replicas_test test/walletd_vault_replicas_test.cpp)
-  target_link_libraries(walletd_vault_replicas_test PRIVATE specie_walletd)
-  add_test(NAME walletd_vault_replicas_test COMMAND walletd_vault_replicas_test)
+  add_executable(walletd_backup_integrity_test test/walletd_backup_integrity_test.cpp)
+  target_link_libraries(walletd_backup_integrity_test PRIVATE specie_walletd)
+  target_compile_options(walletd_backup_integrity_test PRIVATE -w -UNDEBUG)
+  add_test(NAME walletd_backup_integrity_test COMMAND walletd_backup_integrity_test)
 
   add_executable(walletd_installation_identity_test test/walletd_installation_identity_test.cpp)
   target_link_libraries(walletd_installation_identity_test PRIVATE specie_walletd)

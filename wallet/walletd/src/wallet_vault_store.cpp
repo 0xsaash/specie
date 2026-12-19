@@ -1,12 +1,11 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
-// Load and merge writer replicas, authenticate recovery checkpoints, and persist snapshots.
+// Load and persist the single-signer backup vault, and merge passive backup imports for replay and conflict detection.
 #include "wallet_vault_store.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_coins.hpp"
 #include "wallet_spend.hpp"
 #include "wallet_scan.hpp"
-#include "wallet_enrollment.hpp"
 #include "wallet_state_files.hpp"
 #include "wallet_log.hpp"
 #include "specie/wallet/atomic_file.h"
@@ -38,37 +37,11 @@ static void remember_writer(WalletContext& w, const VaultContent& content) {
   }
 }
 
-static std::string vault_checkpoint_issue(const WalletContext& w, const VaultContent& content) {
-  const auto& writer = *content.writer;
-  if (writer.device_id == w.device_id)
-    return "This device wrote the vault.";
-  for (const auto branch : {0u, 1u})
-    if (effective_ranges(content.ranges, writer.device_id, branch).empty())
-      return "Vault writer has no effective signing grant on both branches.";
-  if (writer.sequence <= last_sequence(w, writer.device_id))
-    return "Vault writer sequence has already been seen or superseded.";
-  try {
-    if (!w.chain || !w.chain->node_network_synced())
-      return "Wallet has no synced chain for verifying the vault scan checkpoint.";
-    if (const auto issue = wallet_network_issue(w); !issue.empty())
-      return issue;
-    const uint64_t count = w.chain->get_block_count();
-    if (!count || writer.scanned_height < 0 || uint64_t(writer.scanned_height) >= count ||
-        (w.recovered_height >= 0 && uint64_t(w.recovered_height) >= count) ||
-        count - 1 - uint64_t(writer.scanned_height) > FRESHNESS_WINDOW_W)
-      return "Vault scan checkpoint is unavailable or outside the freshness window.";
-    if (w.chain->get_block_hash(writer.scanned_height) != writer.scanned_hash)
-      return "Vault scan checkpoint does not match the synced chain.";
-  } catch (const std::exception&) {
-    return "Wallet could not verify the vault scan checkpoint.";
-  }
-  return {};
-}
-
 static void require_vault_writer(const WalletContext& w) {
   if (w.signer && w.signer->recovery_destination())
-    throw std::runtime_error("RECOVERY_ONLY: a recovery wallet cannot write a signing replica");
+    throw std::runtime_error("RECOVERY_ONLY: a recovery wallet cannot write a signing backup");
 }
+
 std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& content) {
   require_vault_writer(w);
   auto journal = w.signer->journal_snapshot();
@@ -96,71 +69,36 @@ std::vector<uint8_t> seal_writer_snapshot(WalletContext& w, VaultContent& conten
   return Vault::seal(w.vault_key, w.vault_scope(), content);
 }
 
-// A shared folder can contain several seeds, wallet accounts and writers.
+// A configured backup folder can hold snapshots for different seeds, accounts, and installations.
 static std::string replica_prefix(const WalletContext& w) {
   std::vector<uint8_t> tag{'S', 'P', 'C', 'V', 'F', 'I', 'L', 'E', uint8_t(w.net)};
   wallet_mac_append(tag, marker_seed_for(w));
   return "vault-" + HexStr(std::span(tag).last(WALLET_MAC_LEN)) + "-";
 }
 
-sfs::path writer_replica(const WalletContext& w, const sfs::path& directory) {
-  const auto& id = w.installation_device ? w.installation_device->id : w.device_id;
-  if (id.empty())
+sfs::path writer_replica_for(const WalletContext& w, const sfs::path& directory, const std::string& writer_id) {
+  if (writer_id.empty())
     throw std::runtime_error("vault writer identity unavailable");
-  const auto digest = sha256(reinterpret_cast<const uint8_t*>(id.data()), id.size());
+  const auto digest = sha256(reinterpret_cast<const uint8_t*>(writer_id.data()), writer_id.size());
   return directory / (replica_prefix(w) + HexStr(digest) + ".bin");
 }
 
-enum class VaultRead { RequiredReplica, SharedDefault, EnrolmentProbe };
+sfs::path writer_replica(const WalletContext& w, const sfs::path& directory) {
+  const auto& id = w.installation_device ? w.installation_device->id : w.device_id;
+  return writer_replica_for(w, directory, id);
+}
 
-static std::optional<VaultContent> read_vault_file(const sfs::path& file,
-                                                   const Seed& key,
-                                                   VaultScope scope,
-                                                   VaultRead purpose) {
-  const auto type = sfs::symlink_status(file).type();
+std::optional<VaultContent> read_own_vault(const WalletContext& w, const sfs::path& own) {
+  const auto type = sfs::symlink_status(own).type();
   if (type == sfs::file_type::not_found)
     return std::nullopt;
   std::vector<uint8_t> bytes;
-  if (type != sfs::file_type::regular || read_file_status(file.string(), bytes) != ReadStatus::Ok)
-    throw std::runtime_error("signing-range vault is unreadable: " + file.string());
-  if (purpose == VaultRead::SharedDefault) {
-    const auto match = Vault::scope_match(key, scope, bytes);
-    if (match == VaultScopeMatch::Indeterminate)
-      throw std::runtime_error("cannot determine account or network of vault: " + file.string());
-    if (match == VaultScopeMatch::Unrelated)
-      return std::nullopt;
-  }
-  auto replica = Vault::open(key, scope, bytes);
-  if (!replica && purpose != VaultRead::EnrolmentProbe)
-    throw std::runtime_error("signing-range vault is unreadable or unauthenticated: " + file.string());
-  return replica;
-}
-
-VaultReplicas read_replicas(const WalletContext& w, const sfs::path& own) {
-  VaultReplicas result;
-  auto read = [&](const sfs::path& file, VaultRead purpose) {
-    auto replica = read_vault_file(file, w.vault_key, w.vault_scope(), purpose);
-    if (!replica)
-      return false;
-    result.contents.push_back(std::move(*replica));
-    return true;
-  };
-  result.own = read(own, VaultRead::RequiredReplica);
-  const auto dir = own.parent_path();
-  const auto prefix = replica_prefix(w);
-  std::vector<sfs::path> peers;
-  for (const auto& entry : sfs::directory_iterator(dir)) {
-    const auto name = entry.path().filename().string();
-    if (entry.path() != own && name.starts_with(prefix) && name.ends_with(".bin") &&
-        name.size() == prefix.size() + 64 + 4)
-      peers.push_back(entry.path());
-  }
-  std::sort(peers.begin(), peers.end());
-  for (const auto& peer : peers)
-    read(peer, VaultRead::RequiredReplica);
-  if (own.filename() != "vault.bin")
-    read(dir / "vault.bin", VaultRead::SharedDefault);
-  return result;
+  if (type != sfs::file_type::regular || read_file_status(own.string(), bytes) != ReadStatus::Ok)
+    throw std::runtime_error("signing-range vault is unreadable: " + own.string());
+  auto content = Vault::open(w.vault_key, w.vault_scope(), bytes);
+  if (!content)
+    throw std::runtime_error("signing-range vault is unreadable or unauthenticated: " + own.string());
+  return content;
 }
 
 static size_t adopt_vault_payments(WalletContext& w, const VaultContent& merged) {
@@ -184,45 +122,28 @@ static auto merge_and_freeze(WalletContext& w,
     return conflicts;
   } catch (const VaultReplayConflict& error) {
     w.signer->freeze_conflicts(error.freezes.branches, error.freezes.owners);
+    if (!error.recovery_leaves.empty())
+      w.signer->adopt_bindings({}, error.recovery_leaves);
     reconcile_conflicted_coins(w);
     throw;
   }
 }
 
-static void merge_replica(WalletContext& w, const VaultContent& disk, bool allow_checkpoint) {
-  const bool verified = allow_checkpoint && vault_checkpoint_issue(w, disk).empty();
+void load_own_vault(WalletContext& w, const VaultContent& disk) {
   VaultContent local;
   local.bindings = w.signer->bindings();
   local.recovery_leaves = w.signer->recovery_leaves();
   local.ranges = w.ranges;
   std::vector<RangeConflict> range_conflicts;
   const auto conflicts = merge_and_freeze(w, local, disk, range_conflicts);
-  const auto added = adopt_vault_payments(w, local);
-  const bool ranges_changed = w.ranges.size() != local.ranges.size();
-  if (ranges_changed) {
+  (void)adopt_vault_payments(w, local);
+  if (w.ranges.size() != local.ranges.size()) {
     w.ranges = std::move(local.ranges);
     store_ranges(w);
   }
   remember_writer(w, disk);
   if (!range_conflicts.empty() || !conflicts.empty())
     wlog(LogLevel::Info, "vault", "Conflicting vault claims or bindings found; affected branches or owners frozen");
-  if (verified && !has_restore_history_gap(w)) {
-    store_vault_checkpoint(w, added || ranges_changed ? disk.writer->scanned_height : -1);
-    w.vault_synced = true;
-  }
-}
-
-// A sync client can deliver more than one authenticated version of a writer's file.
-// Only the newest candidate can authorize recovery. Older records still participate in the union.
-void load_replica_set(WalletContext& w, const VaultReplicas& replicas) {
-  VaultSequences latest;
-  for (const auto& disk : replicas.contents)
-    if (disk.writer) {
-      auto& seq = latest[disk.writer->device_id];
-      seq = std::max(seq, disk.writer->sequence);
-    }
-  for (const auto& disk : replicas.contents)
-    merge_replica(w, disk, disk.writer && disk.writer->sequence == latest.at(disk.writer->device_id));
 }
 
 void refresh_signing_replicas(WalletContext& w) {
@@ -230,29 +151,30 @@ void refresh_signing_replicas(WalletContext& w) {
     throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: ordinary and end-of-life spending are disabled");
   if (!w.signer || !w.vault_replica_expected)
     return;
-  const auto replicas = read_replicas(w, w.vault_path);
-  if (!replicas.own)
+  const auto own = read_own_vault(w, w.vault_path);
+  if (!own)
     throw std::runtime_error("configured signing-range vault is missing: " + w.vault_path);
-  load_replica_set(w, replicas);
+  load_own_vault(w, *own);
 }
 
 static std::vector<uint8_t> seal_vault_merged(WalletContext& w, const std::string& path, bool selecting = false) {
-  auto replicas = read_replicas(w, path);
-  if (selecting && path != w.vault_path && w.vault_replica_expected) {
-    auto source = read_replicas(w, w.vault_path);
-    if (!source.own)
-      throw std::runtime_error("configured signing-range vault is missing: " + w.vault_path);
-    for (auto& replica : source.contents)
-      replicas.contents.push_back(std::move(replica));
-  }
-  if (path == w.vault_path && w.vault_replica_expected && !replicas.own)
+  std::vector<VaultContent> sources;
+  if (auto target = read_own_vault(w, path))
+    sources.push_back(std::move(*target));
+  else if (path == w.vault_path && w.vault_replica_expected)
     throw std::runtime_error("configured signing-range vault is missing: " + path);
+  if (selecting && path != w.vault_path && w.vault_replica_expected) {
+    auto source = read_own_vault(w, w.vault_path);
+    if (!source)
+      throw std::runtime_error("configured signing-range vault is missing: " + w.vault_path);
+    sources.push_back(std::move(*source));
+  }
   VaultContent content;
-  for (const auto& replica : replicas.contents) {
-    merge_replica(w, replica, false);
+  for (const auto& backup : sources) {
+    load_own_vault(w, backup);
     content.pending_allocs.insert(content.pending_allocs.end(),
-                                  replica.pending_allocs.begin(),
-                                  replica.pending_allocs.end());
+                                  backup.pending_allocs.begin(),
+                                  backup.pending_allocs.end());
   }
   std::sort(content.pending_allocs.begin(), content.pending_allocs.end());
   content.pending_allocs.erase(std::unique(content.pending_allocs.begin(), content.pending_allocs.end()),
@@ -276,17 +198,12 @@ static void freeze_on_conflicts(WalletContext& w,
 
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob) {
   const auto content = Vault::open(w.vault_key, w.vault_scope(), blob);
-  return content && content->writer->device_id == w.device_id;
-}
-
-bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob) {
-  const auto content = Vault::open(w.vault_key, w.vault_scope(), blob);
-  return content && !has_restore_history_gap(w) && vault_checkpoint_issue(w, *content).empty();
+  return content && content->writer && content->writer->device_id == w.device_id;
 }
 
 void select_vault_directory(WalletContext& w, const std::string& dir) {
   if (w.signer && w.signer->recovery_destination())
-    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: a recovery wallet cannot become a replica writer");
+    throw JSONRPCError(RPC_WALLET_ERROR, "RECOVERY_ONLY: a recovery wallet cannot become a backup writer");
   const std::string new_path = writer_replica(w, dir).string();
   const std::string selected = dir == sfs::canonical(sfs::path(w.keys_dir).parent_path()) ? "" : dir;
   try {
@@ -304,7 +221,7 @@ void autosave_vault(WalletContext& w, bool checkpoint, bool required) {
   require_vault_writer(w);
   if (!w.signer || !w.vault_key_ready || w.vault_path.empty()) {
     if (required)
-      throw std::runtime_error("signing-range replica unavailable");
+      throw std::runtime_error("signing-range vault unavailable");
     return;
   }
   try {
@@ -330,6 +247,15 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   auto incoming = Vault::open(w.vault_key, w.vault_scope(), blob);
   if (!incoming)
     throw JSONRPCError(RPC_INVALID_PARAMETER, "vault open failed (wrong key / tampered / malformed)");
+  const std::string predecessor = w.installation_device ? w.installation_device->handoff_predecessor : std::string{};
+  const bool from_retired_source =
+      !predecessor.empty() && incoming->writer && incoming->writer->device_id == predecessor &&
+      !incoming->ranges.empty() &&
+      std::all_of(incoming->ranges.begin(), incoming->ranges.end(), [&](const RangeRecord& r) {
+        return r.device_id == predecessor && r.range.lo == 0 && r.range.hi == LEAF_CAPACITY;
+      });
+  if (from_retired_source)
+    incoming->ranges.clear();
   VaultContent local;
   local.bindings = w.signer->bindings();
   local.recovery_leaves = w.signer->recovery_leaves();
@@ -337,7 +263,7 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   local.ranges = w.ranges;
   std::vector<specie::wallet::RangeConflict> rconf;
   VaultImportResult res;
-  res.checkpoint_note = vault_checkpoint_issue(w, *incoming);
+  res.checkpoint_note = "Passive backup merged for replay and conflict detection without granting signing authority.";
   res.conflicts = merge_and_freeze(w, local, *incoming, rconf, &res.frozen_coins);
   res.added = adopt_vault_payments(w, local);
   if (w.signer->recovery_destination()) {
@@ -362,31 +288,10 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
   if (!rconf.empty())
     freeze_on_conflicts(w, rconf, "importvault");
   res.range_conflicts = rconf.size();
-  if (!ranges_changed) {
-    // The local write earns a checkpoint only if the merged ranges still prove sole ownership.
-    // A candidate for Tier 1 also requires a successful merge with the on-disk replica.
-    autosave_vault(w, true, res.checkpoint_note.empty());
-  }
-  if (incoming->writer && incoming->writer->sequence < last_sequence(w, incoming->writer->device_id))
-    res.checkpoint_note = "Vault writer sequence has been superseded.";
-  remember_writer(w, *incoming);
-  if (res.checkpoint_note.empty()) {
-    const int64_t height = res.added || ranges_changed ? incoming->writer->scanned_height : -1;
-    if (has_restore_history_gap(w)) {
-      res.checkpoint_note = "A backup cannot establish the last signing reservation after restore.";
-      if (height > w.vault_sync_height) {
-        persist_vault_fresh(w, uint64_t(height));
-        w.vault_sync_height = height;
-      }
-    } else {
-      store_vault_checkpoint(w, height);
-      w.vault_synced = true;
-      res.tier1_armed = true;
-    }
-  }
-  if (!res.checkpoint_note.empty()) {
-    wlog(LogLevel::Info, "vault", res.checkpoint_note + " Records merged without advancing recovery authority.");
-  }
+  if (!ranges_changed)
+    autosave_vault(w, true, false);
+  if (!from_retired_source || !res.conflicts.empty())
+    remember_writer(w, *incoming);
   if (!res.conflicts.empty() && w.tracker && w.km) {
     wlog(LogLevel::Info,
          "vault",
@@ -395,9 +300,5 @@ VaultImportResult import_vault(WalletContext& w, const std::vector<uint8_t>& blo
              std::to_string(res.frozen_coins.size()) + " coin(s) at the affected owner(s)");
   }
   return res;
-}
-
-bool has_enrolment_vault(const sfs::path& path, const Seed& key, VaultScope scope) {
-  return read_vault_file(path, key, scope, VaultRead::EnrolmentProbe).has_value();
 }
 }

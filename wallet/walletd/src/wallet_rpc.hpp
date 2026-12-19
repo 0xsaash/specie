@@ -227,7 +227,7 @@ void persist_origin_fresh(const WalletContext& w, bool first_keygen, bool creati
 bool should_arm_unknown_provenance(bool provenance_unknown, int64_t recovered_height);
 
 // Builds the bind-once signer over the key manager and loads saved bindings.
-void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants = false);
+void build_bind_signer(WalletContext& w, uint32_t initial_receive_index);
 
 void refresh_signing_replicas(WalletContext& w);
 // Reseals the live binding map to the vault replica, preserving any undecryptable one.
@@ -235,7 +235,6 @@ void autosave_vault(WalletContext& w, bool checkpoint = true, bool required = fa
 
 // Identifies this writer by its sealed device ID.
 bool vault_is_own_replica(const WalletContext& w, const std::vector<uint8_t>& blob);
-bool vault_authorizes_tier1(const WalletContext& w, const std::vector<uint8_t>& blob);
 
 bool restore_from_mnemonic(WalletContext& w,
                            std::string mnemonic,
@@ -275,8 +274,6 @@ bool wallet_sync_tick(WalletContext& w, int64_t interval_ms);
 uint64_t coins_to_units(const std::string& s);
 
 std::set<std::string> settled_spend_txids_for_test(WalletContext& w, uint64_t tip);
-
-std::vector<specie::wallet::RangeGrant> enroll_device(WalletContext& w, const std::string& peer, uint64_t leaves);
 
 struct VaultImportResult {
   size_t added = 0;

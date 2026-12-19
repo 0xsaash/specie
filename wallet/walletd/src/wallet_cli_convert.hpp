@@ -27,7 +27,6 @@ struct CliArgSpec {
 
 // Non-string parameters of the wallet RPC methods. STR and STR_HEX stay strings.
 inline constexpr CliArgSpec kWalletCliArgs[] = {
-    {"enroldevice", 1, "leaves", CliArgKind::Number},
     {"rescan", 0, "restore", CliArgKind::Bool},
     {"estimatefee", 0, "inputCount", CliArgKind::Number},
     {"estimatefee", 1, "outputCount", CliArgKind::Number},

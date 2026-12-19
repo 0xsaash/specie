@@ -1,10 +1,9 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
-// Initialize local bindings, enrollment, replica freshness, and leaf floors at unlock.
+// Initialize local bindings, single-signer ownership, backup state, and leaf floors at unlock.
 #include "wallet_rpc.hpp"
 #include "wallet_recovery_native.hpp"
 #include "wallet_coins.hpp"
-#include "wallet_enrollment.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_spend.hpp"
 #include "wallet_state_files.hpp"
@@ -19,18 +18,132 @@ namespace specie::walletd {
 using namespace specie::wallet;
 namespace sfs = std::filesystem;
 
+std::set<uint32_t> frozen_branches_of(const WalletContext& w) {
+  std::set<uint32_t> out = w.signer ? w.signer->frozen_branches() : std::set<uint32_t>{};
+  out.insert(w.frozen_branches.begin(), w.frozen_branches.end());
+  for (size_t i = 0; i < w.ranges.size(); ++i)
+    for (size_t j = i + 1; j < w.ranges.size(); ++j)
+      if (specie::wallet::ranges_conflict(w.ranges[i], w.ranges[j]))
+        out.insert(w.ranges[i].change);
+  return out;
+}
+
 static bool whole_tree_claim(const RangeRecord& r, const std::string& owner) {
   return r.device_id == owner && r.range.lo == 0 && r.range.hi == LEAF_CAPACITY;
 }
 
-static bool backup_needs_refresh(const WalletContext& w, const VaultReplicas& replicas) {
-  if (!replicas.own)
+static bool has_sole_whole_tree(const WalletContext& w) {
+  bool held0 = false, held1 = false;
+  for (const auto& r : w.ranges) {
+    if (!whole_tree_claim(r, w.device_id))
+      return false;
+    if (r.change == 0)
+      held0 = true;
+    else if (r.change == 1)
+      held1 = true;
+  }
+  return held0 && held1;
+}
+
+std::vector<specie::wallet::RangeRecord> usable_ranges(const WalletContext& w) {
+  if (!has_sole_whole_tree(w))
+    return {};
+  const std::set<uint32_t> frozen = frozen_branches_of(w);
+  if (frozen.empty())
+    return w.ranges;
+  std::vector<specie::wallet::RangeRecord> out;
+  for (const auto& r : w.ranges)
+    if (!frozen.count(r.change))
+      out.push_back(r);
+  return out;
+}
+
+bool single_device_topology(const WalletContext& w, uint64_t tip) {
+  if (restore_tier(w) == 2 && settle_blocks_left(w, tip) > 0)
+    return false;
+  if (w.ranges.empty())
+    return true;
+  bool held0 = false, held1 = false;
+  for (const auto& r : w.ranges) {
+    if (r.device_id != w.device_id)
+      return false;
+    if (r.range.lo != 0 || r.range.hi != specie::wallet::LEAF_CAPACITY)
+      return false;
+    if (r.change == 0)
+      held0 = true;
+    else if (r.change == 1)
+      held1 = true;
+  }
+  return held0 && held1;
+}
+
+void save_range_assignment(WalletContext& w, bool checkpoint) {
+  try {
+    store_ranges(w);
+    autosave_vault(w, checkpoint, true);
+  } catch (...) {
+    wallet_lock(w);
+    throw;
+  }
+}
+
+bool vault_replica_fresh(int64_t vault_sync_height, uint64_t tip) {
+  return vault_sync_height >= 0 && tip <= uint64_t(vault_sync_height) + specie::wallet::FRESHNESS_WINDOW_W;
+}
+
+static bool ensure_sole_device_ranges(WalletContext& w, bool previously_claimed) {
+  const std::set<uint32_t> frozen = frozen_branches_of(w);
+  if (!frozen.empty()) {
+    std::string br;
+    for (uint32_t b : frozen)
+      br += (br.empty() ? "" : ",") + std::to_string(b);
+    wlog(LogLevel::Info,
+         "vault",
+         "*** BRANCH FROZEN *** branch(es) " + br +
+             " carry overlapping leaf-range claims — signing there is frozen "
+             "and this installation will not self-claim whole-tree ownership.");
+    return false;
+  }
+  auto held = [&](uint32_t br) {
+    for (const auto& r : w.ranges)
+      if (r.change == br && whole_tree_claim(r, w.device_id))
+        return true;
+    return false;
+  };
+  const bool sole_owner =
+      held(0) && held(1) && std::all_of(w.ranges.begin(), w.ranges.end(), [&](const RangeRecord& r) {
+        return whole_tree_claim(r, w.device_id);
+      });
+  if (sole_owner)
+    return true;
+  if (!w.ranges.empty()) {
+    wlog(LogLevel::Info,
+         "vault",
+         "*** NO SIGNING AUTHORITY *** existing backup records belong to another signer or hold partial ranges — "
+         "refusing to claim whole-tree ownership (wr:multidevice). Move signing authority with planned handoff or "
+         "evacuate via disaster recovery.");
+    return false;
+  }
+  if (previously_claimed)
+    throw std::runtime_error("missing recorded signing ranges for an existing wallet");
+  for (uint32_t branch = 0; branch < 2; ++branch)
+    for (const uint32_t index : w.km->allocated_indices(branch))
+      if (w.km->tree_for(branch, index).cursor() != 0)
+        throw std::runtime_error("missing recorded signing ranges for an existing signing tree");
+  for (uint32_t br = 0; br <= 1; br++)
+    w.ranges.push_back(RangeRecord{w.device_id, br, LeafRange{0, specie::wallet::LEAF_CAPACITY}});
+  store_ranges(w);
+  autosave_vault(w, false, true);
+  return true;
+}
+
+static bool backup_needs_refresh(const WalletContext& w, const std::optional<VaultContent>& own) {
+  if (!own)
     return true;
   const auto journal = w.signer->journal_snapshot();
-  const auto& own = replicas.contents.front();
-  return own.bindings != journal.bindings || own.recovery_leaves != journal.recovery_leaves ||
-         own.freezes.owners != journal.freezes.owners || own.freezes.branches != frozen_branches_of(w) ||
-         own.ranges.size() != w.ranges.size();
+  return own->bindings != journal.bindings || own->recovery_leaves != journal.recovery_leaves ||
+         own->freezes.owners != journal.freezes.owners || own->freezes.branches != frozen_branches_of(w) ||
+         own->ranges.size() != w.ranges.size();
 }
 
 static void adopt_tracker_observations(WalletContext& w) {
@@ -45,7 +158,7 @@ static void adopt_tracker_observations(WalletContext& w) {
     checkpoint_highwater(w, std::move(next));
 }
 
-void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool require_grants) {
+void build_bind_signer(WalletContext& w, uint32_t initial_receive_index) {
   if (!w.km_store)
     return;
   load_used(w);
@@ -107,8 +220,8 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   if (has_state_file(w.vault_location_path))
     throw std::runtime_error("unsupported vault.location file");
   const bool have_range_record = load_ranges(w);
-  const bool previously_enrolled = !w.ranges.empty() || !w.vault_sequences.empty() || has_state_file(idp) ||
-                                   w.signer->size() != 0 || has_state_file(w.vault_synced_path);
+  const bool previously_claimed = !w.ranges.empty() || !w.vault_sequences.empty() || has_state_file(idp) ||
+                                  w.signer->size() != 0 || has_state_file(w.vault_synced_path);
   if (!w.signing_installation().empty() && !w.installation_device)
     throw std::runtime_error("wallet installation identity is unavailable");
   bool save_device_id = w.installation_device.has_value();
@@ -131,13 +244,31 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   w.vault_path = (w.vault_directory ? writer_replica(w, dir) : dir / "vault.bin").string();
   if (!sfs::is_directory(dir))
     throw std::runtime_error("configured signing-range vault is missing: " + w.vault_path);
-  auto replicas = read_replicas(w, w.vault_path);
-  w.vault_replica_expected = replicas.own;
+  const auto own = read_own_vault(w, w.vault_path);
+  std::vector<VaultContent> predecessor_vaults;
+  w.vault_replica_expected = own.has_value();
   if (w.installation_device) {
     auto& identity = *w.installation_device;
     if (identity.reclaiming) {
       if (w.highwater_path.empty() || w.recovered_path.empty() || w.fence_applied_path.empty() || !w.tracker)
         throw std::runtime_error("wallet reclaim requires durable recovery state");
+      if (w.vault_directory && !w.vault_directory->empty()) {
+        std::set<std::string> predecessor_ids;
+        if (!identity.range_owner.empty())
+          predecessor_ids.insert(identity.range_owner);
+        for (const auto& r : w.ranges)
+          predecessor_ids.insert(r.device_id);
+        std::vector<uint8_t> old_id;
+        if (!idp.empty() && read_file_status(idp, old_id) == ReadStatus::Ok && !old_id.empty())
+          predecessor_ids.emplace(old_id.begin(), old_id.end());
+        predecessor_ids.erase(identity.id);
+        for (const auto& pred_id : predecessor_ids) {
+          const auto pred_path = writer_replica_for(w, dir, pred_id);
+          if (pred_path != w.vault_path)
+            if (auto pred = read_own_vault(w, pred_path))
+              predecessor_vaults.push_back(std::move(*pred));
+        }
+      }
       // Preserve the writer ID on immutable claims and bindings. Only a sole
       // whole-tree owner may pass its authority to a new installation ticket.
       auto check_owner = [&](const std::vector<RangeRecord>& records) {
@@ -145,12 +276,15 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
           if (identity.range_owner.empty())
             identity.range_owner = r.device_id;
           if (!whole_tree_claim(r, identity.range_owner))
-            throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded device grants require enrolment");
+            throw std::runtime_error(
+                "SOLE_DEVICE_CONFLICT: recorded foreign or partial signing grants prevent reclaim");
         }
       };
       check_owner(w.ranges);
-      for (const auto& replica : replicas.contents)
-        check_owner(replica.ranges);
+      if (own)
+        check_owner(own->ranges);
+      for (const auto& pred : predecessor_vaults)
+        check_owner(pred.ranges);
       if (identity.range_owner.empty()) {
         std::array<uint8_t, 16> writer{};
         randombytes_buf(writer.data(), writer.size());
@@ -165,51 +299,37 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     changed_ticket = status != ReadStatus::Ok || std::string(display_id.begin(), display_id.end()) != w.device_id;
     if (identity.primary && status == ReadStatus::Ok && changed_ticket)
       throw std::runtime_error("wallet device_id does not match the registered primary signer");
-    if (require_grants || (!identity.primary && !identity.reclaiming)) {
-      auto granted = [&](const std::vector<RangeRecord>& records) {
-        return !effective_ranges(records, w.device_id, 0).empty() && !effective_ranges(records, w.device_id, 1).empty();
-      };
-      // An enrolled copy can retain its grants in the authenticated local range record.
-      // A new identity needs a grant before autoload may modify the shared replica.
-      if (!granted(w.ranges)) {
-        if (std::none_of(replicas.contents.begin(), replicas.contents.end(), [&](const auto& replica) {
-              return granted(replica.ranges);
-            }))
-          throw std::runtime_error("DEVICE_ENROLMENT_REQUIRED: enrol device " + w.device_id +
-                                   " from an active wallet using enroldevice, place its authenticated vault at " +
-                                   w.vault_path +
-                                   (require_grants ? " and retry importmnemonic. " : " and retry unlock. ") +
-                                   "If this is the only surviving wallet, "
-                                   "use importmnemonic with sole_device=true and a synced node to reclaim it.");
-      }
+    if (!identity.primary && !identity.reclaiming) {
+      throw std::runtime_error("DEVICE_TRANSFER_REQUIRED: installation " + w.device_id +
+                               " is not the registered primary signer; move signing authority with planned handoff, "
+                               "evacuate with disaster recovery, or use importmnemonic with sole_device=true on a "
+                               "synced node if this is the only surviving wallet");
     }
   }
   const bool reclaiming = w.installation_device && w.installation_device->reclaiming;
-  // A move changes the file's ticket suffix even when a sole-device reclaim keeps its old range owner.
   const bool new_writer = reclaiming || (w.installation_device && !w.installation_device->primary && changed_ticket);
-  if (!replicas.own && previously_enrolled && (!new_writer || replicas.contents.empty()))
+  if (!own && previously_claimed && !new_writer)
     throw std::runtime_error("configured signing-range vault is missing: restore this wallet's vault at " +
                              w.vault_path);
-  // With no replica, first-time creation still has to write its fresh-origin record.
-  if (!replicas.contents.empty())
+  if (own || !predecessor_vaults.empty())
     load_recovered(w);
   load_vault_synced(w);
   load_vault_fresh(w);
-  load_replica_set(w, replicas);
+  if (own)
+    load_own_vault(w, *own);
+  for (const auto& pred : predecessor_vaults)
+    load_own_vault(w, pred);
   reconcile_conflicted_coins(w);
-  const bool needs_grant = require_grants || (w.installation_device && !w.installation_device->primary && !reclaiming);
-  // Enrolment checks every allocated signing tree before issuing the first ranges.
-  // Make the initial receive root visible to that check after authenticating the vaults.
   if (!w.km->has_root(initial_receive_index))
     w.km->generate(initial_receive_index);
-  if (!ensure_device_enrolled(w, previously_enrolled || needs_grant) && (needs_grant || reclaiming))
-    throw std::runtime_error("DEVICE_ENROLMENT_REQUIRED: no usable grant for device " + w.device_id);
+  if (!ensure_sole_device_ranges(w, previously_claimed) && reclaiming)
+    throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded foreign or partial signing grants prevent reclaim");
   if (reclaiming && !std::all_of(w.ranges.begin(), w.ranges.end(), [&](const RangeRecord& r) {
         return whole_tree_claim(r, w.device_id);
       }))
-    throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded device grants require enrolment");
+    throw std::runtime_error("SOLE_DEVICE_CONFLICT: recorded foreign or partial signing grants prevent reclaim");
   adopt_tracker_observations(w);
-  if (backup_needs_refresh(w, replicas))
+  if (backup_needs_refresh(w, own))
     autosave_vault(w, false, true);
   if (save_device_id) {
     if (!have_range_record)
@@ -226,13 +346,13 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
   w.signer->set_freshness([wp]() -> bool {
     int64_t tip = current_tip(*wp);
     if (tip < 0)
-      return false;  // unread tip cannot show the replica is within W
+      return false;
     if (wp->vault_sync_height < 0) {
       wp->vault_sync_height = tip;
       persist_vault_fresh(*wp, uint64_t(tip));
       return true;
     }
-    if (single_device_topology(*wp, uint64_t(tip))) {
+    if (has_sole_whole_tree(*wp)) {
       wp->vault_sync_height = std::max(wp->vault_sync_height, tip);
       return true;
     }

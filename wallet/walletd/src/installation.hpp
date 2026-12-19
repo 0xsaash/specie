@@ -25,6 +25,7 @@ struct SigningIdentity {
   std::shared_ptr<SigningLease> lease;
   std::optional<wallet::OwnerRoot> recovery_destination{};
   std::filesystem::path recovery_head{};
+  std::string handoff_predecessor{};
 };
 
 struct SigningLeaseLost : std::runtime_error {
@@ -102,7 +103,7 @@ SigningIdentity open_disaster_recovery(const std::filesystem::path& directory,
                                        uint32_t account);
 bool has_recovery_ticket(const std::filesystem::path& keys);
 
-enum class DeviceRegistration { Open, Enrol, Reclaim, Receiver, Disaster };
+enum class DeviceRegistration { Open, Reclaim, Receiver, Disaster };
 
 // The local ticket travels with backups. Its placement and the primary device ID
 // are verified against the installation record before a signer uses either.

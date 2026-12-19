@@ -13,7 +13,6 @@ void RegisterWalletRpc(CRPCTable& t) {
       {"wallet", &getaddress},
       {"wallet", &getnewaddress},
       {"wallet", &rotateaddress},
-      {"wallet", &enroldevice},
       {"wallet", &getbalance},
       {"wallet", &listcoins},
       {"wallet", &createinvoice},

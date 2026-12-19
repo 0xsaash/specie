@@ -425,6 +425,7 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
     error.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
     for (const auto& conflict : rconf)
       error.freezes.branches.insert(conflict.change);
+    error.recovery_leaves = std::move(observations);
     throw;
   }
   if (!rconf.empty() && !out_range_conflicts)

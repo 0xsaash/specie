@@ -146,9 +146,6 @@ bool restore_from_mnemonic(WalletContext& w,
   }
   if (!state.read_error.empty())
     throw JSONRPCError(RPC_MISC_ERROR, state.read_error);
-  bool enrol_from_vault = false;
-  // A copied vault is independent of any wallet already sealed in this directory.
-  // Enrolment preserves local state and can resume after an interrupted import.
   const auto keys = sfs::path(w.keys_dir);
   const bool ticket = !keys.empty() && has_state_file((keys / "device.ticket").string());
   const bool pending_import = !sealed_wallet && ticket && has_state_file(restore_pending_path(w));
@@ -156,23 +153,11 @@ bool restore_from_mnemonic(WalletContext& w,
   const bool installed_device =
       ticket || has_state_file(range_store_path(w)) || (!keys.empty() && has_state_file((keys / "device_id").string()));
   const bool resume_device = state.verified && installed_device && !pending_import;
-  if (!resume_device && !sole_device && !sealed_wallet && (!prior_wallet_exists || state.verified || pending_import) &&
-      !keys.empty() && !w.signing_installation().empty()) {
-    const auto path = sfs::path(w.keys_dir).parent_path() / "vault.bin";
-    auto key = derive_vault_key(master);
-    ScopeWipe wipe_key(key);
-    try {
-      enrol_from_vault = has_enrolment_vault(path, key, restore_scope);
-    } catch (const std::exception& e) {
-      err = e.what();
-      return false;
-    }
-  }
   // A fingerprint alone can protect files from deletion, but grants no signing authority.
-  const bool unmatched = !state.verified && sealed_match != true && !enrol_from_vault;
+  const bool unmatched = !state.verified && sealed_match != true;
   const bool replace_local_state = unmatched && (sealed_match == false || !seed_fp_matches(w, master));
   const bool need_overwrite = unmatched && prior_wallet_exists && !overwrite;
-  const bool need_sole = !resume_device && !enrol_from_vault && !sole_device;
+  const bool need_sole = !resume_device && !sole_device;
   if (need_overwrite || need_sole) {
     sodium_memzero(payload.data(), payload.size());
     sodium_memzero(mnemonic.data(), mnemonic.size());
@@ -187,8 +172,8 @@ bool restore_from_mnemonic(WalletContext& w,
       err += std::string(need_overwrite ? " " : "") +
              "SECOND_DEVICE_UNCONFIRMED: restoring this phrase will make this device claim the whole signing "
              "tree. That is safe ONLY if this is the ONLY device holding this recovery phrase. If the phrase "
-             "is also loaded on another device, do NOT restore here — enrol this device from that one, or "
-             "import that device's backup vault, so the two never sign the same keys (which would be theft). "
+             "is also loaded on another device, do NOT restore here — use planned handoff from that device, "
+             "so two devices never sign the same keys (which would be theft). "
              "If this is your only device, pass sole_device=true to confirm.";
     return false;
   }
@@ -202,7 +187,7 @@ bool restore_from_mnemonic(WalletContext& w,
     return false;
   }
   std::error_code ec;
-  if (!resume_device && !enrol_from_vault && !w.recovered_path.empty()) {
+  if (!resume_device && !w.recovered_path.empty()) {
     try {
       specie::wallet::atomic_write(restore_pending_path(w), std::vector<uint8_t>{'1'});
     } catch (const std::exception& e) {
@@ -303,9 +288,7 @@ bool restore_from_mnemonic(WalletContext& w,
   sodium_memzero(mnemonic.data(), mnemonic.size());
   auto unlock_seed = master;
   ScopeWipe wipe_unlock(unlock_seed);
-  const auto registration = enrol_from_vault ? DeviceRegistration::Enrol
-                            : sole_device    ? DeviceRegistration::Reclaim
-                                             : DeviceRegistration::Open;
+  const auto registration = sole_device ? DeviceRegistration::Reclaim : DeviceRegistration::Open;
   if (!unlock_seed_wallet(w, unlock_seed, err, registration))
     return false;
   const bool reclaim = w.installation_device && w.installation_device->reclaiming;

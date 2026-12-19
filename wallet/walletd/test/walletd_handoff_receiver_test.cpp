@@ -5,7 +5,6 @@
 #include "wallet_scan.hpp"
 #include "installation.hpp"
 #include "installation_record.hpp"
-#include "wallet_enrollment.hpp"
 #include "wallet_unlock.hpp"
 #include "specie/wallet/wallet_mac.h"
 #include "handoff_request.hpp"
@@ -332,23 +331,17 @@ static void check_signing_accounts(const sfs::path& base, Rpc& rpc, uint32_t gue
   Device guest;
   guest.setup("guest", base / "guest", seed, chain, rpc, "", guest_account);
   guest.ctx.installation_dir = registry;
-  Check(!wallet_unlock(guest.ctx, PASS, err) && err.find("DEVICE_ENROLMENT_REQUIRED") != std::string::npos,
-        "an account without grants cannot open its signer");
-  Check(preview().isObject(), "a refused enrolment leaves the source eligible for handoff");
+  Check(!wallet_unlock(guest.ctx, PASS, err) && err.find("DEVICE_TRANSFER_REQUIRED") != std::string::npos,
+        "a second directory on the same installation cannot open an unactivated signer");
+  Check(preview().isObject(), "a refused second directory leaves the source eligible for handoff");
 
-  // Give the guest real grants from the wallet that administers its account.
-  Device grantor;
-  grantor.setup("grantor", base / "grantor", seed, chain, rpc, "", guest_account);
-  grantor.ctx.installation_dir = base / "other-installation";
-  if (!grantor.unlock())
-    return;
-  enroll_device(grantor.ctx, guest.ctx.device_id, 2048);
-  sfs::copy_file(grantor.ctx.vault_path, guest.ctx.vault_path, sfs::copy_options::overwrite_existing);
-  if (!guest.unlock())
-    return;
-  guest.lock();
+  // Admit a separate signing account on the same installation registry, then close its lease.
+  {
+    const auto guest_id = register_wallet_device(registry, guest.ctx.keys_dir, seed, Network::Regtest, guest_account);
+    admit_signing_account(guest_id);
+  }
   Check(preview().isNull() && err.find("HANDOFF_ACCOUNT_COVERAGE") != std::string::npos,
-        "a closed signer with separate signing records prevents an incomplete handoff");
+        "a second recorded signing account prevents an incomplete handoff");
   source.restart();
   Check(preview().isNull() && err.find("HANDOFF_ACCOUNT_COVERAGE") != std::string::npos && source.ctx.signer,
         "the account inventory survives restart and the original remains active");

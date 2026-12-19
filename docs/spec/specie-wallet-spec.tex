@@ -489,7 +489,7 @@ fixed-output $\mathit{amount} > A_{\max} = 2^{32}-1 = \valAMAX$. Both layouts ar
 \toprule
 Operation & Behavior \\
 \midrule
-\texttt{bind\_and\_sign(path, dig, replay\_blob)} & Returns $\sigma$, or fails with \texttt{AlreadyBoundToOther(dig$'$)} or \texttt{StaleFreshness} (\S\ref{sec:vault}). \\
+\texttt{bind\_and\_sign(path, dig, replay\_blob)} & Returns $\sigma$, or fails with \texttt{AlreadyBoundToOther(dig$'$)} or \texttt{StaleFreshness} when the chain tip is unavailable (\S\ref{sec:vault}). \\
 \texttt{resign(path)} & Regenerates $\sigma$ from the stored binding, or returns \texttt{Unbound}. Performs no freshness check. \\
 \texttt{is\_bound(path)} & Returns bound $\dig$ or $\bot$. \\
 \texttt{merge(vault\_blob)} & Set-union merge; returns any detected conflicts (\S\ref{sec:vault}). \\

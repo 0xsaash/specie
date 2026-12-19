@@ -14,10 +14,12 @@ namespace specie::wallet {
 uint64_t observed_leaf_floor_in(const std::set<uint32_t>& leaves, const std::vector<LeafRange>& ranges) {
   uint64_t floor = 0;
   for (const auto& range : ranges) {
-    const auto end = leaves.lower_bound(range.hi);
+    if (!range.valid())
+      continue;
+    const auto end = leaves.lower_bound(uint32_t(range.hi));
     if (end != leaves.begin()) {
       const auto leaf = *std::prev(end);
-      if (range.contains(leaf))
+      if (leaf >= range.lo && leaf < range.hi)
         floor = std::max(floor, uint64_t(leaf) + 1);
     }
   }

@@ -69,14 +69,14 @@ int main() {
   Check(reopened.ctx.signer->next_leaf_for(0, 0) == 1235 && reopened.ctx.highwater.high_water_for(0, 0) == 1235,
         "eviction and restart preserve the pending spend's leaf floor");
 
-  (void)specie::walletd::enroll_device(reopened.ctx, "peer", 128);
-  chain.pending = {pending_spend(fund.outputs[0], 1500), pending_spend(fund.outputs[1], LEAF_CAPACITY - 1)};
+  chain.pending = {pending_spend(fund.outputs[0], 1500)};
+  reopened.ctx.vault_synced = true;
   UniValue params(UniValue::VARR);
   params.push_back(true);
   result = rpc.call(reopened.ctx, "rescan", std::move(params), err);
   Check(result.isObject() && reopened.ctx.highwater.high_water_for(0, 0) == 1501 &&
             reopened.ctx.signer->next_leaf_for(0, 0) == 1501,
-        "the local pending leaf raises the floor while the peer's higher leaf stays in its own range");
+        "a higher pending leaf advances and checkpoints the single-signer floor");
   reopened.lock();
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;

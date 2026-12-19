@@ -113,6 +113,7 @@ void check_move(const sfs::path& base) {
   Check(paying.get() && retiring.get() && a.ctx.signer, "retirement sees the competing payment's durable reservation");
   const auto journal = a.ctx.signer->journal_snapshot();
   const auto floor = a.ctx.km->durable_cursor(0, 0);
+  const auto source_backup = a.own_blob();
   const auto request = retirement(rb, stage(a, rb));
   auto delivery = invoke(a, "retirehandoff", request);
   std::string err;
@@ -179,6 +180,10 @@ void check_move(const sfs::path& base) {
   Check(invoke(reopened, "activatehandoff", activate)["status"].get_str() == "already_active" &&
             w.signer->bindings() == latest && w.km->durable_cursor(0, 0) == next_floor,
         "an old duplicate preserves B's newer bindings and cursor after restart");
+  // Medium #1 regression: importing the retired predecessor's own backup does not freeze B.
+  const auto pred_import = invoke(reopened, "vaultimport", args({hex(source_backup)}));
+  Check(pred_import["conflicts"].empty() && frozen_branches_of(w).empty(),
+        "importing the retired source's own backup preserves B's signing authority without freezing");
   const auto bc = invoke(reopened, "retirehandoff", retirement(rc, stage(reopened, rc)));
   Check(refuses(reopened, "activatehandoff", activate, "HANDOFF_DESTINATION_MISMATCH") &&
             !wallet_unlock(w, PASS, err) && err.starts_with("HANDOFF_SOURCE_RETIRED"),
@@ -186,6 +191,14 @@ void check_move(const sfs::path& base) {
   Check(invoke(c, "activatehandoff", args({PASS, bc}))["status"].get_str() == "activated" && c.unlock() &&
             c.ctx.signer->bindings() == latest && c.ctx.km->durable_cursor(0, 0) >= next_floor,
         "C inherits the current state from B");
+  // Importing an unrelated writer's backup into C must still freeze both branches.
+  VaultContent unrelated;
+  unrelated.writer = VaultWriter{"unrelated-writer", 1, 0, {}};
+  unrelated.ranges = {{"unrelated-writer", 0, {0, LEAF_CAPACITY}}, {"unrelated-writer", 1, {0, LEAF_CAPACITY}}};
+  const auto alien_blob = Vault::seal(c.ctx.vault_key, c.ctx.vault_scope(), unrelated);
+  (void)invoke(c, "vaultimport", args({hex(alien_blob)}));
+  Check(frozen_branches_of(c.ctx).size() == 2,
+        "importing an unrelated writer's backup into an activated receiver still freezes both branches");
 }
 }
 

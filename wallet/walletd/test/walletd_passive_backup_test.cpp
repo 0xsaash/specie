@@ -35,7 +35,6 @@ int main() {
   writer.setup("writer", dir / "writer", seed, chain, rpc, "writer");
   if (!writer.unlock())
     return 1;
-  enroll_device(writer.ctx, "receiver", SWEEP_LEAF_BEGIN - 4);
   receiver.setup("receiver", dir / "receiver", seed, chain, rpc, "receiver");
   sfs::copy_file(writer.ctx.vault_path, receiver.ctx.vault_path);
   if (!receiver.unlock())
@@ -112,6 +111,20 @@ int main() {
   Check(err.empty() && chain.broadcasts == broadcasts + 1 && chain.last_wire == original_wire &&
             reopened.ctx.signer->size() == 1,
         "recorded payment replays byte-identically: " + err);
+
+  // High #2 regression: an authenticated backup rejected for VAULT_REPLAY_CONFLICT must still
+  // persist any disaster-band leaf exclusions it disclosed for unaffected addresses.
+  VaultContent conflicting = *content;
+  conflicting.bindings.begin()->second.replay.fee_max += 1;
+  conflicting.recovery_leaves[{0, 1}].set(19);
+  UniValue bad_blob(UniValue::VARR);
+  bad_blob.push_back(hex(Vault::seal(reopened.ctx.vault_key, reopened.ctx.vault_scope(), conflicting)));
+  std::string conflict_err;
+  const auto rejected = rpc.call(reopened.ctx, "vaultimport", std::move(bad_blob), conflict_err);
+  Check(rejected.isNull() && conflict_err.find("VAULT_REPLAY_CONFLICT") != std::string::npos &&
+            reopened.ctx.signer->recovery_records_for(0, 1).leaves.test(19),
+        "a rejected replay-conflict merge still persists disclosed disaster-leaf exclusions");
+
   reopened.lock();
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;

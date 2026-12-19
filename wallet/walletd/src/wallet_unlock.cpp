@@ -32,7 +32,7 @@ namespace specie::walletd {
 using namespace specie::wallet;
 
 bool installation_refuses_unlock(std::string_view error) {
-  return error.starts_with("SEED_NETWORK_MISMATCH:") || error.starts_with("DEVICE_ENROLMENT_REQUIRED:") ||
+  return error.starts_with("SEED_NETWORK_MISMATCH:") || error.starts_with("DEVICE_TRANSFER_REQUIRED:") ||
          error.starts_with("SIGNER_BUSY:") || error.starts_with("SOLE_DEVICE_CONFLICT:") ||
          error.starts_with("HANDOFF_SOURCE_RETIRED:") || error.starts_with("HANDOFF_AWAITING_ACTIVATION:") ||
          error.starts_with("HANDOFF_STATE_INCOMPLETE:") || error.starts_with("HANDOFF_DESTINATION_MISMATCH:") ||
@@ -118,10 +118,6 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
         if (std::filesystem::symlink_status(file).type() != std::filesystem::file_type::regular)
           throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: the activated receiver is missing " + file);
     }
-    // Keep recovery pending before autoload can consume a peer checkpoint. The
-    // ticket is already durable so a failed grant check can retry the same ID.
-    if (mode == DeviceRegistration::Enrol && !w.recovered_path.empty())
-      atomic_write(restore_pending_path(w), std::vector<uint8_t>{'1'});
     w.km_store =
         std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(w.keys_dir, seed, w.account));
     w.set_vault_key(seed);
@@ -131,7 +127,7 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
     w.km = w.km_store.get();
     const uint32_t first_index = w.km->active_index();
     const bool fresh_keygen = !w.km->has_root(first_index);
-    build_bind_signer(w, first_index, mode == DeviceRegistration::Enrol);
+    build_bind_signer(w, first_index);
     if (const std::string fp_path = seed_fp_path(w); !fp_path.empty()) {
       std::vector<uint8_t> old_fp;
       try {
@@ -211,7 +207,7 @@ int lock_datadir(const std::string& datadir, std::string& err) {
     err = "datadir '" + datadir +
           "' is already in use by another specie-walletd (could not acquire the "
           "exclusive lock on the datadir directory). Two processes on one datadir would REUSE one-time keys "
-          "(key disclosure). Two DEVICES need enroldevice + disjoint ranges, never a shared datadir.";
+          "(key disclosure). Move signing authority with planned handoff, never a shared datadir.";
     ::close(fd);
     return -1;
   }

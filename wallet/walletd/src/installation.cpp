@@ -248,7 +248,7 @@ SigningIdentity register_wallet_device(const fs::path& directory,
   const bool unclaimed = record.data[1] == Unclaimed;
   if (!ticket || !std::equal(here.begin(), here.end(), ticket->begin() + 2)) {
     // A copied or legacy identity can never bootstrap itself as the sole writer.
-    const bool bootstrap = mode != DeviceRegistration::Enrol && unclaimed && !ticket &&
+    const bool bootstrap = unclaimed && !ticket &&
                            fs::symlink_status(keys / "device_id").type() == fs::file_type::not_found &&
                            fs::symlink_status(keys / "ranges.dat").type() == fs::file_type::not_found;
     ticket = Bytes{static_cast<uint8_t>(network), static_cast<uint8_t>(bootstrap)};
@@ -279,7 +279,13 @@ SigningIdentity register_wallet_device(const fs::path& directory,
   SigningAccount scope{account, {}};
   std::copy(id, ticket->end(), scope.second.begin());
   lease->prepare_account(record, scope, seed_for);
-  return {ticket_id, is_primary, reclaim, owner, std::move(lease)};
+  std::string predecessor;
+  if (record.data[1] == Activated) {
+    const size_t start = identity_header + placement_size;
+    if (record.data.size() > start + 64)
+      predecessor.assign(record.data.begin() + start, record.data.end() - 64);
+  }
+  return {ticket_id, is_primary, reclaim, owner, std::move(lease), std::nullopt, {}, std::move(predecessor)};
 }
 
 void finish_wallet_reclaim(SigningIdentity& identity, const fs::path& keys, const Bip39Seed& seed, Network network) {

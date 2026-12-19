@@ -170,21 +170,20 @@ void with_handoff_source(WalletContext& w,
       require_source_ranges(w.ranges, w.device_id);
       if (!durable_ranges_match(w))
         throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: saved and live signing grants disagree");
-      const auto replicas = read_replicas(w, w.vault_path);
-      if (!replicas.own)
+      const auto own = read_own_vault(w, w.vault_path);
+      if (!own)
         throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the source's configured backup is missing");
-      for (const auto& copy : replicas.contents) {
-        if (!copy.writer || copy.writer->device_id != w.device_id)
-          throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_SHARED: found a backup from another writer");
-        require_source_ranges(copy.ranges, w.device_id);
-        if (w.vault_sequences.at(w.device_id) < copy.writer->sequence)
-          throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the backup writer sequence is ahead");
-        require_backup_coverage(journal, copy);
-        for (const auto& allocation : copy.pending_allocs)
-          if (!w.km->allocated_roots(allocation.change).contains(allocation.index))
-            throw JSONRPCError(RPC_WALLET_ERROR,
-                               "HANDOFF_SOURCE_INCOMPLETE: an address allocation is missing from the source keychain");
-      }
+      const auto& copy = *own;
+      if (!copy.writer || copy.writer->device_id != w.device_id)
+        throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_SHARED: found a backup from another writer");
+      require_source_ranges(copy.ranges, w.device_id);
+      if (w.vault_sequences.at(w.device_id) < copy.writer->sequence)
+        throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_SOURCE_INCOMPLETE: the backup writer sequence is ahead");
+      require_backup_coverage(journal, copy);
+      for (const auto& allocation : copy.pending_allocs)
+        if (!w.km->allocated_roots(allocation.change).contains(allocation.index))
+          throw JSONRPCError(RPC_WALLET_ERROR,
+                             "HANDOFF_SOURCE_INCOMPLETE: an address allocation is missing from the source keychain");
       auto state = collect_handoff_state(w, destination, std::move(journal));
       state.receiver_verified = request.has_value();
       consume(std::move(state), lease);

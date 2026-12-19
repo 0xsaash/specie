@@ -1,6 +1,6 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
-// Wallet binding vault import, export, storage location, and device enrollment RPCs.
+// Wallet binding vault import, export, and backup storage location RPCs.
 #include "wallet_rpc_methods.hpp"
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
@@ -57,74 +57,6 @@ static std::vector<std::pair<std::string, std::string>> detect_cloud_dirs() {
   add_if("Dropbox", h / "Dropbox");
   add_if("Google Drive", h / "Google Drive");
   return out;
-}
-
-RPCMethod enroldevice() {
-  return RPCMethod{
-      "enroldevice",
-      "Grant a SECOND device a disjoint slice of this wallet's leaf ranges (wallet spec wr:multidevice).\n"
-      "One seed on two devices is safe only when each holds its own disjoint leaf range: without it both\n"
-      "pick the same next leaf, sign two different messages under it, and — because the XMSS auth path is\n"
-      "public — forfeit EVERY coin at that address. A device that was never enrolled refuses to sign\n"
-      "rather than defaulting to the whole tree, so run this BEFORE restoring the seed elsewhere.\n"
-      "The slice is carved from the TOP of this device's effective range (farthest from its cursor); the\n"
-      "grantee's record is added and replicated through the vault (records are write-once: this device's own\n"
-      "record is not rewritten — its effective interval shrinks by the slice).\n",
-      {
-          {"device_id",
-           RPCArg::Type::STR,
-           RPCArg::Optional::NO,
-           "the new device ID reported by importmnemonic or unlock"},
-          {"leaves",
-           RPCArg::Type::NUM,
-           RPCArg::Default{16384},
-           "normal-payment leaves to grant per branch; the uppermost grant also receives the available sweep tail"},
-      },
-      RPCResult{RPCResult::Type::OBJ,
-                "",
-                "",
-                {
-                    {RPCResult::Type::STR, "device_id", "the enrolled device"},
-                    {RPCResult::Type::ARR,
-                     "granted",
-                     "the intervals now held by that device",
-                     {
-                         {RPCResult::Type::OBJ,
-                          "",
-                          "",
-                          {
-                              {RPCResult::Type::NUM, "branch", "0 = receive, 1 = internal/change"},
-                              {RPCResult::Type::NUM, "lo", "first leaf granted"},
-                              {RPCResult::Type::NUM, "hi", "one past the last leaf granted"},
-                          }},
-                     }},
-                    {RPCResult::Type::STR, "note", "how to complete the enrolment"},
-                }},
-      RPCExamples{HelpExampleCli("enroldevice", "\"a1b2c3...\" 16384")},
-      [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
-        RpcTrace _rpct{req};
-        auto& w = EnsureWalletContext(req.context);
-        require_keys(w);
-        if (!w.km || !w.signer)
-          throw JSONRPCError(RPC_WALLET_ERROR, "wallet not ready");
-        const std::string peer = req.params[0].get_str();
-        const uint64_t leaves =
-            req.params.size() > 1 && !req.params[1].isNull() ? uint64_t(req.params[1].getInt<int64_t>()) : 16384;
-        const std::vector<specie::wallet::RangeGrant> grants = enroll_device(w, peer, leaves);
-        UniValue arr(UniValue::VARR);
-        for (const auto& g : grants) {
-          UniValue o(UniValue::VOBJ);
-          o.pushKV("branch", int64_t(g.grantee.change));
-          o.pushKV("lo", int64_t(g.grantee.range.lo));
-          o.pushKV("hi", int64_t(g.grantee.range.hi));
-          arr.push_back(o);
-        }
-        UniValue r(UniValue::VOBJ);
-        r.pushKV("device_id", peer);
-        r.pushKV("granted", arr);
-        r.pushKV("note", "copy the vault replica to the new device; it refuses to sign until it sees this grant");
-        return r;
-      }};
 }
 
 RPCMethod vaultstatus() {
@@ -319,8 +251,8 @@ RPCMethod vaultsetlocation() {
   return RPCMethod{
       "vaultsetlocation",
       "Point the vault auto-save at a directory — e.g. a folder your iCloud / Google Drive / Dropbox\n"
-      "client syncs — so the encrypted replica reaches your other devices automatically. Writes this device's replica\n"
-      "there immediately. The choice is durable across restarts.\n",
+      "client syncs — so the encrypted backup reaches your external storage automatically. Writes this\n"
+      "installation's backup there immediately. The choice is durable across restarts.\n",
       {{"dir", RPCArg::Type::STR, RPCArg::Optional::NO, "existing backup directory"},
        {"passphrase", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "required for a custom backup directory"}},
       RPCResult{RPCResult::Type::OBJ,

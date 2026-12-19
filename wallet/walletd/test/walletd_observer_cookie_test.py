@@ -87,7 +87,7 @@ def check(binary, datadir):
             assert status == 200 and reply["error"]["code"] == -13, f"{method} must enforce the wallet lock"
         assert post(port, cookie, request("getinfo"))[0] == 200
         protected = ("walletunlock", "walletlock", "noteactivity", "send", "rebroadcast", "exportmnemonic",
-                     "vaultexport", "vaultimport", "rescan", "enroldevice", "retirehandoff", "activatehandoff",
+                     "vaultexport", "vaultimport", "rescan", "retirehandoff", "activatehandoff",
                      "previewrecoverysweep", "reviewrecoverysweep", "signrecoverysweep")
         for method in protected:
             assert post(port, cookie, request(method))[0] == 403, f"observer must be denied {method}"

@@ -177,8 +177,8 @@ Tx plan_tx(WalletContext& w,
               "LEAF_RANGE_FROZEN: an input rests on branch " + std::to_string(ip->first) +
                   ", whose leaf-range "
                   "claims in this device's replica OVERLAP (two devices may have signed the same one-time keys), so "
-                  "signing there is frozen. Do NOT restore the seed elsewhere and sign; resolve the conflict from "
-                  "the enrolled devices.");
+                  "signing there is frozen. Do NOT restore the seed elsewhere and sign; resolve the conflict before "
+                  "evacuating funds.");
     }
     if (w.km && !selected.empty()) {
       if (auto ip = w.km->locate_owner(selected[0].owner)) {

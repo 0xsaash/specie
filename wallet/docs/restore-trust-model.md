@@ -10,63 +10,52 @@ directories and wallet accounts. The reservation lives in `~/.specie-wallet-inst
 the data directory. `SEED_NETWORK_MISMATCH` means the seed is already registered for another
 network. Use the original network for that seed and a separately generated seed for the other network.
 
-If you copy or move an enrolled wallet directory, opening it can report
-`DEVICE_ENROLMENT_REQUIRED` with a new device ID and a vault path. The path, filesystem and
-directory inode identify the local directory. The old device keeps its grants.
+If you copy or move a signing wallet directory without a planned handoff, opening it reports
+`DEVICE_TRANSFER_REQUIRED` with the new installation ID. The path, filesystem and directory inode
+identify the local directory, and concurrent multi-device enrollment (`enroldevice`) is not
+supported in the single-signer launch protocol.
 
-1. On an active enrolled wallet, run `enroldevice` with the **new** ID and the number of normal-payment
-   leaves to grant on each branch. The uppermost grant also receives any end-of-life sweep
-   leaves held above that slice.
-2. Place the resulting authenticated vault at the exact path in the unlock message.
-3. Retry unlock on the copy. It can select leaves in its new ranges. The ID in the refusal stays
-   the same across retries at that location.
-
-To add a device from the recovery phrase, copy the existing signer's current vault to
-`vault.bin` in the new wallet data directory. Start walletd on the original network and run
-`importmnemonic` with the phrase and a new passphrase. Leave `sole_device` at its default.
-The first import reports the new device ID. Grant that ID leaves on both branches with
-`enroldevice` on the existing signer, replace the new device's `vault.bin` with the updated
-copy, and retry the import. Complete the recovery scan before spending.
-
-If you moved or restored your **only** signing wallet, lock any wallet processes using the seed.
-In the moved directory, run `importmnemonic` with the original phrase, the desired passphrase
-and `sole_device=true`. The same procedure works in an empty directory on the original network.
-Use a fully synced node with block history from genesis. The import scans both branches, saves
-the signing floors, and starts the usual post-restore cool-down. Once it succeeds, the new
-ticket is primary and earlier tickets on this installation are retired. Keep older copies offline.
-A failed scan leaves the new directory ineligible to sign. If the wallet finds grants for other
-devices, use the enrolment procedure above. Directories predating installation registration can
-also use these procedures.
+- If the original signer still functions, move signing authority with a verified planned handoff
+  (`importmnemonic prepare_handoff=true` → `previewhandoff` → `stagehandoff` → `retirehandoff` →
+  `activatehandoff`, described below).
+- If the original signer was lost, evacuate funds to a fresh seed through the disaster-recovery
+  flow (`importmnemonic recovery_destination=<addr>` → `previewrecoverysweep` → `reviewrecoverysweep` →
+  `signrecoverysweep`), importing any passive backup for exact replay of recorded batches and exclusions.
+- If you moved or restored your **only** signing wallet on a synced node with no foreign grants,
+  lock any wallet processes using the seed and run `importmnemonic` with the original phrase,
+  passphrase and `sole_device=true`. The import scans both branches, saves the signing floors,
+  and starts the post-restore cool-down. Once it succeeds, the new ticket is primary and earlier
+  tickets on this installation are retired. Keep older copies offline. A failed scan leaves the
+  new directory ineligible to sign, and any recorded foreign or partial grants refuse reclaim
+  with `SOLE_DEVICE_CONFLICT`.
 
 These checks cover one OS user's
 installation and ordinary directory copies. A separate installation opening only a mnemonic has
 no record of the first installation's network. Rolling back or cloning the entire OS account,
 including its installation state, can also remove the evidence used to distinguish copies.
 
-## When an enrolled wallet's vault is missing
+## When a wallet's configured backup vault is missing
 
 If unlock reports that the configured signing-range vault is missing, keep the wallet data
 directory intact. Re-importing the same recovery phrase in that directory preserves the device's
-signing records and retries the same unlock. It still needs the vault.
+signing records and retries the same unlock. It still needs the backup file.
 
 1. If the vault is on an external drive or in a synced folder, reconnect it at its original
-   location and wait for the replica shown in the unlock error to become available locally.
+   location and wait for the file shown in the unlock error to become available locally.
 2. If the file was lost, restore the latest authenticated backup for this wallet to that exact
-   path. The default private file is `vault.bin` in the data directory. A selected backup folder
-   holds a separate file for each wallet account, network and device. Keep every device’s file.
-3. Retry unlock. The wallet authenticates the vault with a key derived from the seed and merges
+   path. The default private file is `vault.bin` in the data directory; a selected backup folder
+   holds a writer-specific file for this wallet account, network and installation.
+3. Retry unlock. The wallet authenticates its backup with a key derived from the seed and merges
    its signing records with the local records. Overlapping claims keep the affected branches frozen.
 
-If every copy of the vault is permanently lost, recovery of this enrolled wallet is unresolved.
-The phrase alone cannot reconstruct the ranges assigned to other devices. Keep the data directory
-and signing records intact.
+If every copy of the backup and local state is permanently lost, use the disaster-recovery band
+to evacuate remaining funds to a fresh seed.
 
 ## Selecting a backup folder
 
 Unlock the wallet and use `vaultsetlocation` in Settings. Selecting a custom directory requires
-the wallet passphrase. The wallet verifies the available replicas and saves its own file before
-committing the new location in the authenticated local range record. A legacy `vault.location`
-is migrated only after the wallet authenticates the old folder’s vault.
+the wallet passphrase. The wallet verifies its configured backup and saves its own file before
+committing the new location in the authenticated local range record.
 
 Each writer replaces only its own file. Unlock and signing merge the available files for this
 wallet. Before sending a newly signed transaction to the node, the wallet requires a durable
@@ -88,8 +77,6 @@ During phrase recovery, importing an authenticated vault can recover its recorde
 payments for exact replay. It also keeps their signing leaves reserved. A recent
 block hash and an unseen writer sequence cannot establish that the backup
 includes the last payment. Importing it does not clear the restore restrictions.
-For an enrolled device, new peer bindings or ranges at a verified checkpoint can
-still refresh the clock used to spend eligible post-restore coins.
 
 Restore from a recovery phrase through `specie-wallet-cli importmnemonic` (the CLI prompts for the
 phrase and the new passphrase; it never takes those values as arguments) or through the same
@@ -363,7 +350,7 @@ all accounts of the seed. Each account uses its own directory. On restart,
 `walletunlock` reopens the same recovery-only wallet and `getinfo` displays
 its destination. Wait for the tracker to sync or run `rescan` before requesting
 a new quote. Copying that directory does not transfer its authority.
-The recovery wallet can display its current address. It refuses to issue receiving addresses or invoices, export a vault writer snapshot, enrol a device or make an ordinary payment or end-of-life sweep.
+The recovery wallet can display its current address. It refuses to issue receiving addresses or invoices, export a vault writer snapshot, or make an ordinary payment or end-of-life sweep.
 
 Use `vaultimport` to add records from an authenticated passive backup. It can
 supply an eligible exact replay or identify previously reserved leaves. A new reservation requires a separate terminal confirmation.
