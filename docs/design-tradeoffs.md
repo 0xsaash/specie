@@ -92,10 +92,12 @@ This document records the main trade-offs, why each was chosen, its residual bou
 
 ### 11. Stateful XMSS keys and 65,536-leaf addresses
 
-- **Trade-off:** Spend authorization uses stateful hash-based signatures (XMSS over WOTS+ leaves). Reusing a leaf leaks the private key, and each static address has a finite lifetime of $2^{16} = 65{,}536$ signatures—coins sent to an exhausted address cannot be spent.
+- **Trade-off.** Each address has $2^{16} = 65{,}536$ one-time signing leaves. Signing two different transactions with the same leaf puts funds at that address at risk. Coins sent to an exhausted address cannot be spent. Receiving payments consumes no leaves.
 - **Why:** Hash-only signatures (Poseidon2 over KoalaBear) give retroactive post-quantum custody from genesis without lattice or elliptic-curve assumptions, and verify cleanly inside the block STARK. 65,536 leaves is one spend per day for ~179 years, each spend can batch up to 32 inputs under one signature, and wallets reserve the final 1,024 leaves exclusively for sweeping into a fresh address.
-- **Residual boundary:** Wallets must enforce monotonic leaf counters (write-ahead bindings, optional encrypted vault sync, and a restore fence on seed-only recovery) rather than stateless signing.
-- **References:** [Wallet specification](spec/specie-wallet-spec.pdf), [Security of the reserve ledger](papers/specie-security.pdf).
+- **Wallet design.** Before releasing a signature, the signer durably binds its leaf to the exact transaction. A crash or reorg can then be handled by replaying the original payment. The encrypted vault backs up these bindings. A human or an agent can ask the wallet to preview, send, or replay a payment without ever selecting a leaf.
+- **Agent operation.** A lost reply is an ordinary automation failure. The current API lets an agent pin an approved preview and rebroadcast an identified transaction. If a reply is lost and the agent cannot identify the original payment, it must pause for reconciliation. Submitting a new payment could pay the recipient twice.
+- **Recovery limit.** A phrase recovers addresses, while the active chain reveals only the signing leaves visible in its history. A backup can authenticate successfully and still omit the last payment. A scan, a forward jump in the leaf counter, and a cooldown reduce exposure, but cannot establish whether an unpublished signature exists. An agent can recognize that uncertainty and pause. It has no additional evidence with which to clear it.
+- **References.** [Wallet operator guide](../wallet/docs/operator-guide.md), [Wallet specification](spec/specie-wallet-spec.pdf), [Security of the reserve ledger](papers/specie-security.pdf).
 
 ### 12. No replace-by-fee (RBF), no CPFP and non-spendable floating change
 
