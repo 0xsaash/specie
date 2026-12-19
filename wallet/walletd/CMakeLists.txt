@@ -23,6 +23,7 @@ add_library(
   src/wallet_rpc_vault.cpp
   src/wallet_state_files.cpp
   src/wallet_recovery_markers.cpp
+  src/wallet_enrollment.cpp
   src/wallet_rpc.cpp src/wallet_server.cpp
   src/wallet_bridge_plan.cpp src/wallet_coins.cpp src/wallet_log.cpp src/wallet_payment_plan.cpp src/wallet_payments.cpp
   src/wallet_replay.cpp src/wallet_scan.cpp src/wallet_spend.cpp src/node_tx.cpp)
