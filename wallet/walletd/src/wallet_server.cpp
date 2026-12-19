@@ -27,6 +27,8 @@
 #include <util/signalinterrupt.h>
 
 #include <any>
+#include <charconv>
+#include <unistd.h>
 #include <array>
 #include <filesystem>
 #include <memory>
@@ -40,15 +42,14 @@ namespace specie::walletd {
 namespace {
 std::unique_ptr<util::SignalInterrupt> g_interrupt;
 std::string g_cookie_path;
-std::filesystem::path g_observer_path;
+std::vector<std::filesystem::path> g_role_cookies;
 bool g_started = false;
 
 constexpr std::string_view observer_user = "wallet-observer";
-constexpr std::string_view observer_methods =
-    "getinfo,getbalance,gethistory,getpaymentstatus,listpending,previewrecoverysweep";
+constexpr std::string_view observer_methods = "getinfo,getbalance,gethistory,getpaymentstatus,listpending";
 
 // The HTTP RPC framework accepts a salted verifier in rpcauth and checks the user's allowed methods before dispatch.
-HTTPRPCUser configure_observer(const std::filesystem::path& path) {
+HTTPRPCUser issue_role_cookie(const std::filesystem::path& path, std::string_view user, std::string_view methods) {
   std::array<unsigned char, 32> secret;
   wallet::ScopeWipe wipe_secret(secret);
   GetStrongRandBytes(secret);
@@ -62,7 +63,7 @@ HTTPRPCUser configure_observer(const std::filesystem::path& path) {
   CHMAC_SHA256(reinterpret_cast<const unsigned char*>(salt.data()), salt.size())
       .Write(reinterpret_cast<const unsigned char*>(password.data()), password.size())
       .Finalize(verifier.data());
-  const std::string prefix = std::string(observer_user) + ":";
+  const std::string prefix = std::string(user) + ":";
   std::vector<uint8_t> cookie;
   wallet::ScopeWipe wipe_cookie(cookie);
   cookie.reserve(prefix.size() + password.size());
@@ -70,22 +71,38 @@ HTTPRPCUser configure_observer(const std::filesystem::path& path) {
   cookie.insert(cookie.end(), password.begin(), password.end());
   wallet::atomic_write(path.string(), cookie);
 
-  return {prefix + salt + "$" + HexStr(verifier), prefix + std::string(observer_methods)};
+  return {prefix + salt + "$" + HexStr(verifier), prefix + std::string(methods)};
 }
 
-void remove_observer_cookie() {
-  if (!g_observer_path.empty()) {
-    std::error_code ec;
-    std::filesystem::remove(g_observer_path, ec);
-    g_observer_path.clear();
+void remove_role_cookies() {
+  for (const auto& path : g_role_cookies)
+    ::unlink(path.c_str());
+  g_role_cookies.clear();
+}
+
+}
+
+std::optional<wallet::DelegatedLimits> parse_delegated_limits(std::string_view value) {
+  wallet::DelegatedLimits limits;
+  for (auto field : {&limits.per_payment, &limits.per_window, &limits.window_seconds}) {
+    const auto end = value.find(',');
+    const auto part = value.substr(0, end);
+    if (part.empty() || (end == value.npos) != (field == &limits.window_seconds))
+      return std::nullopt;
+    const auto [p, ec] = std::from_chars(part.data(), part.data() + part.size(), *field);
+    if (ec != std::errc{} || p != part.data() + part.size())
+      return std::nullopt;
+    if (end != value.npos)
+      value.remove_prefix(end + 1);
   }
-}
-
+  return limits.valid() ? std::optional{limits} : std::nullopt;
 }
 
 bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts) {
   if (g_started)
     return true;
+  if (opts.delegated_limits && !opts.delegated_limits->valid())
+    return false;
 
   const auto chain = specie::SpecieChainTypeFromString(opts.chaintype);
   if (!chain)
@@ -107,18 +124,29 @@ bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts) {
   if (!InitHTTPServer())
     return false;
 
-  std::optional<HTTPRPCUser> observer;
-  if (opts.observer_cookie) {
-    const auto path = std::filesystem::path(opts.datadir) / ".observer.cookie";
-    try {
-      observer = configure_observer(path);
-      g_observer_path = path;
-    } catch (const std::exception& e) {
-      wlog(LogLevel::Info, "rpc", std::string("could not issue the observer cookie: ") + e.what());
-      InterruptHTTPServer();
-      StopHTTPServer();
-      return false;
+  std::vector<HTTPRPCUser> roles;
+  auto issue = [&](bool enabled, const char* role, std::string_view user, std::string_view methods) {
+    const auto path = std::filesystem::path(opts.datadir) / (std::string(".") + role + ".cookie");
+    if (!enabled) {
+      ::unlink(path.c_str());
+      return;
     }
+    g_role_cookies.push_back(path);
+    try {
+      roles.push_back(issue_role_cookie(path, user, methods));
+    } catch (const std::exception& e) {
+      throw std::runtime_error(std::string("could not issue the ") + role + " cookie: " + e.what());
+    }
+  };
+  try {
+    issue(opts.observer_cookie, "observer", observer_user, observer_methods);
+    issue(opts.delegated_limits.has_value(), "delegate", delegated_user, "send,getpaymentstatus");
+  } catch (const std::exception& e) {
+    wlog(LogLevel::Info, "rpc", e.what());
+    remove_role_cookies();
+    InterruptHTTPServer();
+    StopHTTPServer();
+    return false;
   }
 
   static std::once_flag methods;
@@ -126,13 +154,14 @@ bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts) {
   SetRPCWarmupStarting();
 
   std::any context = static_cast<WalletContext*>(&ctx);
-  if (!StartHTTPRPC(context, observer)) {
-    remove_observer_cookie();
+  if (!StartHTTPRPC(context, roles)) {
+    remove_role_cookies();
     InterruptHTTPServer();
     StopHTTPServer();
     return false;
   }
 
+  ctx.delegated_limits = opts.delegated_limits;
   start_node_io_session();
   StartHTTPServer();
   SetRPCWarmupFinished();
@@ -148,7 +177,7 @@ void StopWalletRpcServer() {
   InterruptHTTPServer();
   StopHTTPRPC();
   StopHTTPServer();
-  remove_observer_cookie();
+  remove_role_cookies();
   if (!g_cookie_path.empty()) {
     std::error_code ec;
     std::filesystem::remove(g_cookie_path, ec);

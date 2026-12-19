@@ -34,6 +34,9 @@ struct SigningReservation {
   std::optional<PaymentRequest> request;
   // Runs after all input reservations commit and before the first signature.
   std::function<void()> on_reserved;
+  std::optional<DelegatedLimits> delegation{};
+  // Makes wallet change discoverable after budget approval and before the durable reservation.
+  std::function<void()> prepare_change{};
 };
 
 // Signs each input over dig(tx) through the bind-once signer; throws on unknown owner or null signer.

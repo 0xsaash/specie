@@ -96,8 +96,13 @@ struct Rpc {
     specie::walletd::RegisterWalletRpc(table);
     SetRPCWarmupFinished();
   }
-  UniValue call(WalletContext& ctx, const char* method, UniValue params, std::string& err) {
+  UniValue call(WalletContext& ctx,
+                const char* method,
+                UniValue params,
+                std::string& err,
+                const std::string& user = {}) {
     JSONRPCRequest req;
+    req.authUser = user;
     req.strMethod = method;
     req.params = std::move(params);
     req.context = std::any(static_cast<WalletContext*>(&ctx));

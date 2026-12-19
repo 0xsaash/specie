@@ -208,9 +208,14 @@ bool ReplayBlob::operator==(const ReplayBlob& o) const {
 }
 
 static constexpr uint8_t HAS_PAYMENT_REQUEST = 0x80;
+static constexpr uint8_t HAS_DELEGATED_CHARGE = 0x40;
+static_assert(MAX_INPUTS < HAS_DELEGATED_CHARGE);
 
 void validate_input_slots(const Binding& binding) {
   const auto& slots = binding.input_slots;
+  if (binding.request && binding.request->charge &&
+      (!binding.request->charge->units || !binding.request->charge->reserved_at))
+    throw std::invalid_argument("invalid delegated charge in binding");
   if (!slots.empty() && (slots.size() != binding.replay.inputs.size() || slots.size() > MAX_INPUTS))
     throw std::invalid_argument("invalid input placement count in binding");
 }
@@ -223,12 +228,18 @@ void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
   ScopeWipe wipe_encoded(encoded);
   put_u32(out, uint32_t(encoded.size()));
   out.insert(out.end(), encoded.begin(), encoded.end());
-  out.push_back(uint8_t(slots.size()) | (binding.request ? HAS_PAYMENT_REQUEST : 0));
+  const bool charged = binding.request && binding.request->charge;
+  out.push_back(uint8_t(slots.size()) | (binding.request ? HAS_PAYMENT_REQUEST : 0) |
+                (charged ? HAS_DELEGATED_CHARGE : 0));
   for (const auto slot : slots)
     put_u32(out, slot);
   if (binding.request) {
     out.insert(out.end(), binding.request->id.begin(), binding.request->id.end());
     out.insert(out.end(), binding.request->terms.begin(), binding.request->terms.end());
+    if (charged) {
+      put_u64(out, binding.request->charge->units);
+      put_u64(out, binding.request->charge->reserved_at);
+    }
   }
 }
 
@@ -248,7 +259,10 @@ std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t
     return std::nullopt;
   p += size;
   const auto tag = *p++;
-  const size_t count = tag & ~HAS_PAYMENT_REQUEST;
+  const bool charged = tag & HAS_DELEGATED_CHARGE;
+  if (charged && !(tag & HAS_PAYMENT_REQUEST))
+    return std::nullopt;
+  const size_t count = tag & ~(HAS_PAYMENT_REQUEST | HAS_DELEGATED_CHARGE);
   if (count > MAX_INPUTS || (count && count != replay->inputs.size()) || size_t(end - p) < size_t(count) * 4)
     return std::nullopt;
   binding.replay = std::move(*replay);
@@ -264,6 +278,14 @@ std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t
     p += request.id.size();
     std::copy_n(p, request.terms.size(), request.terms.begin());
     p += request.terms.size();
+    if (charged) {
+      if (end - p < 16)
+        return std::nullopt;
+      request.charge = DelegatedCharge{get_u64(p), get_u64(p + 8)};
+      if (!request.charge->units || !request.charge->reserved_at)
+        return std::nullopt;
+      p += 16;
+    }
     binding.request = request;
   }
   cursor = p;

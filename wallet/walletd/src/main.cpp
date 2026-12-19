@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
   int rpcport = 18645;
   bool debug = false;
   bool await_setup = false;
-  bool observer_cookie = false;
+  specie::walletd::WalletServerOptions opts;
   bool recovery_console = false;
   int64_t idle_lock_s = 0;
   uint32_t account = 0;
@@ -115,6 +115,7 @@ int main(int argc, char** argv) {
           "  --datadir=<path>              walletd datadir (its .cookie lives here)\n"
           "  --rpcport=<n>                 walletd RPC listen port (default 18645)\n"
           "  --observer-cookie             issue a separate wallet observation credential in <datadir>/.observer.cookie\n"
+          "  --delegated-payments=<payment>,<total>,<seconds>  issue .delegate.cookie with caps in base units\n"
           "  --recovery-console            accept recovery reviews on this foreground terminal\n"
           "  --node-endpoint=<host:port>   specied RPC endpoint (default 127.0.0.1:29591)\n"
           "  --node-cookie=<path>          specied's .cookie (to reach the node)\n"
@@ -153,8 +154,14 @@ int main(int argc, char** argv) {
         return 1;
       }
     } else if (a == "--observer-cookie")
-      observer_cookie = true;
-    else if (a == "--recovery-console")
+      opts.observer_cookie = true;
+    else if (a.starts_with("--delegated-payments=")) {
+      if (opts.delegated_limits ||
+          !(opts.delegated_limits = specie::walletd::parse_delegated_limits(val("--delegated-payments=")))) {
+        Log("bad --delegated-payments: supply positive payment units, window units and seconds once");
+        return 1;
+      }
+    } else if (a == "--recovery-console")
       recovery_console = true;
     else if (a.rfind("--node-endpoint=", 0) == 0)
       node_endpoint = val("--node-endpoint=");
@@ -464,11 +471,9 @@ int main(int argc, char** argv) {
     }
   }
 
-  specie::walletd::WalletServerOptions opts;
   opts.datadir = datadir;
   opts.chaintype = NetChain(net);
   opts.port = rpcport;
-  opts.observer_cookie = observer_cookie;
   if (!specie::walletd::StartWalletRpcServer(ctx, opts)) {
     Log("FATAL: wallet RPC server failed to start");
     return 1;

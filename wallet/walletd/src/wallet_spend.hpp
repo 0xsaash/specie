@@ -24,7 +24,8 @@ public:
                             uint64_t tip,
                             bool allow_recovery_risk,
                             ChangeTarget change = ChangeTarget::Wallet,
-                            const std::optional<wallet::PaymentRequest>& request = std::nullopt);
+                            const std::optional<wallet::PaymentRequest>& request = std::nullopt,
+                            const std::optional<wallet::DelegatedLimits>& delegation = std::nullopt);
   static PreparedSpend recovery(WalletContext& w,
                                 const wallet::Tx& tx,
                                 uint64_t tip,

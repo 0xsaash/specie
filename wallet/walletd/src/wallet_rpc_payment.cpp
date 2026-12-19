@@ -3,6 +3,7 @@
 // Payment fee estimates, transaction previews, and send RPCs.
 #include "wallet_rpc_methods.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_server.hpp"
 #include "wallet_rpc_context.hpp"
 #include "wallet_scan.hpp"
 #include <rpc/protocol.h>
@@ -231,7 +232,11 @@ RPCMethod send() {
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         RpcTrace _rpct{req};
         auto& w = EnsureWalletContext(req.context);
-        require_keys(w);
+        const bool delegated = req.authUser == delegated_user;
+        if (delegated)
+          require_unlocked(w);
+        else
+          require_keys(w);
         auto owner = decode_address(w.net, req.params[0].get_str());
         if (!owner)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "INVALID_ADDRESS: recipient malformed");
@@ -241,6 +246,11 @@ RPCMethod send() {
         const auto inv = parse_invoice_salt(req.params[6], *owner, uint64_t(amount));
         const auto invoice = inv ? std::optional<Hash>(inv->commitment) : std::nullopt;
         const auto request = payment_request(req.params, *owner);
+        if (delegated && (!w.delegated_limits || !request || armed_recovery_risk(req, 4) || !w.signer ||
+                          w.signer->recovery_destination()))
+          throw JSONRPCError(
+              RPC_WALLET_ERROR,
+              "DELEGATED_PAYMENT_REQUIRED: supply a payment ID on an ordinary signing wallet without a recovery override");
         if (request) {
           if (auto existing = recorded_payment(w, *request, req.params, *owner, invoice))
             return *existing;
@@ -274,7 +284,8 @@ RPCMethod send() {
                                                tip,
                                                armed_recovery_risk(req, 4),
                                                ChangeTarget::Wallet,
-                                               request);
+                                               request,
+                                               delegated ? w.delegated_limits : std::nullopt);
         w.last_built_tx = tx;
         std::string status = "signed (no serializer wired)";
         try {

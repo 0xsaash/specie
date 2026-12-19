@@ -3,6 +3,8 @@
 // Reserve every signing leaf of a transaction in one journal write before signing its inputs.
 
 #include "binding_record.hpp"
+#include "specie/wallet/tx_sign.h"
+#include <chrono>
 
 #include <algorithm>
 
@@ -53,9 +55,9 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p, const Msg& dig
 
 std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
     const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
-    const Binding& binding,
+    Binding& binding,
     std::optional<uint32_t> sweep_change_index,
-    const std::function<void()>& on_reserved) {
+    const SigningReservation& reservation) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   if (recovery_destination_)
     throw std::runtime_error("RECOVERY_ONLY: ordinary and end-of-life signing are disabled");
@@ -86,12 +88,30 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
   if (paths.empty())
     return {};
   require_fresh();
+  if (binding.request && binding.request->charge)
+    throw std::invalid_argument("a delegated charge is assigned by the signer");
+  if (reservation.delegation) {
+    if (!binding.request || store_path_.empty())
+      throw std::runtime_error("DELEGATED_ID_REQUIRED: a durable payment ID is required");
+    if (replay.outputs.empty() || replay.outputs.front().amount > uint64_t(A_MAX) || replay.fee_max > uint64_t(A_MAX))
+      throw std::invalid_argument("invalid delegated debit");
+    const auto now =
+        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()).time_since_epoch().count();
+    if (now <= 0)
+      throw std::runtime_error("DELEGATION_UNAVAILABLE: the wallet clock is unavailable");
+    binding.request->charge = check_delegated_budget(map_,
+                                                     *reservation.delegation,
+                                                     replay.outputs.front().amount + replay.fee_max,
+                                                     uint64_t(now));
+  }
   std::map<Path, Binding> batch;
   for (const auto& entry : paths)
     batch.emplace(entry.second, binding);
+  if (reservation.prepare_change)
+    reservation.prepare_change();
   reserve(std::move(batch));
-  if (on_reserved)
-    on_reserved();
+  if (reservation.on_reserved)
+    reservation.on_reserved();
   std::vector<std::vector<uint8_t>> signatures;
   std::map<Path, size_t> signed_inputs;
   for (const auto& address : addresses) {

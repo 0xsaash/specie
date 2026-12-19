@@ -53,7 +53,7 @@ std::optional<Binding> BindOnceSigner::find_request(const std::array<uint8_t, 32
   for (const auto& [path, binding] : map_) {
     if (!binding.request || binding.request->id != id)
       continue;
-    if (found && (found->dig != binding.dig || found->request->terms != binding.request->terms))
+    if (found && (found->dig != binding.dig || found->request != binding.request))
       throw std::runtime_error("PAYMENT_ID_CONFLICT: more than one payment is recorded for this ID");
     found = &binding;
   }

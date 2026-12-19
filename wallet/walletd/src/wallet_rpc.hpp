@@ -47,6 +47,7 @@ class RecoveryConsole;
 struct WalletContext {
   specie::wallet::Network net = specie::wallet::Network::Regtest;
   bool allow_insecure_seed = false;
+  std::optional<wallet::DelegatedLimits> delegated_limits;
   specie::wallet::KeyManager* km = nullptr;
   specie::wallet::CoinTracker* tracker = nullptr;
   specie::wallet::ChainClient* chain = nullptr;

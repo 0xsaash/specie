@@ -105,14 +105,18 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
                                   uint64_t tip,
                                   bool allow_recovery_risk,
                                   ChangeTarget change,
-                                  const std::optional<PaymentRequest>& request) {
+                                  const std::optional<PaymentRequest>& request,
+                                  const std::optional<DelegatedLimits>& delegation) {
   guard_inputs_unused(w, tx);
   guard_inputs_not_quarantined(w, tx);
   guard_withheld_risk(w, tx, kind != SpendKind::Consolidation && allow_recovery_risk);
   guard_inputs_no_pending_spend(w, tx);
   require_sign_freshness(w, tip);
 
-  if (change == ChangeTarget::Wallet) {
+  if (change != ChangeTarget::Wallet && kind != SpendKind::BridgeLock)
+    throw JSONRPCError(RPC_WALLET_ERROR, "only a bridge lock may specify an external change address");
+  const bool has_wallet_change = change == ChangeTarget::Wallet;
+  auto commit_change = [&] {
     // Exact replay can release the payment after any later interruption.
     // Make its change discoverable before creating that replayable binding.
     if (tx.outputs.empty() || tx.outputs.back().owner != w.km->peek_change().owner)
@@ -122,13 +126,16 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
     w.tracker->watch_owner(owner);
     if (new_root)
       persist_watchonly(w);
-  } else if (kind != SpendKind::BridgeLock) {
-    throw JSONRPCError(RPC_WALLET_ERROR, "only a bridge lock may specify an external change address");
-  }
+  };
+  if (has_wallet_change && !delegation)
+    commit_change();
   SignedTx st;
   try {
     SigningReservation reservation;
     reservation.request = request;
+    reservation.delegation = delegation;
+    if (has_wallet_change && delegation)
+      reservation.prepare_change = commit_change;
     reservation.on_reserved = [&] {
       for (const auto& input : tx.inputs)
         w.used_coins.insert(input.coin.commitment);
@@ -137,6 +144,8 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
       persist_used(w);
     };
     st = sign_tx(tx, *w.km, w.digest, w.signer.get(), kind == SpendKind::OwnerSweep, reservation);
+  } catch (const DelegatedPaymentError& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
   } catch (const DisasterLeafReserved& e) {
     if (kind == SpendKind::OwnerSweep)
       throw JSONRPCError(RPC_WALLET_ERROR, e.what());

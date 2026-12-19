@@ -62,9 +62,28 @@ struct ReplayBlob {
   bool operator==(const ReplayBlob& o) const;
 };
 
+class DelegatedPaymentError : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
+
+struct DelegatedLimits {
+  uint64_t per_payment{};
+  uint64_t per_window{};
+  uint64_t window_seconds{};
+  bool valid() const { return per_payment && per_payment <= per_window && window_seconds; }
+};
+
+struct DelegatedCharge {
+  uint64_t units{};
+  uint64_t reserved_at{};  // UTC seconds at reservation, independent of chain position.
+  bool operator==(const DelegatedCharge&) const = default;
+};
+
 struct PaymentRequest {
   std::array<uint8_t, 32> id{};
   std::array<uint8_t, 32> terms{};
+  std::optional<DelegatedCharge> charge{};
   bool operator==(const PaymentRequest&) const = default;
 };
 
@@ -257,9 +276,9 @@ private:
   // Select one leaf per address under one lock and freshness decision, returning signatures in input order.
   // Reserve leaves require a sweep to outputs owned by the supplied change address.
   std::vector<std::vector<uint8_t>> bind_inputs(const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
-                                                const Binding& binding,
+                                                Binding& binding,
                                                 std::optional<uint32_t> sweep_change_index,
-                                                const std::function<void()>& on_reserved);
+                                                const SigningReservation& reservation);
 
   void require_fresh() const;
   void reserve(std::map<Path, Binding> batch);

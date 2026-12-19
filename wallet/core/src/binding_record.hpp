@@ -22,6 +22,10 @@ void append_recovery_leaves(std::vector<uint8_t>& out, const RecoveryLeafMap& le
 std::optional<RecoveryLeafMap> read_recovery_leaves(const uint8_t* p, const uint8_t* end);
 void validate_replay(const ReplayBlob& replay);
 void validate_input_slots(const Binding& binding);
+DelegatedCharge check_delegated_budget(const std::map<Path, Binding>& records,
+                                       const DelegatedLimits& limits,
+                                       uint64_t units,
+                                       uint64_t now);
 void append_binding_record(std::vector<uint8_t>& out, const Binding& binding);
 std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t* end);
 }

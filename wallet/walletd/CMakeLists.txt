@@ -130,6 +130,13 @@ if(BUILD_TESTING)
   add_test(NAME walletd_sign_gate_test COMMAND walletd_sign_gate_test)
   set_tests_properties(walletd_sign_gate_test PROPERTIES LABELS "slow")
 
+  add_executable(walletd_delegated_payment_test test/walletd_delegated_payment_test.cpp)
+  target_link_libraries(walletd_delegated_payment_test PRIVATE specie_walletd)
+  add_test(NAME walletd_delegated_payment_test COMMAND walletd_delegated_payment_test)
+  if(TARGET check-fast)
+    add_dependencies(check-fast walletd_delegated_payment_test)
+  endif()
+
   add_executable(walletd_receive_gap_test test/walletd_receive_gap_test.cpp)
   target_link_libraries(walletd_receive_gap_test PRIVATE specie_walletd)
   target_compile_definitions(walletd_receive_gap_test PRIVATE

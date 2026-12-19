@@ -64,7 +64,14 @@ SignedTx sign_tx(const Tx& tx,
       throw AddressSweepOnly();
     sweep_change_index = target->second;
   }
-  st.sigs = signer->bind_inputs(addresses, binding, sweep_change_index, reservation.on_reserved);
+  if (reservation.delegation) {
+    if (allow_reserve || tx.version != 1 || tx.a_lock || tx.outputs.size() != 2)
+      throw std::invalid_argument("DELEGATED_PAYMENT_REQUIRED: delegation only authorizes ordinary payments");
+    const auto change = km.locate_owner(tx.outputs.back().owner);
+    if ((!change || change->first != 1) && km.peek_change().owner != tx.outputs.back().owner)
+      throw std::invalid_argument("DELEGATED_CHANGE_INVALID: change must belong to this wallet");
+  }
+  st.sigs = signer->bind_inputs(addresses, binding, sweep_change_index, reservation);
   return st;
 }
 

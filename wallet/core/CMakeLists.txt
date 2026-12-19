@@ -47,6 +47,7 @@ add_library(
   src/binding.cpp
   src/binding_merge.cpp
   src/binding_sign.cpp
+  src/delegated_budget.cpp
   src/recovery_journal.cpp
   src/recovery_sign.cpp
   src/binding_store.cpp
@@ -87,6 +88,7 @@ if(BUILD_TESTING)
       binding_test
       binding_crash_test
       binding_store_test
+      delegated_budget_test
       replay_codec_test
       vault_test
       tx_bind_test
