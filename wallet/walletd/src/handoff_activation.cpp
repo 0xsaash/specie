@@ -16,13 +16,19 @@
 namespace specie::walletd {
 using namespace specie::wallet;
 
+static fs::path receiver_vault_path(const WalletContext& w) {
+  const auto local = fs::path(w.keys_dir).parent_path() / "vault.bin";
+  if (w.vault_directory || (!w.vault_path.empty() && fs::path(w.vault_path) != local))
+    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_VAULT_LOCATION: use the receiving wallet directory's vault.bin");
+  return local;
+}
+
 void require_empty_handoff_receiver(const WalletContext& w) {
-  namespace fs = std::filesystem;
   const auto installation = w.signing_installation();
-  if (installation.empty() || w.keys_dir.empty() || !datadir_in_creation_state(w) || has_state_file(w.watchonly_path) ||
-      has_state_file(w.vault_location_path) || has_state_file(w.invoices_path) ||
-      has_state_file(w.backup_pending_path) || has_state_file(created_pending_path(w)) ||
-      has_state_file(w.vault_fresh_path))
+  if (installation.empty() || w.keys_dir.empty() || has_state_file(receiver_vault_path(w).string()) ||
+      !datadir_in_creation_state(w) || has_state_file(w.watchonly_path) || has_state_file(w.vault_location_path) ||
+      has_state_file(w.invoices_path) || has_state_file(w.backup_pending_path) ||
+      has_state_file(created_pending_path(w)) || has_state_file(w.vault_fresh_path))
     throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: prepare a new wallet directory");
   for (const auto& entry : fs::directory_iterator(w.keys_dir))
     if (entry.path().filename() != "device.ticket")
@@ -37,9 +43,10 @@ void require_synced_chain(const WalletContext& w) {
 }
 
 void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& state) {
-  if (w.km || w.signer || w.vault_directory || w.binding_path.empty() || w.highwater_path.empty() ||
-      w.used_path.empty() || w.invoices_path.empty() || w.pending_dir.empty() || w.origin_fresh_path.empty())
+  if (w.km || w.signer || w.binding_path.empty() || w.highwater_path.empty() || w.used_path.empty() ||
+      w.invoices_path.empty() || w.pending_dir.empty() || w.origin_fresh_path.empty())
     throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: a locked receiver with local signing storage is required");
+  const auto vault = receiver_vault_path(w);
   require_synced_chain(w);
   auto& floors = state.floors;
   const ScanRecoveryView view(*w.chain, floors.last_scanned_height);
@@ -103,10 +110,9 @@ void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& s
   const VaultContent backup{journal.bindings, {}, local.ranges, writer, journal.recovery_leaves, journal.freezes};
   auto vault_key = derive_vault_key(seed);
   ScopeWipe wipe_key(vault_key);
-  const auto dir = fs::path(w.keys_dir).parent_path();
-  atomic_write((dir / "vault.bin").string(), Vault::seal(vault_key, state.scope, backup));
+  atomic_write(vault.string(), Vault::seal(vault_key, state.scope, backup));
   persist_origin_fresh(local, false);
-  sync_directory(dir.string());
+  sync_directory(fs::absolute(vault).parent_path().string());
   require_synced_chain(w);
   if (w.chain->get_block_count() - 1 != view.tip_height() ||
       w.chain->get_block_hash(view.tip_height()) != view.tip_hash())

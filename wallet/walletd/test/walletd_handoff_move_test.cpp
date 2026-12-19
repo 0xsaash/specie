@@ -134,6 +134,11 @@ void check_move(const sfs::path& base) {
           "a competing fork at tip " + std::to_string(tip) + " cannot install the source checkpoint");
   }
   chain.fork_height = UINT64_MAX;
+  b.ctx.vault_path = (base / "alternate.bin").string();
+  Check(refuses(b, "activatehandoff", activate, "HANDOFF_VAULT_LOCATION") && !sfs::exists(b.ctx.vault_path) &&
+            !sfs::exists(b.dir / "vault.bin") && !sfs::exists(b.ctx.highwater_path),
+        "an installation retry refuses a different vault location before writing");
+  b.ctx.vault_path.clear();
   set_crash_hook([&](const char* point) {
     if (std::string_view(point) == "post_rename" && sfs::exists(b.ctx.binding_path))
       throw std::runtime_error("install interrupted");

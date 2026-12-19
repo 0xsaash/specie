@@ -38,6 +38,17 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   Device d;
   open_context(d, dir, registry);
   std::string error;
+  d.ctx.vault_path = (base / "alternate.bin").string();
+  Check(prepare(d, phrase, error).isNull() && error.starts_with("HANDOFF_VAULT_LOCATION") &&
+            !sfs::exists(dir / "keys/device.ticket"),
+        "preparation refuses a non-local vault selection before issuing a ticket");
+  d.ctx.vault_path.clear();
+  const auto local_vault = dir / "vault.bin";
+  atomic_write(local_vault.string(), {1});
+  Check(prepare(d, phrase, error).isNull() && error.starts_with("HANDOFF_DESTINATION_IN_USE") &&
+            !sfs::exists(d.ctx.seed_path),
+        "an implicit vault path still protects an existing local backup");
+  sfs::remove(local_vault);
   const auto first = prepare(d, phrase, error);
   if (!first.isObject()) {
     Check(false, "prepare a fresh installation: " + error);
