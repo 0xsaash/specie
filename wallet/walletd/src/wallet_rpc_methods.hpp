@@ -28,6 +28,11 @@ RPCMethod estimatefee();
 RPCMethod buildtx();
 RPCMethod send();
 RPCMethod bumpfee();
+
+RPCMethod getinfo();
+RPCMethod getbalance();
+RPCMethod listcoins();
+RPCMethod listmaturing();
 }
 
 #endif
