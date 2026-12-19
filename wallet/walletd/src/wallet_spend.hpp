@@ -6,16 +6,33 @@
 
 #include "specie/wallet/tx_sign.h"
 
+#include <optional>
+
 namespace specie::walletd {
 struct WalletContext;
 enum class SpendKind { Payment, BridgeLock, Consolidation, OwnerSweep };
 
-// Check spend eligibility before binding any leaf. Only the owner sweep can use end-of-life leaves.
-wallet::SignedTx sign_and_backup(WalletContext& w,
-                                 const wallet::Tx& tx,
-                                 SpendKind kind,
-                                 uint64_t tip,
-                                 bool allow_recovery_risk);
+// A fresh spend whose inputs are frozen and whose required backup has completed.
+// Serialize during preparation so a failure remains distinguishable from a node rejection.
+class PreparedSpend {
+public:
+  static PreparedSpend sign(WalletContext& w,
+                            const wallet::Tx& tx,
+                            SpendKind kind,
+                            uint64_t tip,
+                            bool allow_recovery_risk);
+  // Returns false if this wallet has no serializer. Storage and node failures propagate.
+  bool broadcast() const;
+  const wallet::Hash& txid() const { return signed_tx_.txid; }
+  size_t signature_count() const { return signed_tx_.sigs.size(); }
+  size_t wire_size() const { return wire_ ? wire_->size() : 0; }
+
+private:
+  PreparedSpend(WalletContext& w, wallet::SignedTx tx);
+  WalletContext& wallet_;
+  wallet::SignedTx signed_tx_;
+  std::optional<std::vector<uint8_t>> wire_;
+};
 
 // Also checked during payment planning so a preview cannot select only part of a group.
 void guard_complete_inputs(const WalletContext& w, const wallet::Tx& tx);

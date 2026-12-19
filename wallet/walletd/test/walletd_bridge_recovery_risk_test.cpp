@@ -164,7 +164,7 @@ int main() {
       bool refused = false;
       try {
         // An unattended consolidation cannot acknowledge the recovery risk.
-        sign_and_backup(ctx, tx, kind, chain.count - 1, kind == SpendKind::Consolidation);
+        specie::walletd::PreparedSpend::sign(ctx, tx, kind, chain.count - 1, kind == SpendKind::Consolidation);
       } catch (const UniValue& error) {
         refused = error["message"].get_str().starts_with("RECOVERY_RISK_NOT_ARMED");
       }

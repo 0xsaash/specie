@@ -2520,50 +2520,45 @@ RPCMethod send() {
                 "so the transaction the daemon would sign no longer matches the preview (different inputs, "
                 "change, or signing leaf). Nothing was signed — review the payment again.");
         }
-        SignedTx st = sign_and_backup(w, tx, SpendKind::Payment, tip, armed_recovery_risk(req, 4));
-        const std::vector<uint8_t> wire = w.serialize_signed ? w.serialize_signed(st) : std::vector<uint8_t>{};
+        const auto spend = PreparedSpend::sign(w, tx, SpendKind::Payment, tip, armed_recovery_risk(req, 4));
         w.last_built_tx = tx;
         std::string status = "signed (no serializer wired)";
-        if (w.serialize_signed) {
-          try {
-            persist_wire(w, hexa(st.txid), wire);
-            w.chain->broadcast(wire);
+        try {
+          if (spend.broadcast()) {
             status = "broadcast to node";
-            for (const auto& in : tx.inputs)
-              w.pending_spends.insert(in.coin.commitment);
             if (w.km && !tx.outputs.empty() && tx.outputs.back().owner == change_at_build) {
               w.km->commit_change_address();
               w.tracker->watch_owner(change_at_build);
             }
             record_outbound(w,
-                            hexa(st.txid),
+                            hexa(spend.txid()),
                             uint64_t(amount),
                             "send",
                             req.params[0].get_str(),
                             hexa(tx.outputs[0].owner),
                             hexa(tx.outputs[0].salt));
-          } catch (const std::exception& e) {
-            wlog(LogLevel::Info,
-                 "send",
-                 "REJECTED amount=" + std::to_string(amount) + "u to " + req.params[0].get_str().substr(0, 18) +
-                     "…: " + e.what());
-            throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("broadcast rejected: ") + e.what());
           }
+        } catch (const std::exception& e) {
+          wlog(LogLevel::Info,
+               "send",
+               "REJECTED amount=" + std::to_string(amount) + "u to " + req.params[0].get_str().substr(0, 18) +
+                   "…: " + e.what());
+          throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("broadcast rejected: ") + e.what());
         }
         wlog(LogLevel::Info,
              "send",
              "amount=" + std::to_string(amount) + "u to " + req.params[0].get_str().substr(0, 18) +
-                 "… txid=" + hexa(st.txid).substr(0, 16) + "… in/out=" + std::to_string(tx.inputs.size()) + "/" +
+                 "… txid=" + hexa(spend.txid()).substr(0, 16) + "… in/out=" + std::to_string(tx.inputs.size()) + "/" +
                  std::to_string(tx.outputs.size()) + " fee=" + std::to_string(tx.fee) + "u [" + status + "]");
         UniValue r(UniValue::VOBJ);
-        r.pushKV("txid", hexa(st.txid));
+        r.pushKV("txid", hexa(spend.txid()));
         if (inv)
           r.pushKV("invoice_commitment", hexa(inv->commitment));
         r.pushKV("fee_units", int64_t(tx.fee));
         r.pushKV("inputs", int64_t(tx.inputs.size()));
         r.pushKV("outputs", int64_t(tx.outputs.size()));
-        r.pushKV("signatures", int64_t(st.sigs.size()));
-        r.pushKV("wire_bytes", int64_t(wire.size()));
+        r.pushKV("signatures", int64_t(spend.signature_count()));
+        r.pushKV("wire_bytes", int64_t(spend.wire_size()));
         r.pushKV("status", status);
         if (spends_withheld_risk(w, tx))
           r.pushKV("recovery_warning", RECOVERY_WARNING);
@@ -2771,32 +2766,28 @@ RPCMethod bridgelock() {
           throw JSONRPCError(
               RPC_INVALID_PARAMETER,
               "BRIDGE_PREVIEW_MISMATCH: the lock's mint_commitment changed since review — re-review before locking");
-        SignedTx st = sign_and_backup(w, tx, SpendKind::BridgeLock, tip, armed_recovery_risk(req, 6));
-        const std::vector<uint8_t> wire = w.serialize_signed ? w.serialize_signed(st) : std::vector<uint8_t>{};
+        const auto prepared = PreparedSpend::sign(w, tx, SpendKind::BridgeLock, tip, armed_recovery_risk(req, 6));
         std::string status = "signed (no serializer wired)";
-        if (w.serialize_signed) {
-          try {
-            persist_wire(w, hexa(st.txid), wire);
-            w.chain->broadcast(wire);
+        try {
+          if (prepared.broadcast()) {
             status = "broadcast to node";
-            for (const auto& in : tx.inputs)
-              w.pending_spends.insert(in.coin.commitment);
             if (w.km && change_is_own && !tx.outputs.empty() && tx.outputs.back().owner == br.change_owner) {
               w.km->commit_change_address();
               w.tracker->watch_owner(br.change_owner);
             }
-            record_outbound(w, hexa(st.txid), uint64_t(amount), "bridge", "bridge lock");
-          } catch (const std::exception& e) {
-            wlog(LogLevel::Info, "bridgelock", std::string("REJECTED: ") + e.what());
-            throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("broadcast rejected: ") + e.what());
+            record_outbound(w, hexa(prepared.txid()), uint64_t(amount), "bridge", "bridge lock");
           }
+        } catch (const std::exception& e) {
+          wlog(LogLevel::Info, "bridgelock", std::string("REJECTED: ") + e.what());
+          throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("broadcast rejected: ") + e.what());
         }
         wlog(LogLevel::Info,
              "bridgelock",
-             "a_lock=" + std::to_string(amount) + "u chain=" + hexa(br.chain_id).substr(0, 16) + " mint_selector=" +
-                 std::to_string(br.mint_selector) + " txid=" + hexa(st.txid).substr(0, 16) + "… [" + status + "]");
+             "a_lock=" + std::to_string(amount) + "u chain=" + hexa(br.chain_id).substr(0, 16) +
+                 " mint_selector=" + std::to_string(br.mint_selector) + " txid=" + hexa(prepared.txid()).substr(0, 16) +
+                 "… [" + status + "]");
         UniValue r(UniValue::VOBJ);
-        r.pushKV("txid", hexa(st.txid));
+        r.pushKV("txid", hexa(prepared.txid()));
         r.pushKV("mint_commitment", derived_mc);
         r.pushKV("nonce", hexa(br.nonce));
         r.pushKV("nonce_leaf", int64_t(tx_leaf));
@@ -2805,7 +2796,7 @@ RPCMethod bridgelock() {
         r.pushKV("fee_units", int64_t(tx.fee));
         r.pushKV("inputs", int64_t(tx.inputs.size()));
         r.pushKV("outputs", int64_t(tx.outputs.size()));
-        r.pushKV("wire_bytes", int64_t(wire.size()));
+        r.pushKV("wire_bytes", int64_t(prepared.wire_size()));
         r.pushKV("status", status);
         if (spends_withheld_risk(w, tx))
           r.pushKV("recovery_warning", RECOVERY_WARNING);
@@ -3137,19 +3128,12 @@ RPCMethod consolidate() {
           tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;
           specie::walletd::stamp_signing_domain(tx, w.net, tip);
           guard_output_collisions(w, tx);
-          SignedTx st = sign_and_backup(w, tx, SpendKind::Consolidation, tip, false);
-          if (w.serialize_signed) {
-            const std::vector<uint8_t> wire = w.serialize_signed(st);
-            try {
-              persist_wire(w, hexa(st.txid), wire);
-              w.chain->broadcast(wire);
+          const auto spend = PreparedSpend::sign(w, tx, SpendKind::Consolidation, tip, false);
+          try {
+            if (spend.broadcast())
               ++sent;
-              for (const auto& in : tx.inputs)
-                w.pending_spends.insert(in.coin.commitment);
-            } catch (const std::exception& e) {
-              throw JSONRPCError(RPC_TRANSACTION_REJECTED,
-                                 std::string("consolidation broadcast rejected: ") + e.what());
-            }
+          } catch (const std::exception& e) {
+            throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("consolidation broadcast rejected: ") + e.what());
           }
         }
         wlog(LogLevel::Info,
@@ -3204,23 +3188,17 @@ UniValue sweep_selected(WalletContext& w,
   }
 
   guard_output_collisions(w, tx);
-  SignedTx st = sign_and_backup(w, tx, SpendKind::OwnerSweep, tip, allow_risk);
-  if (w.serialize_signed) {
-    const std::vector<uint8_t> wire = w.serialize_signed(st);
-    try {
-      persist_wire(w, hexa(st.txid), wire);
-      w.chain->broadcast(wire);
-      for (const auto& in : tx.inputs)
-        w.pending_spends.insert(in.coin.commitment);
-    } catch (const std::exception& e) {
-      throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("sweep broadcast rejected: ") + e.what());
-    }
+  const auto spend = PreparedSpend::sign(w, tx, SpendKind::OwnerSweep, tip, allow_risk);
+  try {
+    spend.broadcast();
+  } catch (const std::exception& e) {
+    throw JSONRPCError(RPC_TRANSACTION_REJECTED, std::string("sweep broadcast rejected: ") + e.what());
   }
   wlog(LogLevel::Info,
        "sweepowner",
        "swept " + std::to_string(sel.size()) + " coin(s), " + std::to_string(considered - sel.size()) + " stranded");
   UniValue r(UniValue::VOBJ);
-  r.pushKV("txid", hexa(st.txid));
+  r.pushKV("txid", hexa(spend.txid()));
   r.pushKV("swept_coins", int64_t(sel.size()));
   r.pushKV("swept_units", int64_t(sum));
   r.pushKV("stranded_coins", int64_t(considered - sel.size()));

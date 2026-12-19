@@ -4,13 +4,16 @@
 #include "wallet_spend.hpp"
 
 #include "wallet_rpc.hpp"
+#include "wallet_replay.hpp"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/wallet_mac.h"
 
+#include <crypto/hex_base.h>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 
 #include <cstring>
+#include <utility>
 
 namespace specie::walletd {
 using namespace specie::wallet;
@@ -159,7 +162,11 @@ static void guard_inputs_unused(const WalletContext& w, const Tx& tx) {
                          "may be re-broadcast (wr:bind).");
 }
 
-SignedTx sign_and_backup(WalletContext& w, const Tx& tx, SpendKind kind, uint64_t tip, bool allow_recovery_risk) {
+PreparedSpend PreparedSpend::sign(WalletContext& w,
+                                  const Tx& tx,
+                                  SpendKind kind,
+                                  uint64_t tip,
+                                  bool allow_recovery_risk) {
   guard_inputs_unused(w, tx);
   guard_inputs_not_quarantined(w, tx);
   guard_withheld_risk(w, tx, kind != SpendKind::Consolidation && allow_recovery_risk);
@@ -209,7 +216,22 @@ SignedTx sign_and_backup(WalletContext& w, const Tx& tx, SpendKind kind, uint64_
     if (!owner || frozen.count(owner->first) || w.signer->owner_conflicted(owner->first, owner->second))
       throw std::runtime_error("vault merge froze a signing input; transaction withheld");
   }
-  return st;
+  return PreparedSpend(w, std::move(st));
+}
+
+PreparedSpend::PreparedSpend(WalletContext& w, SignedTx tx) : wallet_(w), signed_tx_(std::move(tx)) {
+  if (w.serialize_signed)
+    wire_ = w.serialize_signed(signed_tx_);
+}
+
+bool PreparedSpend::broadcast() const {
+  if (!wire_)
+    return false;
+  persist_wire(wallet_, HexStr(txid()), *wire_);
+  wallet_.chain->broadcast(*wire_);
+  for (const auto& input : signed_tx_.tx.inputs)
+    wallet_.pending_spends.insert(input.coin.commitment);
+  return true;
 }
 
 }

@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
   std::printf("\n[5] broadcast rejected: freeze + wire already durable (never re-signable)\n");
   {
     fund(9, 40'000'000);
-    const size_t used_before = ctx.used_coins.size();
+    const auto used_before = ctx.used_coins;
     size_t wires_before = 0;
     for (auto& _ : sfs::directory_iterator(dir / "pending"))
       ++wires_before;
@@ -319,13 +319,33 @@ int main(int argc, char** argv) {
     size_t wires_after = 0;
     for (auto& _ : sfs::directory_iterator(dir / "pending"))
       ++wires_after;
-    Check(ctx.used_coins.size() == used_before + 1, "the input was frozen (record_used) BEFORE the broadcast attempt");
+    Check(ctx.used_coins.size() == used_before.size() + 1,
+          "the input was frozen (record_used) BEFORE the broadcast attempt");
+    for (const auto& commitment : ctx.used_coins)
+      if (!used_before.count(commitment))
+        Check(!ctx.pending_spends.count(commitment), "a rejected input is frozen without being marked pending");
     Check(wires_after == wires_before + 1,
           "the signed wire was persisted BEFORE the broadcast attempt (replayable, never re-signed)");
     std::string e2;
     (void)rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e2);
     Check(e2.find("NOTHING_TO_SWEEP") != std::string::npos,
           "the coin stays frozen after the failed broadcast (rebroadcast is the only exit)");
+  }
+
+  {
+    fund(9, 40'000'000);
+    ctx.serialize_signed = {};
+    const auto used_before = ctx.used_coins;
+    std::string e;
+    const auto r = rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e);
+    Check(r.isObject() && e.empty() && chain.broadcasts == 4 && ctx.used_coins.size() == used_before.size() + 1,
+          "with no serializer the sweep still signs and freezes its input without broadcasting");
+    if (r.isObject())
+      Check(!sfs::exists(dir / "pending" / (r["txid"].get_str() + ".wire")), "there is no wire to replay from disk");
+    for (const auto& commitment : ctx.used_coins)
+      if (!used_before.count(commitment))
+        Check(!ctx.pending_spends.count(commitment), "an unbroadcast input is not pending");
+    ctx.serialize_signed = specie::walletd::node_serialize;
   }
 
   std::printf("\n[6] FLOOR underflow check\n");
