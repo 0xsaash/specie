@@ -44,7 +44,7 @@ RPCMethod gethistory() {
                 {RPCResult::Type::STR, "counterparty", "'' (not tracked on a memo-less chain)"},
                 {RPCResult::Type::STR,
                  "status",
-                 "out: pending | dropped | confirming | settled | expired | replaced | unknown; in: maturing | confirming | settled"},
+                 "out: recorded | pending | dropped | confirming | settled | expired | replaced | unknown; in: maturing | confirming | settled"},
                 {RPCResult::Type::STR, "kind", true, "out only: 'send' | 'bridge'"},
                 {RPCResult::Type::NUM, "depth", true, "blocks since inclusion (confirming/settled/in)"},
                 {RPCResult::Type::NUM, "expiry_height", true, "out only: the signed tx's expiry height"},

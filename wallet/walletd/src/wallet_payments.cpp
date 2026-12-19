@@ -193,7 +193,11 @@ static PaymentStatus classify_payment(const Binding& b,
   } else if (by_other) {
     ps.status = "replaced";
   } else if (!complete) {
-    ps.status = mempool_txids && mempool_txids->contains(txid) ? "pending" : "recorded";
+    ps.status = "recorded";
+    if (mempool_txids && mempool_txids->contains(txid)) {
+      ps.status = "pending";
+      ps.in_mempool = 1;
+    }
   } else if (rb.expiry_height != 0 && tip >= rb.expiry_height) {
     ps.status = "expired";
     ps.release_height = rb.expiry_height + EXPIRY_RELEASE_MARGIN_BLOCKS;
