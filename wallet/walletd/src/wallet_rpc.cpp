@@ -80,22 +80,6 @@ namespace specie::walletd {
 
 using namespace specie::wallet;
 
-static std::string wallet_network_issue(const WalletContext& w) {
-  const NodeStatus status = w.chain ? w.chain->node_status() : NodeStatus{};
-  if (!status.known || status.chain.empty())
-    return "NODE_CHAIN_UNKNOWN: cannot verify the node's network. Check the node connection and retry.";
-  const char* expected = node_chain_name(w.net);
-  if (status.chain != expected)
-    return "NODE_CHAIN_MISMATCH: the node reports chain '" + status.chain + "' but the wallet is configured for '" +
-           expected + "'. Connect to the wallet's network.";
-  return {};
-}
-
-void require_wallet_network(const WalletContext& w) {
-  if (const auto issue = wallet_network_issue(w); !issue.empty())
-    throw JSONRPCError(RPC_WALLET_ERROR, issue);
-}
-
 int restore_tier(const WalletContext& w) {
   if (w.recovered_height < 0)
     return 0;
@@ -145,8 +129,6 @@ std::optional<specie::wallet::Bip39Seed> seed_from_blob(const std::vector<uint8_
 }
 
 namespace {
-
-int64_t current_tip(const WalletContext& w);
 
 namespace sfs = std::filesystem;
 
@@ -542,17 +524,6 @@ bool should_arm_unknown_provenance(bool provenance_unknown, int64_t recovered_he
   return provenance_unknown && recovered_height < 0;
 }
 namespace {
-
-int64_t current_tip(const WalletContext& w) {
-  if (!w.chain)
-    return -1;
-  try {
-    uint64_t c = w.chain->get_block_count();
-    return c ? int64_t(c) - 1 : 0;
-  } catch (...) {
-    return -1;
-  }
-}
 
 std::string seed_fp_path(const WalletContext& w) {
   return w.keys_dir.empty() ? std::string{} : (sfs::path(w.keys_dir) / "seed.fp").string();
@@ -1342,68 +1313,6 @@ bool restore_from_mnemonic(WalletContext& w,
        resume_device ? "wallet re-imported (same seed; safety state preserved) + unlocked"
                      : "wallet restored from recovery phrase + unlocked");
   return true;
-}
-
-void guard_inputs_not_quarantined(const WalletContext& w, const Tx& tx) {
-  const int64_t tip = current_tip(w);
-  for (const auto& in : tx.inputs) {
-    const bool risky = tip >= 0 ? coin_quarantined(w, in.coin, uint64_t(tip))
-                                : (coin_pre_recovery(w, in.coin.height) && !coin_vault_cleared(w, in.coin));
-    if (risky)
-      throw JSONRPCError(
-          RPC_WALLET_ERROR,
-          std::string("COIN_SETTLING: this coin is under the post-restore cool-down (a pre-restore spend "
-                      "of it may still be in flight). Wait for the cool-down to clear or import this seed's vault "
-                      "(Tier-1) before spending it.") +
-              (tip < 0 ? " [the node tip is unmeasurable, so the cool-down cannot be confirmed cleared —"
-                         " refusing rather than risk re-signing a one-time key. This CANNOT be overridden with"
-                         " allow_recovery_risk; bring the node online or import the Tier-1 vault]"
-                       : ""));
-  }
-}
-
-void guard_withheld_risk(const WalletContext& w, const Tx& tx, bool armed) {
-  if (armed || !spends_withheld_risk(w, tx))
-    return;
-  throw JSONRPCError(
-      RPC_WALLET_ERROR,
-      std::string(
-          "RECOVERY_RISK_NOT_ARMED: this spend includes a coin that predates a recovery-phrase "
-          "restore and is not cleared by a binding vault. Re-spending it can complete a one-time-key forgery if "
-          "a prior spend of it is still in flight (theft) — AND the leaf-safety checks that would catch a reused "
-          "leaf (restore fence, chain floor) trust your node's chain view, so a dishonest/eclipsing node can hide "
-          "the reuse. This is a deliberate, irreversible race — verify your node's chain independently, then pass "
-          "allow_recovery_risk=true to proceed on purpose. ") +
-          RECOVERY_WARNING);
-}
-
-void guard_inputs_no_pending_spend(WalletContext& w, const Tx& tx) {
-  if (w.recovered_height < 0)
-    return;
-  bool any_recovered = false;
-  for (const auto& in : tx.inputs)
-    if (coin_pre_recovery(w, in.coin.height) && !coin_vault_cleared(w, in.coin)) {
-      any_recovered = true;
-      break;
-    }
-  if (!any_recovered)
-    return;
-  std::set<Hash> spent;
-  if (!w.chain)
-    throw JSONRPCError(RPC_WALLET_ERROR, "MEMPOOL_UNAVAILABLE: connect to the node before spending a recovered coin.");
-  try {
-    spent = pending_spend_commitments(*w.chain);
-  } catch (const std::exception& e) {
-    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
-  }
-  for (const auto& in : tx.inputs)
-    if (coin_pre_recovery(w, in.coin.height) && spent.count(in.coin.commitment))
-      throw JSONRPCError(
-          RPC_WALLET_ERROR,
-          "COIN_QUARANTINED: a spend of this recovered coin is already visible in the node mempool — its "
-          "one-time key has signed, so re-signing it would disclose the key (theft). This is definitive "
-          "and overrides allow_recovery_risk: wait for that spend to confirm (the coin is then genuinely "
-          "spent) rather than racing it.");
 }
 
 int64_t allocation_gap(const std::vector<Coin>& coins, const KeyManager& km, uint32_t active_index) {

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Determine which coins the wallet can select and release expired input freezes.
+#include "specie/wallet/recovery_scan.h"
+#include "wallet_scan.hpp"
 #include "wallet_coins.hpp"
 
 #include "wallet_log.hpp"
@@ -9,6 +11,8 @@
 #include "wallet_spend.hpp"
 
 #include <crypto/hex_base.h>
+#include <rpc/protocol.h>
+#include <rpc/request.h>
 
 #include <algorithm>
 #include <map>
@@ -191,4 +195,66 @@ size_t release_expired_freezes(WalletContext& w, uint64_t tip) {
            " blocks below the synced tip " + std::to_string(tip) + " — re-spendable under a fresh leaf");
   return release.size();
 }
+void guard_inputs_not_quarantined(const WalletContext& w, const Tx& tx) {
+  const int64_t tip = current_tip(w);
+  for (const auto& in : tx.inputs) {
+    const bool risky = tip >= 0 ? coin_quarantined(w, in.coin, uint64_t(tip))
+                                : (coin_pre_recovery(w, in.coin.height) && !coin_vault_cleared(w, in.coin));
+    if (risky)
+      throw JSONRPCError(
+          RPC_WALLET_ERROR,
+          std::string("COIN_SETTLING: this coin is under the post-restore cool-down (a pre-restore spend "
+                      "of it may still be in flight). Wait for the cool-down to clear or import this seed's vault "
+                      "(Tier-1) before spending it.") +
+              (tip < 0 ? " [the node tip is unmeasurable, so the cool-down cannot be confirmed cleared —"
+                         " refusing rather than risk re-signing a one-time key. This CANNOT be overridden with"
+                         " allow_recovery_risk; bring the node online or import the Tier-1 vault]"
+                       : ""));
+  }
+}
+
+void guard_withheld_risk(const WalletContext& w, const Tx& tx, bool armed) {
+  if (armed || !spends_withheld_risk(w, tx))
+    return;
+  throw JSONRPCError(
+      RPC_WALLET_ERROR,
+      std::string(
+          "RECOVERY_RISK_NOT_ARMED: this spend includes a coin that predates a recovery-phrase "
+          "restore and is not cleared by a binding vault. Re-spending it can complete a one-time-key forgery if "
+          "a prior spend of it is still in flight (theft) — AND the leaf-safety checks that would catch a reused "
+          "leaf (restore fence, chain floor) trust your node's chain view, so a dishonest/eclipsing node can hide "
+          "the reuse. This is a deliberate, irreversible race — verify your node's chain independently, then pass "
+          "allow_recovery_risk=true to proceed on purpose. ") +
+          RECOVERY_WARNING);
+}
+
+void guard_inputs_no_pending_spend(WalletContext& w, const Tx& tx) {
+  if (w.recovered_height < 0)
+    return;
+  bool any_recovered = false;
+  for (const auto& in : tx.inputs)
+    if (coin_pre_recovery(w, in.coin.height) && !coin_vault_cleared(w, in.coin)) {
+      any_recovered = true;
+      break;
+    }
+  if (!any_recovered)
+    return;
+  std::set<Hash> spent;
+  if (!w.chain)
+    throw JSONRPCError(RPC_WALLET_ERROR, "MEMPOOL_UNAVAILABLE: connect to the node before spending a recovered coin.");
+  try {
+    spent = pending_spend_commitments(*w.chain);
+  } catch (const std::exception& e) {
+    throw JSONRPCError(RPC_WALLET_ERROR, e.what());
+  }
+  for (const auto& in : tx.inputs)
+    if (coin_pre_recovery(w, in.coin.height) && spent.count(in.coin.commitment))
+      throw JSONRPCError(
+          RPC_WALLET_ERROR,
+          "COIN_QUARANTINED: a spend of this recovered coin is already visible in the node mempool — its "
+          "one-time key has signed, so re-signing it would disclose the key (theft). This is definitive "
+          "and overrides allow_recovery_risk: wait for that spend to confirm (the coin is then genuinely "
+          "spent) rather than racing it.");
+}
+
 }

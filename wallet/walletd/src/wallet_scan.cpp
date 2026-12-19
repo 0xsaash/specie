@@ -1,6 +1,7 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Wallet rescans for seed recovery, mnemonic reclaim, and routine chain reconciliation.
+#include "node_tx.hpp"
 #include "wallet_scan.hpp"
 
 #include "wallet_rpc.hpp"
@@ -196,6 +197,33 @@ uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget) {
   if (advanced && w.km && w.recovered_height < 0 && !w.provenance_unknown)
     persist_origin_fresh(w, false);
   return tip;
+}
+
+std::string wallet_network_issue(const WalletContext& w) {
+  const NodeStatus status = w.chain ? w.chain->node_status() : NodeStatus{};
+  if (!status.known || status.chain.empty())
+    return "NODE_CHAIN_UNKNOWN: cannot verify the node's network. Check the node connection and retry.";
+  const char* expected = node_chain_name(w.net);
+  if (status.chain != expected)
+    return "NODE_CHAIN_MISMATCH: the node reports chain '" + status.chain + "' but the wallet is configured for '" +
+           expected + "'. Connect to the wallet's network.";
+  return {};
+}
+
+void require_wallet_network(const WalletContext& w) {
+  if (const auto issue = wallet_network_issue(w); !issue.empty())
+    throw JSONRPCError(RPC_WALLET_ERROR, issue);
+}
+
+int64_t current_tip(const WalletContext& w) {
+  if (!w.chain)
+    return -1;
+  try {
+    uint64_t c = w.chain->get_block_count();
+    return c ? int64_t(c) - 1 : 0;
+  } catch (...) {
+    return -1;
+  }
 }
 
 }
