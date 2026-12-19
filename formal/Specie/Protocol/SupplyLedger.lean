@@ -1132,7 +1132,7 @@ def degenerateH : Prim where
   secFee := fun _ _ => 0
   vsize := fun _ _ _ => 0
   baseFeeNext := fun _ _ _ => 0
-  blockLoad := fun _ _ _ _ _ => 0
+  blockLoad := fun _ _ _ _ _ _ => 0
   blockCapacityLoad := fun _ _ _ _ _ _ _ => 0
   asertNbits := fun _ _ _ => 0
   treeRoot := fun _ => ZERO

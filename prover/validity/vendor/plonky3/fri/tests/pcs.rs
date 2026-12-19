@@ -18,10 +18,11 @@ fn seeded_rng() -> impl Rng {
     ChaCha20Rng::seed_from_u64(0)
 }
 
-fn do_test_fri_pcs<Val, Challenge, Challenger, P>(
+fn try_test_fri_pcs<Val, Challenge, Challenger, P>(
     (pcs, challenger): &(P, Challenger),
     log_degrees_by_round: &[&[usize]],
-) where
+) -> Result<(), P::Error>
+where
     P: Pcs<Challenge, Challenger>,
     P::Domain: PolynomialSpace<Val = Val>,
     Val: Field,
@@ -93,7 +94,40 @@ fn do_test_fri_pcs<Val, Challenge, Challenger, P>(
     assert_eq!(commits_and_claims_by_round.len(), num_rounds);
 
     pcs.verify(commits_and_claims_by_round, &proof, &mut v_challenger)
-        .unwrap()
+}
+
+fn do_test_fri_pcs<Val, Challenge, Challenger, P>(
+    pcs_and_ch: &(P, Challenger),
+    log_degrees_by_round: &[&[usize]],
+) where
+    P: Pcs<Challenge, Challenger>,
+    P::Domain: PolynomialSpace<Val = Val>,
+    Val: Field,
+    Standard: Distribution<Val>,
+    Challenge: ExtensionField<Val>,
+    Challenger: Clone + CanObserve<P::Commitment> + FieldChallenger<Val>,
+{
+    try_test_fri_pcs(pcs_and_ch, log_degrees_by_round).unwrap();
+}
+
+fn do_test_fri_pcs_rejects_multi_height<Val, Challenge, Challenger, P>(
+    pcs_and_ch: &(P, Challenger),
+    log_degrees_by_round: &[&[usize]],
+) where
+    P: Pcs<Challenge, Challenger>,
+    P::Domain: PolynomialSpace<Val = Val>,
+    Val: Field,
+    Standard: Distribution<Val>,
+    Challenge: ExtensionField<Val>,
+    Challenger: Clone + CanObserve<P::Commitment> + FieldChallenger<Val>,
+{
+    let err = try_test_fri_pcs(pcs_and_ch, log_degrees_by_round)
+        .expect_err("multi-height FRI openings must be rejected under single-height rule");
+    let msg = format!("{err:?}");
+    assert!(
+        msg.contains("InvalidProofShape"),
+        "expected InvalidProofShape for multi-height openings, got {msg}",
+    );
 }
 
 // Set it up so we create tests inside a module for each pcs, so we get nice error reports
@@ -122,7 +156,7 @@ macro_rules! make_tests_for_pcs {
             let p = $p;
             for i in 3..8 {
                 let degrees = (3..3 + i).collect::<Vec<_>>();
-                $crate::do_test_fri_pcs(&p, &[&degrees]);
+                $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&degrees]);
             }
         }
 
@@ -131,7 +165,7 @@ macro_rules! make_tests_for_pcs {
             let p = $p;
             for i in 3..8 {
                 let degrees = (3..3 + i).rev().collect::<Vec<_>>();
-                $crate::do_test_fri_pcs(&p, &[&degrees]);
+                $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&degrees]);
             }
         }
 
@@ -140,13 +174,13 @@ macro_rules! make_tests_for_pcs {
             let p = $p;
             $crate::do_test_fri_pcs(&p, &[&[3]]);
             $crate::do_test_fri_pcs(&p, &[&[3], &[3]]);
-            $crate::do_test_fri_pcs(&p, &[&[3], &[2]]);
-            $crate::do_test_fri_pcs(&p, &[&[2], &[3]]);
-            $crate::do_test_fri_pcs(&p, &[&[3, 4], &[3, 4]]);
-            $crate::do_test_fri_pcs(&p, &[&[4, 2], &[4, 2]]);
-            $crate::do_test_fri_pcs(&p, &[&[2, 2], &[3, 3]]);
-            $crate::do_test_fri_pcs(&p, &[&[3, 3], &[2, 2]]);
-            $crate::do_test_fri_pcs(&p, &[&[2], &[3, 3]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[3], &[2]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[2], &[3]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[3, 4], &[3, 4]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[4, 2], &[4, 2]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[2, 2], &[3, 3]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[3, 3], &[2, 2]]);
+            $crate::do_test_fri_pcs_rejects_multi_height(&p, &[&[2], &[3, 3]]);
         }
     };
 }

@@ -577,7 +577,8 @@ BridgeState::ApplyError BridgeState::ApplyBlock(const specie::tx::BlockBody& bb,
                                                 const FeeBurnedFn& fee_burned_for,
                                                 uint64_t height,
                                                 specie::consensus::fold::ReleaseVerifier* verifier,
-                                                bool require_verify) {
+                                                bool require_verify,
+                                                uint32_t network_id) {
   const Mark mark = Checkpoint();
   ApplyError err = ApplyError::Ok;
 
@@ -679,9 +680,15 @@ BridgeState::ApplyError BridgeState::ApplyBlock(const specie::tx::BlockBody& bb,
           for (size_t k = 0; k < specie::tx::pw::COUNT; ++k) {
             std::memcpy(params.data() + k * 48, w.params[k].data(), 48);
           }
-          const int32_t rc =
-              verifier
-                  ->VerifyBatch(height, abi_releases, w.proof, w.vk, params, rw->vk_commit, rw->burn_contract, *anc);
+          const int32_t rc = verifier->VerifyBatch(network_id,
+                                                   height,
+                                                   abi_releases,
+                                                   w.proof,
+                                                   w.vk,
+                                                   params,
+                                                   rw->vk_commit,
+                                                   rw->burn_contract,
+                                                   *anc);
           if (rc < 0) {
             if (rc == specie::consensus::fold::RELEASE_VERIFIER_UNAVAILABLE && !require_verify) {
             } else {

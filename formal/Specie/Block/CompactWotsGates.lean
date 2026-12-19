@@ -17,30 +17,30 @@ local macro "gate_family" h:ident k:num step:num n:num : tactic => `(tactic|
    · intro i; fin_cases i <;> rfl))
 
 theorem endpoint (h : CompactSat a fixed pi) : EndpointMod bt where
-  d0bool := by one_gate h 3283
-  d1bool := by one_gate h 3284
-  esel := by gate_family h 3285 1 12
+  d0bool := by one_gate h 3285
+  d1bool := by one_gate h 3286
+  esel := by gate_family h 3287 1 12
 
 theorem checksum (h : CompactSat a fixed pi) : ChecksumMod bt where
-  reset := by one_gate h 4442
-  advance := by one_gate h 4443
-  total := by one_gate h 4444
+  reset := by one_gate h 4444
+  advance := by one_gate h 4445
+  total := by one_gate h 4446
 
 theorem packing (h : CompactSat a fixed pi) : PackingMod bt where
-  reset := by one_gate h 4440
-  advance := by one_gate h 4441
-  wordEnd := by one_gate h 4009
+  reset := by one_gate h 4442
+  advance := by one_gate h 4443
+  wordEnd := by one_gate h 4011
 
 theorem sponge (h : CompactSat a fixed pi) : SpongeMod bt where
-  reset := by gate_family h 4445 7 12
-  hold := by gate_family h 4447 7 12
-  absorb := by gate_family h 4446 7 12
+  reset := by gate_family h 4447 7 12
+  hold := by gate_family h 4449 7 12
+  absorb := by gate_family h 4448 7 12
 
 theorem ends (h : CompactSat a fixed pi) : EndsFoldMod bt where
-  seed := by gate_family h 3949 5 12
-  adv := by gate_family h 3950 5 12
+  seed := by gate_family h 3951 5 12
+  adv := by gate_family h 3952 5 12
 
 theorem key (h : CompactSat a fixed pi) : KpwMod bt where
-  hold := by gate_family h 3944 1 5
+  hold := by gate_family h 3946 1 5
 
 end Specie.Block.CompactWotsGates

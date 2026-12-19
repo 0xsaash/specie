@@ -88,7 +88,7 @@ elab "signature_formulas% " start:num stride:num count:num : term => do
   let mut formulas := #[]
   for i in [:count.getNat] do
     let k := start.getNat + stride.getNat*i
-    unless 2638 ≤ k && k < air.roots.size do throwError "invalid signature assertion {k}"
+    unless 2640 ≤ k && k < air.roots.size do throwError "invalid signature assertion {k}"
     formulas := formulas.push (← readFormula (root k))
   return ← Meta.mkArrayLit (mkConst ``Formula) formulas.toList
 

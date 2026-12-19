@@ -43,6 +43,7 @@ pub enum RuleScreenSub {
     CapacityClassExceeded,
     CoinbaseCountOutOfRange,
     BridgeOpCeilingExceeded,
+    ReleaseAtRampHeight,
 }
 
 /// How a retry must be re-issued: with different bytes, or as the identical request.
@@ -117,12 +118,22 @@ pub mod live_opcode_rc {
     pub const POISONED: i32 = 7;
 }
 
+/// True when a Plonky2 `prove` error is a randomized permutation-argument retry exhaustion.
+#[macro_export]
+macro_rules! is_transient_prover_err {
+    ($err:expr) => {
+        $err.downcast_ref::<plonky2::plonk::prover::ProverError>()
+            .is_some_and(|pe| matches!(pe, plonky2::plonk::prover::ProverError::TooManyPermArgFailures))
+    };
+}
+
 impl From<crate::prove::ProveError> for FoldFailReason {
     fn from(e: crate::prove::ProveError) -> Self {
         use crate::prove::ProveError as PE;
         match e {
             PE::BindingFailed => FoldFailReason::BindingFailed,
             PE::StaleBridgeAgg => FoldFailReason::StaleRegNull,
+            PE::ProveFailedTransient => FoldFailReason::ProveFailedTransient,
             PE::ClassOutOfRange | PE::BaseFoldMismatch | PE::MissingGenesis | PE::ProveFailed
             | PE::ParentTripleMismatch | PE::UnpinnedGenesis | PE::NetworkMismatch
             | PE::BlockNetworkMismatch => {
@@ -176,6 +187,19 @@ mod tests {
     }
 
     #[test]
+    fn prove_failed_transient_maps_to_identical_retry_minus_11() {
+        let r = FoldFailReason::from(crate::prove::ProveError::ProveFailedTransient);
+        assert_eq!(r, FoldFailReason::ProveFailedTransient);
+        assert_eq!(r.disposition(), FoldDisposition::Retry(RetryKind::Identical));
+        assert_eq!(r.signed_rc(), -11);
+
+        let det = FoldFailReason::from(crate::prove::ProveError::ProveFailed);
+        assert_eq!(det, FoldFailReason::ProveFailedDeterministic);
+        assert_eq!(det.disposition(), FoldDisposition::Halt);
+        assert_eq!(det.signed_rc(), 15);
+    }
+
+    #[test]
     fn transient_prove_is_retry_identical_negative() {
         let r = FoldFailReason::ProveFailedTransient;
         assert_eq!(r.disposition(), FoldDisposition::Retry(RetryKind::Identical));
@@ -201,6 +225,7 @@ mod tests {
             FoldFailReason::RuleScreenDisagreement(RuleScreenSub::CapacityClassExceeded),
             FoldFailReason::RuleScreenDisagreement(RuleScreenSub::CoinbaseCountOutOfRange),
             FoldFailReason::RuleScreenDisagreement(RuleScreenSub::BridgeOpCeilingExceeded),
+            FoldFailReason::RuleScreenDisagreement(RuleScreenSub::ReleaseAtRampHeight),
         ];
         for r in halts {
             assert_eq!(r.disposition(), FoldDisposition::Halt, "{r:?} must halt");
@@ -297,6 +322,7 @@ mod tests {
             RuleScreenSub::CapacityClassExceeded,
             RuleScreenSub::CoinbaseCountOutOfRange,
             RuleScreenSub::BridgeOpCeilingExceeded,
+            RuleScreenSub::ReleaseAtRampHeight,
         ];
         for s in subs {
             let r = FoldFailReason::RuleScreenDisagreement(s);

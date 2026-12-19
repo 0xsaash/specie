@@ -667,9 +667,11 @@ pub unsafe extern "C" fn specie_fold_prove_bundle(
 }
 
 /// State-independent accept screen for one batched release proof; returns the verdict code.
+/// `network_id` is the signing-domain network (1 mainnet, 2 testnet, 3 regtest).
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn specie_accept_batch_release_stateless(
+    network_id: u32,
     height: u64,
     releases_bytes: *const u8,
     releases_len: usize,
@@ -683,6 +685,9 @@ pub unsafe extern "C" fn specie_accept_batch_release_stateless(
     reg_anchor: *const u8,
 ) -> i32 {
     match catch_unwind(AssertUnwindSafe(|| {
+        let Some(network) = specie_prover::signing_domain::Network::from_id(network_id) else {
+            return -1;
+        };
         if releases_bytes.is_null() || proof_bytes.is_null() || vk_bytes.is_null()
             || param_words.is_null() || reg_vk_commit.is_null() || reg_burn_contract.is_null() || reg_anchor.is_null()
             || releases_len < 4 || proof_len == 0 || vk_len == 0
@@ -725,7 +730,7 @@ pub unsafe extern "C" fn specie_accept_batch_release_stateless(
         };
         let c = specie_prover::poseidon2_w24::Consts24::frozen();
         let common = crate::pipeline::canonical_batch_burn_common();
-        crate::screen::accept_batch_release_stateless(&c, &common, height, &releases, &witness, &rc_vk, &rc_burn, &rc_anchor).code() as i32
+        crate::screen::accept_batch_release_stateless(&c, &common, network, height, &releases, &witness, &rc_vk, &rc_burn, &rc_anchor).code() as i32
     })) {
         Ok(rc) => rc,
         // A caught panic is a local verifier fault (negative), never a positive submitter-fault reject.
@@ -857,6 +862,7 @@ mod release_abi_tests {
         for (vk_c, burn_c, anc) in [(&zero, &nonzero, &nonzero), (&nonzero, &zero, &nonzero), (&nonzero, &nonzero, &zero)] {
             let rc = unsafe {
                 specie_accept_batch_release_stateless(
+                    3,
                     specie_prover::state_machine::AGG_LAG + 2,
                     rel.as_ptr(),
                     rel.len(),

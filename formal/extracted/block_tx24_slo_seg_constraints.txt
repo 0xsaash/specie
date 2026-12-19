@@ -1,6 +1,6 @@
 # slo_seg_pin gates — EXTRACTED from the AIR eval via SymbolicAirBuilder (option-3).
 # Anchor columns: [4378,3458]. l[c]/n[c]=local/next main; lp/np=preprocessed; FIRST/LAST/TRANS=selectors.
-# 86 small defining gates below; 1 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
+# 87 small defining gates below; 1 large Poseidon2 CONSUMERS of these columns are counted, not expanded.
 # Faithful-by-construction: generated from eval, not hand-transcribed.
 (((1 * l[2978]) - (l[3444] * (((((1 - l[4378]) - l[4380]) * 1) + (l[4378] * 2)) + (l[4380] * 3)))) - ((1 - l[3444]) * l[2990]))
 (((l[2968] + (l[2967] * l[4378])) + (lp[0] * l[4375])) * ((((l[1] - 0) - l[2951]) - ((((((((((((((((0 + (l[2935] * 1)) + (l[2936] * 2)) + (l[2937] * 4)) + (l[2938] * 8)) + (l[2939] * 16)) + (l[2940] * 32)) + (l[2941] * 64)) + (l[2942] * 128)) + (l[2943] * 256)) + (l[2944] * 512)) + (l[2945] * 1024)) + (l[2946] * 2048)) + (l[2947] * 4096)) + (l[2948] * 8192)) + (l[2949] * 16384)) + (l[2950] * 32768))) + (l[2952] * 65536)))
@@ -51,6 +51,7 @@
 ((l[3458] * lp[35]) * (l[3731] - l[3958]))
 ((l[3458] * lp[35]) * (l[3732] - l[3959]))
 (LAST * ((((l[5025] + (l[2963] * ((((19 + (l[4378] * 156)) + (l[4380] * 200)) + (l[4827] * 7300)) + (l[4828] * 104)))) + (13 + ((1 + pub[144]) * 56))) + ((l[5388] + l[4375]) * 152)) - pub[158]))
+(LAST * (l[2963] * l[4378]))
 (TRANS * ((1 * (1 - lp[3])) * (n[3458] - l[3458])))
 (TRANS * ((1 - lp[3]) * (n[4378] - l[4378])))
 (TRANS * ((l[2963] * l[4378]) * (1 - n[4374])))

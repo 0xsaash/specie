@@ -16,10 +16,10 @@ The aggregate keys bind the testnet and regtest genesis blocks.
 
 ## Export
 
-Build and export on Linux x86-64, in the base image the profile records. Set `CARGO_TARGET_DIR` as recorded in the profile, then from `prover/fold`:
+Build and export on Linux x86-64, in the base image the profile records. Set `CARGO_HOME` and `CARGO_TARGET_DIR` as recorded in the profile, then from `prover/fold`:
 
 ```sh
-RUSTFLAGS='-C target-cpu=x86-64 -C linker=gcc-13 --remap-path-prefix=/build/cargo=/cargo' cargo +nightly build --locked --release -p specie-fold --lib --bin export_verifier_profile
+RUSTFLAGS='-C target-cpu=x86-64 -C linker=gcc-13 --remap-path-prefix=/build/cargo=/cargo' cargo +nightly-2026-10-08 build --locked --release -p specie-fold --lib --bin export_verifier_profile
 SPECIE_FOLD_PROD=1 RAYON_NUM_THREADS=32 "$CARGO_TARGET_DIR/release/export_verifier_profile" ../.. <output-dir>
 ```
 

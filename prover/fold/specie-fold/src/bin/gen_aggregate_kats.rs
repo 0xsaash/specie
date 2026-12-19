@@ -74,6 +74,19 @@ fn main() {
     let mut agg_magic = f.agg.clone();
     agg_magic[0] ^= 1;
     let rc_magic = call(&f.vk_bytes, &f.tip_header, f.height, &f.cum_work_be, &agg_magic);
+    let mut agg_padded = f.agg.clone();
+    agg_padded.push(0);
+    let rc_padded = call(&f.vk_bytes, &f.tip_header, f.height, &f.cum_work_be, &agg_padded);
+    assert_ne!(rc_padded, 0, "padded aggregate must be rejected");
+    let mut agg_non_canon = f.agg.clone();
+    {
+        let p = specie_prover::tx_wire::P;
+        let v = u32::from_le_bytes(agg_non_canon[AGG_HEADER_LEN..AGG_HEADER_LEN + 4].try_into().unwrap());
+        assert!(v < p, "aggregate first cap limb must be canonical");
+        agg_non_canon[AGG_HEADER_LEN..AGG_HEADER_LEN + 4].copy_from_slice(&(v + p).to_le_bytes());
+    }
+    let rc_non_canon = call(&f.vk_bytes, &f.tip_header, f.height, &f.cum_work_be, &agg_non_canon);
+    assert_ne!(rc_non_canon, 0, "non-canonical v+p aggregate field limb must be rejected");
 
     let c24 = specie_prover::poseidon2_w24::Consts24::frozen();
     let mut store = specie_prover::history_w24::MemStore::new();
@@ -182,7 +195,9 @@ fn main() {
     {{"name": "wrong_stateroot", "mutate": "header stateRoot[0]^=1 (byte 80)", "rc": {rc_root}}},
     {{"name": "wrong_height", "mutate": "height+=1", "rc": {rc_height}}},
     {{"name": "truncated_vk", "mutate": "vk[..len/2]", "rc": {rc_vk}}},
-    {{"name": "bad_magic", "mutate": "agg[0]^=1", "rc": {rc_magic}}}
+    {{"name": "bad_magic", "mutate": "agg[0]^=1", "rc": {rc_magic}}},
+    {{"name": "padded_agg", "mutate": "agg.push(0)", "rc": {rc_padded}}},
+    {{"name": "non_canonical_agg_field", "mutate": "u32le(agg[5..9])+=P", "rc": {rc_non_canon}}}
   ]
 }}
 "#,

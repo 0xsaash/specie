@@ -29,10 +29,11 @@ def certCols8 : List Nat := [5078, 5079, 5080, 5081, 5082, 5083, 5084, 5085, 508
 def certCols9 : List Nat := [5221, 5222, 5223, 5224, 5225, 5226, 5227, 5228, 5229, 5230, 5231, 5232, 5233, 5234, 5235, 5236, 5237, 5238, 5239, 5240, 5241, 5242, 5243, 5244, 5245, 5246, 5247, 5248, 5249, 5250, 5251, 5252, 5253, 5254, 5255, 5256, 5257, 5258, 5259, 5260, 5261, 5262, 5263, 5264, 5265, 5266, 5267, 5268, 5269, 5270, 5271, 5272, 5273, 5274, 5275, 5276, 5277, 5278, 5279, 5280, 5281, 5282, 5283, 5284, 5285, 5286, 5287, 5288, 5289, 5290, 5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5300, 5301, 5302, 5303, 5304, 5305, 5306, 5307, 5308, 5309, 5310, 5311, 5312, 5313, 5314, 5315, 5316, 5317, 5318, 5319, 5320]
 def certCols10 : List Nat := [5321, 5322, 5323, 5324, 5325, 5326, 5327, 5328, 5329, 5330, 5331, 5332, 5333, 5334, 5335, 5336, 5337, 5338, 5339, 5340, 5341, 5342, 5343, 5344, 5345, 5346, 5347, 5348, 5349, 5350, 5351, 5352, 5353, 5354, 5355, 5356, 5357, 5358, 5359, 5360, 5361, 5362, 5363, 5364, 5365, 5366, 5367, 5368, 5369, 5370, 5371, 5372, 5373, 5374, 5375, 5376, 5377, 5378, 5379, 5380, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388, 5393, 5394, 5395, 5396, 5397, 5398, 5399, 5400, 5401, 5402, 5403, 5404, 5405, 5406, 5407, 5408, 5409, 5410, 5411, 5412, 5413, 5414, 5415, 5416, 5417, 5418, 5419, 5420, 5423, 5424, 5488, 5489]
 def certCols11 : List Nat := [5766, 5767, 5768, 5769, 5770, 5771, 5772, 5773, 5774, 5775, 5776, 5777, 5778, 5779, 5780, 5781, 5782, 5783, 5784, 5785, 5786, 5787, 5788, 5789, 5790, 5791, 5792, 5793, 5794, 5795, 5796, 5797, 5798, 5799, 5800, 5801, 5802, 5803, 5804, 5805, 5806, 5807, 5808, 5809, 5810, 5811, 5812, 5813, 5814, 5815, 5816, 5817, 5818, 5819, 5820, 5821, 5822, 5823, 5824, 5825, 5826, 5827, 5828, 5829, 5830, 5831, 5832, 5833, 5834, 5835, 5836, 5837, 5838, 5839, 5840, 5841, 5842, 5843, 5844, 5845, 5846, 5847, 5848, 5849, 5850, 5851, 5852, 5853, 5854, 5855, 5856, 5857, 5858, 5859, 5860, 5861, 5862, 5863, 5864, 5865]
-def certCols12 : List Nat := [5866, 5867, 5868, 5869, 5870, 5871, 5872, 5873, 5874, 5875, 5876, 5877, 5878, 5879, 5880, 5881, 5882, 5883, 5884, 5885, 5886, 5887, 5888, 5889, 5890, 5891, 5892, 5893, 5894, 5895, 5896, 5897, 5898, 5899, 5900, 5901, 5902, 5903, 5904, 5905, 5906, 5907, 5908, 5909, 5910, 5911, 5912, 5913, 5914, 5915, 5916, 5917, 5918, 5919, 5920, 5921, 5922, 5923, 5924, 5925, 5926, 5927, 5928, 5929, 5930, 5931, 5932, 5933, 5934, 5935, 5936, 5937, 5938, 5939, 5940, 5941, 5942, 5943, 5944, 5945, 5978, 5979, 5980, 5981, 5982, 5983, 5984, 5985, 5986, 5987, 5988, 5989, 6019, 6020, 6021, 6022, 6023, 6024, 6025, 6026]
-def certCols13 : List Nat := [6027, 6028, 6029, 6030, 6031, 6032, 6033, 6034, 6035, 6036, 6037, 6038, 6039, 6040, 6041, 6042, 6043, 6044, 6045, 6046, 6047, 6048, 6049, 6050, 6051, 6052, 6053, 6054, 6055, 6159, 6160, 6161, 6162, 6163, 6164, 6165, 6166, 6167, 6168, 6169, 6170, 6171, 6172, 6173, 6174, 6175, 6176, 6177, 6178, 6179, 6180, 6181, 6182, 6183, 6184, 6185, 6186, 6187, 6188, 6189, 6190, 6191, 6192, 6193, 6194, 6195, 6196, 6197, 6198, 6199, 6200, 6201, 6862, 6863, 6864, 6865, 6866, 6867, 6868, 6869, 6870, 6871, 6872, 6873, 6874, 6875, 6876, 6877, 6878, 6879, 6880, 6881, 6882, 6883, 6884, 6885, 7106, 7107, 7108, 7109]
-def certCols14 : List Nat := [7110, 7111, 7112, 7113, 7114, 7115, 7116, 7117, 7333, 7334, 7335, 7336, 7337, 7338, 7339, 7340, 7341, 7342, 7343, 7344, 7345, 7346, 7347, 7563, 7564, 7565, 7566, 7567, 7568, 7569, 7570, 7571, 7572, 7573, 7574, 8006, 8007, 8008, 8009, 8010, 8011, 8012, 8013, 8014, 8015, 8016, 8017, 8037, 8038, 8039, 8040, 8041, 8042, 8043, 8044, 8045, 8046, 8047, 8048, 8049, 8050, 8051, 8052, 8053, 8054, 8055, 8056, 8057, 8058, 8059, 8060, 8491, 8492, 8493, 8494, 8495, 8496, 8497, 8498, 8499, 8500, 8501, 8502]
-def certCols : List Nat := certCols0 ++ (certCols1 ++ (certCols2 ++ (certCols3 ++ (certCols4 ++ (certCols5 ++ (certCols6 ++ (certCols7 ++ (certCols8 ++ (certCols9 ++ (certCols10 ++ (certCols11 ++ (certCols12 ++ (certCols13 ++ (certCols14))))))))))))))
+def certCols12 : List Nat := [5866, 5867, 5868, 5869, 5870, 5871, 5872, 5873, 5874, 5875, 5876, 5877, 5878, 5879, 5880, 5881, 5882, 5883, 5884, 5885, 5886, 5887, 5888, 5889, 5890, 5891, 5892, 5893, 5894, 5895, 5896, 5897, 5898, 5899, 5900, 5901, 5902, 5903, 5904, 5905, 5906, 5907, 5908, 5909, 5910, 5911, 5912, 5913, 5914, 5915, 5916, 5917, 5918, 5919, 5920, 5921, 5922, 5923, 5924, 5925, 5926, 5927, 5928, 5929, 5930, 5931, 5932, 5933, 5934, 5935, 5936, 5937, 5938, 5939, 5940, 5941, 5942, 5943, 5944, 5945, 5978, 5979, 5980, 5981, 5982, 5983, 5984, 5985, 5986, 5987, 5988, 5989, 5990, 5991, 5992, 5993, 5994, 5995, 5996, 5997]
+def certCols13 : List Nat := [5998, 5999, 6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015, 6016, 6017, 6018, 6019, 6020, 6021, 6022, 6023, 6024, 6025, 6026, 6027, 6028, 6029, 6030, 6031, 6032, 6033, 6034, 6035, 6036, 6037, 6038, 6039, 6040, 6041, 6042, 6043, 6044, 6045, 6046, 6047, 6048, 6049, 6050, 6051, 6052, 6053, 6054, 6055, 6159, 6160, 6161, 6162, 6163, 6164, 6165, 6166, 6167, 6168, 6169, 6170, 6171, 6172, 6173, 6174, 6175, 6176, 6177, 6178, 6179, 6180, 6181, 6182, 6183, 6184, 6185, 6186, 6187, 6188, 6189, 6190, 6191, 6192, 6193, 6194, 6195, 6196, 6197, 6198, 6199, 6200]
+def certCols14 : List Nat := [6201, 6862, 6863, 6864, 6865, 6866, 6867, 6868, 6869, 6870, 6871, 6872, 6873, 6874, 6875, 6876, 6877, 6878, 6879, 6880, 6881, 6882, 6883, 6884, 6885, 7106, 7107, 7108, 7109, 7110, 7111, 7112, 7113, 7114, 7115, 7116, 7117, 7333, 7334, 7335, 7336, 7337, 7338, 7339, 7340, 7341, 7342, 7343, 7344, 7345, 7346, 7347, 7563, 7564, 7565, 7566, 7567, 7568, 7569, 7570, 7571, 7572, 7573, 7574, 8006, 8007, 8008, 8009, 8010, 8011, 8012, 8013, 8014, 8015, 8016, 8017, 8037, 8038, 8039, 8040, 8041, 8042, 8043, 8044, 8045, 8046, 8047, 8048, 8049, 8050, 8051, 8052, 8053, 8054, 8055, 8056, 8057, 8058, 8059, 8060]
+def certCols15 : List Nat := [8491, 8492, 8493, 8494, 8495, 8496, 8497, 8498, 8499, 8500, 8501, 8502]
+def certCols : List Nat := certCols0 ++ (certCols1 ++ (certCols2 ++ (certCols3 ++ (certCols4 ++ (certCols5 ++ (certCols6 ++ (certCols7 ++ (certCols8 ++ (certCols9 ++ (certCols10 ++ (certCols11 ++ (certCols12 ++ (certCols13 ++ (certCols14 ++ (certCols15)))))))))))))))
 
 theorem cm_2 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 2 fr pp pub r ∧ col 2 fr pp pub r < 2130706433 := by
   rw [col_2]; have h := canon_c2 E r; exact ⟨h.1, by omega⟩
@@ -3910,6 +3911,93 @@ theorem cm_5988 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5988 fr pp pub r 
 theorem cm_5989 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5989 fr pp pub r ∧ col 5989 fr pp pub r < 2130706433 := by
   rw [col_5989]; rcases canon_c5989 E r with h | h <;> omega
 
+theorem cm_5990 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5990 fr pp pub r ∧ col 5990 fr pp pub r < 2130706433 := by
+  rw [col_5990]; rcases canon_c5990 E r with h | h <;> omega
+
+theorem cm_5991 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5991 fr pp pub r ∧ col 5991 fr pp pub r < 2130706433 := by
+  rw [col_5991]; rcases canon_c5991 E r with h | h <;> omega
+
+theorem cm_5992 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5992 fr pp pub r ∧ col 5992 fr pp pub r < 2130706433 := by
+  rw [col_5992]; rcases canon_c5992 E r with h | h <;> omega
+
+theorem cm_5993 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5993 fr pp pub r ∧ col 5993 fr pp pub r < 2130706433 := by
+  rw [col_5993]; rcases canon_c5993 E r with h | h <;> omega
+
+theorem cm_5994 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5994 fr pp pub r ∧ col 5994 fr pp pub r < 2130706433 := by
+  rw [col_5994]; rcases canon_c5994 E r with h | h <;> omega
+
+theorem cm_5995 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5995 fr pp pub r ∧ col 5995 fr pp pub r < 2130706433 := by
+  rw [col_5995]; rcases canon_c5995 E r with h | h <;> omega
+
+theorem cm_5996 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5996 fr pp pub r ∧ col 5996 fr pp pub r < 2130706433 := by
+  rw [col_5996]; rcases canon_c5996 E r with h | h <;> omega
+
+theorem cm_5997 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5997 fr pp pub r ∧ col 5997 fr pp pub r < 2130706433 := by
+  rw [col_5997]; rcases canon_c5997 E r with h | h <;> omega
+
+theorem cm_5998 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5998 fr pp pub r ∧ col 5998 fr pp pub r < 2130706433 := by
+  rw [col_5998]; rcases canon_c5998 E r with h | h <;> omega
+
+theorem cm_5999 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 5999 fr pp pub r ∧ col 5999 fr pp pub r < 2130706433 := by
+  rw [col_5999]; rcases canon_c5999 E r with h | h <;> omega
+
+theorem cm_6000 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6000 fr pp pub r ∧ col 6000 fr pp pub r < 2130706433 := by
+  rw [col_6000]; rcases canon_c6000 E r with h | h <;> omega
+
+theorem cm_6001 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6001 fr pp pub r ∧ col 6001 fr pp pub r < 2130706433 := by
+  rw [col_6001]; rcases canon_c6001 E r with h | h <;> omega
+
+theorem cm_6002 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6002 fr pp pub r ∧ col 6002 fr pp pub r < 2130706433 := by
+  rw [col_6002]; rcases canon_c6002 E r with h | h <;> omega
+
+theorem cm_6003 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6003 fr pp pub r ∧ col 6003 fr pp pub r < 2130706433 := by
+  rw [col_6003]; rcases canon_c6003 E r with h | h <;> omega
+
+theorem cm_6004 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6004 fr pp pub r ∧ col 6004 fr pp pub r < 2130706433 := by
+  rw [col_6004]; rcases canon_c6004 E r with h | h <;> omega
+
+theorem cm_6005 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6005 fr pp pub r ∧ col 6005 fr pp pub r < 2130706433 := by
+  rw [col_6005]; rcases canon_c6005 E r with h | h <;> omega
+
+theorem cm_6006 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6006 fr pp pub r ∧ col 6006 fr pp pub r < 2130706433 := by
+  rw [col_6006]; rcases canon_c6006 E r with h | h <;> omega
+
+theorem cm_6007 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6007 fr pp pub r ∧ col 6007 fr pp pub r < 2130706433 := by
+  rw [col_6007]; rcases canon_c6007 E r with h | h <;> omega
+
+theorem cm_6008 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6008 fr pp pub r ∧ col 6008 fr pp pub r < 2130706433 := by
+  rw [col_6008]; rcases canon_c6008 E r with h | h <;> omega
+
+theorem cm_6009 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6009 fr pp pub r ∧ col 6009 fr pp pub r < 2130706433 := by
+  rw [col_6009]; rcases canon_c6009 E r with h | h <;> omega
+
+theorem cm_6010 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6010 fr pp pub r ∧ col 6010 fr pp pub r < 2130706433 := by
+  rw [col_6010]; rcases canon_c6010 E r with h | h <;> omega
+
+theorem cm_6011 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6011 fr pp pub r ∧ col 6011 fr pp pub r < 2130706433 := by
+  rw [col_6011]; rcases canon_c6011 E r with h | h <;> omega
+
+theorem cm_6012 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6012 fr pp pub r ∧ col 6012 fr pp pub r < 2130706433 := by
+  rw [col_6012]; rcases canon_c6012 E r with h | h <;> omega
+
+theorem cm_6013 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6013 fr pp pub r ∧ col 6013 fr pp pub r < 2130706433 := by
+  rw [col_6013]; rcases canon_c6013 E r with h | h <;> omega
+
+theorem cm_6014 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6014 fr pp pub r ∧ col 6014 fr pp pub r < 2130706433 := by
+  rw [col_6014]; rcases canon_c6014 E r with h | h <;> omega
+
+theorem cm_6015 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6015 fr pp pub r ∧ col 6015 fr pp pub r < 2130706433 := by
+  rw [col_6015]; rcases canon_c6015 E r with h | h <;> omega
+
+theorem cm_6016 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6016 fr pp pub r ∧ col 6016 fr pp pub r < 2130706433 := by
+  rw [col_6016]; rcases canon_c6016 E r with h | h <;> omega
+
+theorem cm_6017 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6017 fr pp pub r ∧ col 6017 fr pp pub r < 2130706433 := by
+  rw [col_6017]; rcases canon_c6017 E r with h | h <;> omega
+
+theorem cm_6018 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6018 fr pp pub r ∧ col 6018 fr pp pub r < 2130706433 := by
+  rw [col_6018]; rcases canon_c6018 E r with h | h <;> omega
+
 theorem cm_6019 (E : CanonEnv fr pp pub) (r : Nat) : 0 ≤ col 6019 fr pp pub r ∧ col 6019 fr pp pub r < 2130706433 := by
   rw [col_6019]; rcases canon_c6019 E r with h | h <;> omega
 
@@ -5839,6 +5927,40 @@ theorem cmChunk12 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols12) (r 
   · exact cm_5987 E r
   · exact cm_5988 E r
   · exact cm_5989 E r
+  · exact cm_5990 E r
+  · exact cm_5991 E r
+  · exact cm_5992 E r
+  · exact cm_5993 E r
+  · exact cm_5994 E r
+  · exact cm_5995 E r
+  · exact cm_5996 E r
+  · exact cm_5997 E r
+
+theorem cmChunk13 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols13) (r : Nat) :
+    0 ≤ col c fr pp pub r ∧ col c fr pp pub r < 2130706433 := by
+  simp only [certCols13, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cm_5998 E r
+  · exact cm_5999 E r
+  · exact cm_6000 E r
+  · exact cm_6001 E r
+  · exact cm_6002 E r
+  · exact cm_6003 E r
+  · exact cm_6004 E r
+  · exact cm_6005 E r
+  · exact cm_6006 E r
+  · exact cm_6007 E r
+  · exact cm_6008 E r
+  · exact cm_6009 E r
+  · exact cm_6010 E r
+  · exact cm_6011 E r
+  · exact cm_6012 E r
+  · exact cm_6013 E r
+  · exact cm_6014 E r
+  · exact cm_6015 E r
+  · exact cm_6016 E r
+  · exact cm_6017 E r
+  · exact cm_6018 E r
   · exact cm_6019 E r
   · exact cm_6020 E r
   · exact cm_6021 E r
@@ -5847,11 +5969,6 @@ theorem cmChunk12 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols12) (r 
   · exact cm_6024 E r
   · exact cm_6025 E r
   · exact cm_6026 E r
-
-theorem cmChunk13 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols13) (r : Nat) :
-    0 ≤ col c fr pp pub r ∧ col c fr pp pub r < 2130706433 := by
-  simp only [certCols13, List.mem_cons, List.not_mem_nil, or_false] at hc
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact cm_6027 E r
   · exact cm_6028 E r
   · exact cm_6029 E r
@@ -5923,6 +6040,11 @@ theorem cmChunk13 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols13) (r 
   · exact cm_6198 E r
   · exact cm_6199 E r
   · exact cm_6200 E r
+
+theorem cmChunk14 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols14) (r : Nat) :
+    0 ≤ col c fr pp pub r ∧ col c fr pp pub r < 2130706433 := by
+  simp only [certCols14, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact cm_6201 E r
   · exact cm_6862 E r
   · exact cm_6863 E r
@@ -5952,11 +6074,6 @@ theorem cmChunk13 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols13) (r 
   · exact cm_7107 E r
   · exact cm_7108 E r
   · exact cm_7109 E r
-
-theorem cmChunk14 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols14) (r : Nat) :
-    0 ≤ col c fr pp pub r ∧ col c fr pp pub r < 2130706433 := by
-  simp only [certCols14, List.mem_cons, List.not_mem_nil, or_false] at hc
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact cm_7110 E r
   · exact cm_7111 E r
   · exact cm_7112 E r
@@ -6028,6 +6145,11 @@ theorem cmChunk14 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols14) (r 
   · exact cm_8058 E r
   · exact cm_8059 E r
   · exact cm_8060 E r
+
+theorem cmChunk15 (E : CanonEnv fr pp pub) (c : Nat) (hc : c ∈ certCols15) (r : Nat) :
+    0 ≤ col c fr pp pub r ∧ col c fr pp pub r < 2130706433 := by
+  simp only [certCols15, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact cm_8491 E r
   · exact cm_8492 E r
   · exact cm_8493 E r
@@ -6052,7 +6174,7 @@ theorem canon_col (E : CanonEnv fr pp pub) (hfail : ∀ c ∈ failCols, ∀ r, 0
   by_cases hb : c ∈ builtCols
   · rcases built_split c hb with h | h
     · simp only [certCols, List.mem_append] at h
-      rcases h with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+      rcases h with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
       · exact cmChunk0 E c h r
       · exact cmChunk1 E c h r
       · exact cmChunk2 E c h r
@@ -6068,6 +6190,7 @@ theorem canon_col (E : CanonEnv fr pp pub) (hfail : ∀ c ∈ failCols, ∀ r, 0
       · exact cmChunk12 E c h r
       · exact cmChunk13 E c h r
       · exact cmChunk14 E c h r
+      · exact cmChunk15 E c h r
     · exact hfail c h r
   · rw [Specie.Block.ColUnbuilt.col_unbuilt_all fr pp pub r c hb]
     exact E.fval r c

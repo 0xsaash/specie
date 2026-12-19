@@ -190,7 +190,8 @@ struct ScriptedVerifier final : ReleaseVerifier {
   std::function<int32_t(uint64_t, const Word&)> on_verify;
   std::atomic<int> calls{0};
 
-  int32_t VerifyBatch(uint64_t height,
+  int32_t VerifyBatch(uint32_t,
+                      uint64_t height,
                       std::span<const uint8_t>,
                       std::span<const uint8_t>,
                       std::span<const uint8_t>,

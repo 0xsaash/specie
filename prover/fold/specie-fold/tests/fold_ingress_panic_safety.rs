@@ -11,6 +11,7 @@ use specie_fold::vk::{
 };
 use specie_fold::*;
 use specie_prover::bridge_register::chain_id_12;
+use specie_prover::signing_domain::Network;
 use specie_prover::bridge_verify::{expected_nf, BurnPIs};
 use specie_prover::poseidon2::F;
 use specie_prover::poseidon2_w24::{Consts24, Word12};
@@ -52,11 +53,11 @@ fn verify_and_deserialize_reject_hostile_bytes_without_panic() {
     let batch = specie_fold::ReleaseWitness { burn_vo: burn_vo.clone(), burn_proof: bp.clone(), param_words }
         .to_batch_wire(0).expect("serializable witness");
     use specie_fold::screen::{accept_batch_release_self_cert, accept_batch_release_stateless, ReleaseScreenVerdict};
-    assert_eq!(accept_batch_release_self_cert(&c, &common, 1, &[], &batch, &anchor), ReleaseScreenVerdict::Malformed);
-    assert_eq!(accept_batch_release_stateless(&c, &common, 1, &[], &batch, &vk_commit, &burn_contract, &anchor),
+    assert_eq!(accept_batch_release_self_cert(&c, &common, Network::Regtest, 1, &[], &batch, &anchor), ReleaseScreenVerdict::Malformed);
+    assert_eq!(accept_batch_release_stateless(&c, &common, Network::Regtest, 1, &[], &batch, &vk_commit, &burn_contract, &anchor),
         ReleaseScreenVerdict::Malformed);
     assert!(specie_fold::vk::verify_batch_burn_wrap(&c, &common, &vk_commit, &burn_contract,
-        &anchor, &chain_id, &[], &batch.vk_bytes, &bp).is_err());
+        &anchor, &chain_id, &[], specie_prover::signing_domain::trace_signing_domain(), &batch.vk_bytes, &bp).is_err());
     let vk_bytes = wire.vk_bytes.clone();
 
     assert!(verify_proof_against_vo(&burn_vo, &bp, &common), "honest proof verifies against its VO");
@@ -108,7 +109,7 @@ fn batch_wrap_verify_rejects_hostile_bytes_without_panic() {
     let vk_commit = {
         let (probe, _) = make_batch_burn_bundle(
             w(1), w(2), w(3),
-            &[BatchBurnWitness { gross_amount: 1, dest_owner: w(4), burn_id: w(6) }],
+            &[BatchBurnWitness::new(1, w(4), w(6) )],
         );
         wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe).0)
     };
@@ -122,7 +123,9 @@ fn batch_wrap_verify_rejects_hostile_bytes_without_panic() {
     let nf = expected_nf(&c, &chain_id, &burn_id);
     let (bundle, _) = make_batch_burn_bundle(
         chain_id, anchor, burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id }],
+        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: specie_prover::signing_domain::trace_signing_domain(),
+        }],
     );
     let (bd, bp) = wrap_real_batch_burn_cached(&bundle);
     let wire = specie_fold::ReleaseWitness { burn_vo: bd.verifier_only.clone(), burn_proof: bp.clone(), param_words }
@@ -131,7 +134,7 @@ fn batch_wrap_verify_rejects_hostile_bytes_without_panic() {
     let items = [BurnItem { gross_amount: gross, dest_owner: dest, nf }];
     macro_rules! vf {
         ($vk:expr, $proof:expr) => {
-            verify_batch_burn_wrap(&c, &common, &vk_commit, &burn_contract, &anchor, &chain_id, &items, $vk, $proof)
+            verify_batch_burn_wrap(&c, &common, &vk_commit, &burn_contract, &anchor, &chain_id, &items, specie_prover::signing_domain::trace_signing_domain(), $vk, $proof)
         };
     }
 
@@ -192,8 +195,8 @@ fn batch_release_screens_reject_hostile_witnesses_without_panic() {
     };
     let both = |rels: &[WireReleaseGross], wit: &WireBatchWitness| {
         (
-            accept_batch_release_self_cert(&c, &common, height, rels, wit, &anchor),
-            accept_batch_release_stateless(&c, &common, height, rels, wit, &vk_commit, &burn_contract, &anchor),
+            accept_batch_release_self_cert(&c, &common, Network::Regtest, height, rels, wit, &anchor),
+            accept_batch_release_stateless(&c, &common, Network::Regtest, height, rels, wit, &vk_commit, &burn_contract, &anchor),
         )
     };
     let garbage = vec![0x5Au8; 64];

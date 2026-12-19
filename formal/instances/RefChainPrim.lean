@@ -127,8 +127,8 @@ def SEG_PER_SIG_EQUIV : Nat := 8
 def blockSegs (nCb totalIn totalOut nV2 nV3 : Nat) : Nat := nCb + totalIn + totalOut + nV2 + nV3
 
 /-- Mirror of `state_machine::block_load`, the fee load in signature-equivalent units. -/
-def blockLoadN (nCb totalIn totalOut nV2 nV3 : Nat) : Nat :=
-  max totalIn ((blockSegs nCb totalIn totalOut nV2 nV3 + SEG_PER_SIG_EQUIV - 1) / SEG_PER_SIG_EQUIV)
+def blockLoadN (nCb totalIn totalOut nV2 nV3 nReleases : Nat) : Nat :=
+  max totalIn ((blockSegs nCb totalIn totalOut nV2 nV3 + nReleases + SEG_PER_SIG_EQUIV - 1) / SEG_PER_SIG_EQUIV)
 
 /-- Mirror of `block_capacity_load`, which also counts matured inserts and releases. -/
 def blockCapacityLoadN (nCb totalIn totalOut nV2 nV3 nMatured nReleases : Nat) : Nat :=
@@ -146,7 +146,7 @@ def H : Prim where
     (if ver = 2 then 156 else if ver = 3 then 200 else 0) + 19 + (nin : Int) * 7300 + (nout : Int) * 104
   baseFeeNext := fun b payloadLen load =>
     (Specie.BaseFeeNext.baseFeeNext Specie.Extracted.BaseFeeNext.P b.toNat payloadLen.toNat load.toNat : Int)
-  blockLoad := fun nCb i o v2 v3 => (blockLoadN nCb i o v2 v3 : Int)
+  blockLoad := fun nCb i o v2 v3 r => (blockLoadN nCb i o v2 v3 r : Int)
   blockCapacityLoad := fun nCb i o v2 v3 m r => (blockCapacityLoadN nCb i o v2 v3 m r : Int)
   payloadBytes := fun ws => (ws.length : Int)
   payloadLen := fun ws =>
@@ -194,7 +194,7 @@ theorem formulas : Specie.Block.BlockComposition.ProtocolFormulas H where
     cases decodeOfWords w with
     | none => exact le_refl _
     | some d => exact payloadVbytesOf_nonneg d
-  blockLoad_nonneg := fun _ _ _ _ _ => Int.natCast_nonneg _
+  blockLoad_nonneg := fun _ _ _ _ _ _ => Int.natCast_nonneg _
   vsize_v1 := by intro nin nout; show (0 : Int) + 19 + _ + _ = _; ring
   vsize_v2 := by intro nin nout; show (156 : Int) + 19 + _ + _ = _; ring
   vsize_v3 := by intro nin nout; show (200 : Int) + 19 + _ + _ = _; ring
@@ -211,18 +211,49 @@ theorem baseFeeNext_domain {b pl ld : Int} (hb : 0 ≤ b) (hp : 0 ≤ pl) (hl : 
 
 
 theorem fixture_loads :
-    blockLoadN 1 0 0 0 0 = 1 ∧ blockCapacityLoadN 1 0 0 0 0 0 0 = 1 := by decide
+    blockLoadN 1 0 0 0 0 0 = 1 ∧ blockCapacityLoadN 1 0 0 0 0 0 0 = 1 := by decide
 
 /-- Nine segments give load 2, which distinguishes divisor 8 from divisor 9. -/
-theorem load_is_divisor_sensitive : blockLoadN 1 0 8 0 0 = 2 := by decide
+theorem load_is_divisor_sensitive : blockLoadN 1 0 8 0 0 0 = 2 := by decide
 
 /-- A witness where the capacity load and the fee load differ. -/
 theorem capacity_counts_what_the_fee_load_does_not :
-    blockLoadN 1 0 0 0 0 = 1 ∧ blockCapacityLoadN 1 0 0 0 0 7 0 = 2 := by decide
+    blockLoadN 1 0 0 0 0 0 = 1 ∧ blockCapacityLoadN 1 0 0 0 0 7 0 = 2 := by decide
 
 /-- An empty body has fee load 0 and capacity load 1. -/
 theorem loads_differ_on_an_empty_body :
-    blockLoadN 0 0 0 0 0 = 0 ∧ blockCapacityLoadN 0 0 0 0 0 0 0 = 1 := by decide
+    blockLoadN 0 0 0 0 0 0 = 0 ∧ blockCapacityLoadN 0 0 0 0 0 0 0 = 1 := by decide
+
+/-- A parent carrying 8 releases crosses the multiple-of-8 segment boundary (1 + 8 = 9 segs -> L = 2),
+    moving the child's prescribed base fee from 3586 (L = 1) to 3588 (L = 2), matching native
+    `state_machine::base_fee_next(4096, 1285, block_load(1, 0, 0, 0, 0, 8))`. -/
+theorem release_boundary_base_fee_matches_native :
+    blockLoadN 1 0 0 0 0 8 = 2
+    ∧ blockLoadN 1 0 0 0 0 0 = 1
+    ∧ H.baseFeeNext 4096 1285 (H.blockLoad 1 0 0 0 0 8) = 3588
+    ∧ H.baseFeeNext 4096 1285 (H.blockLoad 1 0 0 0 0 0) = 3586 := by decide
+
+/-- Concrete parent body with 1 coinbase and 8 releases, crossing the 8-segment load boundary. -/
+def releaseBoundaryParentBody : Body Sg where
+  coinbase := [{ amount := 50000000, owner := ZERO, salt := ZERO }]
+  txs := []
+  releases := List.replicate 8 { chain := ZERO, nf := ZERO, net := 21000, dest := ZERO, slot := 0, gross := 21002 }
+  matured := []
+  words := []
+
+/-- Over `releaseBoundaryParentBody`, the model's `ValidBlock.base_fee` expression agrees with
+    native `state_machine::base_fee_next(4096, 1285, 2) = 3588`. -/
+theorem release_boundary_parent_body_base_fee :
+    H.blockLoad releaseBoundaryParentBody.coinbase.length
+        (totalInputs releaseBoundaryParentBody) (totalOutputs releaseBoundaryParentBody)
+        (countKind releaseBoundaryParentBody 2) (countKind releaseBoundaryParentBody 3)
+        releaseBoundaryParentBody.releases.length = 2
+    ∧ H.baseFeeNext 4096 1285
+        (H.blockLoad releaseBoundaryParentBody.coinbase.length
+          (totalInputs releaseBoundaryParentBody) (totalOutputs releaseBoundaryParentBody)
+          (countKind releaseBoundaryParentBody 2) (countKind releaseBoundaryParentBody 3)
+          releaseBoundaryParentBody.releases.length) = 3588 := by
+  refine ⟨?_, ?_⟩ <;> decide
 
 /-- The base fee stays at its floor for payload occupancy below the target ratio. -/
 theorem base_fee_stays_at_floor (pl : Nat) (hpl : pl * 256 < 16744448) :

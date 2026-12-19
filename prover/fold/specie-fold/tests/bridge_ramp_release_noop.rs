@@ -1,11 +1,9 @@
-//! Negative test: a bridge release (op-4) at height <= AGG_LAG is a no-op, not an invalid block.
-//! At a ramp height a release has no covering aggregate and cannot authorize a mint. The release
-//! section is not committed by payloadRoot, so condemning the block would be a censorship vector.
-//! The release is therefore ignored: excluded from the execution op-stream and execution root,
-//! applied to no state, and the block stays valid (rule:releaseheight; mirrors the node's exec_root).
-//! Sequence: register@1, lock@2, release attempt@3. Asserts the block builds, the reserve is not
-//! debited, the nullifier is not inserted, the op digest is zero, and the block still folds and
-//! verifies. A garbage release at height 4 must also build as a no-op. Run with --release.
+//! Negative test: a bridge release (op-4) at height <= AGG_LAG is rejected, not silently dropped.
+//! At a ramp height a release has no covering aggregate and cannot authorize a mint. Both
+//! `place_body` and `build_block_from_body` must reject any block body carrying releases or
+//! release batch witnesses at height <= AGG_LAG (matching the node's rule:releaseheight check).
+//! Sequence: register@1, lock@2, release attempt@3 (valid witness -> rejected), garbage release@3
+//! (rejected), and control coinbase-only block@3 (builds, folds, and verifies). Run with --release.
 
 use specie_fold::*;
 use specie_prover::dummy_bridge_chain::DummyBridgeChain;
@@ -21,7 +19,7 @@ use specie_fold::testkit::{signed_spend, Sm};
 const CLASS: usize = 128;
 
 #[test]
-fn ramp_release_is_a_noop_not_invalid_dev_fri() {
+fn ramp_release_is_rejected_dev_fri() {
     let _dom = specie_fold::TraceDomainGuard::set(specie_prover::signing_domain::Network::Regtest, 1);
     let c = Consts24::frozen();
     let mut r = Sm(0x8A3B_0000);
@@ -34,7 +32,7 @@ fn ramp_release_is_a_noop_not_invalid_dev_fri() {
     let probe_bid: Word12 = core::array::from_fn(|i| F::new(0x200 + i as u32));
     let (probe_bundle, _) = make_batch_burn_bundle(
         probe_cid, ZERO12, ZERO12,
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: ZERO12, burn_id: probe_bid }]);
+        &[BatchBurnWitness::new(1, ZERO12, probe_bid )]);
     let vk_commit = wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe_bundle).0);
 
     let mut chain = DummyBridgeChain::new(&c, 0xB40D).with_release_vk_commit(vk_commit);
@@ -95,7 +93,7 @@ fn ramp_release_is_a_noop_not_invalid_dev_fri() {
     let b = chain.burn(gross, dest);
     let (batch_bundle, _) = make_batch_burn_bundle(
         chain_id, params.anchor_genesis, params.burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id: b.burn_id }]);
+        &[BatchBurnWitness::new(gross, dest, b.burn_id )]);
     let (burn_d, burn_p) = wrap_real_batch_burn_cached(&batch_bundle);
     let pw: Vec<Word12> = params.param_words();
     let witness = specie_fold::ReleaseWitness {
@@ -106,42 +104,54 @@ fn ramp_release_is_a_noop_not_invalid_dev_fri() {
     let batch_w = witness.to_batch_wire(1).expect("release witness serializes to the batch wire form");
     let body3 = tx_wire::serialize_producer_body_batch_v2(&[(emission, cb3)], &[], &[], &[rel], &[batch_w]);
 
-    let body3 = prover.place_body(&body3, CLASS).expect("reference placement");
-    let (wrap3, ring3) = prover.build_block_from_body(&hdr, &body3, CLASS)
-        .expect("a ramp release block is VALID (no-op), not rejected");
-    assert_eq!(prover.height(), 3, "the ramp release block advances the tip (it is a valid block)");
-
-    assert_eq!(prover.registry().balance(&chain_id), reserve_before, "ramp release must NOT debit the reserve");
-    assert_eq!(prover.reg_root(), reg_root_before, "ramp release must NOT change the registry root");
-    assert_eq!(prover.null_root(), null_before, "ramp release must NOT insert the nullifier");
-    let op_digest3: Word12 = core::array::from_fn(|i| wrap3.public_inputs[specie_prover::air::block_tx24::PI_BRIDGE_OP_DIGEST + i]);
-    assert_eq!(op_digest3, ZERO12, "a cleared ramp release contributes ZERO12 to the op-digest (excluded from executionRoot)");
-
-    let (r3, q3) = (prover.tree_root(), prover.ring_root());
-    let br3 = specie_prover::hash::bridge_root_12(&c, &prover.reg_root(), &prover.null_root(), &op_digest3);
-    let hdr3 = mine_canonicity_header_ring_bridge(hdr2.id(), word_bytes12_kb(&r3), word_bytes12_kb(&q3), word_bytes12_kb(&wrap3.public_inputs[42..54]), word_bytes12_kb(&br3), 2);
-    let p3 = prover.prove_step(Some(&p2), &wrap3, &ring3, &hdr3.pow_words().unwrap(), 0, None)
-        .expect("prove_step fold (ramp no-op block) — must be provable via the re-threaded identity aggregate");
-    assert!(prover.verify(p3), "register→lock→(ramp no-op) verifies under the fold VK");
-    eprintln!("RAMP NEG: op-4 release at height 3 (<= AGG_LAG={AGG_LAG}) is a NO-OP — reserve/registry/nullifier UNCHANGED, block valid + folded ✓");
+    assert!(
+        prover.place_body(&body3, CLASS).is_none(),
+        "place_body must reject a ramp-height body carrying a release"
+    );
+    assert!(
+        prover.build_block_from_body(&hdr, &body3, CLASS).is_none(),
+        "build_block_from_body must reject a ramp-height body carrying a release"
+    );
+    assert_eq!(prover.height(), 2, "rejected ramp release must not advance the tip");
+    assert_eq!(prover.registry().balance(&chain_id), reserve_before, "rejected ramp release must not debit the reserve");
+    assert_eq!(prover.reg_root(), reg_root_before, "rejected ramp release must not change the registry root");
+    assert_eq!(prover.null_root(), null_before, "rejected ramp release must not insert the nullifier");
+    eprintln!("RAMP NEG 1: valid-witness op-4 release at height 3 (<= AGG_LAG={AGG_LAG}) is REJECTED ✓");
 
     {
-        assert!(prover.height() + 1 <= AGG_LAG, "block 4 must still be within the ramp (AGG_LAG={AGG_LAG})");
-        let cb4 = r.word();
+        let cb_bad = r.word();
         let bad_rel = specie_prover::tx_wire::WireReleaseGross { chain_id, gross, dest: r.word(), nf: r.word(), idx: 0 };
         let bad_w = specie_prover::tx_wire::WireBatchWitness {
             b_cnt: 1, proof_bytes: vec![9u8; 16], vk_bytes: vec![9u8; 16], param_words: core::array::from_fn(|_| r.word()),
         };
-        let body4 = tx_wire::serialize_producer_body_batch_v2(&[(emission, cb4)], &[], &[], &[bad_rel], &[bad_w]);
-        let h_before = prover.height();
-        let body4 = prover.place_body(&body4, CLASS).expect("reference placement");
+        let body_bad = tx_wire::serialize_producer_body_batch_v2(&[(emission, cb_bad)], &[], &[], &[bad_rel], &[bad_w]);
         assert!(
-            prover.build_block_from_body(&hdr, &body4, CLASS).is_some(),
-            "a GARBAGE/wrong-PI ramp release MUST build as a no-op (Some), not fail-close (censorship-DoS guard)"
+            prover.place_body(&body_bad, CLASS).is_none(),
+            "place_body must reject a garbage ramp-height release"
         );
-        assert_eq!(prover.height(), h_before + 1, "the garbage-ramp no-op block advances the tip");
+        assert!(
+            prover.build_block_from_body(&hdr, &body_bad, CLASS).is_none(),
+            "build_block_from_body must reject a garbage ramp-height release"
+        );
+        assert_eq!(prover.height(), 2, "rejected garbage ramp release must not advance the tip");
         assert_eq!(prover.registry().balance(&chain_id), reserve_before, "garbage ramp release: reserve unchanged");
         assert_eq!(prover.null_root(), null_before, "garbage ramp release: nullifier unchanged");
-        eprintln!("RAMP NEG 2: a GARBAGE/wrong-PI op-4 release at height {} (<= AGG_LAG) still builds as a NO-OP ✓", h_before + 1);
+        eprintln!("RAMP NEG 2: garbage/wrong-PI op-4 release at height 3 (<= AGG_LAG) is REJECTED ✓");
     }
+
+    // Control: a release-free block at the same ramp height still builds, folds, and verifies.
+    let body3_clean = tx_wire::serialize_producer_body(&[(emission, cb3)], &[]);
+    let body3_clean = prover.place_body(&body3_clean, CLASS).expect("clean ramp block places");
+    let (wrap3, ring3) = prover.build_block_from_body(&hdr, &body3_clean, CLASS)
+        .expect("clean release-free ramp block builds");
+    assert_eq!(prover.height(), 3, "clean ramp block advances tip to height 3");
+    let op_digest3: Word12 = core::array::from_fn(|i| wrap3.public_inputs[specie_prover::air::block_tx24::PI_BRIDGE_OP_DIGEST + i]);
+    assert_eq!(op_digest3, ZERO12, "release-free ramp block has zero bridge op-digest");
+    let (r3, q3) = (prover.tree_root(), prover.ring_root());
+    let br3 = specie_prover::hash::bridge_root_12(&c, &prover.reg_root(), &prover.null_root(), &op_digest3);
+    let hdr3 = mine_canonicity_header_ring_bridge(hdr2.id(), word_bytes12_kb(&r3), word_bytes12_kb(&q3), word_bytes12_kb(&wrap3.public_inputs[42..54]), word_bytes12_kb(&br3), 2);
+    let p3 = prover.prove_step(Some(&p2), &wrap3, &ring3, &hdr3.pow_words().unwrap(), 0, None)
+        .expect("prove_step fold (clean ramp block)");
+    assert!(prover.verify(p3), "register→lock→(clean ramp block) verifies under the fold VK");
+    eprintln!("RAMP CONTROL: clean release-free block at height 3 builds, folds, and verifies ✓");
 }

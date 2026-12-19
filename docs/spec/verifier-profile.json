@@ -1,12 +1,12 @@
 {
   "profile_version": 1,
-  "profile_id": "specie-v1.7-k32-6f1ca5cae",
+  "profile_id": "specie-v1.7-k32-072f22f4a-ba48ffe5e",
   "source_revision": "see source_tree_objects",
   "source_tree_objects": {
-    "prover/fold": "6f1ca5cae91e23cb789aef0f7c3abe3e39f2ec89",
-    "prover/validity": "3f2fc5ba6c74d0b2697d95695a3d64f9169fef55",
-    "conformance/mainnet/fold_vk.json": "1d6cdeca80562d5c7467181dc17f08c794242b85",
-    "conformance/regtest/fold_vk.json": "41299f15b0ca5a84e959b26063ca3a9358d46b24"
+    "prover/fold": "ba48ffe5ef3b6838f87a5e6da5c32060a18a4205",
+    "prover/validity": "a999fff810ba7db5c5ef5bc6417e23eb8af1363b",
+    "conformance/mainnet/fold_vk.json": "ea858240e2823b7ce9d5efcddf34e8c549234cb6",
+    "conformance/regtest/fold_vk.json": "fb94d6ad073d470602232bfdd5fe00555fd8da1c"
   },
   "source_overlay": [],
   "dependency_lock": {
@@ -16,30 +16,31 @@
     "format": "Cargo lockfile"
   },
   "build": {
-    "toolchain": "nightly-2026-10-08-x86_64-unknown-linux-gnu (pinned by rust-toolchain.toml, selected by cargo +nightly)",
+    "toolchain": "nightly-2026-10-08-x86_64-unknown-linux-gnu",
     "rustc": "1.101.0-nightly",
     "rustc_commit": "1d81eb4ad9cd207e3e638bd32b17ec4fce8412a6",
     "cargo": "1.101.0-nightly (f3865b2a4 2026-09-29)",
     "target": "x86_64-unknown-linux-gnu",
     "linker": "gcc-13 (Ubuntu 13.4.0-6ubuntu1~22~ppa2) 13.4.0",
-    "libc": "ldd (Ubuntu GLIBC 2.35-0ubuntu3.10) 2.35",
+    "libc": "ldd (Ubuntu GLIBC 2.35-0ubuntu3.9) 2.35",
     "working_directory": "prover/fold",
-    "command": "cargo +nightly build --locked --release -p specie-fold --lib --bin export_verifier_profile",
+    "command": "cargo +nightly-2026-10-08 build --locked --release -p specie-fold --lib --bin export_verifier_profile",
     "environment": {
       "RUSTFLAGS": "-C target-cpu=x86-64 -C linker=gcc-13 --remap-path-prefix=/build/cargo=/cargo",
-      "CARGO_TARGET_DIR": "/build/specie/prover/fold/target"
+      "CARGO_TARGET_DIR": "/build/specie/prover/fold/target",
+      "CARGO_HOME": "/build/cargo"
     },
     "binary_build_directory": "/build/specie/prover/fold",
-    "toolchain_selection": "cargo +nightly; compiler identity recorded by rustup run nightly rustc -vV",
+    "toolchain_selection": "cargo +nightly-2026-10-08",
     "base_image": "ubuntu:22.04"
   },
   "reference_binary": {
     "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
-    "bytes": 2638171,
-    "sha256": "d2081eddc8bbb5c2c6ee6d6e7e81b8f37f7b8bebaf5bfa424032dafdaf2a0837",
+    "bytes": 2698210,
+    "sha256": "eb7e15ca3b07496a314eab3fc38fac6cb74f118d4abbd2f5113cd5362401fbba",
     "format": "gzip; ELF shared library, Linux x86-64 C ABI",
-    "uncompressed_bytes": 8957880,
-    "uncompressed_sha256": "edbf2c20940048976c592d39dad6c626e8208ad6eec7150edef46a8dca8c73e1"
+    "uncompressed_bytes": 9099168,
+    "uncompressed_sha256": "ab4f7ae153e241583c28861fe3ae87086f058c4c2c3669fceb771ce9d0f90f33"
   },
   "entry_points": {
     "aggregate": "specie_verify_aggregate",
@@ -53,7 +54,7 @@
     "initialization": "Call specie_fold_set_fri_mode(0) before verification or common-data construction; require specie_fold_active_fri_mode() == 0 and prohibit subsequent mode changes.",
     "inner_fri": {
       "log_blowup": 4,
-      "num_queries": 57,
+      "num_queries": 62,
       "proof_of_work_bits": 16
     },
     "extension_degree": 8,
@@ -68,21 +69,21 @@
       "rate_bits": 4,
       "cap_height": 4,
       "proof_of_work_bits": 22,
-      "num_query_rounds": 54
+      "num_query_rounds": 59
     },
     "keys": [
       {
         "ring_depth": 7,
         "path": "conformance/mainnet/fold_vk.bin",
         "bytes": 1525,
-        "sha256": "9582f9fbbe396463a057af81f8cd5ba73fdee5867eaea37ac7074093879998bc",
+        "sha256": "88b1534cc8c88aece467a6ebe4acd9c1f55216bd8b6db10364ce7795ede7e5ad",
         "format": "VerifierCircuitData"
       },
       {
         "ring_depth": 3,
         "path": "conformance/regtest/fold_vk.bin",
         "bytes": 1525,
-        "sha256": "73f3a44a8b760bb1d32896fa77a490ea14ce8f811e863146c2659e58239090ef",
+        "sha256": "4277a3ecc342f4ca672dbd9a9a5d82ac20900cc7ce3cec56f1f3ae11d0e679b3",
         "format": "VerifierCircuitData"
       }
     ],
@@ -101,7 +102,7 @@
     "common_data": {
       "path": "docs/spec/verifier-profile/release-common.bin",
       "bytes": 765,
-      "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073",
+      "sha256": "d055e0dfeed413ff1a55a81d411fb23bdcba64b04582d69024f4276761d311ff",
       "format": "CommonCircuitData<KoalaBear, 8, 8>, SpecieGateSerializer"
     },
     "proof_format": "ProofWithPublicInputs<KoalaBear, Poseidon2KoalaBearConfig, 8, 8>::from_bytes with designated common data",
@@ -128,8 +129,8 @@
   "acceptance_scope": "Proof decoding, cryptographic verification and public-input checks at the named entry points. Native block validity, registered trust inputs and network selection are independently required. Local process failure is not an acceptance verdict.",
   "acceptance_evidence": {
     "path": "docs/spec/verifier-profile/acceptance.json",
-    "sha256": "8ef92e6b5ec7fd3ef6952b0ccd8293410a21255d4b16b299829397632bcb0ff5",
-    "bytes": 2320,
+    "sha256": "d43e7008809d643858a3496d8234917cd0e6a47cb668c7dceb63736d18ad2f3b",
+    "bytes": 2887,
     "format": "JSON executed C-ABI cases; informative evidence"
   }
 }

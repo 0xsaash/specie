@@ -105,7 +105,8 @@ theorem vp_base_fee_b2 {B : Type} (bridge : B) :
             (totalInputs (ctx2 bridge).parentBody)
             (totalOutputs (ctx2 bridge).parentBody)
             (countKind (ctx2 bridge).parentBody 2)
-            (countKind (ctx2 bridge).parentBody 3)) := by
+            (countKind (ctx2 bridge).parentBody 3)
+            (ctx2 bridge).parentBody.releases.length) := by
   simp only [ctx2]
   rw [b2_base_fee, Specie.RefChainFields.b1_base_fee, b1_payload_len]
   decide
@@ -260,7 +261,8 @@ theorem parent_context_fields_b2 {B : Type} (bridge : B) (Q : Params)
       (H.payloadLen (ctx2 bridge).parentBody.words)
       (H.blockLoad (ctx2 bridge).parentBody.coinbase.length
         (totalInputs (ctx2 bridge).parentBody) (totalOutputs (ctx2 bridge).parentBody)
-        (countKind (ctx2 bridge).parentBody 2) (countKind (ctx2 bridge).parentBody 3))
+        (countKind (ctx2 bridge).parentBody 2) (countKind (ctx2 bridge).parentBody 3)
+        (ctx2 bridge).parentBody.releases.length)
   ∧ ((2 ≤ b2Hdr.height → ∀ a ∈ (ctx2 bridge).parent :: (ctx2 bridge).older, a.height = 1 →
         b2Hdr.nBits = H.asertNbits a.nTime (ctx2 bridge).parent.nTime (ctx2 bridge).parent.height)
       ∧ (b2Hdr.height < 2 → b2Hdr.nBits = Q.MAX_TARGET_NBITS))

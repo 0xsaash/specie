@@ -121,7 +121,7 @@ open Specie.Machines.SigState in
 /-- The two public digests bind owners and messages of the ordered active deletion rows. -/
 theorem delete_digests_of_block {wide fixed : Matrix T} {pi : Nat → K}
     (perm : WidePermutations wide fixed pi)
-    (block : ∀ r (j : Fin 2638), CompactSoundness.nodeValue (CompactSoundness.rowInputs true wide fixed pi r)
+    (block : ∀ r (j : Fin 2640), CompactSoundness.nodeValue (CompactSoundness.rowInputs true wide fixed pi r)
       (CompactRetainedProgram.root j.val) = 0) (hT : 0 < T) :
     let t := trace wide fixed pi
     let rows := delRows t (T - 1)
@@ -149,7 +149,7 @@ theorem delete_digests_of_compact {compact fixed : Matrix T} {pi : Nat → K}
   have wide := CompactSoundness.wide_of_compact h
   apply delete_digests_of_block wide.permutations _ hT
   intro r j
-  have bound : j.val < CompactRetainedProgram.air.roots.size := by change j.val < 5278; omega
+  have bound : j.val < CompactRetainedProgram.air.roots.size := by change j.val < 5280; omega
   exact CompactSoundness.asserted_eq_zero (wide.retained r) bound rfl (CompactSignatureSupport.root_bound _ bound)
 
 end Specie.Block.CompactLedger

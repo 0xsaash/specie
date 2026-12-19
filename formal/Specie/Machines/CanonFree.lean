@@ -1129,13 +1129,13 @@ theorem frOf_bit_6 (s : SelData) (S : SelCanon s) (wired : Nat → Nat → Speci
   · left; exact frOf_zero_of wired r 5537 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
   · left; exact frOf_zero_of wired r 5538 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
 
-def fb7 : List Nat := [5539, 5540, 5541, 5542, 5543, 5544, 5545, 5546, 5547, 5548, 5549, 5550, 5990, 5991, 5992, 5993, 5994, 5995, 5996, 5997, 5998, 5999, 6000, 6001]
+def fb7 : List Nat := [5539, 5540, 5541, 5542, 5543, 5544, 5545, 5546, 5547, 5548, 5549, 5550, 6860, 6861, 8005, 8030]
 
 theorem frOf_bit_7 (s : SelData) (S : SelCanon s) (wired : Nat → Nat → Specie.Poseidon2.St) (r c : Nat) (hc : c ∈ fb7) :
     frOf (witOf s) wired r c = 0 ∨ frOf (witOf s) wired r c = 1 := by
   have B := bits_of s
   simp only [fb7, List.mem_cons, List.not_mem_nil, or_false] at hc
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · left; exact frOf_zero_of wired r 5539 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
   · left; exact frOf_zero_of wired r 5540 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
   · left; exact frOf_zero_of wired r 5541 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
@@ -1148,55 +1148,18 @@ theorem frOf_bit_7 (s : SelData) (S : SelCanon s) (wired : Nat → Nat → Speci
   · left; exact frOf_zero_of wired r 5548 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
   · left; exact frOf_zero_of wired r 5549 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
   · left; exact frOf_zero_of wired r 5550 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5990 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5991 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5992 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5993 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5994 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5995 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5996 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5997 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5998 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 5999 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6000 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6001 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-
-def fb8 : List Nat := [6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015, 6016, 6017, 6018, 6860, 6861, 8005, 8030]
-
-theorem frOf_bit_8 (s : SelData) (S : SelCanon s) (wired : Nat → Nat → Specie.Poseidon2.St) (r c : Nat) (hc : c ∈ fb8) :
-    frOf (witOf s) wired r c = 0 ∨ frOf (witOf s) wired r c = 1 := by
-  have B := bits_of s
-  simp only [fb8, List.mem_cons, List.not_mem_nil, or_false] at hc
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · left; exact frOf_zero_of wired r 6002 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6003 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6004 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6005 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6006 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6007 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6008 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6009 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6010 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6011 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6012 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6013 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6014 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6015 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6016 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6017 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
-  · left; exact frOf_zero_of wired r 6018 (by unfold Specie.Machines.BitsAtWitness.permGuards; omega) (by simp [frOfWit])
   · rw [Specie.Machines.WitnessOf.at_6860]; exact B.b6860 r
   · rw [Specie.Machines.WitnessOf.at_6861]; exact B.b6861 r
   · rw [Specie.Machines.WitnessOf.at_8005]; exact B.b8005 r
   · rw [Specie.Machines.WitnessOf.at_8030]; exact B.b8030 r
 
-theorem canonFreeBits_split : Specie.Machines.CanonRange.canonFreeBits = fb0 ++ (fb1 ++ (fb2 ++ (fb3 ++ (fb4 ++ (fb5 ++ (fb6 ++ (fb7 ++ (fb8)))))))) := by decide
+theorem canonFreeBits_split : Specie.Machines.CanonRange.canonFreeBits = fb0 ++ (fb1 ++ (fb2 ++ (fb3 ++ (fb4 ++ (fb5 ++ (fb6 ++ (fb7))))))) := by decide
 
 theorem frOf_bit (s : SelData) (S : SelCanon s) (wired : Nat → Nat → Specie.Poseidon2.St) (r c : Nat) (hc : c ∈ Specie.Machines.CanonRange.canonFreeBits) :
     frOf (witOf s) wired r c = 0 ∨ frOf (witOf s) wired r c = 1 := by
   rw [canonFreeBits_split] at hc
   simp only [List.mem_append] at hc
-  rcases hc with hc | hc | hc | hc | hc | hc | hc | hc | hc
+  rcases hc with hc | hc | hc | hc | hc | hc | hc | hc
   · exact frOf_bit_0 s S wired r c hc
   · exact frOf_bit_1 s S wired r c hc
   · exact frOf_bit_2 s S wired r c hc
@@ -1205,6 +1168,5 @@ theorem frOf_bit (s : SelData) (S : SelCanon s) (wired : Nat → Nat → Specie.
   · exact frOf_bit_5 s S wired r c hc
   · exact frOf_bit_6 s S wired r c hc
   · exact frOf_bit_7 s S wired r c hc
-  · exact frOf_bit_8 s S wired r c hc
 
 end Specie.Machines.CanonFree

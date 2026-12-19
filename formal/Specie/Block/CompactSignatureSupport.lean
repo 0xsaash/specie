@@ -33,7 +33,7 @@ private def common : Op → Bool
   | _ => false
 
 private def permitted (i : Nat) : Bool :=
-  11366 ≤ i || common (instruction i)
+  11368 ≤ i || common (instruction i)
 
 private def safeAt (i : Nat) : Op → Bool
   | .main _ j => decide (3759 ≤ j ∧ j < 6274)
@@ -56,12 +56,12 @@ theorem scan_join {test : Nat → Bool} {start d : Nat}
 -- (AIR growth and evaluation strategy), not the observed cost.
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 8192 in
-private theorem nodesChecked : scan nodeTest 11366 16 = true := by
+private theorem nodesChecked : scan nodeTest 11368 16 = true := by
   iterate 8 (all_goals apply scan_join)
   all_goals as_aux_lemma => decide +kernel
 
 private def rootTest (k : Nat) : Bool :=
-  if k < air.roots.size then decide (root k < air.nodes.size) && (k < 2638 || permitted (root k)) else true
+  if k < air.roots.size then decide (root k < air.nodes.size) && (k < 2640 || permitted (root k)) else true
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 8192 in
@@ -71,16 +71,16 @@ private theorem rootsChecked : scan rootTest 0 13 = true := by
 
 private theorem safe_node {i : Nat} (hi : i < air.nodes.size) (h : permitted i = true) :
     safeAt i (instruction i) = true := by
-  by_cases late : 11366 ≤ i
-  · have size : air.nodes.size = 54233 := rfl
-    have chk := scan_at 16 11366 i nodesChecked late (by rw [size] at hi; omega)
+  by_cases late : 11368 ≤ i
+  · have size : air.nodes.size = 54235 := rfl
+    have chk := scan_at 16 11368 i nodesChecked late (by rw [size] at hi; omega)
     simpa [nodeTest,hi] using chk
   · have c : common (instruction i) = true := by simpa [permitted,late] using h
     cases eq : instruction i <;> simp_all [safeAt,common]
 
 private theorem rootFacts (k : Nat) (hk : k < air.roots.size) :
-    root k < air.nodes.size ∧ (2638 ≤ k → permitted (root k) = true) := by
-  have size : air.roots.size = 5278 := rfl
+    root k < air.nodes.size ∧ (2640 ≤ k → permitted (root k) = true) := by
+  have size : air.roots.size = 5280 := rfl
   have ok := scan_at 13 0 k rootsChecked (Nat.zero_le _) (by rw [size] at hk; omega)
   simpa [rootTest,hk,or_iff_not_imp_left] using ok
 
@@ -128,8 +128,8 @@ private theorem node_agrees {a b : Inputs} (same : Agreement a b) (i : Nat)
       (fun j lt hj => ih j lt (Nat.lt_trans lt hi) hj)).trans (node_eq b hi rfl refs).symm)
 
 theorem signature_value {a b : Inputs} (same : Agreement a b) (i : Fin 2640) :
-    nodeValue a (root (2638+i.val)) = nodeValue b (root (2638+i.val)) := by
-  have hk : 2638+i.val < air.roots.size := by change _ < 5278; omega
+    nodeValue a (root (2640+i.val)) = nodeValue b (root (2640+i.val)) := by
+  have hk : 2640+i.val < air.roots.size := by change _ < 5280; omega
   obtain ⟨hi,allow⟩ := rootFacts _ hk
   exact node_agrees same _ hi (allow (by omega))
 

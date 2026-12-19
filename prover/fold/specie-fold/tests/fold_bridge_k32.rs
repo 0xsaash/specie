@@ -37,7 +37,7 @@ fn fold_k32_m4_and_conditional_bridge_socket_e2e() {
         probe_cid,
         ZERO12,
         ZERO12,
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: ZERO12, burn_id: probe_bid }],
+        &[BatchBurnWitness::new(1, ZERO12, probe_bid )],
     );
     let (probe_vd, _) = wrap_real_batch_burn_cached(&probe_bundle);
     let vk_commit = wrap_vk_commit_field(&probe_vd);
@@ -179,7 +179,7 @@ fn fold_k32_m4_and_conditional_bridge_socket_e2e() {
             let dest = r.word();
             let bid = r.word();
             let nf = expected_nf(&c, &chain_id, &bid);
-            items.push(BatchBurnWitness { gross_amount: g, dest_owner: dest, burn_id: bid });
+            items.push(BatchBurnWitness::new(g, dest, bid ));
             rels.push(WireReleaseGross { chain_id, gross: g, dest, nf, idx: 0 });
         }
         let (bundle, _) = make_batch_burn_bundle(chain_id, params.anchor_genesis, params.burn_contract, &items);

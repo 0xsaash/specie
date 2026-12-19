@@ -135,7 +135,7 @@ theorem next_word (seed fixed : Matrix T) (g : Groups) (r : Fin T)
 
 private inductive Rule where | seed | absorb | hold
 private def slot (s : Rule) (i : Fin 12) : Nat :=
-  (match s with | .seed => 4445 | .absorb => 4446 | .hold => 4447) + 7*i.val
+  (match s with | .seed => 4447 | .absorb => 4448 | .hold => 4449) + 7*i.val
 
 private def pat (s : Rule) (i : Fin 12) : Pattern :=
   let m := fun o j => Pattern.op (.main o (3759+j))
@@ -198,9 +198,9 @@ private def slots := (List.finRange 12).flatMap fun i => [slot .seed i,slot .abs
 
 set_option maxRecDepth 8192 in
 private theorem covers : ∀ j : Fin 2640,
-    !isPermutation (2638+j.val) && !isDigestSlot (2638+j.val) && !isPathSlot (2638+j.val) &&
-    !isNodeSlot (2638+j.val) && !isEndpointSlot (2638+j.val) && !isEndsSlot (2638+j.val) &&
-    !isEndsSetSlot (2638+j.val) && !isWordSlot (2638+j.val) → slots.contains (2638+j.val) := by
+    !isPermutation (2640+j.val) && !isDigestSlot (2640+j.val) && !isPathSlot (2640+j.val) &&
+    !isNodeSlot (2640+j.val) && !isEndpointSlot (2640+j.val) && !isEndsSlot (2640+j.val) &&
+    !isEndsSetSlot (2640+j.val) && !isWordSlot (2640+j.val) → slots.contains (2640+j.val) := by
   decide +kernel
 
 /-- Every remaining signature-program root evaluates to zero on the completed witness. -/

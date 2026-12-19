@@ -69,8 +69,8 @@ private def endpointPat (i : Nat) : Pattern :=
 
 set_option maxRecDepth 8192 in
 private theorem positions :
-    (bitPat 4416).atRoot 3283 = true ∧ (bitPat 4417).atRoot 3284 = true ∧
-    ∀ i : Fin 12, (endpointPat i.val).atRoot (3285+i.val) = true := by decide +kernel
+    (bitPat 4416).atRoot 3285 = true ∧ (bitPat 4417).atRoot 3286 = true ∧
+    ∀ i : Fin 12, (endpointPat i.val).atRoot (3287+i.val) = true := by decide +kernel
 
 private theorem local_data (seed fixed tail : Nat → K) (d : Fin 4)
     (early : ∀ j, j < 7563 → tail j = prepare seed fixed d j) :
@@ -123,15 +123,15 @@ private theorem read_cell (raw fixed : Matrix T) (active : Nat → Bool) (pi : N
 private theorem emitted {e : Inputs} (d : Fin 4)
     (lo : (m 4416).eval e = (d.val%2 : Nat)) (hi : (m 4417).eval e = (d.val/2 : Nat))
     (limbs : ∀ i : Fin 12, (m (4418+i.val)).eval e = (m (chainBase d+i.val)).eval e) :
-    nodeValue e (root 3283) = 0 ∧ nodeValue e (root 3284) = 0 ∧
-    ∀ i : Fin 12, nodeValue e (root (3285+i.val)) = 0 := by
+    nodeValue e (root 3285) = 0 ∧ nodeValue e (root 3286) = 0 ∧
+    ∀ i : Fin 12, nodeValue e (root (3287+i.val)) = 0 := by
   have bit (c : Nat) (k : Nat) (ok : (bitPat c).atRoot k = true) :
       nodeValue e (root k) = (m c).eval e * ((m c).eval e-1) :=
     Pattern.value (Bool.and_eq_true_iff.mp ok).2 e
   rw [bit _ _ positions.1,bit _ _ positions.2.1,lo,hi]
   have zero (i : Fin 12) := Pattern.value (Bool.and_eq_true_iff.mp (positions.2.2 i)).2 e
   have form (i : Fin 12) :
-      nodeValue e (root (3285+i.val)) = (m (4418+i.val)).eval e -
+      nodeValue e (root (3287+i.val)) = (m (4418+i.val)).eval e -
         (((1-(m 4416).eval e)*(1-(m 4417).eval e)*(m (4392+i.val)).eval e +
            (m 4416).eval e*(1-(m 4417).eval e)*(m (4177+i.val)).eval e) +
            (1-(m 4416).eval e)*(m 4417).eval e*(m (3962+i.val)).eval e +
@@ -139,7 +139,7 @@ private theorem emitted {e : Inputs} (d : Fin 4)
   fin_cases d <;> refine ⟨by decide +kernel,by decide +kernel,?_⟩ <;> intro i <;>
     rw [form,lo,hi,limbs] <;> norm_num [chainBase]
 
-def isEndpointSlot (k : Nat) := 3283 ≤ k && k < 3297
+def isEndpointSlot (k : Nat) := 3285 ≤ k && k < 3299
 
 private theorem endpoint_values (seed fixed : Matrix T) (groups : Nat) (digits : Nat → Fin 133 → Fin 4)
     (active : Nat → Bool) (address : Nat → Address) (pi : Nat → K) (r : Fin T) :
@@ -189,22 +189,22 @@ theorem endpoint_slots_zero (seed fixed : Matrix T) (groups : Nat) (digits : Nat
   let e := rowInputs true (witness raw fixed active) fixed pi r
   have facts := endpoint_values seed fixed groups digits active address pi r
   obtain ⟨b0,b1,eqs⟩ := emitted d facts.1 facts.2.1 facts.2.2
-  have bound : 3283 ≤ k ∧ k < 3297 := by simpa [isEndpointSlot] using covered
-  by_cases a : k = 3283
+  have bound : 3285 ≤ k ∧ k < 3299 := by simpa [isEndpointSlot] using covered
+  by_cases a : k = 3285
   · subst k; exact b0
-  by_cases b : k = 3284
+  by_cases b : k = 3286
   · subst k; exact b1
-  simpa only [show 3285+(k-3285) = k by omega] using eqs ⟨k-3285,by omega⟩
+  simpa only [show 3287+(k-3287) = k by omega] using eqs ⟨k-3287,by omega⟩
 
 def Remaining (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  isPathSlot (2638+j.val) = false → isNodeSlot (2638+j.val) = false →
-  isEndpointSlot (2638+j.val) = false → nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  isPathSlot (2640+j.val) = false → isNodeSlot (2640+j.val) = false →
+  isEndpointSlot (2640+j.val) = false → nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem remaining_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j) && !isPathSlot (2638+j) &&
-    !isNodeSlot (2638+j) && !isEndpointSlot (2638+j)).length = 107 := by decide +kernel
+    !isPermutation (2640+j) && !isDigestSlot (2640+j) && !isPathSlot (2640+j) &&
+    !isNodeSlot (2640+j) && !isEndpointSlot (2640+j)).length = 107 := by decide +kernel
 
 open Specie.Protocol Specie.Machines.WitnessSel Specie.Machines.SegGrammar Specie.Gen.WitnessBool
 open CompactBlockWitness CompactSignaturePreservation
@@ -231,7 +231,7 @@ theorem pack_from_wots_witness (H : Prim) (b : Body Sig) (h pl ld sel : Nat) (re
   apply CompactNodeWitness.pack_from_node_witness H b h pl ld sel rest wired pub gross segs groups
     wots active address hs hcb hh fits room positive groupRoom block dig
   intro r j nonperm nondigest nonpath nonnode
-  cases flag : isEndpointSlot (2638+j.val) with
+  cases flag : isEndpointSlot (2640+j.val) with
   | false => exact other r j nonperm nondigest nonpath nonnode flag
   | true => exact endpoint_slots_zero seed fixed groups digits active address pi r _ flag
 

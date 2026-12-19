@@ -2,7 +2,7 @@
   "bundle_version": 5,
   "spec_version": "1.7",
   "rules_version": 1,
-  "export_version": 119,
+  "export_version": 121,
   "network_designation": {
     "parameters": "docs/spec/network-parameters.json",
     "max_target_hex": "0000010000000000000000000000000000000000000000000000000000000000",
@@ -50,7 +50,7 @@
     },
     {
       "path": "conformance/consensus_constants.json",
-      "sha256": "1114e50682a42da654ca0a9edbede9ea1bf8c4d668238622c678c62a011d244d",
+      "sha256": "73fa72f3cd0daad88df2f059f413ed5299163abcc2e6120a595b7f6a65ecc835",
       "bytes": 6213,
       "normative_scope": "consensus numeric values; genesis_constants and registration.envelope_conformance.min_* are informative export metadata; exact network and verifier pins are specified separately"
     },
@@ -100,7 +100,7 @@
     },
     {
       "path": "conformance/mainnet/fold_vk.bin",
-      "sha256": "9582f9fbbe396463a057af81f8cd5ba73fdee5867eaea37ac7074093879998bc",
+      "sha256": "88b1534cc8c88aece467a6ebe4acd9c1f55216bd8b6db10364ce7795ede7e5ad",
       "bytes": 1525,
       "normative_scope": "depth-7 chain-aggregate verifier data; network bindings as recorded in the verifier profile"
     },
@@ -232,7 +232,7 @@
     },
     {
       "path": "conformance/registration_kats.json",
-      "sha256": "3bbeacd22c489c115abc3db9424426e66fd57d214a5604b652c403f4d415a8cf",
+      "sha256": "c79f442e0cb6ef4fb0d44c7a45e9596fd80dfdbffee38bc18ec0679f9466b997",
       "bytes": 2818,
       "normative_scope": "supported_envelope_versions, release_trace_width and release_num_pis normative; envelope_conformance.min_* describe the standalone prover configuration and do not select the recursive release envelope; vectors constrain their stated cases only",
       "conformance": {
@@ -254,7 +254,7 @@
     },
     {
       "path": "conformance/regtest/fold_vk.bin",
-      "sha256": "73f3a44a8b760bb1d32896fa77a490ea14ce8f811e863146c2659e58239090ef",
+      "sha256": "4277a3ecc342f4ca672dbd9a9a5d82ac20900cc7ce3cec56f1f3ae11d0e679b3",
       "bytes": 1525,
       "normative_scope": "depth-3 chain-aggregate verifier data; network bindings as recorded in the verifier profile"
     },
@@ -277,13 +277,13 @@
     },
     {
       "path": "docs/spec/generated/consts.tex",
-      "sha256": "a1d870fc2f1aeb0a6ecd7cf4e676e84ba4f840c92a14c47edd3cebfce2cb9d0f",
+      "sha256": "a7695b08e9ded20c5888bf9887ab0484e6cb6f4dc4a5e087efbc5da0b2037fa5",
       "bytes": 4422,
       "normative_scope": "generated rendering of consensus constants"
     },
     {
       "path": "docs/spec/generated/profile-consts.tex",
-      "sha256": "d216e2aeccd847a6362ffedcfe1d541ad6c6e918d22f15cfec622d52d037b8e7",
+      "sha256": "7e3de497478e2b81d716f96d344abdf33813f5441afd83e2c2d6ae41db1b404f",
       "bytes": 1358,
       "normative_scope": "source-derived limits and envelope pins"
     },
@@ -301,26 +301,26 @@
     },
     {
       "path": "docs/spec/verifier-profile.json",
-      "sha256": "ce684ffedec03166a6554be9b42e7b12a4481fa8febcf7481e9cb6111104215b",
-      "bytes": 5338,
+      "sha256": "b46fea53b8a6cadbb10f0f490d6c4c86fc498c596bd2c74c8ddd45711e3058a2",
+      "bytes": 5285,
       "normative_scope": "proof verifier source, build, runtime settings, formats and artifact digests"
     },
     {
       "path": "docs/spec/verifier-profile/reference-verifier-linux-x86_64.so.gz",
-      "sha256": "d2081eddc8bbb5c2c6ee6d6e7e81b8f37f7b8bebaf5bfa424032dafdaf2a0837",
-      "bytes": 2638171,
+      "sha256": "eb7e15ca3b07496a314eab3fc38fac6cb74f118d4abbd2f5113cd5362401fbba",
+      "bytes": 2698210,
       "normative_scope": "designated proof-verifier binary at the profile entry points"
     },
     {
       "path": "docs/spec/verifier-profile/release-common.bin",
-      "sha256": "2606d3186af055c3fc89891adc948ec446b2d6d455bd52346c1fd36f4a57d073",
+      "sha256": "d055e0dfeed413ff1a55a81d411fb23bdcba64b04582d69024f4276761d311ff",
       "bytes": 765,
       "normative_scope": "trusted release-envelope common circuit data"
     },
     {
       "path": "node/test/fixtures/release_accept.json",
-      "sha256": "684b53372b8130151bd3680640130c9b3d19a237ddcf89a9f1ca72c0efafbd3c",
-      "bytes": 6246760,
+      "sha256": "059653ac5b174aa101c2c708f1a46a15ec1cdadf98b5be7d21c303410b5b34ef",
+      "bytes": 8561061,
       "normative_scope": "production release-envelope D_release and release acceptance cases"
     },
     {

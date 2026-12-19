@@ -122,14 +122,14 @@ impl CircuitConfig {
     // SPECIE LOCAL MODIFICATION (PLONKY2-MODIFICATIONS.md #11). The shipped recursion profile is pinned by specie_profile_pin.rs.
     pub const SPECIE_NUM_WIRES: usize = 174;
     pub const SPECIE_NUM_ROUTED_WIRES: usize = 64;
-    pub const SPECIE_NUM_CHALLENGES: usize = 21;
+    pub const SPECIE_NUM_CHALLENGES: usize = 23;
     pub const SPECIE_NUM_CONSTANTS: usize = 2;
     pub const SPECIE_SECURITY_BITS: usize = 100;
     pub const SPECIE_MAX_QUOTIENT_DEGREE_FACTOR: usize = 8;
     pub const SPECIE_OUTER_RATE_BITS: usize = 4;
     pub const SPECIE_OUTER_CAP_HEIGHT: usize = 4;
     pub const SPECIE_OUTER_POW_BITS: u32 = 22;
-    pub const SPECIE_OUTER_NUM_QUERY_ROUNDS: usize = 54;
+    pub const SPECIE_OUTER_NUM_QUERY_ROUNDS: usize = 59;
     pub const SPECIE_OUTER_ARITY_BITS: (usize, usize) = (2, 5);
 
     pub fn standard_recursion_config_kb() -> Self {
@@ -156,7 +156,7 @@ impl CircuitConfig {
     }
 
     pub fn specie_profile_reference() -> Self {
-        Self { num_wires: 174, num_routed_wires: 64, num_challenges: 21, ..Self::standard_recursion_config() }
+        Self { num_wires: 174, num_routed_wires: 64, num_challenges: 23, ..Self::standard_recursion_config() }
     }
 
     pub fn recursion_config_bb_wide() -> Self {

@@ -626,7 +626,7 @@ $\mathit{next\_index}$ occupies limb~$0$ of its Word; $\mathit{next\_value}$ is 
 $64$-bit balance in place, preserving the leaf's key, successor and static-anchor fields
 (Rule~\ref{rule:staticanchor}). A lock credit is valid only if
 $\mathit{balance}+a_{\mathrm{lock}}<2^{64}$, using exact integer arithmetic.
-Release eligibility and debit follow Rule~\ref{rule:bridgein}(0), (3).
+Release eligibility and debit follow Rule~\ref{rule:bridgein}(0), (4).
 
 \paragraph{Genesis.} The sentinel's $\mathit{anchor\_state}$, counter,
 balance and last-advance height are zero.
@@ -863,14 +863,26 @@ Native validation and the composed block proof MUST enforce both bounds.
 $1\le b_{\mathrm{cnt}}\le\texttt{MAX\_BRIDGE\_PROOFS}$ releases
 $(a_j,\mathit{dest\_owner}_j,\mathit{nf}_j)$ for $j\in[0,b_{\mathrm{cnt}})$
 on one registered spend layer without binding Specie roots, transaction indices or state-tree slots.
+Each burn names the signing-domain pair it targets (the \texttt{network\_id} and
+\texttt{fork\_id} of \S\ref{sec:signingdomain}); a release is valid only on the side
+whose active pair equals the named domain, so a batch names one domain for all its
+burns. A burn valid before a replay-isolating fork is claimable only on the side that
+keeps the old pair (relayers require advance notice of activation), and a token that
+has been burned cannot be burned again.
 Define the batch statement digest by the Word fold (Def.~\ref{def:wordfold}):\par}
 \[
 \begin{aligned}
-\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},0^{10}];\\
+\mathit{batch\_digest}=\mathrm{fold}\!\Bigl(&[\mathrm{DOM\_BURN\_BATCH},b_{\mathrm{cnt}},n_0,n_1,d_0,d_1,0^{6}];\\
 &\mathrm{amount\_word}(a_0),\,\mathit{dest\_owner}_0,\,\mathit{nf}_0,\;\ldots,\\
-&\mathrm{amount\_word}(a_{b_{\mathrm{cnt}}-1}),\,\mathit{dest\_owner}_{b_{\mathrm{cnt}}-1},\,\mathit{nf}_{b_{\mathrm{cnt}}-1}\Bigr).
+&\mathrm{amount\_word}(a_{b_{\mathrm{cnt}}-1}),\,\mathit{dest\_owner}_{b_{\mathrm{cnt}}-1},\,\mathit{nf}_{b_{\mathrm{cnt}}-1}\Bigr),
 \end{aligned}
 \]
+where $(n_0,n_1,d_0,d_1)$ are the four 16-bit limbs of the named pair
+$(\texttt{network\_id},\texttt{fork\_id})$, packed low limb first as transaction
+structure Words pack that pair (limbs 8--11). The seed is one Word of twelve field
+elements; the pair is not a single limb. The batch proof generator constrains every
+burn event's recorded domain to equal the batch domain; folding a supplied domain
+without the per-burn equality is not sufficient.
 
 A batch release proof exposes $49$ statement field elements (four Words and one scalar) in this order:
 \[
@@ -1012,11 +1024,16 @@ at inclusion height $h$. A verified proof failing any of these equalities is inv
 (\texttt{BridgeReleaseUnboundPI}).\par
  Native validation of the body's release-witness section and the chain aggregate MUST both enforce these checks. The block algebraic intermediate representation (AIR)
 binds release effects but does not verify the spend-layer batch proof.
-\item[\textbf{(2) No replay.}]Applied sequentially in block order, each release's key $v$ derived by
+\item[\textbf{(2) Domain.}] The batch digest's four domain limbs (Def.~\ref{def:release})
+name the signing-domain pair $(\texttt{network\_id},\texttt{fork\_id})$ computed
+from the network's schedule at the release height. Native validation and the composed
+block proof MUST enforce the equality; a batch naming any other pair is invalid
+(\texttt{BridgeReleaseDomainMismatch}).
+\item[\textbf{(3) No replay.}]Applied sequentially in block order, each release's key $v$ derived by
 Def.~\ref{def:nullifierset} from $(\mathit{chain\_id},\mathit{nf})$ is absent from the running nullifier tree
 and is inserted by that release. A release whose key already exists in the tree or repeats an earlier release
 in the same block is invalid (\texttt{BridgeReleaseReplayedNullifier}).
-\item[\textbf{(3) Reserve decrement.}]{\raggedright Applied sequentially in block order against the running
+\item[\textbf{(4) Reserve decrement.}]{\raggedright Applied sequentially in block order against the running
 registry balance after this block's registrations and locks (Rule~\ref{rule:transition}), each release satisfies
 $\mathit{balance}[\mathit{chain\_id}]\ge a$ (\texttt{BridgeReleaseReserveUnderflow}) and sets
 $\mathit{balance}'[\mathit{chain\_id}]=\mathit{balance}[\mathit{chain\_id}]-a$;
@@ -1486,7 +1503,7 @@ net balance update
 -\sum_{\text{release at }c} a,
 \]
 subject to every intermediate release satisfying $\mathit{balance}_{\mathrm{cur}}[c]\ge a$
-at its step in the sequence (Rule~\ref{rule:bridgein}(3)).
+at its step in the sequence (Rule~\ref{rule:bridgein}(4)).
 The resulting state and ring roots MUST equal \texttt{stateRoot} and \texttt{ringRoot},
 respectively. The resulting registry and nullifier roots, together with this block's
 $\mathit{bridgeOpDigest}$, MUST give \texttt{bridgeRoot} under its header-commitment
@@ -1764,8 +1781,8 @@ equation in Rule~\ref{rule:validtx}.
 \item \texttt{ParamMismatch}: Rule~\ref{rule:bridgein}(1), parameter or anchor binding.
 \item \texttt{BridgeReleaseBadProof}: Rule~\ref{rule:bridgein}(1), proof/VK decoding, verification or VK commitment.
 \item \texttt{BridgeReleaseUnboundPI}: Rule~\ref{rule:bridgein}(1) and Def.~\ref{def:release}, PI equalities after proof verification.
-\item \texttt{BridgeReleaseReplayedNullifier}: Rule~\ref{rule:bridgein}(2), key uniqueness.
-\item \texttt{BridgeReleaseReserveUnderflow}: Rule~\ref{rule:bridgein}(3), sufficient balance.
+\item \texttt{BridgeReleaseReplayedNullifier}: Rule~\ref{rule:bridgein}(3), key uniqueness.
+\item \texttt{BridgeReleaseReserveUnderflow}: Rule~\ref{rule:bridgein}(4), sufficient balance.
 \item \texttt{BridgeReleaseMalformed}: a non-canonical Word in $\mathit{chain\_id}$, $\mathit{dest\_owner}$,
 or $\mathit{nf}$.
 
@@ -2292,9 +2309,9 @@ Table~\ref{tab:consts} lists the consensus values. Network-specific parameters a
 by the network definition.
 
 \paragraph{Normative artifact bundle.}
-% SPEC_ARTIFACT_BUNDLE_SHA256: b547fa8b3f6d5319295296c21ce635745f3a055c63e4c38cce62e95f1ccc230c
+% SPEC_ARTIFACT_BUNDLE_SHA256: 30e7c5818afc6c8b2bb7ee8ad1ca7efed34fb4b15c423e20449a133cbf8dc19d
 Bundle version $5$ has manifest SHA-256
-\begin{center}\small\texttt{b547fa8b3f6d5319295296c21ce635745f3a055c63e4c38cce62e95f1ccc230c}\end{center}
+\begin{center}\small\texttt{30e7c5818afc6c8b2bb7ee8ad1ca7efed34fb4b15c423e20449a133cbf8dc19d}\end{center}
 and is enumerated in \path{docs/spec/spec-artifacts.json}, which records the
 specification, rules and export versions and the exact SHA-256 and byte length of each
 file. The listed files and stated scopes are normative; unlisted files are not.
@@ -2401,7 +2418,13 @@ the configured pair at the authenticated block height. Transactions MUST NOT sel
 neither is a transaction wire field.
 Transaction identifiers MUST be computed using the signing domain applicable at inclusion.
 A transaction identifier is stable across heights within one signing domain.
-Authorizations for a previous domain do not carry across its replacement.\par
+Authorizations for a previous domain do not carry across its replacement.
+Releases bind the domain they name in the batch digest (Def.~\ref{def:release}) and
+are accepted only where the active pair equals the named pair
+(Rule~\ref{rule:bridgein}(2)); a burn valid before a replay-isolating activation is
+claimable only on the side that keeps the old pair. A fork that requires replay
+isolation MUST re-register every bridged chain whose remote burn format cannot carry
+the domain, so that such chains' pre-fork burns are inert on the new side.\par
 
 
 \section{Reference values}\label{app:kat}

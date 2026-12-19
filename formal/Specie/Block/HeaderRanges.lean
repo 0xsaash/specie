@@ -52,11 +52,11 @@ theorem bfOk_step {Sig : Type} {Q : Params} {H : Prim} {SigVerify : Word → Wor
     (V : ValidBlock Q H SigVerify headerId decode PoWValid (Specie.RingModel.ringPopM d) (Specie.RingModel.ringStepM d)
       ringRoot (Specie.Machines.BridgeModel.BridgeStepM Q H) bridgeRoot ReleaseAccepted ctx st hdr body st' ring' bridge')
     (hp : BFOk ctx.parent) : BFOk hdr := by
-  rw [BFOk, V.base_fee, hform.baseFeeNext_def _ _ _ hp.1 (hform.payloadLen_nonneg _) (hform.blockLoad_nonneg _ _ _ _ _)]
+  rw [BFOk, V.base_fee, hform.baseFeeNext_def _ _ _ hp.1 (hform.payloadLen_nonneg _) (hform.blockLoad_nonneg _ _ _ _ _ _)]
   obtain ⟨h1, h2⟩ := baseFeeNext_range ⟨8, 16744448, 256, 2, 4294967295⟩ (by decide) ctx.parent.baseFee.toNat
     (H.payloadLen ctx.parentBody.words).toNat
     (H.blockLoad ctx.parentBody.coinbase.length (totalInputs ctx.parentBody) (totalOutputs ctx.parentBody)
-      (countKind ctx.parentBody 2) (countKind ctx.parentBody 3)).toNat
+      (countKind ctx.parentBody 2) (countKind ctx.parentBody 3) ctx.parentBody.releases.length).toNat
   exact ⟨by exact_mod_cast h1, by exact_mod_cast h2⟩
 
 /-- The base-fee range holds along a chained history from an in-range first header. -/
@@ -118,8 +118,8 @@ theorem height_nonneg_of_valid {Sig : Type} {Q : Params} {H : Prim} {SigVerify :
 /-- The parts of `PubRangePremises` not derived here: parent and own payload and load bounds. -/
 structure PubRangeRest {Sig : Type} (H : Prim) (pb b : Body Sig) (A0 : Specie.Gen.PubOfBlock.PubAux) : Prop where
   parent_pl : H.payloadLen pb.words < 2130706433
-  parent_ld : H.blockLoad pb.coinbase.length (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3) < 2130706433
-  own_ld : H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) < 2130706433
+  parent_ld : H.blockLoad pb.coinbase.length (totalInputs pb) (totalOutputs pb) (countKind pb 2) (countKind pb 3) pb.releases.length < 2130706433
+  own_ld : H.blockLoad b.coinbase.length (totalInputs b) (totalOutputs b) (countKind b 2) (countKind b 3) b.releases.length < 2130706433
   aux_fee : Specie.Block.PubCanonProof.CW A0.feeDigest
 
 /-- `PubRangePremises` follows from the parent's base-fee bound and the remaining facts. -/

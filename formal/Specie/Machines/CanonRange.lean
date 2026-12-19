@@ -10,7 +10,7 @@ open Specie.Machines.ColBuilder
 
 attribute [local simp] guardedMul_apply
 
-def canonFreeBits : List Nat := [514, 2953, 2954, 2955, 2963, 2966, 2969, 3458, 4374, 4375, 4376, 4378, 4380, 4608, 5092, 5093, 5094, 5095, 5096, 5097, 5098, 5099, 5100, 5101, 5102, 5103, 5104, 5105, 5106, 5107, 5108, 5109, 5110, 5111, 5112, 5113, 5114, 5115, 5116, 5117, 5118, 5119, 5120, 5121, 5122, 5123, 5124, 5125, 5126, 5127, 5128, 5129, 5130, 5131, 5132, 5133, 5134, 5422, 5425, 5426, 5427, 5429, 5430, 5431, 5432, 5433, 5434, 5435, 5436, 5437, 5438, 5439, 5440, 5441, 5442, 5443, 5444, 5445, 5446, 5447, 5448, 5449, 5450, 5451, 5452, 5453, 5454, 5455, 5456, 5457, 5459, 5460, 5461, 5462, 5463, 5464, 5465, 5466, 5467, 5468, 5469, 5470, 5471, 5472, 5473, 5474, 5475, 5476, 5477, 5478, 5479, 5480, 5481, 5482, 5483, 5484, 5485, 5486, 5487, 5490, 5491, 5492, 5493, 5494, 5495, 5496, 5497, 5498, 5499, 5500, 5501, 5502, 5503, 5504, 5505, 5506, 5507, 5508, 5509, 5510, 5511, 5512, 5513, 5514, 5515, 5516, 5517, 5518, 5519, 5520, 5521, 5522, 5523, 5524, 5525, 5526, 5527, 5528, 5529, 5530, 5531, 5532, 5533, 5534, 5535, 5536, 5537, 5538, 5539, 5540, 5541, 5542, 5543, 5544, 5545, 5546, 5547, 5548, 5549, 5550, 5990, 5991, 5992, 5993, 5994, 5995, 5996, 5997, 5998, 5999, 6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015, 6016, 6017, 6018, 6860, 6861, 8005, 8030]
+def canonFreeBits : List Nat := [514, 2953, 2954, 2955, 2963, 2966, 2969, 3458, 4374, 4375, 4376, 4378, 4380, 4608, 5092, 5093, 5094, 5095, 5096, 5097, 5098, 5099, 5100, 5101, 5102, 5103, 5104, 5105, 5106, 5107, 5108, 5109, 5110, 5111, 5112, 5113, 5114, 5115, 5116, 5117, 5118, 5119, 5120, 5121, 5122, 5123, 5124, 5125, 5126, 5127, 5128, 5129, 5130, 5131, 5132, 5133, 5134, 5422, 5425, 5426, 5427, 5429, 5430, 5431, 5432, 5433, 5434, 5435, 5436, 5437, 5438, 5439, 5440, 5441, 5442, 5443, 5444, 5445, 5446, 5447, 5448, 5449, 5450, 5451, 5452, 5453, 5454, 5455, 5456, 5457, 5459, 5460, 5461, 5462, 5463, 5464, 5465, 5466, 5467, 5468, 5469, 5470, 5471, 5472, 5473, 5474, 5475, 5476, 5477, 5478, 5479, 5480, 5481, 5482, 5483, 5484, 5485, 5486, 5487, 5490, 5491, 5492, 5493, 5494, 5495, 5496, 5497, 5498, 5499, 5500, 5501, 5502, 5503, 5504, 5505, 5506, 5507, 5508, 5509, 5510, 5511, 5512, 5513, 5514, 5515, 5516, 5517, 5518, 5519, 5520, 5521, 5522, 5523, 5524, 5525, 5526, 5527, 5528, 5529, 5530, 5531, 5532, 5533, 5534, 5535, 5536, 5537, 5538, 5539, 5540, 5541, 5542, 5543, 5544, 5545, 5546, 5547, 5548, 5549, 5550, 6860, 6861, 8005, 8030]
 def canonPPBits : List Nat := [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 52, 53, 54, 55, 56, 57, 58, 59, 61, 62]
 def canonPPDisj : List (Nat × Nat) := [(0, 1), (0, 2), (1, 0), (1, 40), (1, 41), (1, 42), (2, 0), (2, 1), (40, 41), (40, 42), (41, 42), (44, 45), (52, 49), (59, 61)]
 def canonFDisj : List (Nat × Nat) := [(2954, 2955), (2954, 4374), (2954, 4375), (2954, 4376), (2955, 2969), (2955, 4374), (2955, 4376), (4374, 4375), (4374, 4376), (4375, 4374), (4375, 4376), (4376, 4375)]
@@ -14776,6 +14776,325 @@ theorem canon_c5989 (E : CanonEnv free pp pub) (r : Nat) :
   have a1 : (((c531 free pp pub r - pub 24 - (c5941 free pp pub r + (free r 2963) * c5864 free pp pub r) - (c6060 free pp pub r + c6058 free pp pub r)) / 65536 + 2048) / 2048) % 2 = 0 ∨ (((c531 free pp pub r - pub 24 - (c5941 free pp pub r + (free r 2963) * c5864 free pp pub r) - (c6060 free pp pub r + c6058 free pp pub r)) / 65536 + 2048) / 2048) % 2 = 1 := Int.emod_two_eq_zero_or_one _
   generalize (((c531 free pp pub r - pub 24 - (c5941 free pp pub r + (free r 2963) * c5864 free pp pub r) - (c6060 free pp pub r + c6058 free pp pub r)) / 65536 + 2048) / 2048) % 2 = t1 at a1 ⊢
   rcases a0 with a0 | a0 <;> (try (exfalso; clear a1; omega)) <;> rcases a1 with a1 | a1 <;> (try (exfalso; omega)) <;> simp [a0, a1] <;> omega
+
+theorem canon_c5990 (E : CanonEnv free pp pub) (r : Nat) :
+    c5990 free pp pub r = 0 ∨ c5990 free pp pub r = 1 := by
+  simp only [c5990]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 1) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 1) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 1) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5991 (E : CanonEnv free pp pub) (r : Nat) :
+    c5991 free pp pub r = 0 ∨ c5991 free pp pub r = 1 := by
+  simp only [c5991]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 2) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 2) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 2) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5992 (E : CanonEnv free pp pub) (r : Nat) :
+    c5992 free pp pub r = 0 ∨ c5992 free pp pub r = 1 := by
+  simp only [c5992]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 4) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 4) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 4) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5993 (E : CanonEnv free pp pub) (r : Nat) :
+    c5993 free pp pub r = 0 ∨ c5993 free pp pub r = 1 := by
+  simp only [c5993]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 8) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 8) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 8) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5994 (E : CanonEnv free pp pub) (r : Nat) :
+    c5994 free pp pub r = 0 ∨ c5994 free pp pub r = 1 := by
+  simp only [c5994]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 16) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 16) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 16) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5995 (E : CanonEnv free pp pub) (r : Nat) :
+    c5995 free pp pub r = 0 ∨ c5995 free pp pub r = 1 := by
+  simp only [c5995]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 32) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 32) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 32) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5996 (E : CanonEnv free pp pub) (r : Nat) :
+    c5996 free pp pub r = 0 ∨ c5996 free pp pub r = 1 := by
+  simp only [c5996]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 64) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 64) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 64) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5997 (E : CanonEnv free pp pub) (r : Nat) :
+    c5997 free pp pub r = 0 ∨ c5997 free pp pub r = 1 := by
+  simp only [c5997]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 128) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 128) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 128) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5998 (E : CanonEnv free pp pub) (r : Nat) :
+    c5998 free pp pub r = 0 ∨ c5998 free pp pub r = 1 := by
+  simp only [c5998]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 256) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 256) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 256) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c5999 (E : CanonEnv free pp pub) (r : Nat) :
+    c5999 free pp pub r = 0 ∨ c5999 free pp pub r = 1 := by
+  simp only [c5999]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 512) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 512) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 512) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6000 (E : CanonEnv free pp pub) (r : Nat) :
+    c6000 free pp pub r = 0 ∨ c6000 free pp pub r = 1 := by
+  simp only [c6000]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 1024) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 1024) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 1024) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6001 (E : CanonEnv free pp pub) (r : Nat) :
+    c6001 free pp pub r = 0 ∨ c6001 free pp pub r = 1 := by
+  simp only [c6001]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 2048) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 2048) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 2048) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6002 (E : CanonEnv free pp pub) (r : Nat) :
+    c6002 free pp pub r = 0 ∨ c6002 free pp pub r = 1 := by
+  simp only [c6002]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 4096) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 4096) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 4096) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6003 (E : CanonEnv free pp pub) (r : Nat) :
+    c6003 free pp pub r = 0 ∨ c6003 free pp pub r = 1 := by
+  simp only [c6003]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 8192) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 8192) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 8192) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6004 (E : CanonEnv free pp pub) (r : Nat) :
+    c6004 free pp pub r = 0 ∨ c6004 free pp pub r = 1 := by
+  simp only [c6004]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 16384) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 16384) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 16384) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6005 (E : CanonEnv free pp pub) (r : Nat) :
+    c6005 free pp pub r = 0 ∨ c6005 free pp pub r = 1 := by
+  simp only [c6005]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 32768) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 32768) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 32768) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6006 (E : CanonEnv free pp pub) (r : Nat) :
+    c6006 free pp pub r = 0 ∨ c6006 free pp pub r = 1 := by
+  simp only [c6006]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 65536) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 65536) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 65536) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6007 (E : CanonEnv free pp pub) (r : Nat) :
+    c6007 free pp pub r = 0 ∨ c6007 free pp pub r = 1 := by
+  simp only [c6007]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 131072) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 131072) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 131072) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6008 (E : CanonEnv free pp pub) (r : Nat) :
+    c6008 free pp pub r = 0 ∨ c6008 free pp pub r = 1 := by
+  simp only [c6008]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 262144) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 262144) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 262144) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6009 (E : CanonEnv free pp pub) (r : Nat) :
+    c6009 free pp pub r = 0 ∨ c6009 free pp pub r = 1 := by
+  simp only [c6009]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 524288) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 524288) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 524288) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6010 (E : CanonEnv free pp pub) (r : Nat) :
+    c6010 free pp pub r = 0 ∨ c6010 free pp pub r = 1 := by
+  simp only [c6010]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 1048576) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 1048576) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 1048576) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6011 (E : CanonEnv free pp pub) (r : Nat) :
+    c6011 free pp pub r = 0 ∨ c6011 free pp pub r = 1 := by
+  simp only [c6011]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 2097152) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 2097152) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 2097152) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6012 (E : CanonEnv free pp pub) (r : Nat) :
+    c6012 free pp pub r = 0 ∨ c6012 free pp pub r = 1 := by
+  simp only [c6012]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 4194304) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 4194304) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 4194304) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6013 (E : CanonEnv free pp pub) (r : Nat) :
+    c6013 free pp pub r = 0 ∨ c6013 free pp pub r = 1 := by
+  simp only [c6013]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 8388608) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 8388608) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 8388608) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6014 (E : CanonEnv free pp pub) (r : Nat) :
+    c6014 free pp pub r = 0 ∨ c6014 free pp pub r = 1 := by
+  simp only [c6014]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 16777216) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 16777216) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 16777216) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6015 (E : CanonEnv free pp pub) (r : Nat) :
+    c6015 free pp pub r = 0 ∨ c6015 free pp pub r = 1 := by
+  simp only [c6015]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 33554432) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 33554432) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 33554432) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6016 (E : CanonEnv free pp pub) (r : Nat) :
+    c6016 free pp pub r = 0 ∨ c6016 free pp pub r = 1 := by
+  simp only [c6016]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 67108864) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 67108864) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 67108864) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6017 (E : CanonEnv free pp pub) (r : Nat) :
+    c6017 free pp pub r = 0 ∨ c6017 free pp pub r = 1 := by
+  simp only [c6017]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 134217728) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 134217728) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 134217728) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
+
+theorem canon_c6018 (E : CanonEnv free pp pub) (r : Nat) :
+    c6018 free pp pub r = 0 ∨ c6018 free pp pub r = 1 := by
+  simp only [c6018]
+  by_cases hc : ((pub 118 + 65536 * pub 119) < 7)
+  · rw [if_pos hc]
+    first | omega | simp
+  · rw [if_neg hc]
+    have a0 : (((pub 118 + 65536 * pub 119) - 7) / 268435456) % 2 = 0 ∨ (((pub 118 + 65536 * pub 119) - 7) / 268435456) % 2 = 1 := Int.emod_two_eq_zero_or_one _
+    generalize (((pub 118 + 65536 * pub 119) - 7) / 268435456) % 2 = t0 at a0 ⊢
+    rcases a0 with a0 | a0 <;> (try (exfalso; omega)) <;> simp [a0] <;> omega
 
 theorem canon_c6051 (E : CanonEnv free pp pub) (r : Nat) :
     c6051 free pp pub r = 0 ∨ c6051 free pp pub r = 1 := by

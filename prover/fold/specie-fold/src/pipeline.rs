@@ -393,21 +393,38 @@ pub fn native_folded_work24(bundle: &MembershipBundle, alpha: Challenge2, sels: 
     specie_prover::air::work24::Work24Air.eval(&mut folder);
     folder.accumulator
 }
-pub fn wrap_real_work24(
+pub fn try_wrap_real_work24(
     bundle: &MembershipBundle,
-) -> (
-    plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
-    plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
-) {
+) -> Result<
+    (
+        plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
+        plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
+    ),
+    WrapProveError,
+> {
     let (lqd, cs) = real_work24_ai(bundle);
     let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_work24, constraints: &cs };
     let mut bb = CircuitBuilder::<KoalaBear, D, NHO>::new(CircuitConfig::standard_recursion_config_kb());
     let mut bpw = PartialWitness::<KoalaBear>::new();
     let _ = verify_membership_block_proof_with_pi(&mut bb, &mut bpw, bundle, &bundle.pis, false, false, false, false, false, false, &ai);
     let data = bb.build::<C>();
-    let proof = data.prove(bpw).expect("work24 wrap must prove");
-    data.verify(proof.clone()).expect("work24 wrap must verify");
-    (data, proof)
+    let proof = data.prove(bpw).map_err(|e| {
+        if crate::is_transient_prover_err!(e) {
+            WrapProveError::Transient
+        } else {
+            WrapProveError::Failed
+        }
+    })?;
+    data.verify(proof.clone()).map_err(|_| WrapProveError::Failed)?;
+    Ok((data, proof))
+}
+pub fn wrap_real_work24(
+    bundle: &MembershipBundle,
+) -> (
+    plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
+    plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
+) {
+    try_wrap_real_work24(bundle).expect("work24 wrap must prove")
 }
 
 pub const BURN_ROWS: usize = 2;
@@ -734,12 +751,15 @@ pub fn native_folded_bridge_block(bundle: &MembershipBundle, alpha: Challenge2, 
     folder.accumulator
 }
 
-pub fn wrap_real_bridge_block_cached(
+pub fn try_wrap_real_bridge_block_cached(
     bundle: &MembershipBundle,
-) -> (
-    &'static plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
-    plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
-) {
+) -> Result<
+    (
+        &'static plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
+        plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
+    ),
+    String,
+> {
     static CACHE: std::sync::OnceLock<plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>> =
         std::sync::OnceLock::new();
     let (lqd, cs) = real_bridge_block_ai(bundle);
@@ -748,10 +768,32 @@ pub fn wrap_real_bridge_block_cached(
     let mut bpw = PartialWitness::<KoalaBear>::new();
     let _ = verify_membership_block_proof_with_pi(&mut bb, &mut bpw, bundle, &bundle.pis, false, false, false, false, false, false, &ai);
     let data = CACHE.get_or_init(|| bb.build::<C>());
-    let proof = data.prove(bpw).expect("cached BridgeBlock24Air wrap must prove");
-    data.verify(proof.clone()).expect("cached BridgeBlock24Air wrap must verify");
-    assert_eq!(proof.public_inputs.len(), specie_prover::air::bridge_block24::NUM_PIS + 8);
-    (data, proof)
+    let proof = data.prove(bpw).map_err(|e| {
+        if crate::is_transient_prover_err!(e) {
+            format!("TRANSIENT: cached BridgeBlock24Air wrap prove error: {e:?}")
+        } else {
+            format!("cached BridgeBlock24Air wrap prove error: {e:?}")
+        }
+    })?;
+    data.verify(proof.clone())
+        .map_err(|e| format!("cached BridgeBlock24Air wrap verify error: {e:?}"))?;
+    if proof.public_inputs.len() != specie_prover::air::bridge_block24::NUM_PIS + 8 {
+        return Err(format!(
+            "cached BridgeBlock24Air wrap PI count mismatch: got {}, want {}",
+            proof.public_inputs.len(),
+            specie_prover::air::bridge_block24::NUM_PIS + 8
+        ));
+    }
+    Ok((data, proof))
+}
+
+pub fn wrap_real_bridge_block_cached(
+    bundle: &MembershipBundle,
+) -> (
+    &'static plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
+    plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
+) {
+    try_wrap_real_bridge_block_cached(bundle).expect("cached BridgeBlock24Air wrap must prove")
 }
 
 pub fn dummy_batch_burn_wrap() -> &'static (
@@ -767,11 +809,7 @@ pub fn dummy_batch_burn_wrap() -> &'static (
         use specie_prover::poseidon2_w24::ZERO12;
         let mut cid = ZERO12;
         cid[0] = KoalaBear::one();
-        let burn = BatchBurnWitness {
-            gross_amount: specie_prover::state_machine::MIN_LOCK_AMOUNT,
-            dest_owner: cid,
-            burn_id: cid,
-        };
+        let burn = BatchBurnWitness::new(specie_prover::state_machine::MIN_LOCK_AMOUNT, cid, cid);
         let (bundle, _) = make_batch_burn_bundle(cid, cid, cid, &[burn]);
         wrap_real_batch_burn_cached(&bundle)
     })
@@ -781,7 +819,7 @@ pub fn bridge_block_stage1_data() -> &'static plonky2::plonk::circuit_data::Circ
     let reg = specie_prover::registry_w24::Registry::seeded();
     let nulls = specie_prover::nullifier_w24::Nullifier::seeded();
     let c = specie_prover::poseidon2_w24::Consts24::frozen();
-    let w = specie_prover::air::bridge_block24::BridgeBlockWitness {
+    let w = specie_prover::air::bridge_block24::BridgeBlockWitness { height: 0,
         reg_in: reg.root(&c),
         null_in: nulls.root(&c),
         bd_in: specie_prover::poseidon2_w24::ZERO12,
@@ -805,7 +843,7 @@ pub fn bridge_block_uniform_circuit() -> &'static BridgeBlockUniformCircuit {
         use specie_prover::air::bridge_block24::{
             pi_batch_off, BATCH_OFF_ACTIVE, BATCH_OFF_ANCHOR, BATCH_OFF_BURN_CONTRACT,
             BATCH_OFF_CHAIN_ID, BATCH_OFF_COUNT, BATCH_OFF_DIGEST, BATCH_OFF_VK_COMMIT,
-            MAX_BATCHES, NUM_PIS as BB_STMT_PIS, PI_CORE_COUNT,
+            MAX_BATCHES, NUM_PIS as BB_STMT_PIS, PI_CORE_COUNT, PI_HEIGHT, PI_NETWORK,
         };
         use specie_prover::bridge_verify::{
             BATCH_NUM_PIS, BATCH_PI_ANCHOR, BATCH_PI_BURN, BATCH_PI_CHAIN, BATCH_PI_COUNT,
@@ -866,6 +904,12 @@ pub fn bridge_block_uniform_circuit() -> &'static BridgeBlockUniformCircuit {
         for i in 0..PI_CORE_COUNT {
             b.register_public_input(stage1_pt.public_inputs[i]);
         }
+        for i in 0..2 {
+            b.register_public_input(stage1_pt.public_inputs[PI_NETWORK + i]);
+        }
+        for i in 0..2 {
+            b.register_public_input(stage1_pt.public_inputs[PI_HEIGHT + i]);
+        }
 
         let data = b.build::<C>();
         BridgeBlockUniformCircuit {
@@ -907,7 +951,13 @@ pub fn prove_bridge_block_uniform_raw(
     }
     let proof = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| circuit.data.prove(pw)))
         .map_err(|_| "bridge-block uniform prove panicked (unsatisfiable witness)".to_string())?
-        .map_err(|e| format!("bridge-block uniform prove error: {e:?}"))?;
+        .map_err(|e| {
+            if crate::is_transient_prover_err!(e) {
+                format!("TRANSIENT: bridge-block uniform prove error: {e:?}")
+            } else {
+                format!("bridge-block uniform prove error: {e:?}")
+            }
+        })?;
     circuit
         .data
         .verify(proof.clone())
@@ -968,7 +1018,7 @@ pub fn wrap_bridge_block_uniform_cached(
         }
     }
 
-    let (_, stage1_proof) = wrap_real_bridge_block_cached(&bundle);
+    let (_, stage1_proof) = try_wrap_real_bridge_block_cached(&bundle)?;
     prove_bridge_block_uniform_raw(&stage1_proof, batches)
 }
 
@@ -988,7 +1038,8 @@ pub fn bridge_block_compressed_circuit() -> &'static BridgeBlockCompressedCircui
         let stage2_pt = b.add_virtual_proof_with_pis(&stage2.data.common);
         let stage2_vd = b.constant_verifier_data::<C>(&stage2.data.verifier_only);
         b.verify_proof::<C>(&stage2_pt, &stage2_vd, &stage2.data.common);
-        for i in 0..PI_CORE_COUNT {
+        let wrap_pis = PI_CORE_COUNT + 4;
+        for i in 0..wrap_pis {
             b.register_public_input(stage2_pt.public_inputs[i]);
         }
         let data = b.build::<C>();
@@ -1007,7 +1058,13 @@ pub fn compress_bridge_block_uniform_proof(
     pw.set_proof_with_pis_target(&circuit.stage2_pt, stage2_proof);
     let proof = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| circuit.data.prove(pw)))
         .map_err(|_| "bridge-block compressed prove panicked".to_string())?
-        .map_err(|e| format!("bridge-block compressed prove error: {e:?}"))?;
+        .map_err(|e| {
+            if crate::is_transient_prover_err!(e) {
+                format!("TRANSIENT: bridge-block compressed prove error: {e:?}")
+            } else {
+                format!("bridge-block compressed prove error: {e:?}")
+            }
+        })?;
     circuit
         .data
         .verify(proof.clone())
@@ -1041,7 +1098,7 @@ pub fn dummy_bridge_block_uniform_proof() -> &'static plonky2::plonk::proof::Pro
         std::sync::OnceLock::new();
     DUMMY.get_or_init(|| {
         let c = specie_prover::poseidon2_w24::Consts24::frozen();
-        let w = specie_prover::air::bridge_block24::BridgeBlockWitness {
+        let w = specie_prover::air::bridge_block24::BridgeBlockWitness { height: 0,
             reg_in: specie_prover::registry_w24::Registry::seeded().root(&c),
             null_in: specie_prover::nullifier_w24::Nullifier::seeded().root(&c),
             bd_in: specie_prover::poseidon2_w24::ZERO12,
@@ -1060,11 +1117,7 @@ pub fn build_canonical_batch_burn_common() -> plonky2::plonk::circuit_data::Comm
     use specie_prover::poseidon2_w24::ZERO12;
     let mut cid = ZERO12;
     cid[0] = KoalaBear::one();
-    let burn = BatchBurnWitness {
-        gross_amount: specie_prover::state_machine::MIN_LOCK_AMOUNT,
-        dest_owner: cid,
-        burn_id: cid,
-    };
+    let burn = BatchBurnWitness::new(specie_prover::state_machine::MIN_LOCK_AMOUNT, cid, cid);
     let (bundle, _) = make_batch_burn_bundle(cid, cid, cid, &[burn]);
     let (lqd, cs) = real_batch_burn_ai(&bundle);
     let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_batch_burn, constraints: &cs };
@@ -1141,21 +1194,38 @@ pub fn native_folded_ring24(bundle: &MembershipBundle, alpha: Challenge2, sels: 
     Ring24Air::new(specie_prover::poseidon2_w24::Consts24::frozen()).eval(&mut folder);
     folder.accumulator
 }
-pub fn wrap_real_ring24(
+pub fn try_wrap_real_ring24(
     bundle: &MembershipBundle,
-) -> (
-    plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
-    plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
-) {
+) -> Result<
+    (
+        plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
+        plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
+    ),
+    WrapProveError,
+> {
     let (lqd, cs) = real_ring24_ai(bundle);
     let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_ring24, constraints: &cs };
     let mut bb = CircuitBuilder::<KoalaBear, D, NHO>::new(CircuitConfig::standard_recursion_config_kb());
     let mut bpw = PartialWitness::<KoalaBear>::new();
     let _ = verify_membership_block_proof_with_pi(&mut bb, &mut bpw, bundle, &bundle.pis, false, false, false, false, false, false, &ai);
     let data = bb.build::<C>();
-    let proof = data.prove(bpw).expect("ring24 wrap must prove");
-    data.verify(proof.clone()).expect("ring24 wrap must verify");
-    (data, proof)
+    let proof = data.prove(bpw).map_err(|e| {
+        if crate::is_transient_prover_err!(e) {
+            WrapProveError::Transient
+        } else {
+            WrapProveError::Failed
+        }
+    })?;
+    data.verify(proof.clone()).map_err(|_| WrapProveError::Failed)?;
+    Ok((data, proof))
+}
+pub fn wrap_real_ring24(
+    bundle: &MembershipBundle,
+) -> (
+    plonky2::plonk::circuit_data::CircuitData<KoalaBear, C, D, NHO>,
+    plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>,
+) {
+    try_wrap_real_ring24(bundle).expect("ring24 wrap must prove")
 }
 /// Builds chained block_tx24 transitions with mined headers over them.
 pub fn make_canonicity_chain(
@@ -1493,10 +1563,18 @@ fn class_circuit_slot(
     }
 }
 
-/// Wraps a wots24 proof using the per-class cached circuit and returns only the proof.
-pub fn wrap_real_wots24_ntx_cached<const NTX: usize>(
+/// Failure classification for cached class-wrap proving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrapProveError {
+    OodMismatch,
+    Transient,
+    Failed,
+}
+
+/// Wraps a wots24 proof using the per-class cached circuit, returning a typed error on failure.
+pub fn try_wrap_real_wots24_ntx_cached<const NTX: usize>(
     bundle: &MembershipBundle,
-) -> plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO> {
+) -> Result<plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>, WrapProveError> {
     let (lqd, cs) = real_wots24_ai_ntx(bundle, NTX);
     let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_wots24_c::<NTX>, constraints: &cs };
     let mut bb = CircuitBuilder::<KoalaBear, D, NHO>::new(CircuitConfig::standard_recursion_config_kb());
@@ -1505,11 +1583,14 @@ pub fn wrap_real_wots24_ntx_cached<const NTX: usize>(
     let _ = verify_membership_block_proof_with_pi(&mut bb, &mut bpw, bundle, &bundle.pis, false, false, false, false, false, false, &ai);
     let t_traverse = t_trav.elapsed();
 
+    let map_prove = |e: plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>| e;
     if std::env::var("SPECIE_FOLD_WRAP_CACHE").as_deref() == Ok("0") {
         let data = bb.build::<C>();
-        let proof = data.prove(bpw).expect("uncached class wots block wrap must prove");
-        data.verify(proof.clone()).expect("uncached class wots block wrap must verify");
-        return proof;
+        let proof = data.prove(bpw).map_err(|e| {
+            if crate::is_transient_prover_err!(e) { WrapProveError::Transient } else { WrapProveError::Failed }
+        })?;
+        data.verify(proof.clone()).map_err(|_| WrapProveError::Failed)?;
+        return Ok(map_prove(proof));
     }
     let slot = class_circuit_slot(NTX);
     let was_cached = slot.get().is_some();
@@ -1518,7 +1599,9 @@ pub fn wrap_real_wots24_ntx_cached<const NTX: usize>(
     let t_build = t0.elapsed();
 
     let t1 = Instant::now();
-    let proof = data.prove(bpw).expect("cached class wots block wrap must prove");
+    let proof = data.prove(bpw).map_err(|e| {
+        if crate::is_transient_prover_err!(e) { WrapProveError::Transient } else { WrapProveError::Failed }
+    })?;
     let t_prove = t1.elapsed();
     println!(
         "class-{{segs {}}} block wrap [{}]: 2^{}; traverse {t_traverse:?} / build {t_build:?} / prove {t_prove:?}",
@@ -1526,8 +1609,15 @@ pub fn wrap_real_wots24_ntx_cached<const NTX: usize>(
         if was_cached { "CACHE HIT" } else { "BUILT" },
         data.common.degree_bits()
     );
-    data.verify(proof.clone()).expect("cached class wots block wrap must verify");
-    proof
+    data.verify(proof.clone()).map_err(|_| WrapProveError::Failed)?;
+    Ok(proof)
+}
+
+/// Wraps a wots24 proof using the per-class cached circuit and returns only the proof.
+pub fn wrap_real_wots24_ntx_cached<const NTX: usize>(
+    bundle: &MembershipBundle,
+) -> plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO> {
+    try_wrap_real_wots24_ntx_cached::<NTX>(bundle).expect("cached class wots block wrap must prove")
 }
 
 /// Builds a class's wrap circuit into its cache slot at bake time and returns a sample proof.
@@ -1625,6 +1715,32 @@ pub fn try_wrap_wots_class(
 }
 
 /// Cached class wrap with the same pre-check and typed rejection, proof only.
+pub fn try_wrap_wots_class_cached_with_reason(
+    segs: usize,
+    bundle: &MembershipBundle,
+) -> Result<plonky2::plonk::proof::ProofWithPublicInputs<KoalaBear, C, D, NHO>, WrapProveError> {
+    fn check<const NTX: usize>(bundle: &MembershipBundle) -> Result<(), WrapProveError> {
+        let (lqd, cs) = real_wots24_ai_ntx(bundle, NTX);
+        let ai = AirInputs { log_quotient_degree: lqd, folded_fn: native_folded_wots24_c::<NTX>, constraints: &cs };
+        crate::wrap::native_ood_check(bundle, &ai).map_err(|_| WrapProveError::OodMismatch)
+    }
+    match segs {
+        128 => {
+            check::<128>(bundle)?;
+            try_wrap_real_wots24_ntx_cached::<128>(bundle)
+        }
+        256 => {
+            check::<256>(bundle)?;
+            try_wrap_real_wots24_ntx_cached::<256>(bundle)
+        }
+        512 => {
+            check::<512>(bundle)?;
+            try_wrap_real_wots24_ntx_cached::<512>(bundle)
+        }
+        _ => panic!("load class {segs} is not a SIG_CLASSES member"),
+    }
+}
+
 pub fn try_wrap_wots_class_cached(
     segs: usize,
     bundle: &MembershipBundle,

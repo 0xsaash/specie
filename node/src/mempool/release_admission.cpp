@@ -415,6 +415,7 @@ ReleaseAdmissionResult ReleaseAdmission::RunPhaseA(std::span<const uint8_t> raw_
 }
 
 int32_t ReleaseAdmission::RunPhaseB(consensus::fold::ReleaseVerifier& verifier,
+                                    uint32_t network_id,
                                     uint64_t next_height,
                                     const tx::ReleaseBatch& batch,
                                     const chainstate::BridgeState::RegWords& reg_words,
@@ -424,7 +425,8 @@ int32_t ReleaseAdmission::RunPhaseB(consensus::fold::ReleaseVerifier& verifier,
   for (std::size_t k = 0; k < tx::pw::COUNT; ++k) {
     std::memcpy(params.data() + k * 48, batch.witness.params[k].data(), 48);
   }
-  return verifier.VerifyBatch(next_height,
+  return verifier.VerifyBatch(network_id,
+                              next_height,
                               abi_releases,
                               batch.witness.proof,
                               batch.witness.vk,
@@ -668,7 +670,8 @@ ReleaseAdmissionResult ReleaseAdmission::DryRunVerify(std::span<const uint8_t> r
     return res;
   }
 
-  const int32_t rc = RunPhaseB(*verifier, job.snap_tip_height + 1, job.batch, job.reg_words, job.live_anchor);
+  const int32_t rc =
+      RunPhaseB(*verifier, m_env.network_id, job.snap_tip_height + 1, job.batch, job.reg_words, job.live_anchor);
   res.abi_rc = rc;
   if (rc == 0) {
     res.accepted = true;
@@ -750,7 +753,8 @@ void ReleaseAdmission::ProcessJob(PendingJob job) {
     return;
   }
 
-  int32_t rc = RunPhaseB(*verifier, job.snap_tip_height + 1, job.batch, job.reg_words, job.live_anchor);
+  int32_t rc =
+      RunPhaseB(*verifier, m_env.network_id, job.snap_tip_height + 1, job.batch, job.reg_words, job.live_anchor);
 
   bool retried_anchor = false;
   bool newly_admitted = false;
@@ -935,7 +939,7 @@ void ReleaseAdmission::ProcessJob(PendingJob job) {
       job.reg_words = reverify_rw;
       job.snap_tip_hash = reverify_tip_hash;
       job.snap_tip_height = reverify_tip_height;
-      rc = RunPhaseB(*verifier, reverify_height, job.batch, job.reg_words, job.live_anchor);
+      rc = RunPhaseB(*verifier, m_env.network_id, reverify_height, job.batch, job.reg_words, job.live_anchor);
       continue;
     }
 

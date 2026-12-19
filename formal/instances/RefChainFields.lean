@@ -176,7 +176,8 @@ theorem vp_base_fee {R B : Type} (ring : R) (bridge : B) :
             (totalInputs (ctx1 ring bridge).parentBody)
             (totalOutputs (ctx1 ring bridge).parentBody)
             (countKind (ctx1 ring bridge).parentBody 2)
-            (countKind (ctx1 ring bridge).parentBody 3)) := by
+            (countKind (ctx1 ring bridge).parentBody 3)
+            (ctx1 ring bridge).parentBody.releases.length) := by
   simp only [ctx1, emptyBody, totalInputs, totalOutputs, countKind, List.length_cons, List.length_nil,
              List.map_nil, List.sum_nil, List.filter_nil]
   rw [b1_base_fee, g_base_fee, genesis_payload_len]

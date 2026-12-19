@@ -223,6 +223,19 @@ pub fn set_work_witness(
     for (&tg, &v) in t.statement.iter().zip(&values) { pw.set_target(tg, v); }
 }
 
+/// Wrapper row-count bound: 23 challenges give 137.74 bits at 2^19 rows (the
+/// soundness analysis computes the wrapper terms at the block wrapper's real
+/// row count), so no wrapper or component circuit the fold verifies may exceed
+/// it. Asserted at key build.
+pub const MAX_WRAPPER_ROWS_LOG2: usize = 19;
+
+pub(crate) fn assert_wrapper_rows_bounded(label: &str, degree_bits: usize) {
+    assert!(
+        degree_bits <= MAX_WRAPPER_ROWS_LOG2,
+        "{label} wrapper has 2^{degree_bits} rows, above the 2^{MAX_WRAPPER_ROWS_LOG2} bound the 137.74-bit term is computed at"
+    );
+}
+
 impl FoldCore {
     /// Bakes the core and returns it with the genesis-rooted identity bridge aggregate.
     pub fn new(fri_mode: u32, ring_depth: usize) -> (Self, ProofWithPublicInputs<KoalaBear, C, D, NHO>) {
@@ -283,6 +296,13 @@ impl FoldCore {
         dummy_candidates.push(work_data.common.clone());
         dummy_candidates.push(ring_data.common.clone());
         dummy_candidates.push(uniform_bridge.data.common.clone());
+        for (i, common) in class_commons.iter().enumerate() {
+            assert_wrapper_rows_bounded(&format!("block-wrap class {}", classes[i]), common.degree_bits());
+        }
+        assert_wrapper_rows_bounded("work wrap", work_data.common.degree_bits());
+        assert_wrapper_rows_bounded("ring wrap", ring_data.common.degree_bits());
+        assert_wrapper_rows_bounded("bridge block wrap", uniform_bridge.data.common.degree_bits());
+        assert_wrapper_rows_bounded("batch burn", burn_common.degree_bits());
         let (cyc, tgts) = crate::fold_cache::load_or_bake_fixed_point(fri_mode, ring_depth, dummy_candidates, || {
             derive_fold_fixed_point_classed(&class_commons, &work_data.common, &ring_data.common, &class_set, ring_depth, Some(&bridge))
         });
@@ -298,13 +318,20 @@ impl FoldCore {
         (core, dummy_bridge_agg)
     }
 
-    pub(crate) fn work_proof_for(&self, n_bits: u32) -> ProofWithPublicInputs<KoalaBear, C, D, NHO> {
+    pub(crate) fn work_proof_for(&self, n_bits: u32) -> Result<ProofWithPublicInputs<KoalaBear, C, D, NHO>, ProveError> {
         if let Some(p) = self.work_proofs.borrow().get(&n_bits) {
-            return p.clone();
+            return Ok(p.clone());
         }
-        let (_data, proof) = wrap_real_work24(&make_work24_bundle(n_bits));
+        let (_data, proof) = crate::pipeline::try_wrap_real_work24(&make_work24_bundle(n_bits)).map_err(|e| {
+            match e {
+                crate::pipeline::WrapProveError::Transient => ProveError::ProveFailedTransient,
+                crate::pipeline::WrapProveError::OodMismatch | crate::pipeline::WrapProveError::Failed => {
+                    ProveError::ProveFailed
+                }
+            }
+        })?;
         self.work_proofs.borrow_mut().insert(n_bits, proof.clone());
-        proof
+        Ok(proof)
     }
 
     pub(crate) fn dummy_bridge_agg(&self) -> ProofWithPublicInputs<KoalaBear, C, D, NHO> {
@@ -341,11 +368,10 @@ impl FoldCore {
         };
         let bits_of = |idx: u64| -> Vec<bool> { (0..STATE_DEPTH).map(|l| ((idx >> l) & 1) == 1).collect() };
 
-        let (.., mut wire_releases, mut wire_batches) =
+        let (.., wire_releases, wire_batches) =
             specie_prover::tx_wire::deserialize_producer_body_batch_v2(body).ok_or_else(mismatch)?;
-        if height <= specie_prover::state_machine::AGG_LAG {
-            wire_releases.clear();
-            wire_batches.clear();
+        if height <= specie_prover::state_machine::AGG_LAG && (!wire_releases.is_empty() || !wire_batches.is_empty()) {
+            return Err(mismatch());
         }
         if wire_batches.len() > MAX_BATCHES {
             return Err(mismatch());
@@ -464,7 +490,7 @@ impl FoldCore {
             return Err(mismatch());
         }
 
-        let wit = BridgeBlockWitness {
+        let wit = BridgeBlockWitness { height,
             reg_in: *reg_in,
             null_in: *null_in,
             bd_in: ZERO12,
@@ -476,7 +502,13 @@ impl FoldCore {
                 proof: pf,
             })
         });
-        let (_data, proof) = wrap_bridge_block_compressed_cached(&wit, &slots).map_err(|_| unreach())?;
+        let (_data, proof) = wrap_bridge_block_compressed_cached(&wit, &slots).map_err(|e| {
+            if e.starts_with("TRANSIENT:") {
+                FoldFailReason::ProveFailedTransient
+            } else {
+                unreach()
+            }
+        })?;
         Ok(proof)
     }
 
@@ -619,7 +651,13 @@ impl FoldCore {
             }
         }
 
-        let proof = self.cyc.prove(pw).map_err(|_| ProveError::ProveFailed)?;
+        let proof = self.cyc.prove(pw).map_err(|e| {
+            if crate::is_transient_prover_err!(e) {
+                ProveError::ProveFailedTransient
+            } else {
+                ProveError::ProveFailed
+            }
+        })?;
         check_cyclic_proof_verifier_data(&proof, &self.cyc.verifier_only, &self.cyc.common)
             .map_err(|_| ProveError::BindingFailed)?;
         Ok(proof)
@@ -749,6 +787,7 @@ impl FoldCore {
                 if crate::screen::accept_batch_release_self_cert(
                     &c,
                     &self.burn_common,
+                    net,
                     h,
                     slice,
                     wb,
@@ -812,9 +851,20 @@ impl FoldCore {
         let mut ch = Challenger2::new(SpeciePerm16);
         let proof = prove(&config, &air, &mut ch, trace, &pis);
         let mbundle = MembershipBundle { proof, pis, depth };
-        let block_wrap = match crate::pipeline::try_wrap_wots_class_cached(load_class, &mbundle) {
+        let block_wrap = match crate::pipeline::try_wrap_wots_class_cached_with_reason(load_class, &mbundle) {
             Ok(w) => w,
-            Err(_) => { restore(); return Err(FoldFailReason::BlockWrapOodMismatch); }
+            Err(crate::pipeline::WrapProveError::OodMismatch) => {
+                restore();
+                return Err(FoldFailReason::BlockWrapOodMismatch);
+            }
+            Err(crate::pipeline::WrapProveError::Transient) => {
+                restore();
+                return Err(FoldFailReason::ProveFailedTransient);
+            }
+            Err(crate::pipeline::WrapProveError::Failed) => {
+                restore();
+                return Err(FoldFailReason::ProveFailedDeterministic);
+            }
         };
         restore();
 
@@ -1065,6 +1115,20 @@ pub(crate) fn precheck_sequential_bridge_witness(
     Ok(())
 }
 
+
+#[cfg(test)]
+mod wrapper_row_bound_tests {
+    use super::{assert_wrapper_rows_bounded, MAX_WRAPPER_ROWS_LOG2};
+
+    #[test]
+    fn bound_accepts_2_pow_19_and_refuses_2_pow_20() {
+        assert_wrapper_rows_bounded("2^19 circuit", MAX_WRAPPER_ROWS_LOG2);
+        let refused = std::panic::catch_unwind(|| {
+            assert_wrapper_rows_bounded("2^20 circuit", MAX_WRAPPER_ROWS_LOG2 + 1)
+        });
+        assert!(refused.is_err(), "a circuit of 2^20 rows must be refused");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

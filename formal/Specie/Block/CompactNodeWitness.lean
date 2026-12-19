@@ -133,7 +133,7 @@ theorem next_path_node (seed fixed : Matrix T) (groups : Nat) (active : Nat → 
 
 private inductive Link where | leaf | parent
 private def selector : Link → Nat | .leaf => 61 | .parent => 59
-private def start : Link → Nat | .leaf => 4984 | .parent => 4998
+private def start : Link → Nat | .leaf => 4986 | .parent => 5000
 private def outputOff : Link → Nat | .leaf => 1778 | .parent => 2264
 
 private def pat (s : Link) (i : Nat) : Pattern :=
@@ -210,12 +210,12 @@ private def slots := [Link.leaf,.parent].flatMap fun s =>
 def isNodeSlot (k : Nat) := slots.contains k
 
 def Remaining (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  isPathSlot (2638+j.val) = false → isNodeSlot (2638+j.val) = false → nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  isPathSlot (2640+j.val) = false → isNodeSlot (2640+j.val) = false → nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem remaining_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j) && !isPathSlot (2638+j) && !isNodeSlot (2638+j)).length =
+    !isPermutation (2640+j) && !isDigestSlot (2640+j) && !isPathSlot (2640+j) && !isNodeSlot (2640+j)).length =
     121 := by decide +kernel
 
 /-- Every node link equation evaluates to zero on the constructed witness. -/
@@ -253,7 +253,7 @@ theorem pack_from_node_witness (H : Prim) (b : Body Sig) (h pl ld sel : Nat) (re
   apply pack_from_path_witness H b h pl ld sel rest wired pub gross segs groups
     (nodeSeed seed fixed groups active address) active address hs hcb hh fits room positive groupRoom block dig
   intro r j nonperm nondigest nonpath
-  cases flag : isNodeSlot (2638+j.val) with
+  cases flag : isNodeSlot (2640+j.val) with
   | false => exact other r j nonperm nondigest nonpath flag
   | true => exact node_slots_zero seed segs h groups groupRoom active address pi r _ flag
 

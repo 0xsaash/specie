@@ -27,11 +27,7 @@ fn nd12(r: &mut SmallRng) -> Word12 {
 
 fn mk_burns(r: &mut SmallRng, n: usize) -> Vec<BatchBurnWitness> {
     (0..n)
-        .map(|i| BatchBurnWitness {
-            gross_amount: 21_084 + (i as u64) * 13_579,
-            dest_owner: nd12(r),
-            burn_id: nd12(r),
-        })
+        .map(|i| BatchBurnWitness::new(21_084 + (i as u64) * 13_579, nd12(r), nd12(r)))
         .collect()
 }
 
@@ -55,7 +51,7 @@ fn batch_burn_stark_proves_and_verifies_for_1_4_and_32_burns() {
         assert_eq!(pis_struct.batch_count, b_cnt as u32);
 
         let items: Vec<_> = burns.iter().map(|b| b.to_item(&c, &chain_id)).collect();
-        assert_eq!(pis_struct.batch_digest, batch_statement_digest(&c, &items));
+        assert_eq!(pis_struct.batch_digest, batch_statement_digest(&c, &items, specie_prover::signing_domain::trace_signing_domain()));
 
         common::assert_proves(
             &format!("BatchBurnAttestAir b_cnt={b_cnt} constraints"),

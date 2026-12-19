@@ -125,7 +125,7 @@ theorem padding_carries (seed fixed : Matrix T) (g : Groups) (r : Fin T) (lt : r
 
 private inductive Rule where | seed | advance | hold
 private def slot (s : Rule) (i : Nat) : Nat :=
-  (match s with | .seed => 3951 | .advance => 3952 | .hold => 3953) + 5*i
+  (match s with | .seed => 3953 | .advance => 3954 | .hold => 3955) + 5*i
 
 private def pat (s : Rule) (i : Nat) : Pattern :=
   let m := fun o j => Pattern.op (.main o (3759+j))
@@ -187,15 +187,15 @@ private def slots := (List.finRange 12).flatMap fun (i : Fin 12) =>
 def isEndsSetSlot (k : Nat) := slots.contains k
 
 def Remaining (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  isPathSlot (2638+j.val) = false → isNodeSlot (2638+j.val) = false →
-  isEndpointSlot (2638+j.val) = false → isEndsSlot (2638+j.val) = false → isEndsSetSlot (2638+j.val) = false →
-  nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  isPathSlot (2640+j.val) = false → isNodeSlot (2640+j.val) = false →
+  isEndpointSlot (2640+j.val) = false → isEndsSlot (2640+j.val) = false → isEndsSetSlot (2640+j.val) = false →
+  nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem remaining_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j) && !isPathSlot (2638+j) &&
-    !isNodeSlot (2638+j) && !isEndpointSlot (2638+j) && !isEndsSlot (2638+j) && !isEndsSetSlot (2638+j)).length = 42 := by decide +kernel
+    !isPermutation (2640+j) && !isDigestSlot (2640+j) && !isPathSlot (2640+j) &&
+    !isNodeSlot (2640+j) && !isEndpointSlot (2640+j) && !isEndsSlot (2640+j) && !isEndsSetSlot (2640+j)).length = 42 := by decide +kernel
 
 /-- Every ends-set assertion slot evaluates to zero on the completed witness. -/
 theorem ends_set_slots_zero (seed : Matrix T) (g : Groups) (segs h : Nat)
@@ -233,7 +233,7 @@ theorem pack_from_ends_set_witness (H : Prim) (b : Body Sig) (h pl ld sel : Nat)
   apply CompactEndsWitness.pack_from_ends_witness H b h pl ld sel rest wired pub gross segs g
     (seedOf seed fixed g) hs hcb hh fits room positive groupRoom block dig
   intro r j nonperm nondigest nonpath nonnode nonendpoint nonends
-  cases flag : isEndsSetSlot (2638+j.val) with
+  cases flag : isEndsSetSlot (2640+j.val) with
   | false => exact other r j nonperm nondigest nonpath nonnode nonendpoint nonends flag
   | true => exact ends_set_slots_zero seed g segs h pi r _ flag
 

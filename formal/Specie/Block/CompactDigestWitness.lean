@@ -158,7 +158,7 @@ theorem flag_equations (seed : Matrix T) (active : Nat → Bool) (pi : Nat → K
     (r : Fin T) :
     let fixed := classFixed (T:=T) segs h groups
     let e := rowInputs true (witness seed fixed active) fixed pi r
-    nodeValue e (root 3942) = 0 ∧ nodeValue e (root 3943) = 0 := by
+    nodeValue e (root 3944) = 0 ∧ nodeValue e (root 3945) = 0 := by
   intro fixed e
   obtain ⟨bit,link⟩ := wide_flags (a:=witness seed fixed active) (pi:=pi) r
   change nodeValue e _ = _ at bit link
@@ -187,15 +187,15 @@ private theorem member_slot {k : Nat} (mem : k ∈ foldSlots) :
   obtain ⟨s,_,p,_,i,_,eq⟩ := mem
   exact ⟨s,p,i,eq⟩
 
-def isDigestSlot (k : Nat) := k == 3942 || k == 3943 || foldSlots.contains k
+def isDigestSlot (k : Nat) := k == 3944 || k == 3945 || foldSlots.contains k
 
 def OtherSignature (e : Inputs) : Prop := ∀ j : Fin 2640,
-  isPermutation (2638+j.val) = false → isDigestSlot (2638+j.val) = false →
-  nodeValue e (root (2638+j.val)) = 0
+  isPermutation (2640+j.val) = false → isDigestSlot (2640+j.val) = false →
+  nodeValue e (root (2640+j.val)) = 0
 
 set_option maxRecDepth 8192 in
 theorem other_count : ((List.range 2640).filter fun j =>
-    !isPermutation (2638+j) && !isDigestSlot (2638+j)).length = 177 := by decide +kernel
+    !isPermutation (2640+j) && !isDigestSlot (2640+j)).length = 177 := by decide +kernel
 
 /-- The bind row of a final comparison, as an actual row when the group layout fits. -/
 def finalRow (s : Side) (groups : Nat) (positive : 0 < groups) (fits : groups*256 ≤ T) : Fin T :=
@@ -223,7 +223,7 @@ theorem remaining_of_digests (seed : Matrix T) (active : Nat → Bool) (pi : Nat
     (∀ r, OtherSignature (rowInputs true a fixed pi r)) →
     ∀ r, RemainingSignature (rowInputs true a fixed pi r) := by
   intro fixed a dig other r j outside
-  let k := 2638+j.val
+  let k := 2640+j.val
   by_cases covered : isDigestSlot k = true
   · have pub : PublicDigests a pi groups := by
       intro s m atRow i

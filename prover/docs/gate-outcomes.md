@@ -22,29 +22,6 @@ The verifier commitment, contract and anchor come from the chain's registration 
 | `WrapReleaseError::AmountRange` | `amount ≥ 2^32` | unchanged | same |
 | `WrapReleaseError::AmountLimitExceeded` | gross release `amount > MAX_RELEASE_AMOUNT` | tree, nullifiers and reserve unchanged | `prover/fold/specie-fold/tests/burn_wrap_shape.rs::permissionless_native_e2e` |
 
-## `bridge_verify::verify_release` (`VerifyError`)
-
-The reference verifier does not change state.
-
-| Outcome | Input | Test |
-|---|---|---|
-| `VerifyError::UnknownVk` | unsupported envelope version passed directly to the verifier; a registered chain cannot reach this | `bridge_verify.rs` inline |
-| `VerifyError::BadProof` | tampered `Π_agg` or forged nullifier | `bridge_verify.rs` inline |
-| `VerifyError::PiUnbound` | a verified public input differs from the effect or the registered parameters | `bridge_verify.rs` inline |
-| `VerifyError::CoinMismatch` | inserted coin ≠ `bridge_released_coin_12(net, dest, nf)`, or a bad fee split | `bridge_verify.rs` inline |
-| `VerifyError::StaleAnchor` | `anchored_head` ≠ the registry's `anchor_state` | `bridge_verify.rs` inline |
-| `VerifyError::WeakConfig` | verifier FRI settings below the profile minimum | `bridge_verify.rs` inline |
-
-## `bridge_verify::verify_and_apply_releases` (`ReleaseGateError`)
-
-| Outcome | State | Test |
-|---|---|---|
-| `ReleaseGateError::Unregistered` | unchanged | `prover::dummy_bridge_chain` |
-| `ReleaseGateError::BelowFee` | unchanged | `prover::dummy_bridge_chain` |
-| `ReleaseGateError::Verify` | unchanged (checked before any change) | `prover::dummy_bridge_chain` |
-| `ReleaseGateError::Apply` | unchanged (apply rewinds) | `prover::dummy_bridge_chain` |
-| `ReleaseGateError::AboveMax` | unchanged (gross `amount > A_MAX` rejected before apply) | `bridge_verify.rs` inline (`gate_above_amax_rejects_clean_state_unchanged`) |
-
 ## `bridge_release::apply_releases_12` (`ReleaseError`)
 
 A rejection reverts registry and nullifier changes.
@@ -107,7 +84,4 @@ value and checks the release is rejected.
 
 ## Native record lookup
 
-The native release gate reads the verifier commitment and burn contract through
-`chain_params(chain_id)` and the anchor from the registry. It relies on the `chain_id` having been
-derived from the registration's five parameter words. The fold release path derives it again
-through `chain_id_fold24`.
+The fold release path derives the chain ID from the registered parameter words through `chain_id_fold24`.

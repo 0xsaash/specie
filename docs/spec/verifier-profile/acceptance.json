@@ -1,6 +1,6 @@
 {
   "scope": "committed aggregate and release C-ABI acceptance vectors; not full protocol conformance",
-  "library_sha256": "edbf2c20940048976c592d39dad6c626e8208ad6eec7150edef46a8dca8c73e1",
+  "library_sha256": "ab4f7ae153e241583c28861fe3ae87086f058c4c2c3669fceb771ce9d0f90f33",
   "production_fri_mode": 0,
   "passed": true,
   "cases": [
@@ -31,6 +31,16 @@
     },
     {
       "case": "depth7/bad_magic",
+      "actual": 3,
+      "expected": 3
+    },
+    {
+      "case": "depth7/padded_agg",
+      "actual": 3,
+      "expected": 3
+    },
+    {
+      "case": "depth7/non_canonical_agg_field",
       "actual": 3,
       "expected": 3
     },
@@ -70,6 +80,16 @@
       "expected": 3
     },
     {
+      "case": "depth3/padded_agg",
+      "actual": 3,
+      "expected": 3
+    },
+    {
+      "case": "depth3/non_canonical_agg_field",
+      "actual": 3,
+      "expected": 3
+    },
+    {
       "case": "depth3/live_genesis",
       "actual": 0,
       "expected": 0
@@ -86,6 +106,16 @@
     },
     {
       "case": "release/malformed",
+      "actual": 1,
+      "expected": 1
+    },
+    {
+      "case": "release/padded_proof",
+      "actual": 1,
+      "expected": 1
+    },
+    {
+      "case": "release/non_canonical_proof_field",
       "actual": 1,
       "expected": 1
     },

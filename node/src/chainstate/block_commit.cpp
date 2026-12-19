@@ -153,8 +153,12 @@ CommitResult BlockCommit::Connect(uint64_t height,
       if (expected_bridge_root48.size() != sizeof(Word))
         return CommitResult::BRIDGE_MISMATCH;
       const auto fee_burned = BridgeState::BurnedFeeAt(base_fee, height);
-      const auto bridge_err =
-          m_bridge->ApplyBlock(bb, fee_burned, height, m_release_verifier, m_require_release_verify);
+      const auto bridge_err = m_bridge->ApplyBlock(bb,
+                                                   fee_burned,
+                                                   height,
+                                                   m_release_verifier,
+                                                   m_require_release_verify,
+                                                   m_signing_network_id);
       if (bridge_err != BridgeState::ApplyError::Ok) {
         switch (bridge_err) {
         case BridgeState::ApplyError::Ok:

@@ -1020,7 +1020,8 @@ struct RecordingVerifier final : specie::consensus::fold::ReleaseVerifier {
   std::vector<std::vector<uint8_t>> proofs, vks, params, vk_commits, burn_contracts, anchors;
   size_t fail_at{SIZE_MAX};
   int32_t fail_rc{1};
-  int32_t VerifyBatch(uint64_t height,
+  int32_t VerifyBatch(uint32_t,
+                      uint64_t height,
                       std::span<const uint8_t> releases_bytes,
                       std::span<const uint8_t> proof,
                       std::span<const uint8_t> vk,

@@ -46,7 +46,9 @@ int32_t specie_verify_history_receipt(const uint8_t* vk_bytes,
                                       uint8_t* out_id32);
 
 // Stateless accept screen for one batch proof of 1..=32 releases; 0 accepts.
-int32_t specie_accept_batch_release_stateless(uint64_t height,
+// network_id is the signing-domain network (1 mainnet, 2 testnet, 3 regtest).
+int32_t specie_accept_batch_release_stateless(uint32_t network_id,
+                                              uint64_t height,
                                               const uint8_t* releases_bytes,
                                               size_t releases_len,
                                               const uint8_t* proof_bytes,

@@ -3,7 +3,7 @@
 // Reproduces conformance/bridge_mint_kats.json in C++ using poseidon2_w24.hpp. The derived salt is
 // s = h2(nf, [DOM_BRIDGE_SALT, 0^11]) and the released coin is C = commit(net, dest_owner, s),
 // the ordinary commitment over that salt. The test checks derived_salt and released_coin for every
-// sample over the JSON net (not checked against the production release fee), and checks
+// sample over the JSON net (gross minus that sample's production release_fee), and checks
 // spendability: C equals the ordinary commitment of (net, dest, s), which is the leaf the
 // recipient's later spend reconstructs.
 //
@@ -82,7 +82,12 @@ int main(int argc, char** argv) {
   size_t pos = js.find("\"materialization_samples\"");
   for (int i = 0; i < 2; i++) {
     req(nfield(js, "f_fee", pos) == specie_core::F_FEE, "sample f_fee == specie_core::F_FEE");
+    uint64_t gross = nfield(js, "a", pos);
+    uint64_t json_fee = nfield(js, "release_fee", pos);
     uint64_t net = nfield(js, "net", pos);
+    req(json_fee == specie_core::release_fee(specie_core::AGG_LAG + 1, gross),
+        "sample release_fee == production release_fee");
+    req(net == gross - json_fee, "sample net == gross - release_fee");
     W12 owner = word_from_hex(sfield(js, "dest_owner", pos));
     W12 nf = word_from_hex(sfield(js, "nf", pos));
 

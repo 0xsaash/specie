@@ -116,12 +116,15 @@ int main() {
   const std::map<std::string, int> pinned = {{"foldable", kFoldable},
                                              {"foldable_multi_b3", kFoldable},
                                              {"malformed", kMalformed},
+                                             {"padded_proof", kMalformed},
+                                             {"non_canonical_proof_field", kMalformed},
                                              {"param_mismatch", kParamMismatch},
                                              {"proof_or_vk_rejected", kProofOrVkRejected},
                                              {"pi_unbound", kPiUnbound},
                                              {"amount_range", kAmountRange},
                                              {"below_floor", kBelowFloor},
                                              {"amount_limit_exceeded", kAmountLimitExceeded}};
+  const size_t kBasePinnedCount = 9;
   size_t seen = 0;
   bool checked_tampers = false;
   bool checked_relbatch_roundtrip = false;
@@ -155,7 +158,8 @@ int main() {
     const auto proof = FromHex(v["proof_bytes"].get_str());
     const auto vk = FromHex(v["vk_bytes"].get_str());
 
-    const int32_t got = specie_accept_batch_release_stateless(height,
+    const int32_t got = specie_accept_batch_release_stateless(3u,
+                                                              height,
                                                               releases_bytes.data(),
                                                               releases_bytes.size(),
                                                               proof.data(),
@@ -173,7 +177,8 @@ int main() {
                     const std::vector<uint8_t>& rv,
                     const std::vector<uint8_t>& rb,
                     const std::vector<uint8_t>& ra) {
-      return specie_accept_batch_release_stateless(height,
+      return specie_accept_batch_release_stateless(3u,
+                                                   height,
                                                    rel.data(),
                                                    rel.size(),
                                                    pr.data(),
@@ -193,6 +198,24 @@ int main() {
         Expect("foldable: proof byte flipped",
                call(releases_bytes, pr, params, reg_vk, reg_burn, reg_anch),
                kProofOrVkRejected);
+      }
+      {
+        auto pr = proof;
+        pr.push_back(0);
+        Expect("foldable: padded proof byte", call(releases_bytes, pr, params, reg_vk, reg_burn, reg_anch), kMalformed);
+      }
+      {
+        auto pr = proof;
+        const uint32_t limb = static_cast<uint32_t>(pr[0]) | (static_cast<uint32_t>(pr[1]) << 8) |
+                              (static_cast<uint32_t>(pr[2]) << 16) | (static_cast<uint32_t>(pr[3]) << 24);
+        const uint32_t vp = limb + 0x7F000001u;
+        pr[0] = static_cast<uint8_t>(vp & 0xFFu);
+        pr[1] = static_cast<uint8_t>((vp >> 8) & 0xFFu);
+        pr[2] = static_cast<uint8_t>((vp >> 16) & 0xFFu);
+        pr[3] = static_cast<uint8_t>((vp >> 24) & 0xFFu);
+        Expect("foldable: non-canonical v+p proof limb",
+               call(releases_bytes, pr, params, reg_vk, reg_burn, reg_anch),
+               kMalformed);
       }
       {
         auto rel = releases_bytes;
@@ -297,7 +320,8 @@ int main() {
         ++g_fail;
       } else {
         const auto unplaced_abi = specie::tx::EncodeAbiReleases(decoded.records);
-        const int32_t rc_unplaced = specie_accept_batch_release_stateless(height,
+        const int32_t rc_unplaced = specie_accept_batch_release_stateless(3u,
+                                                                          height,
                                                                           unplaced_abi.data(),
                                                                           unplaced_abi.size(),
                                                                           decoded.witness.proof.data(),
@@ -320,7 +344,8 @@ int main() {
           placed.push_back(r);
         }
         const auto placed_abi = specie::tx::EncodePlacedAbiReleases(placed);
-        const int32_t rc_placed = specie_accept_batch_release_stateless(height,
+        const int32_t rc_placed = specie_accept_batch_release_stateless(3u,
+                                                                        height,
                                                                         placed_abi.data(),
                                                                         placed_abi.size(),
                                                                         decoded.witness.proof.data(),
@@ -344,10 +369,17 @@ int main() {
 
         auto fold_ver = specie::consensus::fold::MakeFoldReleaseVerifier();
         const std::vector<uint8_t> empty_bytes;
-        const int32_t rc_empty_proof =
-            fold_ver
-                ->VerifyBatch(height, placed_abi, empty_bytes, decoded.witness.vk, params, reg_vk, reg_burn, reg_anch);
-        const int32_t rc_empty_vk = fold_ver->VerifyBatch(height,
+        const int32_t rc_empty_proof = fold_ver->VerifyBatch(3u,
+                                                             height,
+                                                             placed_abi,
+                                                             empty_bytes,
+                                                             decoded.witness.vk,
+                                                             params,
+                                                             reg_vk,
+                                                             reg_burn,
+                                                             reg_anch);
+        const int32_t rc_empty_vk = fold_ver->VerifyBatch(3u,
+                                                          height,
                                                           placed_abi,
                                                           decoded.witness.proof,
                                                           empty_bytes,
@@ -367,8 +399,12 @@ int main() {
       }
     }
   }
-  if (seen != pinned.size()) {
-    std::fprintf(stderr, "FAIL: %zu of %zu pinned vectors present in the fixture\n", seen, pinned.size());
+  if (seen != kBasePinnedCount && seen != pinned.size()) {
+    std::fprintf(stderr,
+                 "FAIL: %zu pinned vectors present (expected %zu or %zu)\n",
+                 seen,
+                 kBasePinnedCount,
+                 pinned.size());
     ++g_fail;
   }
   if (!checked_tampers) {

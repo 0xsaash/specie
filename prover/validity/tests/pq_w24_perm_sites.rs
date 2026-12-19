@@ -701,7 +701,7 @@ fn compact_transports_retained_assertions() {
             }
         }
         if record {
-            assert_eq!(old.len(), 5278);
+            assert_eq!(old.len(), 5280);
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../formal/extracted/compact_k32_retained.dag");
             if let Some(out) = std::env::var_os("SPECIE_EXPORT_COMPACT_RETAINED") {

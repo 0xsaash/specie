@@ -238,7 +238,7 @@ if hID : Specie.Release132Accept.Identified cid p a r then
                           Specie.Release132Accept.statement) =>
     {U5}.valid_block_132
       (Specie.Machines.BridgeModel.ReleaseAcceptedM Specie.RefChainPrim.Qprod
-        Specie.Release132Accept.Hr (Specie.Block.BatchBurn.verifiedMember Specie.Release132Accept.Hr BV))
+        Specie.Release132Accept.Hr (fun vk r => Specie.Block.BatchBurn.verifiedMember Specie.Release132Accept.Hr BV vk r 1 0 0 0))
       dT dL oc cid p m.1 m.2 a o mcL mM.1 mM.2 hdT hdL LF.1 dR r m2.1 m2.2 nfk hdR htxR hrelR hmatR hnfkR hBR
       (Specie.Release132Accept.releaseAccepted_identified _ cid p a mcL r hID (Specie.Release132Accept.member_of_batch BV hBV))
       FR hamtR hhR hpowR hsrL hrrL hbrL hrrR hsrR hexR hbrR

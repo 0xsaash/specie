@@ -12,6 +12,7 @@ import argparse
 import ctypes as ct
 import hashlib
 import json
+import struct
 from pathlib import Path
 
 from gen_spec_artifacts import check_release_fri
@@ -37,7 +38,7 @@ def main():
     agg.argtypes = [ptr, size, ptr, u64, ptr, ptr, ptr, ptr, size]
     agg.restype = ct.c_int32
     release = lib.specie_accept_batch_release_stateless
-    release.argtypes = [u64, ptr, size, ptr, size, ptr, size, ptr, ptr, ptr, ptr]
+    release.argtypes = [ct.c_uint32, u64, ptr, size, ptr, size, ptr, size, ptr, ptr, ptr, ptr]
     release.restype = ct.c_int32
     rows = []
     constants = json.loads((ROOT / 'conformance/consensus_constants.json').read_text())
@@ -71,6 +72,11 @@ def main():
             elif name == 'wrong_height': height += 1
             elif name == 'truncated_vk': vk = vk[:len(vk)//2]
             elif name == 'bad_magic': proof[0] ^= 1
+            elif name == 'padded_agg': proof.append(0)
+            elif name == 'non_canonical_agg_field':
+                limb = struct.unpack_from('<I', proof, 5)[0]
+                assert limb < 0x7F000001
+                struct.pack_into('<I', proof, 5, limb + 0x7F000001)
             elif name != 'valid': raise ValueError(f'unhandled case: {name}')
             rc = agg(buf(vk), len(vk), buf(header, 292), height, buf(data['cum_work_be_hex'], 32),
                      buf(data['genesis_root_hex'], 48), buf(data['genesis_id_hex'], 32), buf(proof), len(proof))
@@ -85,7 +91,7 @@ def main():
     for case in vectors['vectors']:
         rels = bytes.fromhex(case['releases_bytes'])
         proof, vk = bytes.fromhex(case['proof_bytes']), bytes.fromhex(case['vk_bytes'])
-        rc = release(case['height'], buf(rels), len(rels),
+        rc = release(3, case['height'], buf(rels), len(rels),
                      buf(proof), len(proof), buf(vk), len(vk), buf(case['param_words'], 240),
                      buf(case['reg_vk_commit'], 48), buf(case['reg_burn_contract'], 48), buf(case['reg_anchor'], 48))
         record('release/'+case['name'], rc, case['expected_code'])

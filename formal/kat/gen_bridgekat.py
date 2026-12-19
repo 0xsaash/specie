@@ -103,7 +103,7 @@ def Hk : Prim := {{
   P := PZM, txMessage := fun x => x,
   emission := fun _ => 0, realizedFee := fun _ _ => 0, secFee := fun _ _ => 0,
   vsize := fun _ _ _ => 0, baseFeeNext := fun _ _ _ => 0,
-  blockLoad := fun _ _ _ _ _ => 0, blockCapacityLoad := fun _ _ _ _ _ _ _ => 0,
+  blockLoad := fun _ _ _ _ _ _ => 0, blockCapacityLoad := fun _ _ _ _ _ _ _ => 0,
   asertNbits := fun _ _ _ => 0,
   treeRoot := fun _ => mkW [], coinbaseSalt := fun _ _ => mkW [],
   releaseSalt := fun nf => PZ nf (limb0 Qk.DOM_BRIDGE_SALT),
@@ -337,7 +337,8 @@ def mixedBatchCheck : List Int := Id.run do
       if forward then ⟨keyA,0,ZERO⟩ else ⟨ZERO,1,keyA⟩⟩
   let records := [a.atHeight Qk H height,b.atHeight Qk H height]
   let statement : BatchBurn.Statement :=
-    ⟨cid,p0.anchorGenesis,p0.burnContract,BatchBurn.digest H (records.map BatchBridge.item),2,fun _ => 0⟩
+    ⟨cid,p0.anchorGenesis,p0.burnContract,BatchBurn.digest H (records.map BatchBridge.item)
+      (lo16 Qk.netId) (hi16 Qk.netId) (lo16 (Qk.forkIdAt height)) (hi16 (Qk.forkIdAt height)),2,fun _ => 0⟩
   let wire : Specie.CV2.WireWitness := ⟨[27],[13],p0⟩
   let verifier (s : BatchBurn.Statement) : BatchBridge.Verify := fun vk proof =>
     if vk == wire.vkBytes && proof == wire.proofBytes then some (p0.releaseVkCommit,s) else none

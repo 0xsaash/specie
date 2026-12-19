@@ -7,7 +7,10 @@
 //! LOCK credits and RELEASE debits a 4x16-bit balance (final carry 0); RELEASE caps
 //! gross at MAX_RELEASE_AMOUNT. chain_id is a 5-word DOM_CHAIN_ID fold; LOCK binds
 //! mint_commitment to that chain. Each release folds into one of four batch slots.
-//! Public inputs: 72 core roots plus 4 batch summaries of stride 62 (320 total).
+//! Public inputs: 72 core roots plus 4 batch summaries of stride 62, then the
+//! two network limbs and two height limbs (324 total). The batch seed folds the
+//! signing-domain pair active at the row height, derived by the same fork-table
+//! fragment the transaction AIR uses.
 
 use p3_air::{Air, AirBuilder, AirBuilderWithPublicValues, BaseAir};
 use p3_field::{AbstractField, Field, PrimeField32};
@@ -16,7 +19,8 @@ use p3_matrix::Matrix;
 
 use crate::air::chain_id_fold24::NW as CID_NW;
 use crate::bridge_register::DOM_CHAIN_ID;
-use crate::bridge_verify::{DOM_BURN_BATCH, ENVELOPE_VERSION_V1};
+use crate::air::block_tx24::{fork_pair_table, FD_PAIRS, FD_SLACK_BITS};
+use crate::bridge_verify::{batch_seed, DOM_BURN_BATCH, ENVELOPE_VERSION_V1};
 use crate::hash::{DOM_BRIDGE_MINT, DOM_BRIDGE_SALT};
 use crate::nullifier_w24::{leaf_hash_12 as null_leaf_hash_12, nf_key_12, DOM_NULLIFIER};
 use crate::poseidon2::F;
@@ -61,7 +65,9 @@ pub const BATCH_OFF_VK_COMMIT: usize = BATCH_OFF_BURN_CONTRACT + N2;
 pub const BATCH_OFF_DIGEST: usize = BATCH_OFF_VK_COMMIT + N2;
 pub const BATCH_OFF_COUNT: usize = BATCH_OFF_DIGEST + N2;
 pub const BATCH_PI_STRIDE: usize = BATCH_OFF_COUNT + 1;
-pub const NUM_PIS: usize = PI_BATCH_BASE + MAX_BATCHES * BATCH_PI_STRIDE;
+pub const PI_NETWORK: usize = PI_BATCH_BASE + MAX_BATCHES * BATCH_PI_STRIDE;
+pub const PI_HEIGHT: usize = PI_NETWORK + 2;
+pub const NUM_PIS: usize = PI_HEIGHT + 2;
 
 #[inline]
 pub const fn pi_batch_off(m: usize) -> usize {
@@ -178,7 +184,23 @@ const BW_C_OUT: usize = BW_C_IN + 1;
 const BW_CC_IN: usize = BW_C_OUT + 1;
 const BW_CC_OUT: usize = BW_CC_IN + 1;
 
-pub const WIDTH: usize = BW_CC_OUT + 1;
+pub const CHAIN_ID_INV: usize = BW_CC_OUT + 1;
+const FD_SEL: usize = CHAIN_ID_INV + N2;
+const FD_E: usize = FD_SEL + FD_PAIRS;
+const FD_EB: usize = FD_E + 1;
+const FD_G: usize = FD_EB + FD_SLACK_BITS;
+const FD_GB: usize = FD_G + 1;
+const FD_D: usize = FD_GB + FD_SLACK_BITS;
+const FD_DB: usize = FD_D + 2;
+const FD_HB: usize = FD_DB + 32;
+
+// Release-slot partition weld (spec def:release, proof partition): BDIFF0/BDIFF1 encode
+// the slot step to the next release segment as bd0 + 2*bd1, and CNT_INV+m carries
+// the inverse of batch slot m's release count for the active-slot check.
+const BDIFF0: usize = FD_HB + FD_SLACK_BITS;
+const BDIFF1: usize = BDIFF0 + 1;
+const CNT_INV: usize = BDIFF1 + 1;
+pub const WIDTH: usize = CNT_INV + MAX_BATCHES;
 
 
 /// Witness for a single BRIDGE_LOCK (op 3) operation.
@@ -273,16 +295,17 @@ impl Default for BatchSummary {
     }
 }
 
-/// Full witness input to build a BridgeBlock24Air trace and its 320 public inputs.
+/// Full witness input to build a BridgeBlock24Air trace and its 324 public inputs.
 #[derive(Clone, Debug)]
 pub struct BridgeBlockWitness {
+    pub height: u64,
     pub reg_in: Word12,
     pub null_in: Word12,
     pub bd_in: Word12,
     pub ops: Vec<BridgeOpWitness>,
 }
 
-/// Decoded 320 public inputs of BridgeBlock24Air.
+/// Decoded 324 public inputs of BridgeBlock24Air.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgeBlockPIs {
     pub reg_in: Word12,
@@ -292,6 +315,8 @@ pub struct BridgeBlockPIs {
     pub null_out: Word12,
     pub bd_out: Word12,
     pub batches: [BatchSummary; MAX_BATCHES],
+    pub network: [F; 2],
+    pub height: [F; 2],
 }
 
 impl BridgeBlockPIs {
@@ -312,6 +337,8 @@ impl BridgeBlockPIs {
             v.extend_from_slice(&b.digest);
             v.push(F::new(b.count));
         }
+        v.extend_from_slice(&self.network);
+        v.extend_from_slice(&self.height);
         debug_assert_eq!(v.len(), NUM_PIS);
         v
     }
@@ -350,7 +377,40 @@ fn fill_bits(dst: &mut [F], base: usize, val: u32, nbits: usize) {
     }
 }
 
-/// Builds the fixed 2048 x WIDTH trace and 320 public inputs for 0..=32 bridge ops.
+#[cfg(feature = "test-fixtures")]
+thread_local! {
+    static FORGE_RELEASE_SLOTS: core::cell::RefCell<Option<Vec<u32>>> =
+        const { core::cell::RefCell::new(None) };
+}
+/// Overrides the recorded batch slot of the release at segment index `seg`; returns the previous value.
+#[cfg(feature = "test-fixtures")]
+pub fn set_forge_release_slots_for_test(s: Option<Vec<u32>>) -> Option<Vec<u32>> {
+    FORGE_RELEASE_SLOTS.with(|c| c.replace(s))
+}
+#[cfg(feature = "test-fixtures")]
+fn forging_release_slots() -> bool {
+    FORGE_RELEASE_SLOTS.with(|c| c.borrow().is_some())
+}
+#[cfg(not(feature = "test-fixtures"))]
+fn forging_release_slots() -> bool {
+    false
+}
+/// The recorded batch slot of the release at segment `seg` (honest witness or forged override).
+#[cfg(feature = "test-fixtures")]
+fn release_slot(seg: usize, rel: &BridgeReleaseWitness) -> u32 {
+    FORGE_RELEASE_SLOTS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|v| v.get(seg).copied())
+            .unwrap_or(rel.batch_slot as u32)
+    })
+}
+#[cfg(not(feature = "test-fixtures"))]
+fn release_slot(_seg: usize, rel: &BridgeReleaseWitness) -> u32 {
+    rel.batch_slot as u32
+}
+
+/// Builds the fixed 2048 x WIDTH trace and 324 public inputs for 0..=32 bridge ops.
 pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMatrix<F>, BridgeBlockPIs) {
     assert!(
         w.ops.len() <= MAX_OPS,
@@ -359,10 +419,11 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
     );
 
     let mut batches: [BatchSummary; MAX_BATCHES] = core::array::from_fn(|_| BatchSummary::default());
-    for op in &w.ops {
+    for (seg, op) in w.ops.iter().enumerate() {
         if let BridgeOpWitness::Release(rel) = op {
-            assert!(rel.batch_slot < MAX_BATCHES, "batch_slot {} out of range", rel.batch_slot);
-            let bs = &mut batches[rel.batch_slot];
+            let slot = release_slot(seg, rel) as usize;
+            assert!(slot < MAX_BATCHES, "batch slot {} out of range", slot);
+            let bs = &mut batches[slot];
             let cid = crate::bridge_register::chain_id_12(c, &rel.param_words);
             if !bs.active {
                 bs.active = true;
@@ -374,12 +435,21 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             bs.count += 1;
         }
     }
+    let domain = crate::signing_domain::trace_signing_domain();
     for bs in &mut batches {
-        let mut init = ZERO12;
-        init[0] = F::new(DOM_BURN_BATCH);
-        init[1] = F::new(bs.count);
-        bs.digest = init;
+        bs.digest = batch_seed(bs.count, domain);
     }
+    let cnt_inv: [F; MAX_BATCHES] = core::array::from_fn(|m| {
+        if batches[m].active {
+            assert!(
+                batches[m].count >= 1,
+                "an occupied batch slot must carry at least one release (#release-batch-atomicity)"
+            );
+            F::new(batches[m].count).inverse()
+        } else {
+            F::zero()
+        }
+    });
 
     let mut cur_reg = w.reg_in;
     let mut cur_null = w.null_in;
@@ -449,6 +519,7 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         let mut mb_h2_sibs = zero_sibs.clone();
         let mut mb_h2_bits = zero_bits.clone();
 
+        let mut bd_val = 0u32;
         match op_opt {
             None => {
                 s_nop = true;
@@ -539,7 +610,24 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             }
             Some(BridgeOpWitness::Release(rel)) => {
                 s_rel = true;
-                bsel[rel.batch_slot] = true;
+                let rel_slot = release_slot(seg, rel);
+                bsel[rel_slot as usize] = true;
+                bd_val = match w.ops.get(seg + 1) {
+                    Some(BridgeOpWitness::Release(next)) => {
+                        let next_slot = release_slot(seg + 1, next);
+                        if next_slot >= rel_slot {
+                            next_slot - rel_slot
+                        } else {
+                            assert!(
+                                forging_release_slots(),
+                                "release batch slots must be non-decreasing across the block \
+                                 (contiguous in-order batch partition)"
+                            );
+                            0
+                        }
+                    }
+                    _ => 0,
+                };
                 txi = rel.tx_index;
                 slot_lo = rel.coin_slot & 0xFFFF;
                 slot_hi = (rel.coin_slot >> 16) & 0xFFFF;
@@ -645,6 +733,8 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         let mut bw_cc = 0u32;
         let cap_limbs = u64_to_u16_limbs::<2>(MAX_RELEASE_AMOUNT);
 
+        let inverse_limb = chain_id.iter().position(|limb| *limb != F::zero())
+            .map(|i| (i, chain_id[i].inverse()));
         for r in 0..SEG_ROWS {
             let row_idx = seg * SEG_ROWS + r;
             let base = row_idx * WIDTH;
@@ -658,6 +748,11 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             row[S_NOP] = F::from_bool(s_nop);
             for m in 0..MAX_BATCHES {
                 row[BSEL + m] = F::from_bool(bsel[m]);
+            }
+            row[CNT_INV..CNT_INV + MAX_BATCHES].copy_from_slice(&cnt_inv);
+            if r == SEG_ROWS - 1 && s_rel {
+                row[BDIFF0] = F::from_bool(bd_val & 1 == 1);
+                row[BDIFF1] = F::from_bool((bd_val >> 1) & 1 == 1);
             }
 
             row[REG_IN..REG_IN + N2].copy_from_slice(&cur_reg);
@@ -689,6 +784,9 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
             }
 
             row[CHAIN_ID..CHAIN_ID + N2].copy_from_slice(&chain_id);
+            if let Some((i, inverse)) = inverse_limb {
+                row[CHAIN_ID_INV + i] = inverse;
+            }
             row[ANCHOR..ANCHOR + N2].copy_from_slice(&anchor);
             row[REG_NEXT_VAL..REG_NEXT_VAL + N2].copy_from_slice(&reg_next_val);
             row[LOW_KEY..LOW_KEY + N2].copy_from_slice(&low_key);
@@ -1104,6 +1202,9 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         debug_assert_eq!(batches[m].count, cur_bcnt[m]);
     }
 
+    fill_fork_domain(&mut values, w.height);
+
+    let domain = crate::signing_domain::trace_signing_domain();
     let pis = BridgeBlockPIs {
         reg_in: w.reg_in,
         null_in: w.null_in,
@@ -1112,9 +1213,61 @@ pub fn build_trace_and_pis(c: &Consts24, w: &BridgeBlockWitness) -> (RowMajorMat
         null_out: cur_null,
         bd_out: cur_bd,
         batches,
+        network: [F::new(domain[0]), F::new(domain[1])],
+        height: [
+            F::new((w.height & 0xFFFF) as u32),
+            F::new(((w.height >> 16) & 0xFFFF) as u32),
+        ],
     };
 
     (RowMajorMatrix::new(values, WIDTH), pis)
+}
+
+fn fill_fork_domain(v: &mut [F], block_height: u64) {
+    use crate::air::fork_domain_model::SCHEDULE_HEIGHT_MAX;
+    let dom = crate::signing_domain::trace_signing_domain();
+    let net = dom[0] | (dom[1] << 16);
+    let table = fork_pair_table();
+    debug_assert_eq!(table.len(), FD_PAIRS, "the column count and the pair table disagree");
+    assert!(
+        block_height < SCHEDULE_HEIGHT_MAX,
+        "block height {block_height} is outside this fragment's declared domain (2^{FD_SLACK_BITS})"
+    );
+    let sel = table
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.0 == net && p.1 <= block_height)
+        .max_by_key(|(_, p)| p.1)
+        .map(|(i, _)| i)
+        .unwrap_or_else(|| panic!("no schedule entry for network {net} at height {block_height}"));
+    let (_, h_sel, f_sel, next) = table[sel];
+    let e = block_height - h_sel;
+    let g = next.map(|nh| nh - 1 - block_height).unwrap_or(0);
+    let d = [f_sel & 0xFFFF, f_sel >> 16];
+
+    for row in 0..TOTAL_ROWS {
+        let b = row * WIDTH;
+        for i in 0..FD_PAIRS {
+            v[b + FD_SEL + i] = F::from_bool(i == sel);
+        }
+        v[b + FD_E] = F::new(e as u32);
+        for k in 0..FD_SLACK_BITS {
+            v[b + FD_EB + k] = F::from_bool((e >> k) & 1 == 1);
+        }
+        v[b + FD_G] = F::new(g as u32);
+        for k in 0..FD_SLACK_BITS {
+            v[b + FD_GB + k] = F::from_bool((g >> k) & 1 == 1);
+        }
+        for lane in 0..2 {
+            v[b + FD_D + lane] = F::new(d[lane]);
+            for k in 0..16 {
+                v[b + FD_DB + 16 * lane + k] = F::from_bool((d[lane] >> k) & 1 == 1);
+            }
+        }
+        for k in 0..FD_SLACK_BITS {
+            v[b + FD_HB + k] = F::from_bool((block_height >> k) & 1 == 1);
+        }
+    }
 }
 
 
@@ -1186,6 +1339,12 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
             .assert_zero(r63.clone() * s_nop.clone() * (one.clone() - n(S_NOP)));
 
         let s_active = one.clone() - s_nop.clone();
+        // Every active chain has a nonzero limb. NOP padding has a zero chain word.
+        let mut chain_dot = AB::Expr::zero();
+        for i in 0..N2 {
+            chain_dot += l(CHAIN_ID + i) * l(CHAIN_ID_INV + i);
+        }
+        builder.assert_eq(chain_dot, s_active.clone());
         let cmp_en = s_reg.clone() + s_rel.clone();
         let bal_en = s_lock.clone() + s_rel.clone();
 
@@ -1201,6 +1360,26 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
             bsel_sum += bm;
         }
         builder.assert_eq(bsel_sum, s_rel.clone());
+
+        // Batch slots partition the release section contiguously and in order: a
+        // release's slot is never lower than the previous release's. On the last row
+        // of each release segment BDIFF0/BDIFF1 encode the slot step to the next
+        // release segment as bd0 + 2*bd1, so a decrease leaves a negative field
+        // element no boolean pair can sum to (degree 3).
+        builder.assert_zero(l(BDIFF0) * (l(BDIFF0) - one.clone()));
+        builder.assert_zero(l(BDIFF1) * (l(BDIFF1) - one.clone()));
+        let mut slot_l = AB::Expr::zero();
+        let mut slot_n = AB::Expr::zero();
+        for m in 0..MAX_BATCHES {
+            let tag = AB::Expr::from(F::new((m + 1) as u32));
+            slot_l += tag.clone() * l(BSEL + m);
+            slot_n += tag * n(BSEL + m);
+        }
+        builder.when_transition().assert_zero(
+            s_rel.clone()
+                * n(S_REL)
+                * (slot_n - slot_l - l(BDIFF0) - AB::Expr::from(F::new(2)) * l(BDIFF1)),
+        );
 
         for col in S_LOCK..P_TMP1 {
             builder.when_transition().assert_zero(in_seg.clone() * (n(col) - l(col)));
@@ -1226,6 +1405,7 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         for m in 0..MAX_BATCHES {
             let off = pi_batch_off(m);
             let bm = l(BSEL + m);
+            let active_pi = pi[off + BATCH_OFF_ACTIVE].clone();
             let cnt_pi = pi[off + BATCH_OFF_COUNT].clone();
 
             builder.when_first_row().assert_zero(l(BCNT + m));
@@ -1233,14 +1413,21 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
                 .when_transition()
                 .assert_zero(r63.clone() * (n(BCNT + m) - l(BCNT + m) - bm.clone()));
             builder.when_last_row().assert_eq(l(BCNT + m) + bm.clone(), cnt_pi.clone());
+            // An occupied slot carries at least one release: active * (1 - count * inv)
+            // vanishes only when count >= 1 against the inverse column (degree 3).
+            builder
+                .when_last_row()
+                .assert_zero(active_pi * (one.clone() - cnt_pi.clone() * l(CNT_INV + m)));
 
             for i in 0..N2 {
-                let init_i = if i == 0 {
-                    AB::Expr::from(F::new(DOM_BURN_BATCH))
-                } else if i == 1 {
-                    cnt_pi.clone()
-                } else {
-                    zero.clone()
+                let init_i = match i {
+                    0 => AB::Expr::from(F::new(DOM_BURN_BATCH)),
+                    1 => cnt_pi.clone(),
+                    2 => pi[PI_NETWORK].clone(),
+                    3 => pi[PI_NETWORK + 1].clone(),
+                    4 => l(FD_D),
+                    5 => l(FD_D + 1),
+                    _ => zero.clone(),
                 };
                 builder.when_first_row().assert_eq(l(BACC + m * N2 + i), init_i);
                 let bacc_i = l(BACC + m * N2 + i);
@@ -1873,7 +2060,7 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         let cap_limbs = u64_to_u16_limbs::<2>(MAX_RELEASE_AMOUNT);
         let cap_l = r36.clone() * AB::Expr::from(F::new(cap_limbs[0]))
             + r37.clone() * AB::Expr::from(F::new(cap_limbs[1]));
-        let not_cap_rows = one - r36.clone() - r37.clone();
+        let not_cap_rows = one.clone() - r36.clone() - r37.clone();
         builder.assert_zero(r36.clone() * bw_cc_in.clone());
         builder.assert_zero(r37 * bw_cc_out.clone());
         builder.assert_zero(not_cap_rows.clone() * bw_cc_in.clone());
@@ -1884,5 +2071,66 @@ impl<AB: AirBuilderWithPublicValues<F = F>> Air<AB> for BridgeBlock24Air {
         builder.assert_zero(
             in_bw * (s_rel.clone() * ml_v + sl_v + bw_cc_in - bw_cc_out * p16) - s_rel * cap_l,
         );
+
+        {
+            let table = fork_pair_table();
+            let recon = |b: &mut AB, base: usize, nbits: usize| -> AB::Expr {
+                let mut acc = AB::Expr::zero();
+                for k in 0..nbits {
+                    let bit = l(base + k);
+                    b.assert_zero(bit.clone() * (bit.clone() - one.clone()));
+                    acc += bit * AB::Expr::from_canonical_u32(1 << k);
+                }
+                acc
+            };
+            let mut onehot = AB::Expr::zero();
+            for i in 0..FD_PAIRS {
+                let sel = l(FD_SEL + i);
+                builder.assert_zero(sel.clone() * (sel.clone() - one.clone()));
+                onehot += sel;
+            }
+            builder.assert_zero(onehot - one.clone());
+
+            let e = recon(builder, FD_EB, FD_SLACK_BITS);
+            builder.assert_zero(e - l(FD_E));
+            let g = recon(builder, FD_GB, FD_SLACK_BITS);
+            builder.assert_zero(g - l(FD_G));
+            for lane in 0..2 {
+                let d = recon(builder, FD_DB + 16 * lane, 16);
+                builder.assert_zero(d - l(FD_D + lane));
+            }
+            let hb = recon(builder, FD_HB, FD_SLACK_BITS);
+            builder.assert_zero(
+                hb.clone()
+                    - pi[PI_HEIGHT].clone()
+                    - pi[PI_HEIGHT + 1].clone() * AB::Expr::from_canonical_u32(1 << 16),
+            );
+
+            for (i, &(net, h_i, f_i, next)) in table.iter().enumerate() {
+                let sel = l(FD_SEL + i);
+                builder.assert_zero(
+                    sel.clone() * (hb.clone() - AB::Expr::from_canonical_u64(h_i) - l(FD_E)),
+                );
+                if let Some(nh) = next {
+                    builder.assert_zero(
+                        sel.clone()
+                            * (AB::Expr::from_canonical_u64(nh) - one.clone() - hb.clone() - l(FD_G)),
+                    );
+                }
+                let _ = (net, f_i);
+            }
+            for lane in 0..2 {
+                let shift = 16 * lane;
+                let mut d_sum = AB::Expr::zero();
+                let mut n_sum = AB::Expr::zero();
+                for (i, &(net, _, f_i, _)) in table.iter().enumerate() {
+                    let sel = l(FD_SEL + i);
+                    d_sum += sel.clone() * AB::Expr::from_canonical_u32((f_i >> shift) & 0xFFFF);
+                    n_sum += sel * AB::Expr::from_canonical_u32((net >> shift) & 0xFFFF);
+                }
+                builder.assert_zero(l(FD_D + lane) - d_sum);
+                builder.assert_zero(pi[PI_NETWORK + lane].clone() - n_sum);
+            }
+        }
     }
 }

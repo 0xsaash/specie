@@ -37,11 +37,7 @@ impl Sm {
 
 fn mk_burns(r: &mut Sm, n: usize) -> Vec<BatchBurnWitness> {
     (0..n)
-        .map(|i| BatchBurnWitness {
-            gross_amount: 21_249 + (i as u64) * 10_000,
-            dest_owner: r.word(),
-            burn_id: r.word(),
-        })
+        .map(|i| BatchBurnWitness::new(21_249 + (i as u64) * 10_000, r.word(), r.word()))
         .collect()
 }
 
@@ -101,6 +97,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             &anchor,
             &chain_id,
             &items,
+            specie_prover::signing_domain::trace_signing_domain(),
             &vk_bytes,
             &proof,
         )
@@ -121,7 +118,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             wrong_vk[0] += F::one();
             assert_eq!(
                 verify_batch_burn_wrap(
-                    &c, &data.common, &wrong_vk, &burn_contract, &anchor, &chain_id, &items, &vk_bytes, &proof
+                    &c, &data.common, &wrong_vk, &burn_contract, &anchor, &chain_id, &items, specie_prover::signing_domain::trace_signing_domain(), &vk_bytes, &proof
                 ),
                 Err(WrapReleaseError::BadProofOrVk)
             );
@@ -129,7 +126,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             wrong_anchor[0] += F::one();
             assert_eq!(
                 verify_batch_burn_wrap(
-                    &c, &data.common, &vk_commit, &burn_contract, &wrong_anchor, &chain_id, &items, &vk_bytes, &proof
+                    &c, &data.common, &vk_commit, &burn_contract, &wrong_anchor, &chain_id, &items, specie_prover::signing_domain::trace_signing_domain(), &vk_bytes, &proof
                 ),
                 Err(WrapReleaseError::PiUnbound)
             );
@@ -137,7 +134,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             wrong_bc[0] += F::one();
             assert_eq!(
                 verify_batch_burn_wrap(
-                    &c, &data.common, &vk_commit, &wrong_bc, &anchor, &chain_id, &items, &vk_bytes, &proof
+                    &c, &data.common, &vk_commit, &wrong_bc, &anchor, &chain_id, &items, specie_prover::signing_domain::trace_signing_domain(), &vk_bytes, &proof
                 ),
                 Err(WrapReleaseError::PiUnbound)
             );
@@ -145,7 +142,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             swapped.swap(0, 1);
             assert_eq!(
                 verify_batch_burn_wrap(
-                    &c, &data.common, &vk_commit, &burn_contract, &anchor, &chain_id, &swapped, &vk_bytes, &proof
+                    &c, &data.common, &vk_commit, &burn_contract, &anchor, &chain_id, &swapped, specie_prover::signing_domain::trace_signing_domain(), &vk_bytes, &proof
                 ),
                 Err(WrapReleaseError::PiUnbound)
             );
@@ -153,7 +150,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             bumped[0].gross_amount += 1;
             assert_eq!(
                 verify_batch_burn_wrap(
-                    &c, &data.common, &vk_commit, &burn_contract, &anchor, &chain_id, &bumped, &vk_bytes, &proof
+                    &c, &data.common, &vk_commit, &burn_contract, &anchor, &chain_id, &bumped, specie_prover::signing_domain::trace_signing_domain(), &vk_bytes, &proof
                 ),
                 Err(WrapReleaseError::PiUnbound)
             );
@@ -172,7 +169,7 @@ fn batch_burn_wrap_1_4_32_and_soundness() {
             );
             assert_eq!(
                 verify_batch_burn_wrap(
-                    &c, &data.common, &vk_commit, &burn_contract, &anchor, &chain_id, &items, &vk_bytes, &forged_proof
+                    &c, &data.common, &vk_commit, &burn_contract, &anchor, &chain_id, &items, specie_prover::signing_domain::trace_signing_domain(), &vk_bytes, &forged_proof
                 ),
                 Err(WrapReleaseError::PiUnbound),
                 "D_release pin must reject forged preprocessed table"

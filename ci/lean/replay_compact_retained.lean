@@ -113,9 +113,9 @@ def main (args : List String) : IO Unit := do
   let sourceInputs := fun n => rowInputs true wideSource (get fixed) (fun j => pi[j]!) n
   for i in [:256] do
     let n : Fin 256 := ⟨i % 256, Nat.mod_lt _ (by decide)⟩
-    unless checkRange (sourceInputs n) 2638 2640 do
+    unless checkRange (sourceInputs n) 2640 2640 do
       throw <| IO.userError s!"signature source rejected on row {i}"
-  unless checkRange (rowInputs false (get bad) (get fixed) (fun j => pi[j]!) 0) 2638 2640 do
+  unless checkRange (rowInputs false (get bad) (get fixed) (fun j => pi[j]!) 0) 2640 2640 do
     throw <| IO.userError "signature checks read the poisoned block selector"
   for base in [54, 78] do
     for limb in [:12] do
@@ -123,69 +123,69 @@ def main (args : List String) : IO Unit := do
       if checkRetained (rowInputs false (get compact) (get fixed) (fun j => changed[j]!) 255) then
         throw <| IO.userError s!"changed digest limb {base + limb} accepted"
   let atSlot := fun e slot => nodeValue e (Specie.Block.CompactRetainedProgram.root slot)
-  for (base, step, row, slot) in [(54,4,148,5233), (78,7,127,4451)] do
+  for (base, step, row, slot) in [(54,4,148,5235), (78,7,127,4453)] do
     for limb in [:12] do
       let changed := pi.modify (base + limb) (· + 1)
       let e := rowInputs false (get compact) (get fixed) (fun j => changed[j]!) row
       if atSlot e (slot + step*limb) == 0 then
         throw <| IO.userError s!"signature bind accepted changed public limb {base + limb}"
-  for (row, value, slot) in [(0,2,3942), (1,0,3943)] do
+  for (row, value, slot) in [(0,2,3944), (1,0,3945)] do
     let changed := compact.modify row (fun r => r.set! (3759+1802) value)
     let e := rowInputs false (get changed) (get fixed) (fun j => pi[j]!) 0
-    if checkRange e 2638 2640 then throw <| IO.userError s!"signature checks accepted changed flag on row {row}"
-    unless checkRange e 0 2638 do throw <| IO.userError s!"block checks read changed signature flag on row {row}"
+    if checkRange e 2640 2640 then throw <| IO.userError s!"signature checks accepted changed flag on row {row}"
+    unless checkRange e 0 2640 do throw <| IO.userError s!"block checks read changed signature flag on row {row}"
     if atSlot e slot == 0 then throw <| IO.userError s!"changed real-group flag accepted by slot {slot}"
   let checkSlot := fun (atRow changedRow : Fin 256) col slot (edit : K → K) => do
     let changed := compact.modify changedRow.val (fun cells => cells.modify col edit)
     let e := rowInputs false (get changed) (get fixed) (fun j => pi[j]!) atRow
     if atSlot e slot == 0 then throw <| IO.userError s!"signature slot {slot} accepted changed column {col}"
   for i in [:12] do
-    checkSlot 0 0 (4892+i) (4445+7*i) (· + 1)
+    checkSlot 0 0 (4892+i) (4447+7*i) (· + 1)
     for word in List.finRange 16 do
-      checkSlot ⟨8*word.val+7,by omega⟩ ⟨8*word.val+8,by omega⟩ (4892+i) (4446+7*i) (· + 1)
-      checkSlot ⟨8*word.val+6,by omega⟩ ⟨8*word.val+7,by omega⟩ (4892+i) (4447+7*i) (· + 1)
+      checkSlot ⟨8*word.val+7,by omega⟩ ⟨8*word.val+8,by omega⟩ (4892+i) (4448+7*i) (· + 1)
+      checkSlot ⟨8*word.val+6,by omega⟩ ⟨8*word.val+7,by omega⟩ (4892+i) (4449+7*i) (· + 1)
   for word in List.finRange 16 do
     let start : Fin 256 := ⟨8*word.val,by omega⟩
     let last : Fin 256 := ⟨8*word.val+7,by omega⟩
-    checkSlot start start 4889 4440 (· + 1)
-    checkSlot last last 4890 4009 (· + 1)
-    checkSlot ⟨8*word.val+6,by omega⟩ last 4889 4441 (· + 1)
-  checkSlot 0 0 4891 4442 (· + 1)
+    checkSlot start start 4889 4442 (· + 1)
+    checkSlot last last 4890 4011 (· + 1)
+    checkSlot ⟨8*word.val+6,by omega⟩ last 4889 4443 (· + 1)
+  checkSlot 0 0 4891 4444 (· + 1)
   for r in List.finRange 5 do
-    checkSlot ⟨127+r.val,by omega⟩ ⟨128+r.val,by omega⟩ 4891 4443 (· + 1)
-  checkSlot 132 132 4891 4444 (· + 1)
+    checkSlot ⟨127+r.val,by omega⟩ ⟨128+r.val,by omega⟩ 4891 4445 (· + 1)
+  checkSlot 132 132 4891 4446 (· + 1)
   for i in [:12] do
-    checkSlot 0 0 (4662+i) (3951+5*i) (· + 1)
-    checkSlot 132 133 (4662+i) (3952+5*i) (· + 1)
-    checkSlot 133 134 (4662+i) (3953+5*i) (· + 1)
+    checkSlot 0 0 (4662+i) (3953+5*i) (· + 1)
+    checkSlot 132 133 (4662+i) (3954+5*i) (· + 1)
+    checkSlot 133 134 (4662+i) (3955+5*i) (· + 1)
   for i in [:5] do
-    checkSlot 0 1 (4442+i) (3944+i) (· + 1)
-    checkSlot 131 132 (4442+i) (3944+i) (· + 1)
+    checkSlot 0 1 (4442+i) (3946+i) (· + 1)
+    checkSlot 131 132 (4442+i) (3946+i) (· + 1)
   for i in [:12] do
-    checkSlot 0 1 (4430+i) (3949+5*i) (· + 1)
-    checkSlot 131 132 (4430+i) (3950+5*i) (· + 1)
-  checkSlot 0 0 4416 3283 (fun _ => 2)
-  checkSlot 0 0 4417 3284 (fun _ => 2)
+    checkSlot 0 1 (4430+i) (3951+5*i) (· + 1)
+    checkSlot 131 132 (4430+i) (3952+5*i) (· + 1)
+  checkSlot 0 0 4416 3285 (fun _ => 2)
+  checkSlot 0 0 4417 3286 (fun _ => 2)
   for d in List.finRange 4 do
     let some r := (List.finRange 133).find? (fun i => digits i == d)
       | throw <| IO.userError s!"fixture does not exercise WOTS digit {d.val}"
     let n : Fin 256 := ⟨r.val,by omega⟩
     for i in [:12] do
-      checkSlot n n (4418+i) (3285+i) (· + 1)
-  checkSlot 133 133 5586 4529 (fun _ => 2)
-  checkSlot 133 133 5587 4996 (· + 1)
-  checkSlot 133 134 5587 4997 (· + 1)
-  checkSlot 148 148 5588 5229 (· + 1)
+      checkSlot n n (4418+i) (3287+i) (· + 1)
+  checkSlot 133 133 5586 4531 (fun _ => 2)
+  checkSlot 133 133 5587 4998 (· + 1)
+  checkSlot 133 134 5587 4999 (· + 1)
+  checkSlot 148 148 5588 5231 (· + 1)
   for i in [:12] do
-    checkSlot 133 133 (5593+i) (4530+2*i) (· + 1)
-    checkSlot 133 133 (5605+i) (4531+2*i) (· + 1)
+    checkSlot 133 133 (5593+i) (4532+2*i) (· + 1)
+    checkSlot 133 133 (5605+i) (4533+2*i) (· + 1)
   for i in [:4] do
-    checkSlot 133 134 (5589+i) (5010+i) (· + 1)
+    checkSlot 133 134 (5589+i) (5012+i) (· + 1)
   for i in [:12] do
-    checkSlot 132 133 (5562+i) (4984+i) (· + 1)
+    checkSlot 132 133 (5562+i) (4986+i) (· + 1)
     for level in List.finRange 15 do
-      checkSlot ⟨133+level,by omega⟩ ⟨134+level,by omega⟩ (5562+i) (4998+i) (· + 1)
-  for (base,slot,row) in ([(1372,4225,127), (2300,5014,148)] : List (Nat × Nat × Fin 256)) do
+      checkSlot ⟨133+level,by omega⟩ ⟨134+level,by omega⟩ (5562+i) (5000+i) (· + 1)
+  for (base,slot,row) in ([(1372,4227,127), (2300,5016,148)] : List (Nat × Nat × Fin 256)) do
     for offset in [0,96,118,191,202,214] do
       let col := 3759 + base + offset
       let changed := compact.modify row.val (fun cells => cells.modify col (· + 1))

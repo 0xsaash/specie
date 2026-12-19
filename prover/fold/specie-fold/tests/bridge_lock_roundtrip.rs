@@ -38,7 +38,7 @@ fn bridge_register_then_lock_stateful_roundtrip_dev_fri() {
     let probe_bid: Word12 = core::array::from_fn(|i| F::new(0x200 + i as u32));
     let (probe_bundle, _) = make_batch_burn_bundle(
         probe_cid, ZERO12, ZERO12,
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: ZERO12, burn_id: probe_bid }]);
+        &[BatchBurnWitness::new(1, ZERO12, probe_bid )]);
     let vk_commit = wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe_bundle).0);
 
     let params = RegParams {
@@ -125,7 +125,9 @@ fn bridge_register_then_lock_stateful_roundtrip_dev_fri() {
     let nf = specie_prover::bridge_verify::expected_nf(&c, &chain_id, &burn_id);
     let (batch_bundle, _) = make_batch_burn_bundle(
         chain_id, params.anchor_genesis, params.burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id }]);
+        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: specie_prover::signing_domain::trace_signing_domain(),
+        }]);
     let (burn_d, burn_p) = wrap_real_batch_burn_cached(&batch_bundle);
     let pw: Vec<Word12> = params.param_words();
     let witness = specie_fold::ReleaseWitness {
@@ -166,7 +168,9 @@ fn bridge_register_then_lock_stateful_roundtrip_dev_fri() {
 
     let (bad_bundle, _) = make_batch_burn_bundle(
         chain_id, params.anchor_genesis, params.burn_contract,
-        &[BatchBurnWitness { gross_amount: gross + 1, dest_owner: dest, burn_id }]);
+        &[BatchBurnWitness { gross_amount: gross + 1, dest_owner: dest, burn_id,
+            domain: specie_prover::signing_domain::trace_signing_domain(),
+        }]);
     let (bad_burn_d, bad_burn_p) = wrap_real_batch_burn_cached(&bad_bundle);
     let bad_witness = specie_fold::ReleaseWitness {
         burn_vo: bad_burn_d.verifier_only.clone(), burn_proof: bad_burn_p, param_words: core::array::from_fn(|i| pw[i]),
@@ -210,7 +214,7 @@ fn bridge_register_then_lock_stateful_roundtrip_dev_fri() {
     let unbacked_nf = specie_prover::bridge_verify::expected_nf(&c, &chain_id, &unbacked_bid);
     let (ub_bundle, _) = make_batch_burn_bundle(
         chain_id, params.anchor_genesis, params.burn_contract,
-        &[BatchBurnWitness { gross_amount: unbacked_gross, dest_owner: unbacked_dest, burn_id: unbacked_bid }]);
+        &[BatchBurnWitness::new(unbacked_gross, unbacked_dest, unbacked_bid )]);
     let (ub_d, ub_p) = wrap_real_batch_burn_cached(&ub_bundle);
     let ub_w = specie_fold::ReleaseWitness {
         burn_vo: ub_d.verifier_only.clone(), burn_proof: ub_p, param_words: core::array::from_fn(|i| pw[i]),
@@ -222,7 +226,7 @@ fn bridge_register_then_lock_stateful_roundtrip_dev_fri() {
     };
     assert_eq!(
         specie_fold::screen::accept_batch_release_self_cert(
-            &c, &specie_fold::pipeline::canonical_batch_burn_common(), unbacked_h,
+            &c, &specie_fold::pipeline::canonical_batch_burn_common(), specie_prover::signing_domain::Network::Regtest, unbacked_h,
             &[unbacked_rel], &ub_w, &params.anchor_genesis),
         specie_fold::screen::ReleaseScreenVerdict::Foldable,
         "the unbacked release's OWN proof must screen Foldable — otherwise the reserve check is never reached          and this negative would pass on the π-binding instead"

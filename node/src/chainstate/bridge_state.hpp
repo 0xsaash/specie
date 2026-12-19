@@ -130,7 +130,8 @@ public:
                         const FeeBurnedFn& fee_burned_for,
                         uint64_t height,
                         specie::consensus::fold::ReleaseVerifier* verifier = nullptr,
-                        bool require_verify = false);
+                        bool require_verify = false,
+                        uint32_t network_id = 3u);
 
   // Builds the canonical burn: inputs minus outputs, realized fee and security fee, floored at 0.
   static FeeBurnedFn BurnedFeeAt(uint64_t base_fee, uint64_t height) {

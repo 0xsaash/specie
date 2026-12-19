@@ -290,10 +290,23 @@ const RELC: usize = RELBASE + 134;
 const RELNC: usize = RELBASE + 149;
 const RELEND: usize = RELBASE + 150;
 
-const _: () = assert!(
-    (2 * crate::state_machine::SEC_FEE_BPS[0] * crate::state_machine::FLOOR) / 10_000 >= crate::state_machine::F_FEE,
-    "ad-valorem release fee at FLOOR must clear F_FEE from genesis"
-);
+const _: () = {
+    let bps = crate::state_machine::SEC_FEE_BPS;
+    let mut i = 0usize;
+    while i < bps.len() {
+        assert!(
+            (2 * bps[i] * crate::state_machine::FLOOR) / 10_000 >= crate::state_machine::F_FEE,
+            "ad-valorem release fee at FLOOR must clear F_FEE across every SEC_FEE_BPS era"
+        );
+        if i > 0 {
+            assert!(
+                bps[i] >= bps[i - 1],
+                "SEC_FEE_BPS schedule must be non-decreasing across eras"
+            );
+        }
+        i += 1;
+    }
+};
 
 // A literal so dependent crates never evaluate the deep `const` column chain, which exceeds
 // rustc's default const-eval depth.
@@ -1276,7 +1289,7 @@ pub fn forge_fork_pairs_for_test(v: Vec<(u32, u64, u32, Option<u64>)>) -> ForgeF
     ForgeForkPairsGuard { prior: set_forge_fork_pairs_for_test(Some(v)), _serial: serial }
 }
 
-fn fork_pair_table() -> Vec<(u32, u64, u32, Option<u64>)> {
+pub(crate) fn fork_pair_table() -> Vec<(u32, u64, u32, Option<u64>)> {
     #[cfg(feature = "test-fixtures")]
     if let Some(v) = FORGE_FORK_PAIRS.read().unwrap_or_else(|p| p.into_inner()).as_ref() {
         let v = v.clone();
@@ -1563,6 +1576,17 @@ fn forge_lock_fold_words() -> Option<[Word12; 3]> { None }
 fn escape_v1_register() -> bool { ESCAPE_V1_REGISTER.with(|c| c.get()) }
 #[cfg(not(feature = "test-fixtures"))]
 fn escape_v1_register() -> bool { false }
+#[cfg(feature = "test-fixtures")]
+thread_local! { static FORGE_TRUNCATED_LOCK: core::cell::Cell<bool> = const { core::cell::Cell::new(false) }; }
+/// Lets the builder construct a lock-tx run with no BridgeLock op (the exact-fill forgery the
+/// STXEW * SLKTX last-row gate targets, which has no native analog); returns the previous value.
+#[cfg(feature = "test-fixtures")]
+pub fn set_forge_truncated_lock_for_test(on: bool) -> bool { FORGE_TRUNCATED_LOCK.with(|c| c.replace(on)) }
+#[inline]
+#[cfg(feature = "test-fixtures")]
+fn forge_truncated_lock_for_test() -> bool { FORGE_TRUNCATED_LOCK.with(|c| c.get()) }
+#[cfg(not(feature = "test-fixtures"))]
+fn forge_truncated_lock_for_test() -> bool { false }
 
 thread_local! { static TRACE_BASE_FEE: core::cell::Cell<u64> = const { core::cell::Cell::new(BASE_FEE_GENESIS) }; }
 /// Set the header base fee the trace builder prices fees at; returns the previous value.
@@ -1615,9 +1639,21 @@ pub fn block_tx_dig_seeds(c: &Consts24, segs: &[Seg], txfe: &[(u64, u64)]) -> Ve
             let (fee, expiry) = txfe.get(tx_idx).copied().unwrap_or((u32::MAX as u64, u32::MAX as u64));
             let is_register = !escape_v1_register() && j < segs.len() && segs[j].op == Op::BridgeRegister;
             let seed = if is_lock {
-                let lk = lock_segs[lock_idx];
+                // A lock tx normally carries its BridgeLock op; a truncated lock-tx run (the
+                // exact-fill forgery the STXEW * SLKTX last-row gate targets) has none, and only
+                // the test seam may construct that shape.
+                let lk = if lock_idx < lock_segs.len() {
+                    Some(lock_segs[lock_idx])
+                } else if forge_truncated_lock_for_test() {
+                    None
+                } else {
+                    panic!("lock tx without a BridgeLock segment");
+                };
                 lock_idx += 1;
-                crate::digest_w24::seed_lock(c, &c_in, &c_out, fee, expiry, &lk.owner, &lk.salt, lk.amount, crate::signing_domain::trace_signing_domain())
+                match lk {
+                    Some(lk) => crate::digest_w24::seed_lock(c, &c_in, &c_out, fee, expiry, &lk.owner, &lk.salt, lk.amount, crate::signing_domain::trace_signing_domain()),
+                    None => crate::digest_w24::seed_lock(c, &c_in, &c_out, fee, expiry, &ZERO12, &ZERO12, 0, crate::signing_domain::trace_signing_domain()),
+                }
             } else if is_register {
                 crate::digest_w24::seed_register(c, &c_in, &c_out, fee, expiry, &segs[j].owner, crate::signing_domain::trace_signing_domain())
             } else {
@@ -3382,6 +3418,12 @@ impl BlockAir {
             * (stxe.clone() - out.clone() * (one.clone() - next[OUT].into()) - stxlock.clone() * (one.clone() - out.clone())));
         builder.when_transition().assert_zero((one.clone() - smlast.clone()) * stxe.clone());
         builder.when_last_row().assert_zero((one.clone() - smlast.clone()) * stxe.clone());
+        // Exact-fill backstop: with no padding tail the final row is a real segment
+        // row, and the Lean Terminal premise (discharged from ModPremises.hpad,
+        // which also carries the lock term and the v2 message binding) does not
+        // apply, so a lock or register transaction must not end on the last row.
+        builder.when_last_row().assert_zero(stxe.clone() * l(SLKTX));
+        builder.when_last_row().assert_zero(stxe.clone() * l(SRGTX));
 
         let prevout = l(PREVOUT); let hasnext = l(HASNEXT); let ocm0 = l(OCM0); let sflr = l(SFLRW);
         builder.when_first_row().assert_zero(prevout.clone());
@@ -4468,6 +4510,7 @@ pub fn sample_cache_pristine_for_test() -> bool {
         && FORGE_LOCK_WORD_DELTA.with(|c| c.get() == 0)
         && FORGE_LOCK_FOLD_WORDS.with(|c| c.get().is_none())
         && ESCAPE_V1_REGISTER.with(|c| !c.get())
+        && FORGE_TRUNCATED_LOCK.with(|c| !c.get())
         && !crate::digest_w24::forge_ignore_caps()
         && TRACE_SLOTS.with(|c| c.borrow().is_none())
         && trace_parent_triple() == (BASE_FEE_GENESIS, 0, 0)

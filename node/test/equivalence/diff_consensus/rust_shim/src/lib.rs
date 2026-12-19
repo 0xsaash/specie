@@ -325,6 +325,26 @@ pub unsafe extern "C" fn diff_rust_nullifier_replay(
     1
 }
 
+/// Reports rejection of the reserved chain id by register, lock and release.
+#[no_mangle]
+pub unsafe extern "C" fn diff_rust_zero_chain(
+    amount: u64, height: u64, nf48: *const u8, reg_root48: *mut u8, nul_root48: *mut u8,
+) -> u8 {
+    use specie_prover::registry_w24::RegistryError;
+    let c = Consts24::frozen();
+    let mut reg = Registry::seeded();
+    let mut nul = Nullifier::seeded();
+    let Some(nf) = word_from_raw(nf48) else { return 0 };
+    let register = reg.register(&ZERO12, &ZERO12) == Err(RegistryError::DuplicateRegistration);
+    let lock = reg.credit(&ZERO12, amount) == Err(RegistryError::NotRegistered);
+    let rel = Release12 { chain_id: ZERO12, amount, nf };
+    let release = apply_releases_12(&c, &mut reg, &mut nul, &[rel], height)
+        == Err(ReleaseError::NotRegistered);
+    word_to_out(&reg.root(&c), reg_root48);
+    word_to_out(&nul.root(&c), nul_root48);
+    u8::from(register) | (u8::from(lock) << 1) | (u8::from(release) << 2)
+}
+
 /// Registers + credits n_reg chains (48B cid || 8B credit), pre-inserts n_pre_nf (96B) nullifiers,
 /// runs `apply_releases_12` on n_rel (48B cid || 8B amount || 48B nf) at height, and returns:
 /// 0=Ok, 1=NotRegistered, 2=InactivePool, 3=ReserveUnderflow, 4=ReplayedNullifier, -1=bad input.

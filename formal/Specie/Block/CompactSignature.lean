@@ -31,7 +31,7 @@ def enabled : Side → Nat | .owner => 58 | .message => 53
 def bindCol : Side → Nat | .owner => 62 | .message => 54
 def digest : Side → Nat | .owner => 54 | .message => 78
 def slot (s : Side) (p : Phase) (i : Nat) :=
-  (match s with | .owner => 5230+4*i | .message => 4448+7*i) +
+  (match s with | .owner => 5232+4*i | .message => 4450+7*i) +
   (match p with | .seed => 0 | .advance => 1 | .hold => 2 | .bind => 3)
 
 private def l (j : Nat) : Pattern := .op (.main false (compactBase+j))
@@ -55,7 +55,7 @@ set_option maxRecDepth 16384 in
 private theorem positions (s : Side) (p : Phase) : ∀ i : Fin 12, (pattern s p i).atRoot (slot s p i) = true := by
   cases s <;> cases p <;> decide +kernel
 set_option maxRecDepth 16384 in
-private theorem real_positions : realBit.atRoot 3942 = true ∧ realLink.atRoot 3943 = true := by decide +kernel
+private theorem real_positions : realBit.atRoot 3944 = true ∧ realLink.atRoot 3945 = true := by decide +kernel
 
 variable {T : Nat} {a fixed : Matrix T} {pi : Nat → K}
 
@@ -88,8 +88,8 @@ theorem wide_equation (r : Fin T) (s : Side) (p : Phase) (i : Fin 12) :
 theorem wide_flags (r : Fin T) :
     let e := rowInputs true a fixed pi r
     let x := a r (6203+1802)
-    nodeValue e (CompactRetainedProgram.root 3942) = x*(x-1) ∧
-    nodeValue e (CompactRetainedProgram.root 3943) =
+    nodeValue e (CompactRetainedProgram.root 3944) = x*(x-1) ∧
+    nodeValue e (CompactRetainedProgram.root 3945) =
       (if r.val+1 < T then 1 else 0) * (fixed r 55 * (a (CompactWide.nextRow r) (6203+1802)-x)) := by
   have p := real_positions
   have f := fun {q : Pattern} {k} (h : q.atRoot k = true) =>

@@ -1,4 +1,4 @@
-//! End-to-end wrap of `BridgeBlock24Air` (32 ops, 4 `Π_meta` batch slots, 72 public inputs).
+//! End-to-end wrap of `BridgeBlock24Air` (32 ops, 4 `Π_meta` batch slots, 76 public inputs).
 //! A five-op block (register, two locks, two releases) and a full 32-op block (four
 //! registers, four locks, twenty-four interleaved releases across four batches) both
 //! prove under the cached uniform outer circuit and share one verifying key.
@@ -227,12 +227,13 @@ fn bridge_block_uniform_wrap_end_to_end_and_adversarial() {
     let t2 = Instant::now();
     let uniform = bridge_block_uniform_circuit();
     eprintln!(
-        "[bridge_block_wrap] warmup[3/3] Stage-2 uniform circuit built in {:.2}s (deg=2^{}, num_pis={}, expected {PI_CORE_COUNT})",
+        "[bridge_block_wrap] warmup[3/3] Stage-2 uniform circuit built in {:.2}s (deg=2^{}, num_pis={}, expected {})",
         t2.elapsed().as_secs_f64(),
         uniform.data.common.degree_bits(),
-        uniform.data.common.num_public_inputs
+        uniform.data.common.num_public_inputs,
+        PI_CORE_COUNT + 4
     );
-    assert_eq!(uniform.data.common.num_public_inputs, PI_CORE_COUNT);
+    assert_eq!(uniform.data.common.num_public_inputs, PI_CORE_COUNT + 4);
 
     let mut reg_a = Registry::seeded();
     let mut null_a = Nullifier::seeded();
@@ -243,8 +244,8 @@ fn bridge_block_uniform_wrap_end_to_end_and_adversarial() {
     let w_lk1 = step_lock(&c, &mut reg_a, 1, &cid_a, MIN_LOCK_AMOUNT + 50_000, 1, word(201), word(202));
     let w_lk2 = step_lock(&c, &mut reg_a, 2, &cid_a, MIN_LOCK_AMOUNT + 80_000, 2, word(203), word(204));
     let burns_a = vec![
-        BatchBurnWitness { gross_amount: 21_249, dest_owner: word(401), burn_id: word(301) },
-        BatchBurnWitness { gross_amount: 21_250, dest_owner: word(402), burn_id: word(302) },
+        BatchBurnWitness::new(21_249, word(401), word(301) ),
+        BatchBurnWitness::new(21_250, word(402), word(302) ),
     ];
     let nf1 = expected_nf(&c, &cid_a, &burns_a[0].burn_id);
     let nf2 = expected_nf(&c, &cid_a, &burns_a[1].burn_id);
@@ -259,7 +260,7 @@ fn bridge_block_uniform_wrap_end_to_end_and_adversarial() {
     );
     let (bd_a, bp_a) = wrap_real_batch_burn_cached(&b_bundle_a);
 
-    let wit_a = BridgeBlockWitness {
+    let wit_a = BridgeBlockWitness { height: 0,
         reg_in: reg_in_a,
         null_in: null_in_a,
         bd_in: ZERO12,
@@ -318,15 +319,19 @@ fn bridge_block_uniform_wrap_end_to_end_and_adversarial() {
         ops_b.push(BridgeOpWitness::Lock(wl));
     }
     let mut batch_burns: [Vec<BatchBurnWitness>; MAX_BATCHES] = core::array::from_fn(|_| Vec::new());
+    // Releases group contiguously in slot order: the wire partition is in-order and each
+    // batch contiguous, so slot m takes releases [6m, 6m+6).
     for j in 0..24u32 {
-        let m = (j as usize) % MAX_BATCHES;
+        let m = (j as usize) / 6;
         let gross = 25_000 + (j as u64) * 111;
         let net = gross - release_fee(100, gross);
         let dest = word(700 + j);
         let burn_id = word(800 + j);
         let nf = expected_nf(&c, &cids_b[m], &burn_id);
         let w_rel = step_release(&c, &mut reg_b, &mut null_b, 8, 100 + j, gross, net, dest, nf, m, params_b[m]);
-        batch_burns[m].push(BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id });
+        batch_burns[m].push(BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id,
+            domain: specie_prover::signing_domain::trace_signing_domain(),
+        });
         ops_b.push(BridgeOpWitness::Release(w_rel));
     }
     assert_eq!(ops_b.len(), MAX_OPS);
@@ -348,7 +353,7 @@ fn bridge_block_uniform_wrap_end_to_end_and_adversarial() {
         })
     });
 
-    let wit_b = BridgeBlockWitness { reg_in: reg_in_b, null_in: null_in_b, bd_in: ZERO12, ops: ops_b };
+    let wit_b = BridgeBlockWitness { height: 0, reg_in: reg_in_b, null_in: null_in_b, bd_in: ZERO12, ops: ops_b };
     let t_b0 = Instant::now();
     let (bb_bundle_b, _) = make_bridge_block_bundle(&wit_b).expect("Block B STARK must verify");
     let stark_b_s = t_b0.elapsed().as_secs_f64();

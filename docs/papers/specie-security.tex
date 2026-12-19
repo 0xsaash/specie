@@ -211,10 +211,10 @@ leaves and the same width-24 Poseidon2 compression function:
 The designated verifier profile pins all proof-system parameters
 (Table~\ref{tab:params}). Each block is proved with a Plonky3 STARK
 over the degree-8 extension of KoalaBear using FRI~\cite{fri} at rate
-\(1/16\) (log blowup~4), 57 queries and 16 grinding bits. The
+\(1/16\) (log blowup~4), 62 queries and 16 grinding bits. The
 recursive Plonky2 aggregate wraps block, class and release proofs at
-\(2^{17}\) rows and 587 public inputs with rate \(1/16\), 54 query
-rounds, 22 grinding bits, cap height~4 and 21 permutation-argument
+\(2^{17}\) rows and 587 public inputs with rate \(1/16\), 59 query
+rounds, 22 grinding bits, cap height~4 and 23 permutation-argument
 challenge repetitions. The batched release wrapper runs at \(2^{15}\)
 rows with 49 statement public inputs and 57 wrapper public inputs.
 
@@ -228,13 +228,14 @@ proximity and Schwartz--Zippel soundness (Table~\ref{tab:soundness}):
   quantum (BHT).
 \item \emph{FRI low-degree tests.} Across all four layers (inner
   block, block wrapper, recursive aggregate and release wrapper),
-  query and folding terms sit between \(129.68\) and \(129.95\)~bits
-  classically, and between \(64.84\) and \(64.98\)~bits quantum.
+  query and folding terms sit between \(139.65\) and \(139.97\)~bits
+  classically, and between \(69.83\) and \(69.98\)~bits quantum.
 \item \emph{Recursive permutation argument.} Copy-constraint
   challenges are drawn from the 31-bit base field, contributing
   roughly \(m/p\) per repetition (where \(m\) is routed wires times
-  trace height). Running 21 independent repetitions lifts this term
-  to roughly \(126\)~bits classically and \(63\)~bits quantum.
+  trace height). Running 23 independent repetitions lifts this term
+  to \(137.74\)~bits classically and \(68.87\)~bits quantum at the
+  \(2^{19}\)-row block wrapper, the binding layer.
 \end{itemize}
 
 \tabtitle{tab:soundness}{Component soundness exponents (bits) for the designated verifier configuration~\cite{soundness}. Governing terms are italicized.}
@@ -247,11 +248,11 @@ proximity and Schwartz--Zippel soundness (Table~\ref{tab:soundness}):
 \textbf{Component} & \textbf{Class.} & \textbf{Quant.} \\
 \midrule
 8-element commitment hash & \emph{123.95} & 82.64 \\
-Inner block FRI (arity 2, 57 queries) & 129.83 & 64.91 \\
-Block wrapper FRI (arity 4) & 129.68 & 64.84 \\
-Aggregate FRI (arity 4, 54 rounds) & 129.91 & 64.96 \\
-Release wrapper FRI (\(2^{15}\), arity 4) & 129.97 & 64.98 \\
-Permutation argument (21 reps) & \(\approx 126\) & \emph{\(\approx 63\)} \\
+Inner block FRI (arity 2, 62 queries) & 139.81 & 69.91 \\
+Block wrapper FRI (\(2^{19}\), arity 4) & 139.65 & 69.83 \\
+Aggregate FRI (arity 4, 59 rounds) & 139.90 & 69.95 \\
+Release wrapper FRI (\(2^{15}\), arity 4) & 139.97 & 69.98 \\
+Permutation argument (23 reps, \(2^{19}\) wrapper) & 137.74 & \emph{68.87} \\
 \midrule
 12-element ledger hash (custody) & 185.93 & 123.95 \\
 \bottomrule
@@ -269,8 +270,8 @@ By contrast, every Fiat--Shamir FRI argument suffers a tight
 square-root loss under a quantum random oracle: classical soundness
 error \(\varepsilon\) degrades to roughly \(t^2\varepsilon\) for a
 \(t\)-query quantum adversary~\cite{soundness}. Halving the
-\(\approx 126\)-bit permutation term and \(\approx 130\)-bit FRI terms
-places the proof system at roughly \(63\)~quantum bits---comparable to
+\(137.74\)-bit permutation term and \(\approx 140\)-bit FRI terms
+places the proof system at roughly \(69\)~quantum bits---comparable to
 Grover search against AES-128, i.e.\ NIST post-quantum category~1.
 
 Crucially, a quantum proof forgery does \emph{not} translate directly
@@ -742,9 +743,9 @@ Extension degree (inner and outer) & 8\\
 Ledger hash & Width-24 Poseidon2, 12 elements (\(\approx 371.9\)~bits)\\
 Proof commitment/transcript hash & Width-16 Poseidon2, 8 elements (\(\approx 247.9\)~bits)\\
 Signature scheme & XMSS (\(H=16\), \(65{,}536\) leaves) over WOTS+ (\(w=4\), 133 chains, \(7{,}192\)~B)\\
-Block STARK FRI & Log blowup 4 (rate \(1/16\)), 57 queries, 16 grinding bits\\
-Aggregate FRI & Rate bits 4, 54 query rounds, 22 grinding bits, cap height 4\\
-Aggregate circuit & \(2^{17}\) rows, 587 public inputs, 21 permutation repetitions\\
+Block STARK FRI & Log blowup 4 (rate \(1/16\)), 62 queries, 16 grinding bits\\
+Aggregate FRI & Rate bits 4, 59 query rounds, 22 grinding bits, cap height 4\\
+Aggregate circuit & \(2^{17}\) rows, 587 public inputs, 23 permutation repetitions\\
 Release batch wrapper & \(2^{15}\) rows, 49 statement and 57 wrapper public inputs\\
 \midrule
 State tree capacity & \(2^{30}\) reusable slots (depth 30)\\

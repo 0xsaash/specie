@@ -160,7 +160,8 @@ struct ReleaseCall {
 struct RecordingReleaseVerifier final : ReleaseVerifier {
   std::unique_ptr<ReleaseVerifier> inner;
   std::vector<ReleaseCall> calls;
-  int32_t VerifyBatch(uint64_t height,
+  int32_t VerifyBatch(uint32_t network_id,
+                      uint64_t height,
                       std::span<const uint8_t> releases_bytes,
                       std::span<const uint8_t> proof,
                       std::span<const uint8_t> vk,
@@ -177,14 +178,21 @@ struct RecordingReleaseVerifier final : ReleaseVerifier {
     c.vk_commit.assign(reg_vk_commit.begin(), reg_vk_commit.end());
     c.burn_contract.assign(reg_burn_contract.begin(), reg_burn_contract.end());
     c.anchor.assign(reg_anchor.begin(), reg_anchor.end());
-    c.rc =
-        inner
-            ->VerifyBatch(height, releases_bytes, proof, vk, param_words, reg_vk_commit, reg_burn_contract, reg_anchor);
+    c.rc = inner->VerifyBatch(network_id,
+                              height,
+                              releases_bytes,
+                              proof,
+                              vk,
+                              param_words,
+                              reg_vk_commit,
+                              reg_burn_contract,
+                              reg_anchor);
     calls.push_back(c);
     return c.rc;
   }
   int32_t Replay(const ReleaseCall& c) {
-    return inner->VerifyBatch(c.height, c.releases, c.proof, c.vk, c.params, c.vk_commit, c.burn_contract, c.anchor);
+    return inner
+        ->VerifyBatch(3u, c.height, c.releases, c.proof, c.vk, c.params, c.vk_commit, c.burn_contract, c.anchor);
   }
 };
 

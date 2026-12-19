@@ -35,13 +35,13 @@ private theorem fold_step (a : Matrix T) (s : Side) (active : Nat → Bool) (n :
   cases h : active n <;> simp [groupItems,List.range_succ,List.filter_append,List.foldl_append,h]
 
 private theorem window (src fixed : Matrix T) (pi : Nat → K) (r : Fin T) (s : Side) :
-    Window (rowInputs true (fillWide src fixed) fixed pi r) (match s with | .owner => 5014 | .message => 4225) := by
+    Window (rowInputs true (fillWide src fixed) fixed pi r) (match s with | .owner => 5016 | .message => 4227) := by
   intro k hk
   have limits := of_decide_eq_true hk
-  have bound : 2638 ≤ k ∧ k-2638 < 2640 := by cases s <;> simp_all <;> omega
+  have bound : 2640 ≤ k ∧ k-2640 < 2640 := by cases s <;> simp_all <;> omega
   have target : CompactSignatureWiring.isPermutation k = true := by
     cases s <;> simp only at limits <;> simp [CompactSignatureWiring.isPermutation,CompactSignatureWiring.sites] <;> omega
-  have eq := permutation_equations src fixed pi r ⟨k-2638,bound.2⟩
+  have eq := permutation_equations src fixed pi r ⟨k-2640,bound.2⟩
   simpa only [Nat.add_sub_of_le bound.1] using eq (by simpa only [Nat.add_sub_of_le bound.1] using target)
 
 private theorem fold_output (src fixed : Matrix T) (r : Fin T) (s : Side) :

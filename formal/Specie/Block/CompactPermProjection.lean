@@ -36,8 +36,8 @@ def base : OwnerSite → Nat
   | .pk => 1587 | .inner => 1858 | .outer => 2073
 
 def slot : OwnerSite → Nat
-  | .chain0 => 2638 | .chain1 => 2853 | .chain2 => 3068 | .ends => 3297
-  | .pk => 3512 | .inner => 4554 | .outer => 4769
+  | .chain0 => 2640 | .chain1 => 2855 | .chain2 => 3070 | .ends => 3299
+  | .pk => 3514 | .inner => 4556 | .outer => 4771
 
 def col (n : Nat) := Pattern.op (.main false (3759+n))
 def pp (n : Nat) := Pattern.op (.fixed false n)
@@ -205,22 +205,22 @@ elab "project_fold_site " ev:ident sat:ident base:num left:num right:num slot:nu
 
 set_option maxHeartbeats 32000000 in
 set_option maxRecDepth 8192 in
-theorem messageBlock_of_window (e : Inputs) (h : Window e 4225) :
+theorem messageBlock_of_window (e : Inputs) (h : Window e 4227) :
     Specie.Gen.GenPermRaw.RawPermBlock (cell e) 1372 (input e 1360 1336) := by
-  project_fold_site e h 1372 1360 1336 4225
+  project_fold_site e h 1372 1360 1336 4227
 
 set_option maxHeartbeats 32000000 in
 set_option maxRecDepth 8192 in
-theorem rootBlock_of_window (e : Inputs) (h : Window e 5014) :
+theorem rootBlock_of_window (e : Inputs) (h : Window e 5016) :
     Specie.Gen.GenPermRaw.RawPermBlock (cell e) 2300 (input e 2288 2264) := by
-  project_fold_site e h 2300 2288 2264 5014
+  project_fold_site e h 2300 2288 2264 5016
 
 elab "project_sponge_site " ev:ident sat:ident : tactic => do
-  projectSite (mkFVar (← getFVarId ev)) (mkFVar (← getFVarId sat)) 1145 1133 1131 4010 true
+  projectSite (mkFVar (← getFVarId ev)) (mkFVar (← getFVarId sat)) 1145 1133 1131 4012 true
 
 set_option maxHeartbeats 32000000 in
 set_option maxRecDepth 8192 in
-theorem spongeBlock_of_window (e : Inputs) (h : Window e 4010) :
+theorem spongeBlock_of_window (e : Inputs) (h : Window e 4012) :
     Specie.Gen.GenPermRaw.RawPermBlock (cell e) 1145 (scalarInput e 1133 1131) := by
   project_sponge_site e h
 

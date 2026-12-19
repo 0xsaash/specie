@@ -4,9 +4,7 @@
 // derivation rather than the bridge-out mint commitment. Checks that CheckRelease at epoch 0
 // accepts the minimum gross whose net equals FLOOR, and the release derivation chain
 // (nullifier, salt, released coin) independent of the bridge coin vectors.
-// The vector's net_amount and min_release_amount predate the ad-valorem release fee
-// (max(F_FEE, gross * 8 / 1e4) at epoch 0) and are not compared against production fees;
-// fee expectations here are pinned literals.
+// sample_release.release_fee and net_amount are the production ad-valorem values at AGG_LAG+1.
 #include <consensus/bridge_release_gate.hpp>
 #include <consensus/consensus_constants.h>
 #include <consensus/poseidon2_w24.hpp>
@@ -104,6 +102,7 @@ BOOST_AUTO_TEST_CASE(sample_release_derivation_chain_matches) {
   const Word dest = WordFromKatHex(s["dest_owner"].get_str());
   const Word burn_id = WordFromKatHex(s["burn_id"].get_str());
   const uint64_t amount = s["amount"].getInt<uint64_t>();
+  const uint64_t kat_fee = s["release_fee"].getInt<uint64_t>();
   const uint64_t kat_net = s["net_amount"].getInt<uint64_t>();
 
   uint32_t c[12], b[12], nf_limbs[12];
@@ -123,8 +122,7 @@ BOOST_AUTO_TEST_CASE(sample_release_derivation_chain_matches) {
   BOOST_CHECK_EQUAL(KatHexFromWord(salt), s["derived_salt"].get_str());
 
   BOOST_CHECK_MESSAGE(KatHexFromWord(DeriveReleasedCoin(kat_net, dest, nf)) == s["released_coin"].get_str(),
-                      "released_coin(net_amount, dest, nf) must match the vector; this checks the coin derivation "
-                      "only, the vector's net_amount uses the pre-ad-valorem fee");
+                      "released_coin(net_amount, dest, nf) must match the vector");
 
   BlockRelease r;
   r.chain_id = chain_id;
@@ -134,6 +132,8 @@ BOOST_AUTO_TEST_CASE(sample_release_derivation_chain_matches) {
   ReleaseEffect eff;
   // Epoch 0: fee = floor(25000 * 8 / 1e4) = 20, net = 24980.
   BOOST_REQUIRE_EQUAL(amount, 25000u);
+  BOOST_CHECK_EQUAL(kat_fee, 20u);
+  BOOST_CHECK_EQUAL(kat_net, 24980u);
   BOOST_REQUIRE(CheckRelease(r, 100, eff) == ReleaseGateError::Ok);
   BOOST_CHECK_EQUAL(eff.gross, 25000u);
   BOOST_CHECK_EQUAL(eff.fee, 20u);

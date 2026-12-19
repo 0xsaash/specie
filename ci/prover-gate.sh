@@ -365,6 +365,7 @@ run_cargo_tests "$ROOT/prover/fold/specie-fold" cargo test --release \
     --test arithmetic_subext_gate \
     --test poseidon2_koalabear_gate \
     --test release_accept_kats \
+    --test batch_domain_mismatch \
     --test release_native_fold_parity \
     --test fold_bundle_abi \
     --test fold_ingress_panic_safety \

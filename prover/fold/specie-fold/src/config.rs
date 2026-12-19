@@ -167,7 +167,7 @@ pub const NUM_QUERIES: usize = 28;
 pub const POW_BITS: usize = 8;
 /// Production FRI log2 blowup (blowup 16); PROD_* form the production triple.
 pub const PROD_LOG_BLOWUP: usize = 4;
-pub const PROD_NUM_QUERIES: usize = 57;
+pub const PROD_NUM_QUERIES: usize = 62;
 pub const PROD_POW_BITS: usize = 16;
 
 static FOLD_FRI_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);

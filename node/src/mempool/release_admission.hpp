@@ -113,6 +113,9 @@ struct ReleaseAdmissionEnv {
 
   // Fired when a P2P job leaves the verify queue, releasing its reserved slot.
   std::function<void(const tx::BatchId& id, bool admitted)> on_p2p_finished;
+
+  // Signing-domain network id (1 mainnet, 2 testnet, 3 regtest). Default is regtest.
+  uint32_t network_id{3u};
 };
 
 class ReleaseAdmission {
@@ -182,6 +185,7 @@ private:
   ReleaseAdmissionResult RunPhaseA(std::span<const uint8_t> raw_bytes, bool dry_run, PendingJob& out_job) const;
 
   static int32_t RunPhaseB(consensus::fold::ReleaseVerifier& verifier,
+                           uint32_t network_id,
                            uint64_t next_height,
                            const tx::ReleaseBatch& batch,
                            const chainstate::BridgeState::RegWords& reg_words,

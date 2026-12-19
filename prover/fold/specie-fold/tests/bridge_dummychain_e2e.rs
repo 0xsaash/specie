@@ -3,14 +3,15 @@
 //! aggregate proof) is registered, funded by a lock, and a burn it records is carried as a
 //! payload-resident release proof through the wire ingress (to_wire, serialize_producer_body_full,
 //! build_block_from_body) and verified in-circuit by the fold.
-//! A release at height <= AGG_LAG is a ramp no-op, so the chain runs: register@1, lock@2, no-op
-//! blocks @3..=6, real release@7, the recipient's spend of the released coin @8, no-op @9.
+//! Releases are rejected at ramp heights (height <= AGG_LAG), so the chain runs: register@1,
+//! lock@2, coinbase-only blocks @3..=6, real release@7, the recipient's spend of the released coin @8, no-op @9.
 //! The no-op blocks reuse the cached identity bridge-aggregate fallback after bridge ops advanced
 //! the registry or nullifier root, so they check that the fallback carries the running roots.
 //! Run with --release.
 
 use specie_fold::*;
 use specie_prover::dummy_bridge_chain::DummyBridgeChain;
+use specie_prover::signing_domain::Network;
 use specie_prover::poseidon2::F;
 use specie_prover::poseidon2_w24::{Consts24, Word12, ZERO12};
 use specie_prover::state_machine::{realized_fee, release_fee, sec_fee, vsize, AGG_LAG, BASE_FEE_GENESIS, F_FEE};
@@ -35,7 +36,7 @@ fn dummychain_real_pi_agg_through_fold_ingress_dev_fri() {
     let probe_bid: Word12 = core::array::from_fn(|i| F::new(0x200 + i as u32));
     let (probe_bundle, _) = make_batch_burn_bundle(
         probe_cid, ZERO12, ZERO12,
-        &[BatchBurnWitness { gross_amount: 1, dest_owner: ZERO12, burn_id: probe_bid }]);
+        &[BatchBurnWitness::new(1, ZERO12, probe_bid )]);
     let vk_commit = wrap_vk_commit_field(&wrap_real_batch_burn_cached(&probe_bundle).0);
 
     let mut chain = DummyBridgeChain::new(&c, 0xB40D).with_release_vk_commit(vk_commit);
@@ -120,7 +121,7 @@ fn dummychain_real_pi_agg_through_fold_ingress_dev_fri() {
     let b = chain.burn(gross, dest);
     let (batch_bundle, _) = make_batch_burn_bundle(
         chain_id, params.anchor_genesis, params.burn_contract,
-        &[BatchBurnWitness { gross_amount: gross, dest_owner: dest, burn_id: b.burn_id }]);
+        &[BatchBurnWitness::new(gross, dest, b.burn_id )]);
     let (burn_d, burn_p) = wrap_real_batch_burn_cached(&batch_bundle);
     let pw: Vec<Word12> = params.param_words();
     let witness = specie_fold::ReleaseWitness {
@@ -134,13 +135,13 @@ fn dummychain_real_pi_agg_through_fold_ingress_dev_fri() {
         use specie_fold::screen::{accept_batch_release_self_cert, ReleaseScreenVerdict as SV};
         let common = specie_fold::pipeline::canonical_batch_burn_common();
         let anchor = params.anchor_genesis;
-        assert_eq!(accept_batch_release_self_cert(&c, &common, rel_h, &[rel.clone()], &batch_w, &anchor), SV::Foldable,
+        assert_eq!(accept_batch_release_self_cert(&c, &common, Network::Regtest, rel_h, &[rel.clone()], &batch_w, &anchor), SV::Foldable,
             "never-censor: the release that folds below MUST screen Foldable");
         let mut redirect = rel.clone(); redirect.dest = r.word();
-        assert_eq!(accept_batch_release_self_cert(&c, &common, rel_h, &[redirect], &batch_w, &anchor), SV::PiUnbound,
+        assert_eq!(accept_batch_release_self_cert(&c, &common, Network::Regtest, rel_h, &[redirect], &batch_w, &anchor), SV::PiUnbound,
             "redirected dest ⇒ PiUnbound (the theft seam: a valid wrap presented for a different release)");
         let mut bad = batch_w.clone(); bad.proof_bytes = vec![9u8; 16];
-        assert_eq!(accept_batch_release_self_cert(&c, &common, rel_h, &[rel.clone()], &bad, &anchor), SV::Malformed,
+        assert_eq!(accept_batch_release_self_cert(&c, &common, Network::Regtest, rel_h, &[rel.clone()], &bad, &anchor), SV::Malformed,
             "garbage proof bytes ⇒ Malformed");
         eprintln!("SCREEN (real-fold anchor): Foldable + PiUnbound + Malformed ✓");
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that the gate-outcome page prover/docs/gate-outcomes.md names every variant of the listed
-# bridge error enums (WrapReleaseError, VerifyError, ReleaseGateError, ReleaseError, RegisterError,
+# bridge error enums (WrapReleaseError, ReleaseError, RegisterError,
 # RegistryError) as Enum::Variant, and that every Rust file the page cites exists.
 # Exits 1 on any missing name or phantom file.
 set -uo pipefail
@@ -9,8 +9,6 @@ MATRIX="prover/docs/gate-outcomes.md"
 
 GATES=(
   "prover/fold/specie-fold/src/vk.rs:WrapReleaseError"
-  "prover/validity/src/bridge_verify.rs:VerifyError"
-  "prover/validity/src/bridge_verify.rs:ReleaseGateError"
   "prover/validity/src/bridge_release.rs:ReleaseError"
   "prover/validity/src/bridge_register.rs:RegisterError"
   "prover/validity/src/registry_w24.rs:RegistryError"

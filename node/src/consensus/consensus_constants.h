@@ -93,8 +93,8 @@ inline constexpr uint32_t DOM_BURN_BATCH = 0x42424154;
 // Release anchor window; 1 requires equality with the registry anchor.
 inline constexpr int64_t ANCHOR_WINDOW = 1;
 
-inline constexpr uint32_t ENV_RELEASE_TRACE_WIDTH = 215;
-inline constexpr uint32_t ENV_RELEASE_NUM_PIS = 84;
+inline constexpr uint32_t ENV_RELEASE_TRACE_WIDTH = 936;
+inline constexpr uint32_t ENV_RELEASE_NUM_PIS = 57;
 inline constexpr uint32_t ENV_MIN_LOG_BLOWUP = 1;
 inline constexpr uint32_t ENV_MIN_NUM_QUERIES = 216;
 inline constexpr uint32_t ENV_MIN_POW_BITS = 16;

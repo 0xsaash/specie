@@ -39,6 +39,11 @@ pub fn amount_word_12(amount: u64) -> crate::poseidon2_w24::Word12 {
     w
 }
 
+const _: () = assert!(
+    crate::state_machine::MAX_RELEASE_AMOUNT <= A_MAX,
+    "MAX_RELEASE_AMOUNT must fit in amount_word_12 (<= A_MAX)"
+);
+
 /// Coin commitment h2(h2(amount, owner), salt) over 12-limb Words.
 pub fn commitment_of_12(
     c: &crate::poseidon2_w24::Consts24,

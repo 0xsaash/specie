@@ -313,20 +313,20 @@ theorem releaseAccepted_identified (BV : Word → BurnPI → Prop)
 
 open Specie.DigEval in
 theorem item_digest (a : Item) :
-    wordOfK (pzA (pzA (pzA (toA12 (seed 1)) (toA12 a.amount)) (toA12 a.dest)) (toA12 a.nf))
-      = digest Hr [a] :=
+    wordOfK (pzA (pzA (pzA (toA12 (seed 1 1 0 0 0)) (toA12 a.amount)) (toA12 a.dest)) (toA12 a.nf))
+      = digest Hr [a] 1 0 0 0 :=
   wordOfK_of_holds (pzA_holds (pzA_holds (pzA_holds (holds_toA12 _) (holds_toA12 _))
     (holds_toA12 _)) (holds_toA12 _)) (fun i => Specie.Machines.FieldCollision.pz_canon _ _ i)
 
 /-- The proof's public digest equals the ordered hash of the decoded one-item batch. -/
-theorem statement_digest : statement.digest = digest Hr [⟨relPI.amount,relPI.dest,relPI.nf⟩] := by
+theorem statement_digest : statement.digest = digest Hr [⟨relPI.amount,relPI.dest,relPI.nf⟩] 1 0 0 0 := by
   rw [← item_digest]
   funext i; fin_cases i <;> rfl
 
 /-- If the batch proof verifies, this release is a verified member of the batch. -/
 theorem member_of_batch (verify : Word → Statement → Prop)
     (h : verify relAccept.witnessVkCommit statement) :
-    verifiedMember Hr verify relAccept.witnessVkCommit relAccept.pi :=
+    verifiedMember Hr verify relAccept.witnessVkCommit relAccept.pi 1 0 0 0 :=
   ⟨statement,[⟨relPI.amount,relPI.dest,relPI.nf⟩],h,by decide,by decide,rfl,statement_digest,
    rfl,rfl,rfl,List.mem_singleton_self _⟩
 

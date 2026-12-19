@@ -30,7 +30,19 @@ def paddingTailGates : List Gate := [PaddingTail.ogc0, PaddingTail.ogc64, Paddin
 /-- Selector facts the compositions consume: booleanity of the partition members and a release pin. -/
 def opSelectorGates : List Gate := [OpSelectors.ogc2, OpSelectors.ogc3, OpSelectors.ogc8,
   OpSelectors.ogc10, OpSelectors.ogc11, OpSelectors.ogc14]
-def lastRowStxeGates : List Gate := [LastRowStxe.ogc14]
+/-- The last-row lock-tx-end backstop of `block_tx24.rs` (`when_last_row * STXEW * SLKTX = 0`):
+    a lock transaction may not end on the trace's last row, the exact-fill corner the padded
+    `Terminal` discharge does not reach. Stated as the gate polynomial itself; the rebake's
+    extractor run re-extracts this region and pins the extracted twin by exact expression, at
+    which point this entry switches to the pinned alias. -/
+def lastRowLockTxEnd : Gate := fun l n lp np pub_ FIRST LAST TRANS =>
+  LAST * ((l c_STXEW) * (l c_SLKTX))
+/-- The register twin of `lastRowLockTxEnd` (`when_last_row * STXEW * SRGTX = 0`), with the
+    same rebake note. -/
+def lastRowRegTxEnd : Gate := fun l n lp np pub_ FIRST LAST TRANS =>
+  LAST * ((l c_STXEW) * (l c_SRGTX))
+/-- Last-row STXE gates: the padded-tail pin and the exact-fill lock/register tx-end backstop. -/
+def lastRowStxeGates : List Gate := [LastRowStxe.ogc14, lastRowLockTxEnd, lastRowRegTxEnd]
 
 /-- A segment end's vbytes contribution: smlast * STXE * vsize. -/
 def occStep (t : Trace) (i : Nat) : Int := t.pp i 3 * (t.main i c_STXEW * Occupancy.vsizeOf (t.main i))

@@ -4,7 +4,7 @@
 -- column builder, whose definitions are plain `Int` expressions with no mod reduction, so this is a real
 -- question: if `canon` and `BuiltF` cannot both hold, every theorem taking both says NOTHING.
 --
--- At the all-zero free assignment and zero public inputs, 1488 of the 1490 derived columns are identically zero
+-- At the all-zero free assignment and zero public inputs, 1517 of the 1519 derived columns are identically zero
 -- whatever the layout does -- measured by interval arithmetic over the builder's own definitions, then
 -- proved here one column at a time in dependency order.
 --
@@ -3489,6 +3489,64 @@ theorem o5988 (pp : Nat → Row) (hp : ∀ r, pp r 8 = 0 ∨ pp r 8 = 1) : ∀ r
 theorem o5989 (pp : Nat → Row) (hp : ∀ r, pp r 8 = 0 ∨ pp r 8 = 1) : ∀ r, c5989 fr0 pp pub0 r = 0 ∨ c5989 fr0 pp pub0 r = 1 := by
   intro r; simp only [c5989, fr0, pub0]
   exact gb01 _ _ _ (hp r)
+theorem z5990 (pp : Nat → Row) : ∀ r, c5990 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5990, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5991 (pp : Nat → Row) : ∀ r, c5991 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5991, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5992 (pp : Nat → Row) : ∀ r, c5992 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5992, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5993 (pp : Nat → Row) : ∀ r, c5993 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5993, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5994 (pp : Nat → Row) : ∀ r, c5994 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5994, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5995 (pp : Nat → Row) : ∀ r, c5995 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5995, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5996 (pp : Nat → Row) : ∀ r, c5996 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5996, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5997 (pp : Nat → Row) : ∀ r, c5997 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5997, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5998 (pp : Nat → Row) : ∀ r, c5998 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5998, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z5999 (pp : Nat → Row) : ∀ r, c5999 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c5999, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6000 (pp : Nat → Row) : ∀ r, c6000 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6000, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6001 (pp : Nat → Row) : ∀ r, c6001 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6001, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6002 (pp : Nat → Row) : ∀ r, c6002 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6002, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6003 (pp : Nat → Row) : ∀ r, c6003 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6003, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6004 (pp : Nat → Row) : ∀ r, c6004 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6004, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6005 (pp : Nat → Row) : ∀ r, c6005 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6005, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6006 (pp : Nat → Row) : ∀ r, c6006 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6006, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6007 (pp : Nat → Row) : ∀ r, c6007 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6007, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6008 (pp : Nat → Row) : ∀ r, c6008 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6008, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6009 (pp : Nat → Row) : ∀ r, c6009 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6009, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6010 (pp : Nat → Row) : ∀ r, c6010 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6010, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6011 (pp : Nat → Row) : ∀ r, c6011 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6011, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6012 (pp : Nat → Row) : ∀ r, c6012 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6012, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6013 (pp : Nat → Row) : ∀ r, c6013 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6013, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6014 (pp : Nat → Row) : ∀ r, c6014 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6014, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6015 (pp : Nat → Row) : ∀ r, c6015 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6015, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6016 (pp : Nat → Row) : ∀ r, c6016 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6016, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6017 (pp : Nat → Row) : ∀ r, c6017 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6017, fr0, pub0]; all_goals (first | ring1 | norm_num)
+theorem z6018 (pp : Nat → Row) : ∀ r, c6018 fr0 pp pub0 r = 0 := by
+  intro r; simp only [c6018, fr0, pub0]; all_goals (first | ring1 | norm_num)
 theorem z6051 (pp : Nat → Row) : ∀ r, c6051 fr0 pp pub0 r = 0 := by
   intro r; simp only [c6051, fr0, pub0]; all_goals (first | ring1 | norm_num)
 theorem z6019 (pp : Nat → Row) : ∀ r, c6019 fr0 pp pub0 r = 0 := by

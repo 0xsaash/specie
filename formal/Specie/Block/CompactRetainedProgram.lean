@@ -115,7 +115,7 @@ elab "retained_air%" : term => do
   let (nodes, roots) ← match parse (source.trimAsciiEnd.toString.splitOn "\n") with
     | .ok records => pure records
     | .error msg => throwError "invalid retained AIR program: {msg}"
-  unless roots.size == 5278 do throwError "incomplete retained AIR program"
+  unless roots.size == 5280 do throwError "incomplete retained AIR program"
   return mkApp2 (mkConst ``Program.mk) (tableExpr nodes) (tableExpr roots)
 
 set_option maxRecDepth 16384 in

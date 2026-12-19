@@ -48,14 +48,15 @@ fn get_ldt_for_testing<R: Rng>(rng: &mut R) -> (Perm, MyFriConfig) {
     (perm, fri_config)
 }
 
-fn do_test_fri_ldt<R: Rng>(rng: &mut R) {
+fn run_fri_ldt<R: Rng>(rng: &mut R, deg_bits_list: &[usize]) -> Result<(), verifier::FriError<<ChallengeMmcs as p3_commit::Mmcs<Challenge>>::Error, ()>> {
     let (perm, fc) = get_ldt_for_testing(rng);
     let dft = Radix2Dit::default();
 
     let shift = Val::generator();
 
-    let ldes: Vec<RowMajorMatrix<Val>> = (3..10)
-        .map(|deg_bits| {
+    let ldes: Vec<RowMajorMatrix<Val>> = deg_bits_list
+        .iter()
+        .map(|&deg_bits| {
             let evals = RowMajorMatrix::<Val>::rand_nonzero(rng, 1 << deg_bits, 16);
             let mut lde = dft.coset_lde_batch(evals, 1, shift);
             reverse_matrix_index_bits(&mut lde);
@@ -121,21 +122,60 @@ fn do_test_fri_ldt<R: Rng>(rng: &mut R) {
         &proof,
         &mut v_challenger,
         |_index, proof| Ok(proof.clone()),
-    )
-    .unwrap();
+    )?;
 
     assert_eq!(
         p_sample,
         v_challenger.sample_bits(8),
         "prover and verifier transcript have same state after FRI"
     );
+    Ok(())
 }
 
 #[test]
 fn test_fri_ldt() {
-    // FRI is kind of flaky depending on indexing luck
+    // Single-height LDT verifies cleanly; multi-height LDT is rejected below (GHSA-f69f-5fx9-w9r9).
     for i in 0..4 {
         let mut rng = ChaCha20Rng::seed_from_u64(i);
-        do_test_fri_ldt(&mut rng);
+        run_fri_ldt(&mut rng, &[8, 8, 8]).unwrap();
     }
+}
+
+#[test]
+fn test_fri_ldt_rejects_multi_height() {
+    let degrees: Vec<usize> = (3..10).collect();
+    for i in 0..4 {
+        let mut rng = ChaCha20Rng::seed_from_u64(i);
+        let res = run_fri_ldt(&mut rng, &degrees);
+        assert!(
+            matches!(res, Err(verifier::FriError::InvalidProofShape)),
+            "multi-height FRI reduced openings must be rejected with InvalidProofShape, got {res:?}",
+        );
+    }
+}
+
+#[test]
+fn rejects_empty_commit_phase_openings_with_zero_final_poly() {
+    let (perm, config) = get_ldt_for_testing(&mut ChaCha20Rng::seed_from_u64(0));
+    // One declared round, the configured query count, and no authenticated input.
+    // The verifier must reject the shape before it attempts to open any input.
+    let proof = p3_fri::FriProof {
+        commit_phase_commits: vec![[Val::zero(); 8].into()],
+        query_proofs: (0..config.num_queries)
+            .map(|_| p3_fri::QueryProof {
+                input_proof: (),
+                commit_phase_openings: vec![],
+            })
+            .collect(),
+        final_poly: Challenge::zero(),
+        pow_witness: Val::zero(),
+    };
+    let result = verifier::verify(
+        &TwoAdicFriGenericConfig::<(), ()>(PhantomData),
+        &config,
+        &proof,
+        &mut Challenger::new(perm),
+        |_, _| panic!("malformed query reached input verification"),
+    );
+    assert!(matches!(result, Err(verifier::FriError::InvalidProofShape)));
 }

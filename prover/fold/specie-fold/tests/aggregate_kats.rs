@@ -95,6 +95,18 @@ fn replay(net_sub: &str, live_vk_path: &str) {
                 a[0] ^= 1;
                 call(&vk, &header, height, &a)
             }
+            "padded_agg" => {
+                let mut a = agg.clone();
+                a.push(0);
+                call(&vk, &header, height, &a)
+            }
+            "non_canonical_agg_field" => {
+                let mut a = agg.clone();
+                let limb = u32::from_le_bytes(a[5..9].try_into().unwrap());
+                assert!(limb < 0x7F00_0001, "first field limb must be canonical");
+                a[5..9].copy_from_slice(&(limb + 0x7F00_0001).to_le_bytes());
+                call(&vk, &header, height, &a)
+            }
             other => panic!("unknown KAT case {other} — update this consumer"),
         };
         println!("KAT {name:18} rc={got} (recorded {want})");

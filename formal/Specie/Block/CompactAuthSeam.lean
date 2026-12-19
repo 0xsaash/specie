@@ -13,9 +13,9 @@ private inductive Kind where
   | replay | seedO | seedM | weldO | weldM | holdO | holdM | advO | advM
 
 private def slot (k : Kind) (i : Nat) : Nat := match k with
-  | .replay => 1236+i | .seedO => 1140+4*i | .seedM => 1188+4*i
-  | .advO => 1141+4*i | .advM => 1189+4*i | .holdO => 1142+4*i | .holdM => 1190+4*i
-  | .weldO => 1143+4*i | .weldM => 1191+4*i
+  | .replay => 1238+i | .seedO => 1142+4*i | .seedM => 1190+4*i
+  | .advO => 1143+4*i | .advM => 1191+4*i | .holdO => 1144+4*i | .holdM => 1192+4*i
+  | .weldO => 1145+4*i | .weldM => 1193+4*i
 
 private def pattern (k : Kind) (i : Nat) : Pattern :=
   let l := fun j => Pattern.op (.main false j)
@@ -60,9 +60,9 @@ private theorem wordColumns : ∀ i : Fin 12,
 variable {T : Nat} {w fixed : Matrix T} {pi : Nat → K}
 
 private abbrev BlockRoots (w fixed : Matrix T) (pi : Nat → K) :=
-  ∀ r (j : Fin 2638), nodeValue (rowInputs true w fixed pi r) (root j.val) = 0
+  ∀ r (j : Fin 2640), nodeValue (rowInputs true w fixed pi r) (root j.val) = 0
 
-private theorem slot_in_block (k : Kind) : ∀ i : Fin 12, slot k i < 2638 := by
+private theorem slot_in_block (k : Kind) : ∀ i : Fin 12, slot k i < 2640 := by
   cases k <;> decide +kernel
 
 private theorem field_zero (s : BlockRoots w fixed pi) (r : Fin T) (k : Kind) (i : Fin 12) :
@@ -159,7 +159,7 @@ private theorem sat_gate (s : BlockRoots w fixed pi) (k : Kind) (i : Fin 12) :
         ((ZMod.intCast_zmod_eq_zero_iff_dvd _ Specie.Poseidon2.p).mp zero))
   exact gate_lift t C r i k active (sat_mod s k i r hr)
 
-theorem blkSat_of_block (s : ∀ r (j : Fin 2638), nodeValue (rowInputs true w fixed pi r) (root j.val) = 0) : BlkSat (CompactLedger.trace w fixed pi) := by
+theorem blkSat_of_block (s : ∀ r (j : Fin 2640), nodeValue (rowInputs true w fixed pi r) (root j.val) = 0) : BlkSat (CompactLedger.trace w fixed pi) := by
   have all (k : Kind) : SatAll (CompactLedger.trace w fixed pi)
       ((List.finRange 12).map (fun (i : Fin 12) => gate k i)) := by
     intro g hg
@@ -171,7 +171,7 @@ theorem blkSat_of_block (s : ∀ r (j : Fin 2638), nodeValue (rowInputs true w f
 theorem blkSat (s : WideSat w fixed pi) : BlkSat (CompactLedger.trace w fixed pi) := by
   apply blkSat_of_block
   intro r j
-  have bound : j.val < air.roots.size := by change j.val < 5278; omega
+  have bound : j.val < air.roots.size := by change j.val < 5280; omega
   exact asserted_eq_zero (s.retained r) bound rfl (CompactSignatureSupport.root_bound _ bound)
 
 end Specie.Block.CompactAuthSeam

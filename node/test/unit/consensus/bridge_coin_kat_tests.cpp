@@ -2,12 +2,13 @@
 // Distributed under the MIT software license.
 // Tests released-coin materialisation for bridge releases against conformance/bridge_mint_kats.json,
 // and the net/gross fee split of CheckRelease against pinned epoch-0 values.
-// The vector's net values predate the ad-valorem release fee; only its coin derivation is replayed.
+// Each materialization sample records production release_fee at AGG_LAG+1; the coin is hashed over net.
 // The released coin is the SMT key a release inserts, an ordinary commitment over a derived salt.
 // The coin is minted from the net amount while the reserve is debited the gross amount; swapping
 // them would issue the release fee from nothing, so the two are tested together.
 // The tests also cover the dust floor boundaries and rejection of a gross that overflows A_MAX.
 #include <consensus/bridge_release_gate.hpp>
+#include <consensus/ledger.hpp>
 #include <tx/transaction.hpp>
 
 #include <univalue.h>
@@ -73,7 +74,11 @@ BOOST_AUTO_TEST_CASE(released_coin_matches_conformance_derivation) {
 
   for (size_t i = 0; i < samples.size(); ++i) {
     const UniValue& s = samples[i];
+    const uint64_t gross = s["a"].getInt<uint64_t>();
+    const uint64_t json_fee = s["release_fee"].getInt<uint64_t>();
     const uint64_t net = s["net"].getInt<uint64_t>();
+    BOOST_CHECK_EQUAL(json_fee, specie_core::release_fee(specie_core::AGG_LAG + 1, gross));
+    BOOST_CHECK_EQUAL(net, gross - json_fee);
 
     const Word dest = WordFromKatHex(s["dest_owner"].get_str());
     const Word nf = WordFromKatHex(s["nf"].get_str());

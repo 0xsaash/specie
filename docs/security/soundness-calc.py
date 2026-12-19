@@ -107,16 +107,16 @@ CAT1_LAYERS = {
 
 DEPLOYED_LAYERS = {
     "Inner block (2^18, arity 2)": dict(
-        rate_bits=4, num_queries=57, pow_bits=16,
+        rate_bits=4, num_queries=62, pow_bits=16,
         log_domain=18 + 4, arity_bits=1, final_poly_bits=4, M=7, extension_degree=8),
     "Block wrapper (2^19, arity 4)": dict(
-        rate_bits=4, num_queries=54, pow_bits=22,
+        rate_bits=4, num_queries=59, pow_bits=22,
         log_domain=19 + 4, arity_bits=2, final_poly_bits=5, M=7, extension_degree=8),
     "Aggregate fold (2^17, arity 4)": dict(
-        rate_bits=4, num_queries=54, pow_bits=22,
+        rate_bits=4, num_queries=59, pow_bits=22,
         log_domain=17 + 4, arity_bits=2, final_poly_bits=5, M=7, extension_degree=8),
     "Release wrapper (2^15, arity 4)": dict(
-        rate_bits=4, num_queries=54, pow_bits=22,
+        rate_bits=4, num_queries=59, pow_bits=22,
         log_domain=15 + 4, arity_bits=2, final_poly_bits=5, M=7, extension_degree=8),
 }
 
@@ -126,10 +126,13 @@ if __name__ == "__main__":
     for s in (64, 96, 128):
         print(f"  s={s:3d}: exponent > {2*s + 1 + log2(320):.5f}")
 
-    print("\n=== Deployed verifier profile (D=8, 57 inner / 54 outer queries) ===")
+    print("\n=== Deployed verifier profile (D=8, 64rw, 23 base pairs, 62 inner / 59 outer queries) ===")
     for name, cfg in DEPLOYED_LAYERS.items():
         score, m, q, f = best_partial(cfg)
-        print(f"  {name:<34} m={m:6d} q={q:7.3f} f={f:7.3f} min={score:7.3f} q_nom={score/2:6.3f}")
+        print(f"  {name:<34} m={m:6d} q={q:7.3f} f={f:7.3f} min={score:7.3f} q_nom={score/2:6.3f} lead={leading_term(64, score):.4f}")
+    for lr in (15, 17, 18, 19):
+        e = permutation_term(lr, 23, 64)
+        print(f"  Perm 64rw 23 pairs 2^{lr}: {e:.2f} cl / {e/2:.2f} q (lead={leading_term(64, e):.4f})")
     print("\n=== Cat-1 target (D=8, 64rw, 23 reps, 62 inner / 59 outer queries) ===")
     for name, cfg in CAT1_LAYERS.items():
         score, m, q, f = best_partial(cfg)

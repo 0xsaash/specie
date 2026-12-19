@@ -132,6 +132,9 @@ def outputs():
     if len(d_release) != 8 or any(type(x) is not int or not 0 <= x < c['field_prime'] for x in d_release):
         raise ValueError('release commitment must be eight canonical elements from the production envelope')
     e = reg['envelope_conformance']
+    ce = c['registration']['envelope_conformance']
+    if (e['release_trace_width'], e['release_num_pis']) != (ce['release_trace_width'], ce['release_num_pis']):
+        raise ValueError('registration_kats.json and consensus_constants.json disagree on release envelope dimensions')
     sig = c['signature']
     bridge = next(v for v in c.values() if isinstance(v, dict) and 'max_bridge_proofs' in v)
     if bridge['max_bridge_proofs'] != 32:
