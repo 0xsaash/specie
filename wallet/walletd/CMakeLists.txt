@@ -120,6 +120,11 @@ if(BUILD_TESTING)
   target_compile_options(walletd_rescan_rpc_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_rescan_rpc_test COMMAND walletd_rescan_rpc_test)
 
+  add_executable(walletd_rescan_floor_test test/walletd_rescan_floor_test.cpp)
+  target_link_libraries(walletd_rescan_floor_test PRIVATE specie_walletd)
+  target_compile_options(walletd_rescan_floor_test PRIVATE -w -UNDEBUG)
+  add_test(NAME walletd_rescan_floor_test COMMAND walletd_rescan_floor_test)
+
   add_executable(walletd_sweepowner_rpc_test
                  test/walletd_sweepowner_rpc_test.cpp)
   target_link_libraries(walletd_sweepowner_rpc_test PRIVATE specie_walletd)
