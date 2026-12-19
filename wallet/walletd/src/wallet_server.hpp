@@ -21,11 +21,12 @@ struct WalletServerOptions {
   std::string bind{"127.0.0.1"};
   int port{0};
   int rpc_threads{0};
+  bool observer_cookie{false};
 };
 
 // Starts the RPC server bound to ctx; returns false on failure.
 bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts);
-// Stops the RPC server and removes the cookie file.
+// Stops the RPC server and removes the credentials issued for this run.
 void StopWalletRpcServer();
 
 }

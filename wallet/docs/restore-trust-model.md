@@ -180,6 +180,31 @@ Check the original payment records before deciding what happened. An agent shoul
 return this result to its operator. On an intact wallet, `PAYMENT_ID_UNKNOWN` means
 there is no local reservation for the supplied ID.
 
+### Giving an agent observation access
+
+Start `specie-walletd` with `--observer-cookie` to issue a separate credential
+at `<datadir>/.observer.cookie`. Give the agent only this file, through its
+secret store or a read-only mount. Keep the wallet directory, the operator’s
+`.cookie`, and the passphrase outside the agent’s filesystem access. The RPC
+permissions apply to the credential the client presents.
+
+An observer can call `getinfo`, `getbalance`, `gethistory`, `getpaymentstatus`,
+`listpending`, and `previewrecoverysweep`. Balance, history, status by payment
+ID, and recovery quotes require the operator to have unlocked the wallet.
+Polling leaves the idle-lock timer alone. A balance or history query can
+refresh the wallet scan, and a recovery quote retains observed recovery leaves.
+The daemon returns HTTP 403 for methods outside this list, including any batch
+that contains one.
+
+Point the CLI at the agent’s copy of the cookie to check a payment.
+
+```sh
+specie-wallet-cli --rpccookiefile=/run/secrets/specie-observer getpaymentstatus invoice-42
+```
+
+Each daemon start with the option issues a new cookie. Refresh the agent’s copy
+after a restart. To revoke access, restart the daemon with the option omitted.
+
 ### Preparing the receiving installation for a planned move
 
 Keep the original signer available. On a separate installation, start the wallet

@@ -161,6 +161,7 @@ int main() {
   specie::walletd::WalletServerOptions opts;
   opts.datadir = dir.string();
   opts.chaintype = "regtest";
+  opts.observer_cookie = true;
   opts.port = 22000 + static_cast<int>(::getpid() % 20000);
   if (!specie::walletd::StartWalletRpcServer(ctx, opts)) {
     std::printf("FATAL: RPC server failed to start\n");
@@ -202,6 +203,10 @@ int main() {
   const CliRun bal = RunCli({dd, rp, "getbalance"}, "");
   Check(bal.code == 0 && bal.out.find("available_units") != std::string::npos,
         "getbalance through the CLI after unlock");
+
+  const auto observer = "--rpccookiefile=" + (dir / ".observer.cookie").string();
+  const CliRun observed = RunCli({dd, rp, observer, "getbalance"}, "");
+  Check(observed.code == 0 && observed.out == bal.out, "the observer CLI reads the same unlocked wallet balance");
 
   const CliRun help = RunCli({dd, rp, "help", "getbalance"}, "");
   Check(help.code == 0 && help.out.find("getbalance") != std::string::npos,

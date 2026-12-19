@@ -10,10 +10,16 @@
 
 #include "wallet_rpc.hpp"
 #include "real_chain_client.hpp"
+#include "wallet_log.hpp"
+#include "specie/wallet/atomic_file.h"
+#include "specie/wallet/secure_wipe.h"
 
 #include <chainparamsbase.h>
 #include <util/specie_networks.h>
 #include <common/args.h>
+#include <crypto/hex_base.h>
+#include <crypto/hmac_sha256.h>
+#include <random.h>
 #include <httprpc.h>
 #include <httpserver.h>
 #include <rpc/server.h>
@@ -21,16 +27,61 @@
 #include <util/signalinterrupt.h>
 
 #include <any>
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace specie::walletd {
 
 namespace {
 std::unique_ptr<util::SignalInterrupt> g_interrupt;
 std::string g_cookie_path;
+std::filesystem::path g_observer_path;
 bool g_started = false;
+
+constexpr std::string_view observer_user = "wallet-observer";
+constexpr std::string_view observer_methods =
+    "getinfo,getbalance,gethistory,getpaymentstatus,listpending,previewrecoverysweep";
+
+// The HTTP RPC framework accepts a salted verifier in rpcauth and checks the user's allowed methods before dispatch.
+void configure_observer(const std::filesystem::path& path) {
+  std::array<unsigned char, 32> secret;
+  wallet::ScopeWipe wipe_secret(secret);
+  GetStrongRandBytes(secret);
+  auto password = HexStr(secret);
+  wallet::ScopeWipe wipe_password(password);
+
+  std::array<unsigned char, 16> salt_bytes;
+  GetStrongRandBytes(salt_bytes);
+  const auto salt = HexStr(salt_bytes);
+  std::array<unsigned char, CHMAC_SHA256::OUTPUT_SIZE> verifier;
+  CHMAC_SHA256(reinterpret_cast<const unsigned char*>(salt.data()), salt.size())
+      .Write(reinterpret_cast<const unsigned char*>(password.data()), password.size())
+      .Finalize(verifier.data());
+  const std::string prefix = std::string(observer_user) + ":";
+  std::vector<uint8_t> cookie;
+  wallet::ScopeWipe wipe_cookie(cookie);
+  cookie.reserve(prefix.size() + password.size());
+  cookie.insert(cookie.end(), prefix.begin(), prefix.end());
+  cookie.insert(cookie.end(), password.begin(), password.end());
+  wallet::atomic_write(path.string(), cookie);
+
+  gArgs.ForceSetArg("-rpcwhitelist", prefix + std::string(observer_methods));
+  // The operator authenticates separately using the daemon's ordinary cookie.
+  gArgs.ForceSetArg("-rpcwhitelistdefault", "0");
+  gArgs.ForceSetArg("-rpcauth", prefix + salt + "$" + HexStr(verifier));
+}
+
+void remove_observer_cookie() {
+  if (!g_observer_path.empty()) {
+    std::error_code ec;
+    std::filesystem::remove(g_observer_path, ec);
+    g_observer_path.clear();
+  }
+}
 
 }
 
@@ -58,11 +109,28 @@ bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts) {
   if (!InitHTTPServer())
     return false;
 
+  if (opts.observer_cookie) {
+    const auto path = std::filesystem::path(opts.datadir) / ".observer.cookie";
+    try {
+      configure_observer(path);
+      g_observer_path = path;
+    } catch (const std::exception& e) {
+      wlog(LogLevel::Info, "rpc", std::string("could not issue the observer cookie: ") + e.what());
+      InterruptHTTPServer();
+      StopHTTPServer();
+      return false;
+    }
+  }
+
   RegisterWalletRpc(tableRPC);
 
   std::any context = static_cast<WalletContext*>(&ctx);
-  if (!StartHTTPRPC(context))
+  if (!StartHTTPRPC(context)) {
+    remove_observer_cookie();
+    InterruptHTTPServer();
+    StopHTTPServer();
     return false;
+  }
 
   StartHTTPServer();
   SetRPCWarmupFinished();
@@ -78,6 +146,7 @@ void StopWalletRpcServer() {
   InterruptHTTPServer();
   StopHTTPRPC();
   StopHTTPServer();
+  remove_observer_cookie();
   if (!g_cookie_path.empty()) {
     std::error_code ec;
     std::filesystem::remove(g_cookie_path, ec);

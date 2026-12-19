@@ -86,6 +86,13 @@ if(BUILD_TESTING)
   target_link_libraries(walletd_smoke_test PRIVATE specie_walletd)
   target_compile_options(walletd_smoke_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_smoke_test COMMAND walletd_smoke_test)
+  add_test(
+    NAME walletd_observer_cookie_test
+    COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/test/walletd_observer_cookie_test.py $<TARGET_FILE:specie-walletd>)
+  set_tests_properties(walletd_observer_cookie_test PROPERTIES RESOURCE_LOCK live_daemon TIMEOUT 60)
+  if(TARGET check-fast)
+    add_dependencies(check-fast specie-walletd)
+  endif()
 
   add_library(walletd_fixture_installation OBJECT test/fixture_installation_directory.cpp)
   target_link_libraries(walletd_fixture_installation PRIVATE specie_walletd)

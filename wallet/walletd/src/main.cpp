@@ -93,6 +93,7 @@ int main(int argc, char** argv) {
   int rpcport = 18645;
   bool debug = false;
   bool await_setup = false;
+  bool observer_cookie = false;
   int64_t idle_lock_s = 0;
   uint32_t account = 0;
   std::string passphrase;
@@ -111,6 +112,7 @@ int main(int argc, char** argv) {
           "  --chain=<main|test|regtest>   network (default regtest)\n"
           "  --datadir=<path>              walletd datadir (its .cookie lives here)\n"
           "  --rpcport=<n>                 walletd RPC listen port (default 18645)\n"
+          "  --observer-cookie             issue a separate wallet observation credential in <datadir>/.observer.cookie\n"
           "  --node-endpoint=<host:port>   specied RPC endpoint (default 127.0.0.1:29591)\n"
           "  --node-cookie=<path>          specied's .cookie (to reach the node)\n"
           "  --allow-insecure-node-rpc     permit plaintext RPC to a NON-loopback node (unsafe: the\n"
@@ -147,7 +149,9 @@ int main(int argc, char** argv) {
         Log("bad --rpcport (out of range 1-65535)");
         return 1;
       }
-    } else if (a.rfind("--node-endpoint=", 0) == 0)
+    } else if (a == "--observer-cookie")
+      observer_cookie = true;
+    else if (a.rfind("--node-endpoint=", 0) == 0)
       node_endpoint = val("--node-endpoint=");
     else if (a.rfind("--node-cookie=", 0) == 0)
       node_cookie = val("--node-cookie=");
@@ -451,6 +455,7 @@ int main(int argc, char** argv) {
   opts.datadir = datadir;
   opts.chaintype = NetChain(net);
   opts.port = rpcport;
+  opts.observer_cookie = observer_cookie;
   if (!specie::walletd::StartWalletRpcServer(ctx, opts)) {
     Log("FATAL: wallet RPC server failed to start");
     return 1;
