@@ -13,6 +13,11 @@
 #include <string>
 #include <vector>
 
+namespace specie::wallet {
+struct Binding;
+class ChainClient;
+}
+
 namespace specie::walletd {
 struct WalletContext;
 
@@ -51,6 +56,8 @@ struct PaymentStatus {
   int in_mempool = -1;
   bool resendable = false;
 };
+std::optional<std::set<std::string>> mempool_ids(wallet::ChainClient& chain);
+PaymentStatus observe_payment(const WalletContext& w, const wallet::Binding& binding);
 std::map<std::string, PaymentStatus> outbound_payment_statuses(
     WalletContext& w,
     uint64_t tip,

@@ -12,6 +12,7 @@ RPCMethod consolidate();
 RPCMethod sweepowner();
 
 RPCMethod gethistory();
+RPCMethod getpaymentstatus();
 RPCMethod getreceipt();
 RPCMethod listpending();
 RPCMethod rebroadcast();

@@ -115,6 +115,12 @@ static UniValue identified_payment(const std::string& id, int64_t amount = 1'000
   return params;
 }
 
+static UniValue status_by_id(Rpc& rpc, WalletContext& w, const std::string& id, std::string& error) {
+  UniValue args(UniValue::VARR);
+  args.push_back(id);
+  return rpc.call(w, "getpaymentstatus", args, error);
+}
+
 static void check_payment_requests(const sfs::path& dir, Rpc& rpc) {
   FundingChain chain;
   Device original;
@@ -180,6 +186,41 @@ static void check_payment_requests(const sfs::path& dir, Rpc& rpc) {
     Check(err.find("PAYMENT_ID_CONFLICT") != std::string::npos && chain.broadcasts == 1,
           "changing send parameter " + std::to_string(arg) + " is refused");
   }
+  auto& w = original.ctx;
+  Check(status_by_id(rpc, w, "never-used", err).isNull() && err.find("PAYMENT_ID_UNKNOWN") != std::string::npos,
+        "an unknown ID has no local reservation");
+  auto* connected = w.chain;
+  w.chain = nullptr;
+  const auto offline = status_by_id(rpc, w, "invoice-42", err);
+  w.chain = connected;
+  Check(err.empty() && offline["status"].get_str() == "recorded" && offline["txid"].get_str() == txid,
+        "offline lookup returns only the durable reservation");
+
+  auto inclusion = chain.count;
+  WBlock confirmed;
+  confirmed.height = inclusion;
+  WTx spend;
+  const auto binding = w.signer->bindings().begin()->second;
+  spend.txid = binding.dig;
+  WInput input;
+  input.commitment = binding.replay.inputs.front();
+  input.owner = original.ctx.km->active_receive_address();
+  input.leaf_index = 0;
+  spend.inputs.push_back(input);
+  confirmed.txs.push_back(spend);
+  sync_logged(w);
+  original.tracker.process_block(confirmed);
+  ++chain.count;
+  const auto mined = status_by_id(rpc, w, "invoice-42", err);
+  Check(err.empty() && mined["status"].get_str() == "confirming" &&
+            mined["height"].getInt<int64_t>() == int64_t(inclusion),
+        "identified payment reflects its active-chain inclusion");
+  --chain.count;
+  original.tracker.disconnect_block(inclusion);
+  const auto removed = status_by_id(rpc, w, "invoice-42", err);
+  Check(err.empty() && removed["status"].get_str() == "unobserved" && removed["txid"].get_str() == txid &&
+            !removed.exists("height") && chain.broadcasts == 1 && w.signer->size() == 1,
+        "a reorg clears confirmation without authorizing another payment");
   (void)rpc.call(original.ctx, "send", identified_payment(""), err);
   Check(err.find("PAYMENT_ID_INVALID") != std::string::npos, "empty payment IDs are refused");
 }
@@ -229,6 +270,10 @@ static void check_lost_reply(const sfs::path& dir, Rpc& rpc) {
   Check(err.empty() && retry.isObject() && retry["txid"].get_str() == txid && retry["status"].get_str() == "recorded" &&
             chain.submissions.size() == 1,
         "an identified retry after a lost reply returns the original payment without a second submission");
+  const auto observed = status_by_id(rpc, w, "lost-node-ack", err);
+  Check(err.empty() && observed.isObject() && observed["txid"].get_str() == txid &&
+            observed["status"].get_str() == "unobserved" && chain.submissions.size() == 1,
+        "an unobserved payment remains identifiable after a lost reply and restart");
   const auto balance = rpc.call(w, "getbalance", UniValue(UniValue::VARR), err);
   Check(err.empty() && balance.isObject() && balance["available_units"].getInt<int64_t>() == 0,
         "the reserved input stays out of the available balance");

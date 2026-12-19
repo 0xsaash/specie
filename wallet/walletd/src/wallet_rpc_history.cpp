@@ -5,6 +5,7 @@
 #include "wallet_rpc.hpp"
 #include "wallet_rpc_context.hpp"
 #include "wallet_scan.hpp"
+#include "wallet_request.hpp"
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <rpc/server.h>
@@ -63,17 +64,7 @@ RPCMethod gethistory() {
         auto& w = EnsureWalletContext(req.context);
         require_unlocked(w);
         const uint64_t tip = sync_logged(w);
-        std::optional<std::set<std::string>> mem;
-        if (w.chain) {
-          try {
-            std::set<std::string> m;
-            for (const auto& t : w.chain->get_mempool())
-              m.insert(HexStr(t.txid));
-            mem = std::move(m);
-          } catch (const std::exception&) {
-            mem.reset();
-          }
-        }
+        const auto mem = w.chain ? mempool_ids(*w.chain) : std::nullopt;
         const auto statuses = outbound_payment_statuses(w, tip, mem);
         UniValue arr(UniValue::VARR);
         std::vector<OutboundTx> ob = w.outbound;
@@ -122,6 +113,49 @@ RPCMethod gethistory() {
           arr.push_back(o);
         }
         return arr;
+      }};
+}
+
+RPCMethod getpaymentstatus() {
+  return RPCMethod{
+      "getpaymentstatus",
+      "Look up a caller-supplied payment ID in the unlocked wallet. A recorded reservation survives a lost reply. "
+      "Unobserved means the current chain and mempool do not show the transaction. Neither result authorizes a new payment.",
+      {{"payment_id", RPCArg::Type::STR, RPCArg::Optional::NO, "the ID originally supplied to send"}},
+      RPCResult{RPCResult::Type::OBJ,
+                "",
+                "",
+                {{RPCResult::Type::STR, "payment_id", "the supplied ID"},
+                 {RPCResult::Type::STR_HEX, "txid", "the reserved transaction"},
+                 {RPCResult::Type::STR,
+                  "status",
+                  "recorded | unobserved | pending | confirming | settled | expired | replaced"},
+                 {RPCResult::Type::NUM, "height", true, "active-chain inclusion height"},
+                 {RPCResult::Type::NUM, "depth", true, "blocks since inclusion"},
+                 {RPCResult::Type::NUM, "expiry_height", true, "last eligible inclusion height"}}},
+      RPCExamples{HelpExampleCli("getpaymentstatus", "\"invoice-42\"")},
+      [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
+        RpcTrace trace{req};
+        auto& w = EnsureWalletContext(req.context);
+        require_unlocked(w);
+        const auto id = payment_id_hash(req.params[0]);
+        if (!w.signer)
+          throw JSONRPCError(RPC_WALLET_ERROR, "payment signing state is unavailable");
+        const auto binding = w.signer->find_request(id);
+        if (!binding)
+          throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "PAYMENT_ID_UNKNOWN: no local reservation for this ID");
+        const auto ps = observe_payment(w, *binding);
+        UniValue result(UniValue::VOBJ);
+        result.pushKV("payment_id", req.params[0].get_str());
+        result.pushKV("txid", HexStr(binding->dig));
+        result.pushKV("status", ps.status);
+        if (ps.height) {
+          result.pushKV("height", int64_t(ps.height));
+          result.pushKV("depth", int64_t(ps.depth));
+        }
+        if (ps.expiry_height)
+          result.pushKV("expiry_height", int64_t(ps.expiry_height));
+        return result;
       }};
 }
 

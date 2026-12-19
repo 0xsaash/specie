@@ -23,6 +23,7 @@ void RegisterWalletRpc(CRPCTable& t) {
       {"wallet", &exportmnemonic},    {"wallet", &rescan},           {"wallet", &rebroadcast},
       {"wallet", &listpending},       {"wallet", &vaultstatus},      {"wallet", &vaultexport},
       {"wallet", &vaultimport},       {"wallet", &vaultlocation},    {"wallet", &vaultsetlocation},
+      {"wallet", &getpaymentstatus},
   };
   for (const auto& c : commands)
     t.appendCommand(c.name, &c);
