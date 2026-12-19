@@ -157,7 +157,7 @@ The response gives the original transaction ID even if the node is offline.
 
 | Status | What the caller can conclude |
 |---|---|
-| `recorded` | The wallet reserved the payment. Current network evidence is unavailable. |
+| `recorded` | The wallet reserved the payment. Network or input-slot evidence is incomplete. |
 | `unobserved` | The connected node’s current chain and mempool do not show the reserved transaction. |
 | `pending` | The connected node reports the transaction in its mempool. |
 | `confirming`, `settled` | The wallet observed inclusion. A reorg can change the reported status. |
@@ -165,6 +165,10 @@ The response gives the original transaction ID even if the node is offline.
 
 For a known ID, retrying `send` retrieves its reservation without submitting another payment.
 Use `rebroadcast` with the original transaction ID when exact replay is appropriate.
+If a binding lacks the original input slots, a later coin with the same commitment
+cannot establish what happened to that payment. The wallet can still report a
+mempool or chain sighting. Exact replay in this case requires the saved wire.
+
 A timeout or an unobserved payment is a reason to check that reservation again.
 Issuing a fresh ID would describe a separate payment.
 

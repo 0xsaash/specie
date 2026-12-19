@@ -74,7 +74,8 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, co
     if (!record || record->input_slots.empty())
       record = &binding;
   }
-  if (!record)
+  // The digest omits placement. A single visible twin cannot establish the original wire bytes.
+  if (!record || record->input_slots.empty())
     return std::nullopt;
   const auto& rb = record->replay;
   if (rb.version != 1 && rb.version != 2)
@@ -102,17 +103,11 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, co
     if (entry == by_commit.end() || entry->second.empty())
       return std::nullopt;
     auto& candidates = entry->second;
-    auto coin = candidates.begin();
-    if (record->input_slots.empty()) {
-      if (candidates.size() != 1)
-        return std::nullopt;
-    } else {
-      coin = std::find_if(candidates.begin(), candidates.end(), [&](const Coin& c) {
-        return c.slot.value_or(0) == record->input_slots.at(i);
-      });
-      if (coin == candidates.end())
-        return std::nullopt;
-    }
+    auto coin = std::find_if(candidates.begin(), candidates.end(), [&](const Coin& c) {
+      return c.slot.value_or(0) == record->input_slots.at(i);
+    });
+    if (coin == candidates.end())
+      return std::nullopt;
     tx.inputs.push_back(TxIn{*coin});
     candidates.erase(coin);
   }

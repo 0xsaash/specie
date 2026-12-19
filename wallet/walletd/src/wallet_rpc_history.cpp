@@ -264,7 +264,7 @@ RPCMethod rebroadcast() {
       "rebroadcast",
       "Replay the exact signed bytes of a dropped or orphaned payment. Specify its txid, or omit it\n"
       "to check all available payments. A locked wallet can replay a stored wire. An unlocked wallet\n"
-      "can also reconstruct it from its binding. A settled payment's cached wire is pruned.\n"
+      "can also reconstruct it from a binding with its original input slots. A settled payment's cached wire is pruned.\n"
       "An unconfirmed payment returns expired when the next block would be past its expiry height.\n"
       "A reorg can make that same payment eligible again.\n",
       {{"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "specific txid (omit = all pending)"}},

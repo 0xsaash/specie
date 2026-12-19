@@ -151,76 +151,84 @@ void guard_output_collisions(const WalletContext& w, const Tx& tx) {
   }
 }
 
+struct PaymentObservations {
+  std::map<Hash, std::vector<Coin>> by_commit;
+  std::map<Hash, uint64_t> included;
+
+  explicit PaymentObservations(const CoinTracker& tracker) {
+    auto include = [&](const Hash& txid, uint64_t height) {
+      auto [it, inserted] = included.emplace(txid, height);
+      if (!inserted)
+        it->second = std::min(it->second, height);
+    };
+    for (const auto& coin : tracker.coins()) {
+      by_commit[coin.commitment].push_back(coin);
+      include(coin.txid, coin.height);
+      if (coin.spent)
+        include(coin.spent_txid, coin.spent_height);
+    }
+  }
+};
+
 static PaymentStatus classify_payment(const Binding& b,
-                                      const std::map<Hash, std::vector<Coin>>& by_commit,
+                                      const PaymentObservations& observations,
                                       const std::optional<std::set<std::string>>& mempool_txids,
                                       uint64_t tip,
                                       bool cached_wire) {
-  const std::string txid = HexStr(b.dig);
-  const ReplayBlob& rb = b.replay;
+  const auto& rb = b.replay;
   PaymentStatus ps;
   ps.expiry_height = rb.expiry_height;
   if ((rb.version != 1 && rb.version != 2) || rb.inputs.empty()) {
     ps.status = "unknown";
     return ps;
   }
-  bool by_this = false, by_other = false, complete = true;
-  uint64_t h = 0;
-  for (size_t i = 0; i < rb.inputs.size(); ++i) {
-    auto it = by_commit.find(rb.inputs[i]);
-    if (it == by_commit.end()) {
+  if (auto found = observations.included.find(b.dig); found != observations.included.end()) {
+    ps.height = found->second;
+    ps.depth = tip >= ps.height ? tip - ps.height : 0;
+    ps.status = ps.depth >= CONFIRM_DEPTH_D ? "settled" : "confirming";
+    return ps;
+  }
+
+  // A later twin can be the only coin we see. Only the recorded slot identifies the original input.
+  bool complete = !b.input_slots.empty();
+  for (size_t i = 0; i < b.input_slots.size(); ++i) {
+    auto it = observations.by_commit.find(rb.inputs.at(i));
+    if (it == observations.by_commit.end()) {
       complete = false;
       continue;
     }
-    bool spent_elsewhere = false, live = false;
+    bool spent = false, live = false;
     for (const Coin& coin : it->second) {
-      if (coin.spent && coin.spent_txid == b.dig) {
-        h = by_this ? std::min(h, coin.spent_height) : coin.spent_height;
-        by_this = true;
-      }
-      if (!b.input_slots.empty() && coin.slot.value_or(0) != b.input_slots.at(i))
+      if (coin.slot.value_or(0) != b.input_slots[i])
         continue;
-      spent_elsewhere |= coin.spent && coin.spent_txid != b.dig;
+      spent |= coin.spent;
       live |= !coin.spent;
     }
-    complete &= live || spent_elsewhere;
-    by_other |= spent_elsewhere && !live;
-  }
-  if (by_this) {
-    ps.height = h;
-    ps.depth = tip >= h ? tip - h : 0;
-    ps.status = (ps.depth >= CONFIRM_DEPTH_D) ? "settled" : "confirming";
-  } else if (by_other) {
-    ps.status = "replaced";
-  } else if (!complete) {
-    ps.status = "recorded";
-    if (mempool_txids && mempool_txids->contains(txid)) {
-      ps.status = "pending";
-      ps.in_mempool = 1;
+    if (spent && !live) {
+      ps.status = "replaced";
+      return ps;
     }
-  } else if (rb.expiry_height != 0 && tip >= rb.expiry_height) {
+    complete &= live;
+  }
+  const bool expired = rb.expiry_height && tip >= rb.expiry_height;
+  if (complete && expired) {
     ps.status = "expired";
     ps.release_height = rb.expiry_height + EXPIRY_RELEASE_MARGIN_BLOCKS;
+    return ps;
+  }
+  ps.resendable = tip < rb.expiry_height && (cached_wire || complete);
+  if (mempool_txids && mempool_txids->contains(HexStr(b.dig))) {
+    ps.status = "pending";
+    ps.in_mempool = 1;
+  } else if (!complete) {
+    ps.status = "recorded";
+  } else if (mempool_txids) {
+    ps.status = "dropped";
+    ps.in_mempool = 0;
   } else {
-    if (mempool_txids) {
-      ps.in_mempool = mempool_txids->count(txid) ? 1 : 0;
-      ps.status = ps.in_mempool ? "pending" : "dropped";
-    } else {
-      ps.in_mempool = -1;
-      ps.status = "pending";
-    }
-    ps.resendable = cached_wire || std::all_of(rb.inputs.begin(), rb.inputs.end(), [&](const Hash& input) {
-                      return by_commit.count(input) != 0;
-                    });
+    ps.status = "pending";
   }
   return ps;
-}
-
-static std::map<Hash, std::vector<Coin>> group_coins(const CoinTracker& tracker) {
-  std::map<Hash, std::vector<Coin>> grouped;
-  for (const auto& c : tracker.coins())
-    grouped[c.commitment].push_back(c);
-  return grouped;
 }
 
 std::optional<std::set<std::string>> mempool_ids(ChainClient& chain) {
@@ -250,7 +258,7 @@ PaymentStatus observe_payment(const WalletContext& w, const Binding& binding) {
     const auto mempool = mempool_ids(*w.chain);
     if (w.chain->get_block_count() != tip + 1 || snapshot.scanned_hash_at(tip) != w.chain->get_block_hash(tip))
       return recorded;
-    auto ps = classify_payment(binding, group_coins(snapshot), mempool, tip, false);
+    auto ps = classify_payment(binding, PaymentObservations(snapshot), mempool, tip, false);
     if (ps.status == "pending" && !mempool)
       return recorded;
     if (ps.status == "dropped")
@@ -268,7 +276,7 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
   std::map<std::string, PaymentStatus> out;
   if (!w.signer || !w.tracker)
     return out;
-  const auto by_commit = group_coins(*w.tracker);
+  const PaymentObservations observations(*w.tracker);
   std::set<std::string> wires;
   for (const auto& [txid, wire] : load_pending_wires(w)) {
     (void)wire;
@@ -280,7 +288,7 @@ std::map<std::string, PaymentStatus> outbound_payment_statuses(
     const std::string txid = HexStr(b.dig);
     if (!seen.insert(txid).second)
       continue;
-    out[txid] = classify_payment(b, by_commit, mempool_txids, tip, wires.count(txid));
+    out[txid] = classify_payment(b, observations, mempool_txids, tip, wires.count(txid));
   }
   return out;
 }

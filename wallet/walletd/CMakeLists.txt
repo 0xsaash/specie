@@ -168,6 +168,10 @@ if(BUILD_TESTING)
   target_link_libraries(walletd_reservation_restart_test PRIVATE specie_walletd)
   add_test(NAME walletd_reservation_restart_test COMMAND walletd_reservation_restart_test)
 
+  add_executable(walletd_slotless_payment_test test/walletd_slotless_payment_test.cpp)
+  target_link_libraries(walletd_slotless_payment_test PRIVATE specie_walletd)
+  add_test(NAME walletd_slotless_payment_test COMMAND walletd_slotless_payment_test)
+
   add_executable(walletd_payment_status_test
                  test/walletd_payment_status_test.cpp)
   target_link_libraries(walletd_payment_status_test PRIVATE specie_walletd)

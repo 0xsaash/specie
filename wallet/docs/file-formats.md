@@ -26,8 +26,8 @@ Both the local journal and writer snapshots store original input placement along
 portable replay blob. The low seven bits of the placement byte give the number of ledger slots, followed by their
 little-endian 32-bit indices in transaction input order. A nonzero count must match
 the number of replay inputs. Zero indicates that placement was unavailable when
-the binding was made. Reconstructing a payment with indistinguishable coins needs
-the original placement, even when those coins share the same commitment. When the high bit is set,
+the binding was made. Reconstructing the original wire requires the recorded slots for
+every input. A binding without slots can still be replayed from its saved wire. When the high bit is set,
 two 32-byte SHA-256 digests follow the slots. They identify the caller's payment ID
 and authorized send parameters. These fields commit with the input reservations.
 
