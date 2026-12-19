@@ -264,6 +264,53 @@ std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t
   return binding;
 }
 
+void append_signing_freezes(std::vector<uint8_t>& out, const SigningFreezes& freezes) {
+  put_u32(out, uint32_t(freezes.branches.size()));
+  for (auto branch : freezes.branches) {
+    if (branch > 1)
+      throw std::invalid_argument("invalid frozen wallet branch");
+    put_u32(out, branch);
+  }
+  put_u32(out, uint32_t(freezes.owners.size()));
+  for (const auto& [branch, index] : freezes.owners) {
+    if (branch > 1)
+      throw std::invalid_argument("invalid frozen wallet address");
+    put_u32(out, branch);
+    put_u32(out, index);
+  }
+}
+
+std::optional<SigningFreezes> read_signing_freezes(const uint8_t*& cursor, const uint8_t* end) {
+  auto p = cursor;
+  auto word = [&]() {
+    const auto v = get_u32(p);
+    p += 4;
+    return v;
+  };
+  SigningFreezes freezes;
+  if (end - p < 4)
+    return std::nullopt;
+  const auto branches = word();
+  if (branches > 2 || size_t(end - p) < 4 * (branches + 1))
+    return std::nullopt;
+  for (uint32_t i = 0; i < branches; ++i) {
+    const auto branch = word();
+    if (branch > 1 || !freezes.branches.insert(branch).second)
+      return std::nullopt;
+  }
+  const auto owners = word();
+  if (owners > size_t(end - p) / 8)
+    return std::nullopt;
+  for (uint32_t i = 0; i < owners; ++i) {
+    const auto branch = word();
+    const auto index = word();
+    if (branch > 1 || !freezes.owners.emplace(branch, index).second)
+      return std::nullopt;
+  }
+  cursor = p;
+  return freezes;
+}
+
 void BindOnceSigner::persist() const {
   if (store_path_.empty())
     return;
@@ -277,15 +324,7 @@ void BindOnceSigner::persist() const {
     put_u32(v, path.leaf);
     append_binding_record(v, b);
   }
-  // Vault conflict freezes (normally empty): frozen branches, then frozen (branch, index) owners.
-  put_u32(v, uint32_t(frozen_branches_.size()));
-  for (uint32_t branch : frozen_branches_)
-    put_u32(v, branch);
-  put_u32(v, uint32_t(frozen_owners_.size()));
-  for (const auto& [branch, index] : frozen_owners_) {
-    put_u32(v, branch);
-    put_u32(v, index);
-  }
+  append_signing_freezes(v, freezes_);
   append_recovery_leaves(v, recovery_leaves_);
   wallet_mac_append(v, seed_for_);
   atomic_write(store_path_, v);
@@ -334,19 +373,10 @@ void BindOnceSigner::load() {
     if (!map_.emplace(path, std::move(*binding)).second)
       throw std::runtime_error("BindOnceSigner: duplicate signing path");
   }
-  auto read_word = [&]() {
-    if (end - p < 4)
-      throw std::runtime_error("BindOnceSigner: truncated vault conflict record");
-    const auto word = get_u32(p);
-    p += 4;
-    return word;
-  };
-  for (uint32_t nbranch = read_word(); nbranch; --nbranch)
-    frozen_branches_.insert(read_word());
-  for (uint32_t nowner = read_word(); nowner; --nowner) {
-    const auto branch = read_word();
-    frozen_owners_.emplace(branch, read_word());
-  }
+  auto freezes = read_signing_freezes(p, end);
+  if (!freezes)
+    throw std::runtime_error("BindOnceSigner: malformed vault conflict record");
+  freezes_ = std::move(*freezes);
   auto leaves = read_recovery_leaves(p, end);
   if (!leaves)
     throw std::runtime_error("BindOnceSigner: invalid recovery leaf records");

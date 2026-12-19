@@ -13,6 +13,8 @@ struct BindingMerge {
   std::vector<MergeConflict> conflicts;
 };
 BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::map<Path, Binding>& incoming);
+void append_signing_freezes(std::vector<uint8_t>& out, const SigningFreezes& freezes);
+std::optional<SigningFreezes> read_signing_freezes(const uint8_t*& cursor, const uint8_t* end);
 void record_recovery_path(RecoveryLeafMap& into, const Path& path);
 void append_recovery_leaves(std::vector<uint8_t>& out, const RecoveryLeafMap& leaves);
 std::optional<RecoveryLeafMap> read_recovery_leaves(const uint8_t* p, const uint8_t* end);

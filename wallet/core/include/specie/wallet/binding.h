@@ -82,6 +82,12 @@ struct MergeConflict {
   Msg incoming;
 };
 
+// Conflicts permanently close the affected branch or individual address to signing.
+struct SigningFreezes {
+  std::set<uint32_t> branches;
+  std::set<std::pair<uint32_t, uint32_t>> owners;
+};
+
 // Thrown when a path is already bound to a different digest; carries the prior digest.
 struct AlreadyBoundToOther : std::runtime_error {
   Msg other;
@@ -204,8 +210,7 @@ private:
   void load();
 
   void require_unfrozen(uint32_t change, uint32_t index) const;
-  std::set<uint32_t> frozen_branches_;
-  std::set<std::pair<uint32_t, uint32_t>> frozen_owners_;
+  SigningFreezes freezes_;
   std::function<Seed(const Path&)> seed_for_;
   std::function<uint64_t(uint32_t, uint32_t, bool)> floor_for_;
   std::string device_id_;

@@ -87,28 +87,28 @@ void BindOnceSigner::set_device(std::string device_id, std::function<std::vector
 void BindOnceSigner::freeze_conflicts(const std::set<uint32_t>& branches,
                                       const std::set<std::pair<uint32_t, uint32_t>>& owners) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
-  frozen_branches_.insert(branches.begin(), branches.end());
-  frozen_owners_.insert(owners.begin(), owners.end());
+  freezes_.branches.insert(branches.begin(), branches.end());
+  freezes_.owners.insert(owners.begin(), owners.end());
   // Keep the live freeze on I/O failure. A retry must persist it before publishing the merge.
   persist();
 }
 
 std::set<uint32_t> BindOnceSigner::frozen_branches() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
-  return frozen_branches_;
+  return freezes_.branches;
 }
 
 bool BindOnceSigner::owner_conflicted(uint32_t change, uint32_t index) const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
-  return frozen_owners_.count({change, index}) != 0;
+  return freezes_.owners.count({change, index}) != 0;
 }
 
 void BindOnceSigner::require_unfrozen(uint32_t change, uint32_t index) const {
   if (storage_failed_)
     throw std::runtime_error("signer storage write failed; reopen the wallet before signing");
-  if (frozen_branches_.count(change))
+  if (freezes_.branches.count(change))
     throw NoLeafRange();
-  if (frozen_owners_.count({change, index}))
+  if (freezes_.owners.count({change, index}))
     throw std::runtime_error("VAULT_BINDING_CONFLICT: signing is frozen for this address");
 }
 

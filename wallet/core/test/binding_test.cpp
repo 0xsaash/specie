@@ -52,6 +52,34 @@ int main() {
   fs::create_directories(dir);
   const std::string store = (dir / "bindings.dat").string();
 
+  {
+    const auto file = (dir / "conflicts.dat").string();
+    BindOnceSigner signer(seed_for, file);
+    signer.freeze_conflicts({0}, {{1, 7}});
+    BindOnceSigner reopened(seed_for, file);
+    CHECK(reopened.frozen_branches().contains(0) && reopened.owner_conflicted(1, 7));
+    std::vector<uint8_t> good;
+    CHECK(read_file(file, good) && wallet_mac_verify_strip(good, seed_for));
+    for (bool duplicate : {false, true}) {
+      auto bytes = good;
+      if (duplicate) {
+        bytes[bytes.size() - 12] = 2;
+        bytes.insert(bytes.end(), good.end() - 8, good.end());
+      } else {
+        bytes[bytes.size() - 8] = 2;
+      }
+      wallet_mac_append(bytes, seed_for);
+      atomic_write(file, bytes);
+      bool refused = false;
+      try {
+        BindOnceSigner bad(seed_for, file);
+      } catch (const std::runtime_error& e) {
+        refused = std::string(e.what()).find("conflict record") != std::string::npos;
+      }
+      CHECK_MSG(refused, "an authenticated duplicate or invalid frozen address refuses reopen");
+    }
+  }
+
   const Path pA{0, 0}, pB{0, 1}, pC{1, 0}, pD{1, 5};
   const Msg dig1 = mkdig(0x01), dig2 = mkdig(0x02);
   const ReplayBlob rb = mkreplay(500);
