@@ -136,6 +136,11 @@ public:
   // Records recovered roots and advances the active pointers past them.
   void adopt_recovered(const RecoveryResult& r);
 
+  // Install the exact address inventory, including allocated but inactive receive and change roots.
+  void adopt_handoff_addresses(const std::array<std::map<uint32_t, OwnerRoot>, 2>& roots,
+                               uint32_t active_receive,
+                               uint32_t active_change);
+
   // Exports the public manifest (no secret) for backup metadata and watch-only use.
   KeychainManifest export_manifest(Network net) const;
 

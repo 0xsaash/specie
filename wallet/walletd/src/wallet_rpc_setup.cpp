@@ -7,6 +7,7 @@
 #include "wallet_scan.hpp"
 #include "wallet_state_files.hpp"
 #include "handoff_request.hpp"
+#include "handoff_activation.hpp"
 #include "node_tx.hpp"
 #include <rpc/protocol.h>
 #include <rpc/request.h>
@@ -169,16 +170,8 @@ RPCMethod createwallet() {
 }
 
 static UniValue prepare_receiver(WalletContext& w, const std::string& phrase, const std::string& passphrase) {
-  namespace fs = std::filesystem;
+  require_empty_handoff_receiver(w);
   const auto installation = w.signing_installation();
-  if (installation.empty() || w.keys_dir.empty() || !datadir_in_creation_state(w) || has_state_file(w.watchonly_path) ||
-      has_state_file(w.vault_location_path) || has_state_file(w.invoices_path) ||
-      has_state_file(w.backup_pending_path) || has_state_file(created_pending_path(w)) ||
-      has_state_file(w.vault_fresh_path))
-    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: prepare a new wallet directory");
-  for (const auto& entry : fs::directory_iterator(w.keys_dir))
-    if (entry.path().filename() != "device.ticket")
-      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: existing wallet keys must be preserved");
   auto seed = bip39_to_seed(phrase);
   ScopeWipe wipe_seed(seed);
   const bool sealed = has_state_file(w.seed_path);
@@ -307,6 +300,8 @@ RPCMethod exportmnemonic() {
         }
         note_passphrase_ok(w);
         std::string mnemonic;
+        if (!blob->empty() && blob->front() == 'H' && w.installation_device && w.installation_device->primary)
+          blob->front() = 'M';
         auto seed_opt = seed_from_blob(*blob, &mnemonic);
         sodium_memzero(blob->data(), blob->size());
         if (seed_opt)

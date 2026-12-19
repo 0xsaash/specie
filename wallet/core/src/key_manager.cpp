@@ -143,6 +143,26 @@ static OwnerRoot keygen_owner(const std::array<uint8_t, 48>& s) {
   return XmssTree::owner_root_for_seed(s);
 }
 
+void KeyManager::adopt_handoff_addresses(const std::array<std::map<uint32_t, OwnerRoot>, 2>& roots,
+                                         uint32_t active_receive,
+                                         uint32_t active_change) {
+  if (!roots[0].contains(active_receive))
+    throw std::runtime_error("handoff lacks the active receive address");
+  for (uint32_t branch : {0u, 1u}) {
+    const auto& saved = allocated_roots(branch);
+    if (!std::includes(roots[branch].begin(), roots[branch].end(), saved.begin(), saved.end()))
+      throw std::runtime_error("existing keychain differs from the selected transfer");
+    for (const auto& [index, root] : roots[branch])
+      if (keygen_owner(seed_for(branch, index)) != root)
+        throw std::runtime_error("handoff owner root does not match the receiving account");
+  }
+  roots_ = roots[0];
+  change_roots_ = roots[1];
+  active_ = active_receive;
+  change_active_ = active_change;
+  persist();
+}
+
 OwnerRoot KeyManager::generate(uint32_t address_index) {
   auto s = seed_for(0, address_index);
   ++folds_;

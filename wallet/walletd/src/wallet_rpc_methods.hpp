@@ -13,6 +13,8 @@ RPCMethod sweepowner();
 RPCMethod previewrecoverysweep();
 RPCMethod previewhandoff();
 RPCMethod stagehandoff();
+RPCMethod retirehandoff();
+RPCMethod activatehandoff();
 
 RPCMethod gethistory();
 RPCMethod getpaymentstatus();

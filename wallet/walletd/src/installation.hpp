@@ -78,7 +78,7 @@ std::string prepare_wallet_handoff(const std::filesystem::path& directory,
                                    wallet::Network network,
                                    bool fresh);
 
-enum class DeviceRegistration { Open, Enrol, Reclaim };
+enum class DeviceRegistration { Open, Enrol, Reclaim, Receiver };
 
 // The local ticket travels with backups. Its placement and the primary device ID
 // are verified against the installation record before a signer uses either.

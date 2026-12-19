@@ -13,6 +13,8 @@ add_library(
   specie_walletd STATIC
   src/installation_record.cpp
   src/installation.cpp
+  src/installation_lock.cpp
+  src/handoff_activation.cpp
   src/installation_directory.cpp
   src/node_rpc_transport.cpp
   src/node_tx.cpp
@@ -37,6 +39,7 @@ add_library(
   src/handoff_replay.cpp
   src/handoff_request.cpp
   src/wallet_rpc_handoff.cpp
+  src/wallet_rpc_transfer.cpp
   src/wallet_rpc_balances.cpp
   src/wallet_rpc_bridge.cpp
   src/wallet_rpc_context.cpp
@@ -164,6 +167,10 @@ if(BUILD_TESTING)
   add_executable(walletd_recovery_preview_test test/walletd_recovery_preview_test.cpp)
   target_link_libraries(walletd_recovery_preview_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_preview_test COMMAND walletd_recovery_preview_test)
+
+  add_executable(walletd_handoff_move_test test/walletd_handoff_move_test.cpp)
+  target_link_libraries(walletd_handoff_move_test PRIVATE specie_walletd)
+  add_test(NAME walletd_handoff_move_test COMMAND walletd_handoff_move_test)
 
   add_executable(walletd_handoff_retirement_test test/walletd_handoff_retirement_test.cpp)
   target_link_libraries(walletd_handoff_retirement_test PRIVATE specie_walletd)

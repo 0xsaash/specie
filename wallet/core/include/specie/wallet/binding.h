@@ -188,6 +188,11 @@ public:
   std::optional<ReplayBlob> replay_of(const Path& p) const;
 
   // Merges vault bindings by set union, keeping existing paths; returns the number added.
+  // Persist the complete journal, including an empty one, before admitting a handoff receiver.
+  void checkpoint_journal() const {
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    persist();
+  }
   size_t adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed = {});
   RecoveryLeafMap recovery_leaves() const;
 

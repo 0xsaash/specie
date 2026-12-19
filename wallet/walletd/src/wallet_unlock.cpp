@@ -62,11 +62,9 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     err = "wrong passphrase or corrupt seed.enc";
     return false;
   }
-  if (!blob->empty() && blob->front() == 'H') {
-    secure_wipe(*blob);
-    err = "HANDOFF_AWAITING_ACTIVATION: this sealed receiver has no signing authority";
-    return false;
-  }
+  const bool receiver = !blob->empty() && blob->front() == 'H';
+  if (receiver)
+    blob->front() = 'M';
   auto seed_opt = seed_from_blob(*blob, nullptr);
   sodium_memzero(blob->data(), blob->size());
   if (!seed_opt) {
@@ -74,7 +72,7 @@ bool wallet_unlock(WalletContext& w, const std::string& passphrase, std::string&
     return false;
   }
   ScopeWipe wipe_seed(*seed_opt);
-  return unlock_seed_wallet(w, *seed_opt, err, DeviceRegistration::Open);
+  return unlock_seed_wallet(w, *seed_opt, err, receiver ? DeviceRegistration::Receiver : DeviceRegistration::Open);
 }
 
 bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, DeviceRegistration mode) {
@@ -92,6 +90,18 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
       w.installation_device = register_wallet_device(dir, w.keys_dir, seed, w.net, w.account, mode);
+    if (mode == DeviceRegistration::Receiver) {
+      if (!w.installation_device)
+        throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: a registered installation is required");
+      for (const auto& file : {w.binding_path,
+                               w.highwater_path,
+                               w.used_path,
+                               w.invoices_path,
+                               range_store_path(w),
+                               (std::filesystem::path(w.keys_dir) / "keychain").string()})
+        if (std::filesystem::symlink_status(file).type() != std::filesystem::file_type::regular)
+          throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: the activated receiver is missing " + file);
+    }
     // Keep recovery pending before autoload can consume a peer checkpoint. The
     // ticket is already durable so a failed grant check can retry the same ID.
     if (mode == DeviceRegistration::Enrol && !w.recovered_path.empty())

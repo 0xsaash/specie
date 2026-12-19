@@ -1,0 +1,138 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Materialize a retired transfer with the receiver closed to all signing until publication.
+#include "handoff_activation.hpp"
+#include "installation_lock.hpp"
+#include "wallet_replay.hpp"
+#include "wallet_rpc.hpp"
+#include "wallet_state_files.hpp"
+#include "specie/wallet/abi.h"
+#include "specie/wallet/atomic_file.h"
+#include "specie/wallet/recovery_scan.h"
+#include <crypto/hex_base.h>
+#include <rpc/protocol.h>
+#include <rpc/request.h>
+
+namespace specie::walletd {
+using namespace specie::wallet;
+
+void require_empty_handoff_receiver(const WalletContext& w) {
+  namespace fs = std::filesystem;
+  const auto installation = w.signing_installation();
+  if (installation.empty() || w.keys_dir.empty() || !datadir_in_creation_state(w) || has_state_file(w.watchonly_path) ||
+      has_state_file(w.vault_location_path) || has_state_file(w.invoices_path) ||
+      has_state_file(w.backup_pending_path) || has_state_file(created_pending_path(w)) ||
+      has_state_file(w.vault_fresh_path))
+    throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: prepare a new wallet directory");
+  for (const auto& entry : fs::directory_iterator(w.keys_dir))
+    if (entry.path().filename() != "device.ticket")
+      throw JSONRPCError(RPC_WALLET_ERROR, "HANDOFF_DESTINATION_IN_USE: existing wallet keys must be preserved");
+}
+
+namespace {
+void require_synced_chain(const WalletContext& w) {
+  if (!w.chain || !w.chain->node_network_synced() || !w.chain->get_block_count() || w.chain->node_prune_height() > 0)
+    throw std::runtime_error("HANDOFF_CHAIN_UNAVAILABLE: activation requires a synced node with full block history");
+  require_wallet_network(w);
+}
+
+void materialize(WalletContext& w, const Bip39Seed& seed, HandoffAccountState& state) {
+  if (w.km || w.signer || w.vault_directory || w.binding_path.empty() || w.highwater_path.empty() ||
+      w.used_path.empty() || w.invoices_path.empty() || w.pending_dir.empty() || w.origin_fresh_path.empty())
+    throw std::runtime_error("HANDOFF_DESTINATION_IN_USE: a locked receiver with local signing storage is required");
+  require_synced_chain(w);
+  const ScanRecoveryView view(*w.chain);
+  if (view.tip_height() < state.floors.last_scanned_height)
+    throw std::runtime_error("HANDOFF_CHAIN_BEHIND: wait for the node to reach the transferred checkpoint");
+  auto km = KeyManager::open(w.keys_dir, seed, w.account);
+  km.mlock_seed();
+  const auto seed_for = [&](const Path& p) { return km.derive_path_seed(p.change, p.index); };
+  auto& floors = state.floors;
+  if (auto previous = highwater_load(w.highwater_path, seed_for))
+    for (const auto& [address, floor] : previous->hw)
+      floors.raise(address.first, address.second, floor);
+  for (uint32_t branch : {0u, 1u}) {
+    for (const auto& [index, owner] : state.roots[branch]) {
+      if (!floors.hw.contains({branch, index}) || view.spent_without_leaf_index(owner))
+        throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: cannot establish the cursor floor for an address");
+      if (auto leaf = view.highest_leaf_used(owner))
+        floors.raise(branch, index, *leaf + 1);
+      for (auto leaf : view.recovery_leaves(owner))
+        state.journal.recovery_leaves[{branch, index}].set(leaf - DISASTER_LEAF_BEGIN);
+    }
+  }
+  for (const auto& [address, floor] : floors.hw) {
+    if (address.first > 1 || !state.roots[address.first].contains(address.second) || floor > LEAF_CAPACITY)
+      throw std::runtime_error("HANDOFF_STATE_INCOMPLETE: invalid transferred address floor");
+    if (floor)
+      km.apply_leaf_fence(address.first, address.second, floor);
+  }
+  floors.last_scanned_height = view.tip_height();
+  floors.last_scanned_hash = view.tip_hash();
+  highwater_store(w.highwater_path, floors, seed_for);
+  km.adopt_handoff_addresses(state.roots, state.active_receive, state.active_change);
+  BindOnceSigner signer(seed_for, w.binding_path);
+  signer.adopt_bindings(state.journal.bindings, state.journal.recovery_leaves);
+  signer.freeze_conflicts(state.journal.freezes.branches, state.journal.freezes.owners);
+  signer.checkpoint_journal();
+  // Use the ordinary authenticated file writers without installing a live signer in the RPC context.
+  WalletContext local;
+  local.net = w.net;
+  local.account = w.account;
+  local.km = &km;
+  local.keys_dir = w.keys_dir;
+  local.used_path = w.used_path;
+  local.invoices_path = w.invoices_path;
+  local.origin_fresh_path = w.origin_fresh_path;
+  local.highwater = floors;
+  local.device_id = state.destination;
+  local.ranges = {{state.destination, 0, {0, LEAF_CAPACITY}}, {state.destination, 1, {0, LEAF_CAPACITY}}};
+  local.vault_sequences.emplace(state.destination, 1);
+  store_ranges(local);
+  local.paid_invoices = state.paid_invoices;
+  persist_invoices(local);
+  persist_used(local, state.used_coins);
+  for (const auto& [id, wire] : state.cached_wires)
+    persist_wire(w, HexStr(id), wire);
+  const auto journal = signer.journal_snapshot();
+  const VaultWriter writer{state.destination, 1, int64_t(view.tip_height()), view.tip_hash()};
+  const VaultContent backup{journal.bindings, {}, local.ranges, writer, journal.recovery_leaves, journal.freezes};
+  auto vault_key = derive_vault_key(seed);
+  ScopeWipe wipe_key(vault_key);
+  const auto dir = fs::path(w.keys_dir).parent_path();
+  atomic_write((dir / "vault.bin").string(), Vault::seal(vault_key, state.scope, backup));
+  persist_origin_fresh(local, false);
+  sync_directory(dir.string());
+  require_synced_chain(w);
+  if (w.chain->get_block_count() - 1 != view.tip_height() ||
+      w.chain->get_block_hash(view.tip_height()) != view.tip_hash())
+    throw std::runtime_error("HANDOFF_CHAIN_CHANGED: retry activation against the current tip");
+}
+}
+
+bool activate_handoff(WalletContext& w, const Bip39Seed& seed, const RetiredHandoff& delivery) {
+  const auto& [source, destination, transfer, authority] = delivery;
+  const VaultScope scope{seed_fingerprint(seed), w.net, w.account};
+  const auto seed_for = [&](const Path& p) {
+    SecretSeed derived;
+    if (specie_derive_seed(seed.data(), w.account, p.change, p.index, derived.data()) != 1)
+      throw std::runtime_error("cannot derive handoff account key");
+    return derived.array();
+  };
+  if (transfer.id != HexStr(sha256(transfer.bytes)) ||
+      !verify_handoff_authority(authority, scope, source, destination, transfer.id, seed_for))
+    throw std::runtime_error("HANDOFF_AUTHORITY_INVALID: retirement does not authorize this transfer");
+  auto state = open_staged_handoff(transfer.bytes, scope, source, destination, seed_for);
+  return install_retired_handoff(
+      w.signing_installation(),
+      w.keys_dir,
+      seed,
+      w.net,
+      w.account,
+      source,
+      destination,
+      transfer.id,
+      [&] { require_empty_handoff_receiver(w); },
+      [&] { materialize(w, seed, state); });
+}
+}
