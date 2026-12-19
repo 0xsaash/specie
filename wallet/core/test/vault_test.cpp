@@ -131,13 +131,13 @@ int main() {
 
     auto reserved = c;
     reserved.bindings.emplace(Path{0, 3, 49153}, c.bindings.begin()->second);
-    reserved.pending_allocs.emplace_back(Path{1, 0, 65535});
+    reserved.pending_allocs.emplace_back(Path{1, 0, 0});
     const auto restored = Vault::open(vkey, test_scope, Vault::seal(vkey, test_scope, reserved));
     CHECK_MSG(restored && restored->recovery_leaves.at({0, 3}).test(1) &&
-                  restored->recovery_leaves.at({1, 0}).test(16383) &&
+                  restored->recovery_leaves.at({1, 0}) == c.recovery_leaves.at({1, 0}) &&
                   restored->bindings.size() == reserved.bindings.size(),
-              "a backup reserves both a bound recovery leaf and a pending one even without supplied index bits");
-    for (const auto path : {Path{0, 0, 65536}, Path{2, 0, 49152}}) {
+              "a binding reserves its recovery leaf and a pending address does not imply signing");
+    for (const auto path : {Path{0, 0, 65536}, Path{2, 0, 0}, Path{0, 0, 49152}}) {
       auto invalid = c;
       invalid.pending_allocs = {path};
       bool refused_path = false;
@@ -146,7 +146,7 @@ int main() {
       } catch (const std::invalid_argument&) {
         refused_path = true;
       }
-      CHECK_MSG(refused_path, "an invalid recovery allocation cannot become a backup record");
+      CHECK_MSG(refused_path, "an invalid or ambiguous pending address allocation cannot become a backup record");
     }
 
     auto blob2 = Vault::seal(vkey, test_scope, c);

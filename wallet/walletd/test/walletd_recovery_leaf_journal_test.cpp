@@ -69,7 +69,7 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
     return;
   passive->recovery_leaves.clear();
   passive->recovery_leaves[{0, 0}].set(8);
-  passive->pending_allocs.push_back({1, 1, uint32_t(DISASTER_LEAF_BEGIN)});
+  passive->pending_allocs.push_back({1, 1, 0});
   const auto blob = Vault::seal(original.ctx.vault_key, original.ctx.vault_scope(), *passive);
   (void)original.import_blob(blob, err);
   original.restart();
@@ -77,8 +77,7 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
     return;
   const auto merged = original.ctx.signer->recovery_leaves();
   Check(err.empty() && merged.contains({0, 0}) && merged.at({0, 0}).count() == 2 && merged.at({0, 0}).test(16383) &&
-            merged.at({0, 0}).test(8) && merged.contains({1, 1}) && merged.at({1, 1}).test(0) &&
-            original.ctx.signer->size() == 0,
+            merged.at({0, 0}).test(8) && !merged.contains({1, 1}) && original.ctx.signer->size() == 0,
         "import unions a passive observation and preserves the earlier local one after restart");
   // The background scan observes another index; the block leaves the chain before a full rescan.
   chain.funding = WBlock{};

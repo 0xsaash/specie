@@ -57,6 +57,7 @@ using VaultSequences = std::map<std::string, uint64_t>;
 // Plaintext vault replica: bindings, pending allocations and leaf-range claims.
 struct VaultContent {
   std::map<Path, Binding> bindings;
+  // Pending address discovery only. Its leaf field must be zero.
   std::vector<Path> pending_allocs;
   // Safety-critical: ranges record authority (which leaves a device may take), bindings record fact;
   // losing or corrupting a range can cause leaf reuse.

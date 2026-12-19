@@ -99,7 +99,8 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
   }
   put_u32(v, uint32_t(c.pending_allocs.size()));
   for (const auto& p : c.pending_allocs) {
-    record_recovery_path(reserved, p);
+    if (!p.valid() || p.leaf != 0)
+      throw std::invalid_argument("invalid pending address allocation");
     put_u32(v, p.change);
     put_u32(v, p.index);
     put_u32(v, p.leaf);
@@ -170,7 +171,7 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
   p += 4;
   for (uint32_t i = 0; i < np; i++) {
     Path path;
-    if (!read_path(path))
+    if (!read_path(path) || path.leaf != 0)
       return std::nullopt;
     c.pending_allocs.push_back(path);
   }
@@ -207,8 +208,6 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     c.recovery_leaves = std::move(*leaves);
     for (const auto& entry : c.bindings)
       record_recovery_path(c.recovery_leaves, entry.first);
-    for (const auto& path : c.pending_allocs)
-      record_recovery_path(c.recovery_leaves, path);
   } else if (p != end) {
     return std::nullopt;
   }

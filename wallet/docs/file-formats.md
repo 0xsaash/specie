@@ -30,7 +30,9 @@ Each record has a little-endian 32-bit branch, a little-endian 32-bit address
 index, and a 2,048-byte bitmap. Bit zero of the first byte represents leaf
 49,152. A set bit preserves known use on that address. An absent bit or record
 cannot establish that another installation has never used the leaf. An observation
-alone carries no replay intent or signing authority.
+alone carries no replay intent or signing authority. A pending address allocation
+identifies a branch and address index for discovery. Its leaf field must be zero.
+A nonzero leaf makes the record ambiguous and causes the snapshot to be refused.
 
 The first three files carry a 32-byte seed fingerprint as well as a keyed
 MAC. `keys/highwater` uses the keyed MAC without a separate fingerprint. The
