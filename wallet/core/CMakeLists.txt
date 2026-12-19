@@ -82,6 +82,7 @@ if(BUILD_TESTING)
       coin_tracker_test
       bip39_test
       binding_test
+      replay_codec_test
       vault_test
       tx_bind_test
       tx_builder_test
@@ -136,7 +137,7 @@ if(BUILD_TESTING)
   )
   if(EXISTS "${SPECIE_WALLET_KATS}")
     target_compile_definitions(
-      binding_test PRIVATE SPECIE_WALLET_KATS="${SPECIE_WALLET_KATS}")
+      replay_codec_test PRIVATE SPECIE_WALLET_KATS="${SPECIE_WALLET_KATS}")
   endif()
 endif()
 
