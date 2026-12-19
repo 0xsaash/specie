@@ -382,16 +382,8 @@ std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key
 std::vector<MergeConflict> Vault::merge(VaultContent& into,
                                         const VaultContent& incoming,
                                         std::vector<RangeConflict>* out_range_conflicts) {
-  std::vector<MergeConflict> conflicts;
+  auto merged = merge_binding_records(into.bindings, incoming.bindings);
   merge_recovery_leaves(into.recovery_leaves, incoming.recovery_leaves);
-  for (const auto& [path, b] : incoming.bindings) {
-    auto it = into.bindings.find(path);
-    if (it == into.bindings.end()) {
-      into.bindings[path] = b;
-    } else if (it->second.dig != b.dig) {
-      conflicts.push_back(MergeConflict{path, it->second.dig, b.dig});
-    }
-  }
   for (const auto& p : incoming.pending_allocs) {
     bool have = false;
     for (const auto& q : into.pending_allocs)
@@ -426,7 +418,7 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
       throw UnhandledRangeConflict();
     out_range_conflicts->insert(out_range_conflicts->end(), rconf.begin(), rconf.end());
   }
-  return conflicts;
+  return std::move(merged.conflicts);
 }
 
 std::vector<RangeRecord> Vault::usable_after_conflicts(const std::vector<RangeRecord>& claims,

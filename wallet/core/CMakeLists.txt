@@ -45,6 +45,7 @@ add_library(
   src/bip39_wordlist.cpp
   src/signer.cpp
   src/binding.cpp
+  src/binding_merge.cpp
   src/binding_sign.cpp
   src/binding_store.cpp
   src/leaf_cursor.cpp

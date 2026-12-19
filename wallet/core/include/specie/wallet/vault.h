@@ -79,13 +79,6 @@ struct UnhandledRangeConflict : std::runtime_error {
                            "provided no sink — refusing to merge silently (spec vault)") {}
 };
 
-// Same path bound to two different digests across replicas: a double-sign that discloses the key.
-struct MergeConflict {
-  Path path;
-  Msg local;
-  Msg incoming;
-};
-
 class Vault {
 public:
   // Encodes range claims and per-writer sequence floors for the authenticated local record.

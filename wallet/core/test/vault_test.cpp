@@ -185,6 +185,35 @@ int main() {
     CHECK(local.bindings.count(p02) == 1);
     CHECK(local.pending_allocs.size() == 1 && local.pending_allocs[0] == p09);
 
+    PaymentRequest request;
+    request.id[0] = 23;
+    incoming.bindings.at(p00).request = request;
+    incoming.bindings.at(p00).input_slots = {9};
+    Vault::merge(local, incoming);
+    CHECK_MSG(local.bindings.at(p00).request == request &&
+                  local.bindings.at(p00).input_slots == std::vector<uint32_t>{9},
+              "matching authenticated bindings contribute the caller ID and input placement");
+    for (int field = 0; field < 3; ++field) {
+      auto bad = incoming;
+      const Path extra{0, 0, 77};
+      bad.bindings.emplace(extra, bad.bindings.at(p00));
+      auto& record = bad.bindings.at(p00);
+      if (field == 0)
+        record.input_slots = {10};
+      else if (field == 1)
+        record.request->terms[1] = 5;
+      else
+        record.replay.fee_max += 1;
+      bool refused = false;
+      try {
+        Vault::merge(local, bad);
+      } catch (const std::runtime_error& e) {
+        refused = std::string(e.what()).starts_with("VAULT_REPLAY_CONFLICT");
+      }
+      CHECK_MSG(refused && !local.bindings.contains(extra),
+                "contradictory replay details reject the entire binding import");
+    }
+
     auto again = Vault::merge(local, incoming);
     CHECK(again.size() == 1 && local.bindings.size() == 3);
   }

@@ -204,18 +204,15 @@ size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, c
   auto known = observed;
   for (const auto& entry : incoming)
     record_recovery_path(known, entry.first);
+  const auto merged = merge_binding_records(map_, incoming);
   const bool observations_changed = merge_recovery_leaves(recovery_leaves_, known);
-  size_t added = 0;
-  for (const auto& [path, b] : incoming)
-    if (map_.emplace(path, b).second)
-      ++added;
-  if (added || observations_changed) {
+  if (merged.added || merged.completed || observations_changed) {
     // A union can preserve more reservations after a failed write. It cannot repair the tree cursor.
     const bool require_reopen = storage_failed_;
     storage_failed_ = true;
     persist();
     storage_failed_ = require_reopen;
   }
-  return added;
+  return merged.added;
 }
 }

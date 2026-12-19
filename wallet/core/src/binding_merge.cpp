@@ -1,0 +1,44 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Merge authenticated replay details without losing known input placements or caller payment IDs.
+#include "binding_record.hpp"
+namespace specie::wallet {
+BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::map<Path, Binding>& incoming) {
+  BindingMerge result;
+  std::map<Path, Binding> updates;
+  for (const auto& [path, record] : incoming) {
+    auto it = local.find(path);
+    if (it == local.end()) {
+      updates.emplace(path, record);
+      ++result.added;
+      continue;
+    }
+    const auto& prior = it->second;
+    if (prior.dig != record.dig) {
+      result.conflicts.push_back({path, prior.dig, record.dig});
+      continue;
+    }
+    if (!(prior.replay == record.replay) ||
+        (!prior.input_slots.empty() && !record.input_slots.empty() && prior.input_slots != record.input_slots) ||
+        (prior.request && record.request && prior.request != record.request))
+      throw std::runtime_error(
+          "VAULT_REPLAY_CONFLICT: authenticated records disagree on the same payment; preserve both copies");
+    const bool add_slots = prior.input_slots.empty() && !record.input_slots.empty();
+    const bool add_request = !prior.request && record.request.has_value();
+    if (add_slots || add_request) {
+      auto complete = prior;
+      if (add_slots)
+        complete.input_slots = record.input_slots;
+      if (add_request)
+        complete.request = record.request;
+      updates.emplace(path, std::move(complete));
+      ++result.completed;
+    }
+  }
+  // Check all overlapping records before changing any local binding.
+  local.merge(updates);
+  for (auto& [path, record] : updates)
+    local.at(path) = std::move(record);
+  return result;
+}
+}

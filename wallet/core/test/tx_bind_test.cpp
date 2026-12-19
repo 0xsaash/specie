@@ -87,6 +87,21 @@ int main() {
 
   CHECK_MSG(signer.resign(p00) == st.sigs[0], "resigning the same tx is byte-identical");
 
+  {
+    auto imported = signer.bindings();
+    PaymentRequest request;
+    request.id[0] = 27;
+    request.terms[0] = 81;
+    imported.at(p00).request = request;
+    CHECK_MSG(signer.adopt_bindings(imported) == 0, "completing an existing record consumes no leaf");
+    imported.at(p00).request.reset();
+    CHECK(signer.adopt_bindings(imported) == 0);
+    BindOnceSigner reopened([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
+                            (dir / "bindings.dat").string());
+    const auto found = reopened.find_request(request.id);
+    CHECK_MSG(found && found->request == request && found->dig == st.txid,
+              "an imported ID survives an older replica and a restart");
+  }
   Tx tx3 = builder.build({mkcoin(3000000, 2, o0)}, BuildRequest{R, 1000000, CHG, std::nullopt, 0});
   bool refused = false;
   try {

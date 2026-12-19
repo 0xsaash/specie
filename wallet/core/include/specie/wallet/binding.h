@@ -75,6 +75,13 @@ struct Binding {
   std::optional<PaymentRequest> request{};
 };
 
+// Same path bound to two different digests across replicas: a double-sign that discloses the key.
+struct MergeConflict {
+  Path path;
+  Msg local;
+  Msg incoming;
+};
+
 // Thrown when a path is already bound to a different digest; carries the prior digest.
 struct AlreadyBoundToOther : std::runtime_error {
   Msg other;
