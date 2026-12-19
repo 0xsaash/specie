@@ -192,7 +192,7 @@ RPCMethod consolidate() {
             continue;
           TxOut out;
           out.amount = ct.output_amount;
-          out.owner = w.km->commit_change_address();
+          out.owner = w.km->peek_change().owner;
           if (auto ip0 = tx.inputs.empty() ? std::nullopt : w.km->locate_owner(tx.inputs[0].coin.owner);
               ip0 && w.signer)
             out.salt = specie::wallet::derive_recipient_salt(w.km->derive_path_seed(ip0->first, ip0->second),
@@ -200,7 +200,6 @@ RPCMethod consolidate() {
                                                              0);
           else
             out.salt = w.salts->next();
-          w.tracker->watch_owner(out.owner);
           tx.outputs.push_back(out);
           tx.fee = ct.fee;
           tx.expiry_height = tip + EXPIRY_DELTA_BLOCKS;

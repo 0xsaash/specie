@@ -105,7 +105,6 @@ Tx plan_tx(WalletContext& w,
            const UniValue& params,
            uint64_t tip,
            const OwnerRoot& recipient,
-           OwnerRoot* out_change_owner,
            std::optional<Salt> invoice_salt) {
   const int64_t amount = params[1].getInt<int64_t>();
   if (amount < int64_t(FLOOR_UNITS) || amount > int64_t(A_MAX))
@@ -122,8 +121,6 @@ Tx plan_tx(WalletContext& w,
     change_path = {pc.change, pc.index};
   } else
     change_owner = w.pub_active_root ? *w.pub_active_root : OwnerRoot{};
-  if (out_change_owner)
-    *out_change_owner = change_owner;
   BuildRequest br{recipient, uint64_t(amount), change_owner, invoice_salt, 0, std::nullopt, tip};
   std::vector<Coin> pool = w.tracker->spendable(tip);
   pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const Coin& c) { return coin_quarantined(w, c, tip); }),

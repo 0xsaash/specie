@@ -175,7 +175,7 @@ RPCMethod buildtx() {
                                             uint64_t(req.params[1].getInt<int64_t>()));
         if (inv)
           guard_duplicate_invoice(w, inv->commitment);
-        Tx tx = plan_tx(w, req.params, tip, *owner, nullptr, inv ? std::optional<Salt>(inv->salt) : std::nullopt);
+        Tx tx = plan_tx(w, req.params, tip, *owner, inv ? std::optional<Salt>(inv->salt) : std::nullopt);
         UniValue r = tx_preview(w, tx, uint64_t(req.params[1].getInt<int64_t>()), base_fee);
         if (inv)
           r.pushKV("invoice_commitment", HexStr(inv->commitment));
@@ -252,14 +252,12 @@ RPCMethod send() {
         if (request && !single_device_topology(w, tip))
           throw JSONRPCError(RPC_WALLET_ERROR,
                              "PAYMENT_ID_REQUIRES_SINGLE_SIGNER: a new payment ID requires one active signer");
-        OwnerRoot change_at_build{};
         const auto inv = parse_invoice_salt(req.params.size() > 6 ? req.params[6] : NullUniValue,
                                             *owner,
                                             uint64_t(req.params[1].getInt<int64_t>()));
         if (inv)
           guard_duplicate_invoice(w, inv->commitment);
-        Tx tx =
-            plan_tx(w, req.params, tip, *owner, &change_at_build, inv ? std::optional<Salt>(inv->salt) : std::nullopt);
+        Tx tx = plan_tx(w, req.params, tip, *owner, inv ? std::optional<Salt>(inv->salt) : std::nullopt);
         if (req.params.size() > 5 && !req.params[5].isNull()) {
           const std::string expected = req.params[5].get_str();
           const std::string got = w.digest ? HexStr(preview_pin_digest(w, tx)) : std::string();
@@ -270,16 +268,18 @@ RPCMethod send() {
                 "so the transaction the daemon would sign no longer matches the preview (different inputs, "
                 "change, or signing leaf). Nothing was signed — review the payment again.");
         }
-        const auto spend = PreparedSpend::sign(w, tx, SpendKind::Payment, tip, armed_recovery_risk(req, 4), request);
+        const auto spend = PreparedSpend::sign(w,
+                                               tx,
+                                               SpendKind::Payment,
+                                               tip,
+                                               armed_recovery_risk(req, 4),
+                                               ChangeTarget::Wallet,
+                                               request);
         w.last_built_tx = tx;
         std::string status = "signed (no serializer wired)";
         try {
           if (spend.broadcast()) {
             status = "broadcast to node";
-            if (w.km && !tx.outputs.empty() && tx.outputs.back().owner == change_at_build) {
-              w.km->commit_change_address();
-              w.tracker->watch_owner(change_at_build);
-            }
             record_outbound(w,
                             HexStr(spend.txid()),
                             uint64_t(amount),

@@ -12,6 +12,8 @@ namespace specie::walletd {
 struct WalletContext;
 enum class SpendKind { Payment, BridgeLock, Consolidation, OwnerSweep };
 
+enum class ChangeTarget { Wallet, Supplied };
+
 // A fresh spend whose inputs are frozen and whose required backup has completed.
 // Serialize during preparation so a failure remains distinguishable from a node rejection.
 class PreparedSpend {
@@ -21,6 +23,7 @@ public:
                             SpendKind kind,
                             uint64_t tip,
                             bool allow_recovery_risk,
+                            ChangeTarget change = ChangeTarget::Wallet,
                             const std::optional<wallet::PaymentRequest>& request = std::nullopt);
   // Returns false if this wallet has no serializer. Storage and node failures propagate.
   bool broadcast() const;

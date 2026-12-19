@@ -156,15 +156,16 @@ RPCMethod bridgelock() {
           throw JSONRPCError(
               RPC_INVALID_PARAMETER,
               "BRIDGE_PREVIEW_MISMATCH: the lock's mint_commitment changed since review — re-review before locking");
-        const auto prepared = PreparedSpend::sign(w, tx, SpendKind::BridgeLock, tip, armed_recovery_risk(req, 6));
+        const auto prepared = PreparedSpend::sign(w,
+                                                  tx,
+                                                  SpendKind::BridgeLock,
+                                                  tip,
+                                                  armed_recovery_risk(req, 6),
+                                                  change_is_own ? ChangeTarget::Wallet : ChangeTarget::Supplied);
         std::string status = "signed (no serializer wired)";
         try {
           if (prepared.broadcast()) {
             status = "broadcast to node";
-            if (w.km && change_is_own && !tx.outputs.empty() && tx.outputs.back().owner == br.change_owner) {
-              w.km->commit_change_address();
-              w.tracker->watch_owner(br.change_owner);
-            }
             record_outbound(w, HexStr(prepared.txid()), uint64_t(amount), "bridge", "bridge lock");
           }
         } catch (const std::exception& e) {

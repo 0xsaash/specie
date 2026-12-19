@@ -166,6 +166,7 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
                                   SpendKind kind,
                                   uint64_t tip,
                                   bool allow_recovery_risk,
+                                  ChangeTarget change,
                                   const std::optional<PaymentRequest>& request) {
   guard_inputs_unused(w, tx);
   guard_inputs_not_quarantined(w, tx);
@@ -173,9 +174,15 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
   guard_inputs_no_pending_spend(w, tx);
   require_sign_freshness(w, tip);
 
-  if (kind == SpendKind::OwnerSweep) {
-    w.km->commit_change_address();
-    w.tracker->watch_owner(tx.outputs.at(0).owner);
+  if (change == ChangeTarget::Wallet) {
+    // Exact replay can release the payment after any later interruption.
+    // Make its change discoverable before creating that replayable binding.
+    if (tx.outputs.empty() || tx.outputs.back().owner != w.km->peek_change().owner)
+      throw JSONRPCError(RPC_WALLET_ERROR, "CHANGE_OWNER_MISMATCH: build the payment again");
+    const auto owner = w.km->commit_change_address();
+    w.tracker->watch_owner(owner);
+  } else if (kind != SpendKind::BridgeLock) {
+    throw JSONRPCError(RPC_WALLET_ERROR, "only a bridge lock may specify an external change address");
   }
   SignedTx st;
   try {

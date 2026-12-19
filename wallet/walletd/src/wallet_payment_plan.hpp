@@ -24,7 +24,6 @@ wallet::Tx plan_tx(WalletContext& w,
                    const UniValue& params,
                    uint64_t tip,
                    const wallet::OwnerRoot& recipient,
-                   wallet::OwnerRoot* out_change_owner,
                    std::optional<wallet::Salt> invoice_salt);
 wallet::Hash preview_pin_digest(WalletContext& w, const wallet::Tx& tx);
 }

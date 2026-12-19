@@ -83,6 +83,8 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
   const auto& coin = reserved.inputs.front().coin;
   Check(!w.used_coins.count(coin.commitment) && coin_bound_in_replay(w, coin.commitment),
         "only the binding journal records the input reservation");
+  Check(w.km->locate_owner(reserved.outputs.back().owner).has_value(),
+        "change is already recorded after a crash between reservation and signing");
   Check(w.paid_invoices.count(invoice), "the committed invoice remains reserved after restart");
   const auto before = w.signer->next_leaf_for(0, 0);
   Tx different = reserved;
@@ -303,6 +305,18 @@ static void check_lost_reply(const sfs::path& dir, Rpc& rpc) {
             chain.submissions[0] == chain.submissions[1] && w.signer->size() == 1 &&
             w.signer->next_leaf_for(0, 0) == cursor,
         "the node recognizes the identical payment and the wallet preserves its one reservation");
+  const auto change = w.signer->bindings().begin()->second.replay.outputs.back();
+  WBlock mined;
+  mined.height = chain.count;
+  WTx spend;
+  spend.outputs = {{change.amount, change.owner, change.salt}};
+  mined.txs = {spend};
+  restarted.tracker.process_block(mined);
+  const auto coins = restarted.tracker.coins();
+  Check(std::any_of(coins.begin(),
+                    coins.end(),
+                    [&](const Coin& coin) { return coin.owner == change.owner && coin.amount == change.amount; }),
+        "a restarted wallet recognizes change from a payment whose node reply was lost");
 }
 
 int main() {
