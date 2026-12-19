@@ -291,6 +291,8 @@ void wallet_lock(WalletContext& w);
 
 // Locks the wallet if it has been idle for at least idle_ms.
 void wallet_idle_lock_tick(WalletContext& w, int64_t idle_ms);
+
+void record_paid_outputs(WalletContext& w, const std::vector<specie::wallet::TxOut>& outs);
 void persist_invoices(const WalletContext& w);
 void load_invoices(WalletContext& w);
 // Records wallet activity for the idle clock; the only writer of that clock.
