@@ -6,15 +6,22 @@ current implementation, not a cross-wallet interchange format.
 
 | File | Eight-byte magic | Current contents |
 |---|---|---|
-| `bindings.dat` | `SPCBINDF` | Seed fingerprint, immutable signing records, frozen branches and addresses from vault conflicts (usually empty) and seed-keyed MAC. |
+| `bindings.dat` | `SPCBINDP` | Seed fingerprint, immutable signing records, frozen branches and addresses from vault conflicts (usually empty) and seed-keyed MAC. |
 | XMSS tree cursor | `SPCTREEF` | Seed fingerprint, AEAD-sealed tree state and seed-keyed MAC. The seal binds the address path as associated data. |
 | `keychain` | `SPCKEYCH` | Seed fingerprint, owner roots, active indices and seed-keyed MAC. |
 | `keys/highwater` | `SPCHWTR1` | Wallet birthday, last scanned height and hash, per-address leaf floors and seed-keyed MAC. |
 | `keys/ranges.dat` | `SPCRNGE2` | Network, backup directory selection, range claims and the highest sequence issued or observed for each vault writer, protected by a seed-keyed MAC. |
 | Installation seed record | `SPCINST1` | Network, bootstrap state, installation salt and primary ticket ID. A reclaimed record appends the range owner's ID so existing signing records remain usable. Reclaim rotates the salt. The seed-keyed MAC and filename use account zero. |
 | `keys/device.ticket` | `SPCDEVC1` | Network, bootstrap eligibility, placement hash, random device ID and seed-keyed MAC. `keys/device_id` is the readable ID used for enrolment. |
-| Vault plaintext | `SPCVLTW1` | Writer checkpoint followed by bindings, pending allocations and leaf-range records. |
+| Vault plaintext | `SPCVLTW2` | Writer checkpoint followed by bindings, pending allocations and leaf-range records. |
 | Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
+
+Both the local journal and writer snapshots store original input placement alongside each
+portable replay blob. One byte gives the number of ledger slots, followed by their
+little-endian 32-bit indices in transaction input order. A nonzero count must match
+the number of replay inputs. Zero indicates that placement was unavailable when
+the binding was made. Reconstructing a payment with indistinguishable coins needs
+the original placement, even when those coins share the same commitment.
 
 The first three files carry a 32-byte seed fingerprint as well as a keyed
 MAC. `keys/highwater` uses the keyed MAC without a separate fingerprint. The

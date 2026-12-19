@@ -62,40 +62,59 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> load_pending_wires(con
 static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, const Msg& dig) {
   if (!w.signer || !w.km || !w.tracker || !w.digest || !w.serialize_signed)
     return std::nullopt;
-  std::optional<ReplayBlob> rb;
-  for (const auto& [path, b] : w.signer->bindings()) {
-    (void)path;
-    if (b.dig == dig) {
-      rb = b.replay;
-      break;
-    }
+  const auto bindings = w.signer->bindings();
+  const Binding* record = nullptr;
+  for (const auto& [path, binding] : bindings) {
+    if (binding.dig != dig)
+      continue;
+    if (record &&
+        (!(record->replay == binding.replay) ||
+         (!record->input_slots.empty() && !binding.input_slots.empty() && record->input_slots != binding.input_slots)))
+      return std::nullopt;
+    if (!record || record->input_slots.empty())
+      record = &binding;
   }
-  if (!rb || (rb->version != 1 && rb->version != 2))
+  if (!record)
+    return std::nullopt;
+  const auto& rb = record->replay;
+  if (rb.version != 1 && rb.version != 2)
     return std::nullopt;
 
   std::map<Hash, std::vector<Coin>> by_commit;
   for (const auto& c : w.tracker->coins())
     by_commit[c.commitment].push_back(c);
   Tx tx;
-  tx.version = rb->version;
-  tx.fee = rb->fee_max;
-  tx.expiry_height = rb->expiry_height;
-  tx.network_id = rb->network_id;
-  tx.fork_id = rb->fork_id;
-  tx.outputs = rb->outputs;
-  if (rb->version == 2) {
-    tx.chain_id = rb->chain_id;
-    tx.a_lock = rb->a_lock;
-    tx.mint_selector = rb->mint_selector;
-    tx.dest = rb->dest;
-    tx.nonce = rb->nonce;
+  tx.version = rb.version;
+  tx.fee = rb.fee_max;
+  tx.expiry_height = rb.expiry_height;
+  tx.network_id = rb.network_id;
+  tx.fork_id = rb.fork_id;
+  tx.outputs = rb.outputs;
+  if (rb.version == 2) {
+    tx.chain_id = rb.chain_id;
+    tx.a_lock = rb.a_lock;
+    tx.mint_selector = rb.mint_selector;
+    tx.dest = rb.dest;
+    tx.nonce = rb.nonce;
   }
-  for (const auto& cin : rb->inputs) {
-    auto it = by_commit.find(cin);
-    if (it == by_commit.end() || it->second.empty())
+  for (size_t i = 0; i < rb.inputs.size(); ++i) {
+    auto entry = by_commit.find(rb.inputs[i]);
+    if (entry == by_commit.end() || entry->second.empty())
       return std::nullopt;
-    tx.inputs.push_back(TxIn{it->second.back()});
-    it->second.pop_back();
+    auto& candidates = entry->second;
+    auto coin = candidates.begin();
+    if (record->input_slots.empty()) {
+      if (candidates.size() != 1)
+        return std::nullopt;
+    } else {
+      coin = std::find_if(candidates.begin(), candidates.end(), [&](const Coin& c) {
+        return c.slot.value_or(0) == record->input_slots.at(i);
+      });
+      if (coin == candidates.end())
+        return std::nullopt;
+    }
+    tx.inputs.push_back(TxIn{*coin});
+    candidates.erase(coin);
   }
   if (!tx.outputs.empty()) {
     const uint64_t in_sum = tx.input_sum();
@@ -124,7 +143,7 @@ static std::optional<std::vector<uint8_t>> reconstruct_wire(WalletContext& w, co
     if (!loc)
       return std::nullopt;
     std::optional<Path> found;
-    for (const auto& [path, b] : w.signer->bindings())
+    for (const auto& [path, b] : bindings)
       if (b.dig == dig && path.change == loc->first && path.index == loc->second) {
         found = path;
         break;

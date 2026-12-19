@@ -467,7 +467,7 @@ int main() {
       char magic[8] = {};
       std::ifstream rf(fpstore, std::ios::binary);
       rf.read(magic, 8);
-      CHECK_MSG(std::string(magic, 8) == "SPCBINDF", "a fresh persist writes the fingerprinted magic");
+      CHECK_MSG(std::string(magic, 8) == "SPCBINDP", "a fresh persist writes the fingerprinted magic");
     }
     {
       BindOnceSigner ok(seed_for, fpstore);

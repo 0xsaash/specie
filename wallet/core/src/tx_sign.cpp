@@ -31,7 +31,9 @@ SignedTx sign_tx(const Tx& tx,
 
   if (!signer)
     throw std::runtime_error("sign_tx requires a BindOnceSigner");
-  ReplayBlob rb;
+  Binding binding;
+  binding.dig = dig;
+  auto& rb = binding.replay;
   rb.version = uint8_t(tx.version);
   rb.network_id = tx.network_id;
   rb.fork_id = tx.fork_id;
@@ -42,8 +44,6 @@ SignedTx sign_tx(const Tx& tx,
   rb.mint_selector = tx.mint_selector;
   rb.dest = tx.dest;
   rb.nonce = tx.nonce;
-  for (const auto& in : tx.inputs)
-    rb.inputs.push_back(in.coin.commitment);
   rb.outputs = tx.outputs;
 
   std::vector<std::pair<uint32_t, uint32_t>> addresses;
@@ -52,6 +52,8 @@ SignedTx sign_tx(const Tx& tx,
     if (!loc)
       throw std::runtime_error("sign_tx: unknown owner root");
     addresses.push_back(*loc);
+    rb.inputs.push_back(in.coin.commitment);
+    binding.input_slots.push_back(in.coin.slot.value_or(0));
   }
   std::optional<uint32_t> sweep_change_index;
   if (allow_reserve) {
@@ -60,7 +62,7 @@ SignedTx sign_tx(const Tx& tx,
       throw AddressSweepOnly();
     sweep_change_index = target->second;
   }
-  st.sigs = signer->bind_inputs(addresses, dig, rb, sweep_change_index, on_reserved);
+  st.sigs = signer->bind_inputs(addresses, binding, sweep_change_index, on_reserved);
   return st;
 }
 

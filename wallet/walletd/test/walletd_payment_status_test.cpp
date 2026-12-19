@@ -159,7 +159,8 @@ static void check_interrupted_send(Rpc& rpc,
                                    const sfs::path& dir,
                                    FakeChain& chain,
                                    const std::string& passphrase,
-                                   const std::string& recipient) {
+                                   const std::string& recipient,
+                                   bool twins) {
   std::string err;
   std::vector<uint8_t> expected_wire;
   Hash txid{};
@@ -199,6 +200,13 @@ static void check_interrupted_send(Rpc& rpc,
   Check(chain.broadcasts == 1 && chain.last_wire == expected_wire, "only the identical signed payment was broadcast");
   Check(cursor == 1 && reopened.signer->next_leaf_for(0, 0) == cursor && reopened.signer->size() == 1,
         "exact replay consumes no leaf or new binding");
+  if (twins) {
+    chain.funding->txs.at(0).outputs.at(0).slot = 99;
+    tracker.rewind_scan();
+    (void)rpc.call(reopened, "rebroadcast", replay, err);
+    Check(!err.empty() && chain.broadcasts == 1 && reopened.signer->next_leaf_for(0, 0) == cursor,
+          "a different placement cannot be substituted into the original payment");
+  }
   specie::walletd::wallet_lock(reopened);
 }
 int main(int argc, char** argv) {
@@ -231,11 +239,16 @@ int main(int argc, char** argv) {
   }
   const OwnerRoot R = ctx.km->active_receive_address();
   tracker.watch_owner(R);
+  const bool twins = argc == 2 && std::string(argv[1]) == "--restart-with-twins";
   WBlock b5;
   b5.height = 5;
   {
     WTx t;
     t.outputs = {{50'000'000, R, mksalt(1)}};
+    if (twins) {
+      t.outputs[0].slot = 11;
+      t.outputs.push_back({50'000'000, R, mksalt(1), 27});
+    }
     b5.txs = {t};
   }
   tracker.process_block(b5);
@@ -246,10 +259,10 @@ int main(int argc, char** argv) {
   dest[0] = 0x99;
   dest[1] = 0x11;
   const std::string to = encode_address(Network::Regtest, dest);
-  if (argc == 2 && std::string(argv[1]) == "--restart-before-broadcast") {
+  if (twins || (argc == 2 && std::string(argv[1]) == "--restart-before-broadcast")) {
     chain.funding = b5;
     chain.fee_header.pushKV("basefee", 0);
-    check_interrupted_send(rpc, ctx, dir, chain, PASS, to);
+    check_interrupted_send(rpc, ctx, dir, chain, PASS, to, twins);
     sfs::remove_all(dir);
     return g_fail ? 1 : 0;
   }

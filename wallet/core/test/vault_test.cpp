@@ -55,7 +55,8 @@ bool same_content(const VaultContent& x, const VaultContent& y) {
     return false;
   for (const auto& [p, b] : x.bindings) {
     auto it = y.bindings.find(p);
-    if (it == y.bindings.end() || it->second.dig != b.dig || !(it->second.replay == b.replay))
+    if (it == y.bindings.end() || it->second.dig != b.dig || !(it->second.replay == b.replay) ||
+        it->second.input_slots != b.input_slots)
       return false;
   }
   for (size_t i = 0; i < x.pending_allocs.size(); i++)
@@ -103,12 +104,23 @@ int main() {
     VaultContent c;
     c.writer = VaultWriter{"test-writer", 1};
     c.bindings[Path{0, 0}] = Binding{mkdig(0x01), mkreplay(100)};
+    c.bindings.at(Path{0, 0}).input_slots.assign(c.bindings.at(Path{0, 0}).replay.inputs.size(), 17);
     c.bindings[Path{1, 3}] = Binding{mkdig(0x02), mkreplay(200)};
     c.pending_allocs = {Path{0, 5}, Path{1, 4}};
 
     auto blob = Vault::seal(vkey, test_scope, c);
     auto back = Vault::open(vkey, test_scope, blob);
     CHECK_MSG(back.has_value() && same_content(*back, c), "seal -> open round-trips the content");
+
+    auto malformed = c;
+    malformed.bindings.at(Path{0, 0}).input_slots.push_back(18);
+    bool refused = false;
+    try {
+      (void)Vault::seal(vkey, test_scope, malformed);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    CHECK_MSG(refused, "a placement list cannot describe more inputs than its replay record");
 
     auto blob2 = Vault::seal(vkey, test_scope, c);
     CHECK(blob2 != blob);

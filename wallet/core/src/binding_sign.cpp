@@ -52,11 +52,11 @@ std::vector<uint8_t> BindOnceSigner::bind_and_sign(const Path& p, const Msg& dig
 
 std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
     const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
-    const Msg& dig,
-    const ReplayBlob& replay,
+    const Binding& binding,
     std::optional<uint32_t> sweep_change_index,
     const std::function<void()>& on_reserved) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  const auto& replay = binding.replay;
   validate_replay(replay);
   if (addresses.size() != replay.inputs.size())
     throw std::invalid_argument("signer input count differs from replay");
@@ -82,7 +82,7 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
   require_fresh();
   std::map<Path, Binding> batch;
   for (const auto& entry : paths)
-    batch.emplace(entry.second, Binding{dig, replay});
+    batch.emplace(entry.second, binding);
   reserve(std::move(batch));
   if (on_reserved)
     on_reserved();

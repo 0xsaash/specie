@@ -1,13 +1,14 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
 // Local binding storage, seed identification, and the portable unsigned replay encoding.
-#include "specie/wallet/binding.h"
+#include "binding_record.hpp"
 #include "specie/wallet/address.h"
 #include "specie/wallet/atomic_file.h"
 #include "specie/wallet/secure_wipe.h"
 #include "specie/wallet/sha256.h"
 #include "specie/wallet/wallet_mac.h"
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <stdexcept>
@@ -15,7 +16,7 @@
 namespace specie::wallet {
 namespace {
 
-constexpr char MAGIC[8] = {'S', 'P', 'C', 'B', 'I', 'N', 'D', 'F'};
+constexpr char MAGIC[8] = {'S', 'P', 'C', 'B', 'I', 'N', 'D', 'P'};
 
 std::array<uint8_t, 32> store_fingerprint(const std::function<Seed(const Path&)>& seed_for) {
   Seed s = seed_for(Path{0, 0, 0});
@@ -200,6 +201,46 @@ bool ReplayBlob::operator==(const ReplayBlob& o) const {
   return true;
 }
 
+void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
+  const auto& slots = binding.input_slots;
+  if (!slots.empty() && (slots.size() != binding.replay.inputs.size() || slots.size() > MAX_INPUTS))
+    throw std::invalid_argument("invalid input placement count in binding");
+  out.insert(out.end(), binding.dig.begin(), binding.dig.end());
+  const auto encoded = binding.replay.serialize();
+  put_u32(out, uint32_t(encoded.size()));
+  out.insert(out.end(), encoded.begin(), encoded.end());
+  out.push_back(uint8_t(slots.size()));
+  for (const auto slot : slots)
+    put_u32(out, slot);
+}
+
+std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t* end) {
+  const auto* p = cursor;
+  Binding binding;
+  if (size_t(end - p) < binding.dig.size() + 4)
+    return std::nullopt;
+  std::copy_n(p, binding.dig.size(), binding.dig.begin());
+  p += binding.dig.size();
+  const auto size = get_u32(p);
+  p += 4;
+  if (size_t(end - p) <= size)
+    return std::nullopt;
+  auto replay = ReplayBlob::deserialize(std::vector<uint8_t>(p, p + size));
+  if (!replay)
+    return std::nullopt;
+  p += size;
+  const auto count = *p++;
+  if (count > MAX_INPUTS || (count && count != replay->inputs.size()) || size_t(end - p) < size_t(count) * 4)
+    return std::nullopt;
+  binding.replay = std::move(*replay);
+  for (size_t i = 0; i < count; ++i) {
+    binding.input_slots.push_back(get_u32(p));
+    p += 4;
+  }
+  cursor = p;
+  return binding;
+}
+
 void BindOnceSigner::persist() const {
   if (store_path_.empty())
     return;
@@ -211,10 +252,7 @@ void BindOnceSigner::persist() const {
     put_u32(v, path.change);
     put_u32(v, path.index);
     put_u32(v, path.leaf);
-    v.insert(v.end(), b.dig.begin(), b.dig.end());
-    const std::vector<uint8_t> rb = b.replay.serialize();
-    put_u32(v, uint32_t(rb.size()));
-    v.insert(v.end(), rb.begin(), rb.end());
+    append_binding_record(v, b);
   }
   // Vault conflict freezes (normally empty): frozen branches, then frozen (branch, index) owners.
   put_u32(v, uint32_t(frozen_branches_.size()));
@@ -266,19 +304,10 @@ void BindOnceSigner::load() {
     p += 4;
     path.leaf = get_u32(p);
     p += 4;
-    Binding b;
-    std::memcpy(b.dig.data(), p, 48);
-    p += 48;
-    uint32_t rblen = get_u32(p);
-    p += 4;
-    if (size_t(end - p) < rblen)
-      throw std::runtime_error("BindOnceSigner: truncated replay blob");
-    auto rb = ReplayBlob::deserialize(std::vector<uint8_t>(p, p + rblen));
-    if (!rb)
-      throw std::runtime_error("BindOnceSigner: malformed replay blob");
-    b.replay = *rb;
-    p += rblen;
-    if (!map_.emplace(path, std::move(b)).second)
+    auto binding = read_binding_record(p, end);
+    if (!binding)
+      throw std::runtime_error("BindOnceSigner: malformed binding record");
+    if (!map_.emplace(path, std::move(*binding)).second)
       throw std::runtime_error("BindOnceSigner: duplicate signing path");
   }
   auto read_word = [&]() {

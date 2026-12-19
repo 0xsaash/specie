@@ -5,6 +5,7 @@
 // The vault key is derived from the BIP39 seed; contents are sealed with XChaCha20-Poly1305.
 // Merging never overwrites a binding or range it already holds and reports conflicts.
 
+#include "binding_record.hpp"
 #include "specie/wallet/vault.h"
 
 #include <algorithm>
@@ -24,7 +25,7 @@ namespace specie::wallet {
 namespace {
 
 constexpr char PT_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'P', 'F'};
-constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '1'};
+constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '2'};
 constexpr char LOCAL_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'L', '1'};
 constexpr char BLOB_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', '2'};
 constexpr char UNSCOPED_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
@@ -92,10 +93,7 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u32(v, path.change);
     put_u32(v, path.index);
     put_u32(v, path.leaf);
-    v.insert(v.end(), b.dig.begin(), b.dig.end());
-    const auto rb = b.replay.serialize();
-    put_u32(v, uint32_t(rb.size()));
-    v.insert(v.end(), rb.begin(), rb.end());
+    append_binding_record(v, b);
   }
   put_u32(v, uint32_t(c.pending_allocs.size()));
   for (const auto& p : c.pending_allocs) {
@@ -157,21 +155,9 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     Path path;
     if (!read_path(path))
       return std::nullopt;
-    if (!need(48 + 4))
+    auto binding = read_binding_record(p, end);
+    if (!binding || !c.bindings.emplace(path, std::move(*binding)).second)
       return std::nullopt;
-    Binding b;
-    std::memcpy(b.dig.data(), p, 48);
-    p += 48;
-    uint32_t rblen = get_u32(p);
-    p += 4;
-    if (!need(rblen))
-      return std::nullopt;
-    auto rb = ReplayBlob::deserialize(std::vector<uint8_t>(p, p + rblen));
-    if (!rb)
-      return std::nullopt;
-    b.replay = *rb;
-    p += rblen;
-    c.bindings[path] = std::move(b);
   }
   if (!need(4))
     return std::nullopt;

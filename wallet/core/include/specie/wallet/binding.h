@@ -63,6 +63,8 @@ struct ReplayBlob {
 struct Binding {
   Msg dig{};
   ReplayBlob replay;
+  // Wire indices in input order. Direct bindings without a built transaction have no placement record.
+  std::vector<uint32_t> input_slots{};
 };
 
 // Thrown when a path is already bound to a different digest; carries the prior digest.
@@ -168,8 +170,7 @@ private:
   // Select one leaf per address under one lock and freshness decision, returning signatures in input order.
   // Reserve leaves require a sweep to outputs owned by the supplied change address.
   std::vector<std::vector<uint8_t>> bind_inputs(const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
-                                                const Msg& dig,
-                                                const ReplayBlob& replay,
+                                                const Binding& binding,
                                                 std::optional<uint32_t> sweep_change_index,
                                                 const std::function<void()>& on_reserved);
 
