@@ -1876,6 +1876,10 @@ does not establish ASERT, MTP-11, future-time eligibility, body-size ceiling
 particular, wire-head \texttt{fee\_max} and \texttt{expiry\_height}, wire signature
 bytes, release batch-witness bytes and body availability rest on the native
 $\mathit{payloadRoot}$ check rather than on $\mathit{executionRoot}$.
+The ordering rule that matured coinbase inserts precede every transaction with
+$\mathit{tx\_index}=0$ (Def.~\ref{def:placement}~P5) is also enforced only natively: the block
+proof does not pin these leaves to the prefix, so a proof may attest an $\mathit{executionRoot}$
+that full nodes reject. State, ring and bridge roots are unaffected.
 \end{remark}
 
 
@@ -2045,7 +2049,9 @@ this coinbase release-fee sum and the batched bridge-block proof via the release
 prescribed by Rule~\ref{rule:cbsalt} at that height.
 \item \textbf{Component boundaries.} If the prover splits a block transition into consecutive
 proved segments, each segment's exiting state and ring roots MUST equal the next segment's entering roots. These segments introduce no separate consensus object; mismatched
-boundaries MUST be unsatisfiable.
+boundaries MUST be unsatisfiable. Splitting does not change the root a spend is checked against:
+every input's membership MUST be proved against $R_{\mathrm{prev}}$ (Rule~\ref{rule:indep}), never against
+a segment's entering root.
 \item \textbf{Effect--op equality.} Each transaction's input deletes and output inserts
 MUST match its full commitments in $\eff$, including multiplicity. Its lock or registration
 operation MUST match the version-specific signed fields.
