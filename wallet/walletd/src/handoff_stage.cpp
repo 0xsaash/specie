@@ -75,11 +75,11 @@ HandoffAccountState open_staged_handoff(const Bytes& file,
 StagedHandoff read_pinned_handoff(const std::filesystem::path& keys, const std::string& id) {
   if (keys.empty())
     throw std::runtime_error("HANDOFF_SOURCE_INCOMPLETE: a wallet directory is required");
-  const auto dir = std::filesystem::absolute(keys).parent_path();
-  auto saved = read_stage(dir / "handoff.stage");
+  const auto path = handoff_stage_path(keys);
+  auto saved = read_stage(path);
   if (saved.empty() || HexStr(sha256(saved)) != id)
     throw std::runtime_error("HANDOFF_STAGE_MISMATCH: no saved transfer matches this ID");
-  sync_directory(dir.string());
+  sync_directory(path.parent_path().string());
   return {id, std::move(saved)};
 }
 
@@ -105,7 +105,7 @@ StagedHandoff stage_handoff(WalletContext& w,
     require_handoff_participants(w, destination, request);
   if (w.keys_dir.empty())
     throw std::runtime_error("HANDOFF_SOURCE_INCOMPLETE: a wallet directory is required");
-  const auto path = std::filesystem::absolute(w.keys_dir).parent_path() / "handoff.stage";
+  const auto path = handoff_stage_path(w.keys_dir);
   StagedHandoff result;
   if (id) {
     auto saved = read_pinned_handoff(w.keys_dir, *id);

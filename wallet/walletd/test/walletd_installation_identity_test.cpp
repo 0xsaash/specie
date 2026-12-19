@@ -109,6 +109,45 @@ static void check_reclaim(const sfs::path& base, const std::string& phrase, Rpc&
   replacement.lock();
 }
 
+static void check_staged_restore(const sfs::path& dir, const std::string& phrase, Rpc& rpc) {
+  FakeChain chain;
+  Device wallet;
+  sfs::create_directories(dir / "keys");
+  wallet.reopen("staged wallet", dir, chain, rpc, "");
+  wallet.ctx.installation_dir = dir.parent_path() / "staged-installation";
+  const auto stage = (dir / "handoff.stage").string();
+  const std::vector<uint8_t> saved{1, 2, 3};
+  atomic_write(stage, saved);
+  Check(datadir_has_history(wallet.ctx) && !datadir_in_creation_state(wallet.ctx),
+        "a staged handoff alone counts as wallet history");
+  std::string error;
+  UniValue args(UniValue::VARR);
+  args.push_back(PASS);
+  Check(rpc.call(wallet.ctx, "createwallet", args, error).isNull() && error.find("staged") != std::string::npos &&
+            !sfs::exists(wallet.ctx.seed_path),
+        "creation preserves the staged wallet");
+  auto restore = [&](bool overwrite) {
+    UniValue params(UniValue::VARR);
+    params.push_back(phrase);
+    params.push_back(PASS);
+    params.push_back(overwrite);
+    params.push_back(true);
+    return rpc.call(wallet.ctx, "importmnemonic", std::move(params), error).isObject();
+  };
+  std::vector<uint8_t> after;
+  Check(!restore(false) && error.starts_with("IMPORT_OVERWRITE_NOT_ARMED") && read_file(stage, after) && after == saved,
+        "an unarmed import preserves the staged bytes");
+  if (!restore(true)) {
+    Check(false, "explicit replacement of a staged wallet: " + error);
+    return;
+  }
+  Check(!sfs::exists(stage), "replacing the wallet removes its old staged handoff");
+  wallet.lock();
+  atomic_write(stage, saved);
+  Check(restore(false) && read_file(stage, after) && after == saved, "matched same-seed import preserves the stage");
+  wallet.lock();
+}
+
 static void check_partial_restore(const sfs::path& dir, const std::string& phrase, Rpc& rpc) {
   FakeChain chain;
   Device wallet;
@@ -284,6 +323,7 @@ int main() {
   const auto seed = bip39_to_seed(phrase);
   FakeChain chain;
   Rpc rpc;
+  check_staged_restore(base / "staged", phrase, rpc);
   check_partial_restore(base / "partial", phrase, rpc);
   check_phrase_enrolment(base / "phrase-enrolment", phrase, rpc);
   check_reclaim(base / "reclaim", phrase, rpc, false);

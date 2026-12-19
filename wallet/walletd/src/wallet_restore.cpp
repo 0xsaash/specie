@@ -205,6 +205,7 @@ bool restore_from_mnemonic(WalletContext& w,
   }
   if (replace_local_state) {
     if (!w.keys_dir.empty()) {
+      sfs::remove(handoff_stage_path(w.keys_dir));
       std::filesystem::remove(range_store_path(w));
       std::filesystem::remove(sfs::path(w.keys_dir) / "device_id");
       std::filesystem::remove(sfs::path(w.keys_dir) / "device.ticket");

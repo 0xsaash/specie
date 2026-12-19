@@ -66,6 +66,10 @@ std::string range_store_path(const WalletContext& w) {
   return w.keys_dir.empty() ? std::string{} : (sfs::path(w.keys_dir) / "ranges.dat").string();
 }
 
+sfs::path handoff_stage_path(const sfs::path& keys) {
+  return keys.empty() ? sfs::path{} : sfs::absolute(keys).parent_path() / "handoff.stage";
+}
+
 bool has_state_file(const std::string& path) {
   if (path.empty())
     return false;

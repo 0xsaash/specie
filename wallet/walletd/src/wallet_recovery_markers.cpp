@@ -205,6 +205,10 @@ static bool write_marker_under_seed(const WalletContext& w,
 }
 
 bool declare_wallet_creation(const WalletContext& w, const specie::wallet::Bip39Seed& seed, std::string& err) {
+  if (has_state_file(handoff_stage_path(w.keys_dir).string())) {
+    err = "a staged wallet handoff exists here; use importmnemonic to restore or choose an empty wallet directory";
+    return false;
+  }
   try {
     if (const auto dir = w.signing_installation(); !dir.empty())
       reserve_wallet_network(dir, seed, w.net, w.keys_dir);
@@ -241,7 +245,8 @@ bool datadir_has_history_excluding_creation(const WalletContext& w) {
   };
   return present(w.recovered_path) || present(restore_pending_path(w)) || present(w.highwater_path) ||
          present(w.binding_path) || present(w.used_path) || present(w.origin_fresh_path) ||
-         present(w.fence_applied_path) || present(w.vault_synced_path);
+         present(w.fence_applied_path) || present(w.vault_synced_path) ||
+         has_state_file(handoff_stage_path(w.keys_dir).string());
 }
 
 bool datadir_has_history(const WalletContext& w) {
@@ -278,7 +283,7 @@ bool datadir_in_creation_state(const WalletContext& w) {
          absent(w.highwater_path) && absent(w.binding_path) && absent(w.used_path) && absent(w.fence_applied_path) &&
          absent(w.vault_synced_path) && absent(w.vault_path) && absent(range_store_path(w)) &&
          absent(w.vault_path.empty() ? "" : w.vault_path + ".self") && absent(fp) && absent(w.history_path) &&
-         dir_absent_or_empty(w.pending_dir);
+         absent(handoff_stage_path(w.keys_dir).string()) && dir_absent_or_empty(w.pending_dir);
 }
 
 void persist_origin_fresh(const WalletContext& w, bool first_keygen, bool creation_state) {

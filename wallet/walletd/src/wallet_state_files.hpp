@@ -6,6 +6,7 @@
 
 #include "specie/wallet/key_manager.h"
 #include "specie/wallet/vault.h"
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <set>
@@ -42,6 +43,7 @@ std::optional<std::vector<uint8_t>> read_network_marker(const WalletContext& w,
                                                         std::vector<uint8_t> raw,
                                                         const char magic[8]);
 std::string range_store_path(const WalletContext& w);
+std::filesystem::path handoff_stage_path(const std::filesystem::path& keys);
 bool has_state_file(const std::string& path);
 void write_range_state(const WalletContext& w,
                        const wallet::VaultSequences& sequences,
