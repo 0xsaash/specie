@@ -264,6 +264,19 @@ int main() {
   std::printf("\n[3] expiry + margin: released -> re-spend under a fresh leaf\n");
   {
     chain.count = expiry + EXPIRY_RELEASE_MARGIN_BLOCKS + 1;
+    // A later equal-commitment output was consumed independently at its own slot.
+    WBlock twins;
+    twins.height = chain.count - 1;
+    WTx receipt = b5.txs.front();
+    receipt.txid[0] = 9;
+    receipt.outputs.front().slot = 42;
+    WTx consume;
+    consume.txid[0] = 10;
+    consume.inputs = {{coin, R, 3, 42}};
+    twins.txs = {receipt, consume};
+    tracker.process_block(twins);
+    Check(tracker.duplicate_sightings(coin) == 1 && tracker.live_count(coin) == 1,
+          "one live slot remains beside its later spent twin at the release height");
     Check(sync().empty(), "sync to expiry + margin");
     specie::walletd::autosave_vault(ctx);
     Check(ctx.used_coins.count(coin) == 0 && ctx.pending_spends.count(coin) == 0,
@@ -306,10 +319,7 @@ int main() {
     chain.count = expiry2 + EXPIRY_RELEASE_MARGIN_BLOCKS + 1;
     Check(sync().empty(), "sync far past the second expiry");
     specie::walletd::autosave_vault(ctx);
-    bool spent = false;
-    for (const auto& c : tracker.coins())
-      if (c.commitment == coin)
-        spent = c.spent;
+    const bool spent = tracker.live_count(coin) == 0;
     std::printf("      [4] spent=%d used=%zu\n", int(spent), ctx.used_coins.count(coin));
     Check(spent && ctx.used_coins.count(coin) == 1,
           "a coin whose spend confirmed stays spent + frozen (nothing to release; no resurrection)");

@@ -149,9 +149,6 @@ size_t release_expired_freezes(WalletContext& w, uint64_t tip) {
     if (binding_expired(rb, tip))
       dead_txids.insert(HexStr(b.dig));
   }
-  std::map<Hash, bool> spent_of;
-  for (const auto& c : w.tracker->coins())
-    spent_of[c.commitment] = c.spent;
   std::vector<Hash> release;
   auto consider = [&](const Hash& c) {
     auto it = latest_expiry.find(c);
@@ -159,8 +156,7 @@ size_t release_expired_freezes(WalletContext& w, uint64_t tip) {
       return;
     if (it->second > settled_expiry_height(tip))
       return;
-    auto k = spent_of.find(c);
-    if (k == spent_of.end() || k->second)
+    if (w.tracker->live_count(c) == 0)
       return;
     release.push_back(c);
   };
