@@ -16,7 +16,6 @@ height premise.
 -/
 
 set_option autoImplicit false
-set_option autoImplicit false
 
 namespace Specie.CV1
 
