@@ -125,4 +125,80 @@ BOOST_AUTO_TEST_CASE(counted_bodyless_parent_strands_grandchild_then_readmits_wh
   (void)b1;
 }
 
+BOOST_AUTO_TEST_CASE(tip_retreat_below_skipped_leaf_activates_interior_block) {
+  struct DeferLeafSink : specie::chainstate::IStateCommitSink {
+    std::set<uint256> bodyless;
+    std::set<uint256> deferred;
+    Result OnConnect(::CBlockIndex&) override { return Result::COMMITTED; }
+    Result OnDisconnect(const ::CBlockIndex&) override { return Result::COMMITTED; }
+    bool HasConnectableBody(const ::CBlockIndex& index) const override {
+      return bodyless.find(index.GetBlockHash()) == bodyless.end();
+    }
+    specie::chainstate::AdmissionVerdict VerifyRootsForAdmission(const ::CBlockIndex& index) override {
+      return deferred.count(index.GetBlockHash()) ? specie::chainstate::AdmissionVerdict::DEFER
+                                                  : specie::chainstate::AdmissionVerdict::MATCH;
+    }
+  };
+
+  // Subcase 1: leaf B4 is stripped (bodyless) while only the leaf was seeded after recovery;
+  // rolling back failed active tips A3->A2->A1 must activate interior connectable block B3.
+  {
+    CsmHarness h;
+    DeferLeafSink sink;
+    h.csm->SetCommitSink(&sink);
+
+    auto* a1 = h.Accept(CsmHeader(h.genesis_hash, h.base_time + 600, 1, h.powbits));
+    auto* a2 = h.Accept(CsmHeader(a1->GetBlockHash(), h.base_time + 1200, 2, h.powbits));
+    auto* a3 = h.Accept(CsmHeader(a2->GetBlockHash(), h.base_time + 1800, 3, h.powbits));
+    h.Activate();
+    BOOST_REQUIRE(h.Tip() == a3 && h.Tip()->nHeight == 3);
+
+    auto* b1 = h.Accept(CsmHeader(h.genesis_hash, h.base_time + 700, 11, h.powbits));
+    auto* b2 = h.Accept(CsmHeader(b1->GetBlockHash(), h.base_time + 1300, 12, h.powbits));
+    auto* b3 = h.Accept(CsmHeader(b2->GetBlockHash(), h.base_time + 1900, 13, h.powbits));
+    auto* b4 = h.Accept(CsmHeader(b3->GetBlockHash(), h.base_time + 2500, 14, h.powbits));
+    sink.bodyless = {b4->GetBlockHash()};
+
+    BOOST_REQUIRE(h.csm->TestPersistFailedNoDisconnect(a2->GetBlockHash()));
+    BOOST_REQUIRE(h.csm->TestPersistFailedNoDisconnect(a3->GetBlockHash()));
+    h.csm->SeedCandidatesAfterRecovery();
+    BOOST_REQUIRE(InCandidates(h, b4->GetBlockHash()));
+    BOOST_REQUIRE(!InCandidates(h, b3->GetBlockHash()));
+
+    h.Activate();
+    BOOST_CHECK_MESSAGE(h.Tip() == b3 && h.Tip()->nHeight == 3,
+                        "dropping bodyless leaf B4 after tip retreat to A1 must re-offer and activate interior B3");
+  }
+
+  // Subcase 2: leaf B4 is admission-deferred while only the leaf was seeded after recovery;
+  // rolling back failed active tips A3->A2->A1 must still re-offer and activate interior B3.
+  {
+    CsmHarness h;
+    DeferLeafSink sink;
+    h.csm->SetCommitSink(&sink);
+
+    auto* a1 = h.Accept(CsmHeader(h.genesis_hash, h.base_time + 600, 1, h.powbits));
+    auto* a2 = h.Accept(CsmHeader(a1->GetBlockHash(), h.base_time + 1200, 2, h.powbits));
+    auto* a3 = h.Accept(CsmHeader(a2->GetBlockHash(), h.base_time + 1800, 3, h.powbits));
+    h.Activate();
+    BOOST_REQUIRE(h.Tip() == a3 && h.Tip()->nHeight == 3);
+
+    auto* b1 = h.Accept(CsmHeader(h.genesis_hash, h.base_time + 700, 21, h.powbits));
+    auto* b2 = h.Accept(CsmHeader(b1->GetBlockHash(), h.base_time + 1300, 22, h.powbits));
+    auto* b3 = h.Accept(CsmHeader(b2->GetBlockHash(), h.base_time + 1900, 23, h.powbits));
+    auto* b4 = h.Accept(CsmHeader(b3->GetBlockHash(), h.base_time + 2500, 24, h.powbits));
+    sink.deferred = {b4->GetBlockHash()};
+
+    BOOST_REQUIRE(h.csm->TestPersistFailedNoDisconnect(a2->GetBlockHash()));
+    BOOST_REQUIRE(h.csm->TestPersistFailedNoDisconnect(a3->GetBlockHash()));
+    h.csm->SeedCandidatesAfterRecovery();
+    BOOST_REQUIRE(InCandidates(h, b4->GetBlockHash()));
+    BOOST_REQUIRE(!InCandidates(h, b3->GetBlockHash()));
+
+    h.Activate();
+    BOOST_CHECK_MESSAGE(h.Tip() == b3 && h.Tip()->nHeight == 3,
+                        "deferring leaf B4 after tip retreat to A1 must re-offer and activate interior B3");
+  }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

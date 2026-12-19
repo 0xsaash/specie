@@ -49,6 +49,7 @@
 #include <mempool/release_mempool.hpp>
 #include <mempool/release_admission.hpp>
 #include <node/fee_assembly.hpp>
+#include <node/frontier_follower.hpp>
 
 #include <span>
 
@@ -301,6 +302,14 @@ public:
   bool Proving() const { return m_prove; }
   void SetServeMembership(bool v) { m_serve_membership = v; }
   FrontierFollower* Frontier() { return m_frontier.get(); }
+  // Serves a frontier membership proof and the active-chain block hash at that height under one
+  // cs_main acquisition (outer cs_main -> inner FrontierFollower::m_mtx, matching DriveFrontier),
+  // so a concurrent reorg cannot pair a proof from one branch with a blockhash from another.
+  bool ServeMembershipProof(const uint8_t* commitment48,
+                            FrontierFollower::ProofOutcome& outcome_out,
+                            specie::ledger::MembershipProof& proof_out,
+                            int64_t& height_out,
+                            std::string& blockhash_hex_out) const;
   void SetServeHistory(bool v) { m_serve_history = v; }
   HistoryService* History() { return m_history.get(); }
   int32_t VerifyHistoryReceiptForTip(specie::consensus::fold::HistoryReceiptVerifier& v,
@@ -788,7 +797,7 @@ private:
                                             const std::optional<int64_t>& btc_block_height,
                                             const std::optional<uint256>& btc_block_hash,
                                             const std::optional<uint256>& btc_txid,
-                                            int min_confs);
+                                            int min_confs) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   std::unique_ptr<specie::chainstate::ChainParams> m_owned_params;
   const specie::chainstate::ChainParams& m_params;
@@ -969,7 +978,8 @@ private:
                                          const CoinbaseSplit& split = {}) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   // spec: rule:aggproof
-  AggVerdict AggproofVerdict(const ::CBlockIndex* block, bool erase_bad = false) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  AggVerdict AggproofVerdict(const ::CBlockIndex* block, bool erase_bad = false, bool adopt = true)
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   const ::CBlockIndex* m_agg_active GUARDED_BY(::cs_main){nullptr};
   const ::CBlockIndex* m_agg_acquiring GUARDED_BY(::cs_main){nullptr};

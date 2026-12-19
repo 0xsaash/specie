@@ -553,7 +553,11 @@ bool NodeContext::Startup() {
   m_chainstate->SetCoverageGate([this](const ::CBlockIndex& index) NO_THREAD_SAFETY_ANALYSIS {
     if (!m_aggproof_enforce)
       return true;
-    const AggVerdict v = AggproofVerdict(&index, true);
+    // Do not adopt into m_agg_active from inside the coverage gate: ConnectTip invokes this
+    // mid-reorg while ActiveTip() is temporarily on a candidate branch that may still fail and
+    // roll back to old_tip (skipping UpdateForReorg). Verified ancestors are still cached in
+    // m_agg_verified_ancestors and adopted once the tip settles in UpdateForReorg/ObserveAggregate.
+    const AggVerdict v = AggproofVerdict(&index, true, false);
     const bool covered = AggCovered(v);
     if (!covered && ClassifyAggCoverage(v) == AggCoverage::TransientUnavailable)
       ArmCoverageRetry();
@@ -674,7 +678,6 @@ bool NodeContext::Startup() {
     }
     const uint64_t persisted_floor = persisted_rec.height;
     if (persisted_floor > 0 && persisted_rec.has_identity) {
-      LOCK(::cs_main);
       const ::CBlockIndex* tip = m_chainstate->ActiveTip();
       const int64_t tip_h = tip ? tip->nHeight : -1;
       const ::CBlockIndex* floor_idx = (tip_h >= static_cast<int64_t>(persisted_floor))
@@ -705,7 +708,6 @@ bool NodeContext::Startup() {
       }
     }
     {
-      LOCK(::cs_main);
       if (persisted_rec.has_btc_anchor) {
         m_floor_has_btc_anchor = true;
         m_floor_btc_block_height = persisted_rec.btc_block_height;
@@ -3196,6 +3198,8 @@ bool NodeContext::ComputeRingTransition(const ::CBlockIndex* parent,
                                         uint384& ringroot_out,
                                         bool* io_error) const {
   AssertLockHeld(::cs_main);
+  if (io_error)
+    *io_error = false;
   if (this_cb.size() > specie_core::MAXCB)
     return false;
   using specie::chainstate::W12;
@@ -3224,6 +3228,14 @@ bool NodeContext::ComputeRingTransition(const ::CBlockIndex* parent,
         return false;
       }
     } else {
+      if (a->nHeight > 0) {
+        const auto got_pr = specie::ledger::ComputePayloadRoot(abb);
+        if (std::memcmp(got_pr.data(), a->payloadRoot.begin(), 32) != 0) {
+          if (io_error)
+            *io_error = true;
+          return false;
+        }
+      }
       for (uint32_t j = 0; j < abb.coinbase.size(); ++j) {
         specie::tx::Word c{};
         if (specie::tx::CoinbaseCommitment(static_cast<uint64_t>(a->nHeight),
@@ -4214,7 +4226,7 @@ NodeContext::AggCoverage NodeContext::ClassifyAggCoverage(const AggVerdict& v) {
   return AggCoverage::Invalid;
 }
 
-NodeContext::AggVerdict NodeContext::AggproofVerdict(const ::CBlockIndex* block, bool erase_bad)
+NodeContext::AggVerdict NodeContext::AggproofVerdict(const ::CBlockIndex* block, bool erase_bad, bool adopt)
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
   AssertLockHeld(::cs_main);
   AggVerdict v;
@@ -4250,7 +4262,7 @@ NodeContext::AggVerdict NodeContext::AggproofVerdict(const ::CBlockIndex* block,
     if (!cand)
       continue;
     if (m_agg_verified_ancestors.count(cand) && m_agg_store && m_agg_store->Has(cand->GetBlockHash())) {
-      if (OnSameBranch(cand, active_tip))
+      if (adopt && OnSameBranch(cand, active_tip))
         NoteAggregateAdopted(cand);
       v.a_height = cand->nHeight;
       v.present = true;
@@ -4262,7 +4274,7 @@ NodeContext::AggVerdict NodeContext::AggproofVerdict(const ::CBlockIndex* block,
     const int32_t rc = VerifyAggregateForAncestor(cand, agg);
     if (rc == 0) {
       m_agg_verified_ancestors.insert(cand);
-      if (OnSameBranch(cand, active_tip))
+      if (adopt && OnSameBranch(cand, active_tip))
         NoteAggregateAdopted(cand);
       v.a_height = cand->nHeight;
       v.present = true;
@@ -5192,6 +5204,23 @@ std::optional<std::string> NodeContext::BlockHashAtHeightHex(int height) const {
   if (!bi)
     return std::nullopt;
   return bi->GetBlockHash().ToString();
+}
+
+bool NodeContext::ServeMembershipProof(const uint8_t* commitment48,
+                                       FrontierFollower::ProofOutcome& outcome_out,
+                                       specie::ledger::MembershipProof& proof_out,
+                                       int64_t& height_out,
+                                       std::string& blockhash_hex_out) const {
+  LOCK(::cs_main);
+  if (!m_frontier)
+    return false;
+  outcome_out = m_frontier->ServeMembership(commitment48, proof_out, height_out);
+  blockhash_hex_out.clear();
+  if (m_chainstate && height_out >= 0) {
+    if (const ::CBlockIndex* bi = m_chainstate->GetBlockAtHeight(static_cast<int>(height_out)))
+      blockhash_hex_out = bi->GetBlockHash().ToString();
+  }
+  return true;
 }
 
 std::optional<std::pair<std::string, uint64_t>> NodeContext::LatestAggregateTip() {

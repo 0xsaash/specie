@@ -420,7 +420,7 @@ Result CoinStateCommitSink::OnDisconnect(const ::CBlockIndex& index) {
     }
   }
 
-  const auto restore_pre_bridge = [&]() noexcept {
+  const auto restore_pre_bridge = [&]() EXCLUSIVE_LOCKS_REQUIRED(::cs_main) noexcept {
     if (!m_bridge || pre_bridge.empty())
       return;
     try {

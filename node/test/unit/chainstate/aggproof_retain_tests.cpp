@@ -1802,4 +1802,82 @@ BOOST_AUTO_TEST_CASE(already_held_aggregate_is_readopted_and_reorg_rederives_agg
   std::filesystem::remove_all(dirB);
 }
 
+BOOST_AUTO_TEST_CASE(failed_reorg_coverage_gate_does_not_clobber_active_aggregate) {
+  const auto dirA = std::filesystem::temp_directory_path() / "specie-agg-failed-reorg-A";
+  const auto dirB = std::filesystem::temp_directory_path() / "specie-agg-failed-reorg-B";
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  const int LAG = static_cast<int>(specie::consensus::AGG_LAG);
+
+  // Branch B has height LAG + 5 (heavier than A@(LAG+4)). Corrupt stateRoot on B@(LAG+3)
+  // (re-linking hashPrevBlock on B@(LAG+4..LAG+5), PoW checks skipped) so the reorg connects
+  // B@1..B@(LAG+2) (invoking PassesCoverageGate on branch B for B@(LAG+1..LAG+2) and verifying
+  // B@LAG mid-reorg), then fails ConnectTip on B@(LAG+3). Because B@(LAG+2) has less work than
+  // A@(LAG+4), ActivateBestChain rolls all the way back to A@(LAG+4) (new_tip == old_tip,
+  // skipping UpdateForReorg).
+  auto forkB = BuildBranchOwned(*params, dirB, LAG + 5, 2);
+  {
+    const size_t bad_idx = static_cast<size_t>(LAG + 2);  // 0-based -> height LAG + 3
+    CBlockHeader bh;
+    BOOST_REQUIRE(bh.Deserialize(forkB[bad_idx].data(), CBlockHeader::HEADER_SIZE));
+    bh.stateRoot.begin()[0] ^= 0x01;
+    auto ser = bh.Serialize();
+    std::memcpy(forkB[bad_idx].data(), ser.data(), CBlockHeader::HEADER_SIZE);
+    uint256 prev = bh.GetHash();
+    for (size_t i = bad_idx + 1; i < forkB.size(); ++i) {
+      CBlockHeader ch;
+      BOOST_REQUIRE(ch.Deserialize(forkB[i].data(), CBlockHeader::HEADER_SIZE));
+      ch.hashPrevBlock = prev;
+      auto cser = ch.Serialize();
+      std::memcpy(forkB[i].data(), cser.data(), CBlockHeader::HEADER_SIZE);
+      prev = ch.GetHash();
+    }
+  }
+
+  specie::node::NodeContext A(*params, dirA);
+  BOOST_REQUIRE(A.Startup());
+  WITH_LOCK(::cs_main, A.Chainstate().TestSetSkipPoWChecks(true));
+  AcceptingVerifier accepting;
+  A.SetAggregateVerifier(&accepting);
+  BOOST_REQUIRE(A.MineTo(LAG + 4));
+
+  const std::string a_tip_hex = A.BestBlockHashHex();
+  const uint256 a_cov = WITH_LOCK(::cs_main, return A.Chainstate().ActiveTip()->GetAncestor(LAG + 2)->GetBlockHash());
+  BOOST_REQUIRE_EQUAL(A.VerifyAndStoreAggregate(a_cov, std::vector<uint8_t>{0x10}), 0);
+  BOOST_REQUIRE_EQUAL(A.AggActiveHeightForTest(), LAG + 2);
+  A.SetAggproofEnforce(true);
+
+  // Submit B@1..B@(LAG+4) while no B aggregate is stored so the active tip stays on A.
+  for (size_t i = 0; i + 1 < forkB.size(); ++i)
+    A.SubmitBlock(forkB[i]);
+  BOOST_REQUIRE_EQUAL(A.BestBlockHashHex(), a_tip_hex);
+
+  // Write B@LAG's aggregate directly to AggStore (unadopted) so the coverage gate verifies it
+  // mid-reorg while ActiveTip() is temporarily on branch B (connecting B@(LAG+1)..B@(LAG+2)).
+  CBlockHeader b_penult;
+  BOOST_REQUIRE(b_penult.Deserialize(forkB[forkB.size() - 2].data(), CBlockHeader::HEADER_SIZE));
+  const uint256 b_cov =
+      WITH_LOCK(::cs_main,
+                return A.Chainstate().LookupBlockIndex(b_penult.GetHash())->GetAncestor(LAG)->GetBlockHash());
+  BOOST_REQUIRE(A.AggStore() && A.AggStore()->Write(b_cov, std::vector<uint8_t>{0x22}));
+
+  A.SubmitBlock(forkB.back());
+
+  BOOST_CHECK_EQUAL(A.Height(), LAG + 4);
+  BOOST_CHECK_EQUAL(A.BestBlockHashHex(), a_tip_hex);
+  BOOST_CHECK_MESSAGE(A.AggActiveHeightForTest() == LAG + 2,
+                      "failed reorg must not clobber m_agg_active onto the failed branch; got "
+                          << A.AggActiveHeightForTest());
+  uint256 pull_target;
+  int64_t pull_cov = -1;
+  BOOST_CHECK_MESSAGE(!A.AggPullTarget(pull_target, pull_cov),
+                      "active branch A must still recognize its own coverage after the failed reorg");
+
+  A.SetAggregateVerifier(nullptr);
+  A.SetAggproofEnforce(false);
+  std::filesystem::remove_all(dirA);
+  std::filesystem::remove_all(dirB);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

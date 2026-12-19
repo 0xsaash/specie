@@ -3475,15 +3475,14 @@ RPCMethod getmembershipproof() {
       RPCExamples{HelpExampleCli("getmembershipproof", "\"<commitment-hex>\"")},
       [](const RPCMethod&, const JSONRPCRequest& req) -> UniValue {
         auto& node = EnsureNodeContext(req.context);
-        auto* f = node.Frontier();
-        if (!f)
-          throw JSONRPCError(RPC_MISC_ERROR, "membership follower not enabled (-servemembership)");
         const specie::tx::Word c = WordFromHexParam(req.params[0], "commitment");
+        specie::node::FrontierFollower::ProofOutcome outcome = specie::node::FrontierFollower::ProofOutcome::Stalled;
         specie::ledger::MembershipProof p;
         int64_t height = 0;
-        const auto outcome = f->ServeMembership(c.data(), p, height);
-        const auto bh = node.BlockHashAtHeightHex(static_cast<int>(height));
-        return BuildMembershipResponse(outcome, p, height, bh.value_or(std::string{}));
+        std::string bh;
+        if (!node.ServeMembershipProof(c.data(), outcome, p, height, bh))
+          throw JSONRPCError(RPC_MISC_ERROR, "membership follower not enabled (-servemembership)");
+        return BuildMembershipResponse(outcome, p, height, bh);
       }};
 }
 

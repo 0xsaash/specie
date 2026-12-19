@@ -760,15 +760,15 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
                   pindexNew->GetBlockHash().ToString().substr(0, 16));
 
   assert(m_commit_sink && "ChainstateManager requires a commit sink (header-index-only mode retired)");
-  assert(m_commit_sink->HasConnectableBody(*pindexNew) &&
-         "ConnectTip on a candidate with no staged/persisted body — see TryAddBlockIndexCandidate contract");
-  if (!m_commit_sink->HasConnectableBody(*pindexNew)) {
-    LOG_CHAIN_ERROR("ConnectTip: body-less candidate reached connect at height {} — broken admission invariant, "
-                    "HALTING rather than condemning a possibly-valid block as empty-payload STATE_MISMATCH",
-                    pindexNew->nHeight);
-    return ConnectStatus::FATAL;
-  }
-  {
+  try {
+    assert(m_commit_sink->HasConnectableBody(*pindexNew) &&
+           "ConnectTip on a candidate with no staged/persisted body — see TryAddBlockIndexCandidate contract");
+    if (!m_commit_sink->HasConnectableBody(*pindexNew)) {
+      LOG_CHAIN_ERROR("ConnectTip: body-less candidate reached connect at height {} — broken admission invariant, "
+                      "HALTING rather than condemning a possibly-valid block as empty-payload STATE_MISMATCH",
+                      pindexNew->nHeight);
+      return ConnectStatus::FATAL;
+    }
     // spec: rule:aggproof
     if (!PassesCoverageGate(*pindexNew)) {
       LOG_CHAIN_DEBUG("ConnectTip: block {} at height {} not yet covered by an aggregate — withholding "
@@ -809,6 +809,14 @@ ChainstateManager::ConnectStatus ChainstateManager::ConnectTip(::CBlockIndex* pi
     IdxRaiseFullyValid(pindexNew);
     m_coverage_latched.insert(pindexNew);
     m_coverage_pending.erase(pindexNew);
+  } catch (const std::exception& e) {
+    LOG_CHAIN_ERROR("ConnectTip: uncaught exception at height {} hash {} ({}) — HALTING",
+                    pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16), e.what());
+    return ConnectStatus::FATAL;
+  } catch (...) {
+    LOG_CHAIN_ERROR("ConnectTip: uncaught unknown exception at height {} hash {} — HALTING",
+                    pindexNew->nHeight, pindexNew->GetBlockHash().ToString().substr(0, 16));
+    return ConnectStatus::FATAL;
   }
 
   block_manager_.SetActiveTip(*pindexNew);
@@ -841,13 +849,21 @@ bool ChainstateManager::DisconnectTip(std::vector<PendingNotification>& events, 
                   pindexDelete->GetBlockHash().ToString().substr(0, 16));
 
   assert(m_commit_sink && "ChainstateManager requires a commit sink (header-index-only mode retired)");
-  {
+  try {
     const auto cr = m_commit_sink->OnDisconnect(*pindexDelete);
     if (cr != IStateCommitSink::Result::COMMITTED) {
       LOG_CHAIN_ERROR("DisconnectTip: state revert refused (result={}) at height {} hash {}", static_cast<int>(cr),
                       pindexDelete->nHeight, pindexDelete->GetBlockHash().ToString().substr(0, 16));
       return false;
     }
+  } catch (const std::exception& e) {
+    LOG_CHAIN_ERROR("DisconnectTip: uncaught exception at height {} hash {} ({}) — HALTING",
+                    pindexDelete->nHeight, pindexDelete->GetBlockHash().ToString().substr(0, 16), e.what());
+    return false;
+  } catch (...) {
+    LOG_CHAIN_ERROR("DisconnectTip: uncaught unknown exception at height {} hash {} — HALTING",
+                    pindexDelete->nHeight, pindexDelete->GetBlockHash().ToString().substr(0, 16));
+    return false;
   }
 
   block_manager_.SetActiveTip(*pindexDelete->pprev);
@@ -1282,7 +1298,32 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
 ::CBlockIndex* ChainstateManager::FindMostWorkCandidate() {
   AssertLockHeld(::cs_main);
   // spec: rule:btcfinality, rule:forkchoice
+  const ::CBlockIndex* const tip = block_manager_.GetTip();
   std::set<const ::CBlockIndex*> skipped_deferred;
+  std::set<const ::CBlockIndex*> stripped;
+  const auto reoffer_interior = [&](::CBlockIndex* start) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+    for (::CBlockIndex* anc = start; anc && !block_manager_.ActiveChain().Contains(*anc); anc = anc->pprev) {
+      if (tip && anc->nChainWork <= tip->nChainWork) break;
+      if (stripped.count(anc) || skipped_deferred.count(anc)) break;
+      if (!IdxValidTree(anc) || anc->nChainWork == arith_uint256(0)) continue;
+      if (m_commit_sink && !m_commit_sink->HasConnectableBody(*anc)) continue;
+      if (!PassesCoverageGate(*anc)) {
+        m_coverage_pending.insert(anc);
+        continue;
+      }
+      if (m_reconstruct_failed.count(anc) != 0) {
+        stripped.insert(anc);
+        continue;
+      }
+      if (m_coverage_stalled.count(anc) != 0) {
+        m_coverage_pending.insert(anc);
+        stripped.insert(anc);
+        continue;
+      }
+      TryAddBlockIndexCandidate(anc);
+      break;
+    }
+  };
   do {
     ::CBlockIndex* pindexNew = nullptr;
     for (auto it = active_tip_candidates_.All().rbegin(); it != active_tip_candidates_.All().rend(); ++it) {
@@ -1305,6 +1346,8 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
       if (!fFailedChain && !fMissingData && !fUncovered && !fReconstructFailed && !fCoverageStalled
           && AdmissionVerdictFor(pindexTest) != specie::chainstate::AdmissionVerdict::MATCH) {
         skipped_deferred.insert(pindexNew);
+        if (pindexTest != pindexNew) skipped_deferred.insert(pindexTest);
+        reoffer_interior(pindexTest->pprev);
         fDeferBranch = true;
         break;
       }
@@ -1320,10 +1363,13 @@ specie::chainstate::AdmissionVerdict ChainstateManager::AdmissionVerdictFor(cons
               m_counted_bodyless_strand.insert(std::make_pair(pindexFailed->pprev, pindexFailed));
           }
           if (record_coverage_pending) m_coverage_pending.insert(pindexFailed);
+          stripped.insert(pindexFailed);
           active_tip_candidates_.Remove(pindexFailed);
         }
         if (record_coverage_pending) m_coverage_pending.insert(pindexTest);
+        stripped.insert(pindexTest);
         active_tip_candidates_.Remove(pindexTest);
+        reoffer_interior(pindexTest->pprev);
         fInvalidAncestor = true;
         break;
       }

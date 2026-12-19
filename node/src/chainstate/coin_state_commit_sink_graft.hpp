@@ -122,14 +122,16 @@ public:
 protected:
   virtual void GetPayload(const ::CBlockIndex& index, std::vector<uint8_t>& body, std::vector<uint8_t>& effects);
   // Persists m_bridge after a durable commit; virtual so tests can inject post-commit throws.
-  virtual bool PersistBridge(uint64_t height, std::span<const uint8_t> hash) const;
+  virtual bool PersistBridge(uint64_t height, std::span<const uint8_t> hash) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
 private:
-  void PersistBridgeBestEffort(uint64_t height, std::span<const uint8_t> hash, const char* op) const noexcept;
+  void PersistBridgeBestEffort(uint64_t height, std::span<const uint8_t> hash, const char* op) const noexcept
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void RecoverCoinState();
   void EmitFatalError(const std::string& what);
   bool OurStateProvenSoundBeforeCondemn(const char* trigger);
-  bool OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger);
+  bool OurBridgeProvenSoundBeforeCondemn(const ::CBlockIndex& index, const char* trigger)
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
   struct PendingEntry {
     std::vector<uint8_t> body;

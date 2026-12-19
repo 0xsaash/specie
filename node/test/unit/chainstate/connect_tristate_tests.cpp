@@ -271,4 +271,55 @@ BOOST_AUTO_TEST_CASE(connect_tip_refuses_next_block_when_fatal_latches_mid_batch
                       "ConnectTip must refuse the second block once fatal latched on the first");
 }
 
+BOOST_AUTO_TEST_CASE(connect_tip_exception_latches_fatal_error) {
+  struct ThrowingConnectSink : specie::chainstate::IStateCommitSink {
+    uint256 throw_on;
+    Result OnConnect(::CBlockIndex& idx) override {
+      if (idx.GetBlockHash() == throw_on)
+        throw std::runtime_error("simulated connect sink exception");
+      return Result::COMMITTED;
+    }
+    Result OnDisconnect(const ::CBlockIndex&) override { return Result::COMMITTED; }
+  };
+
+  LOCK(::cs_main);
+  Fixture f;
+  FatalRec fatal;
+  f.csm->SetNotifications(&fatal);
+  ThrowingConnectSink sink;
+  f.csm->SetCommitSink(&sink);
+  f.init_and_build();
+  sink.throw_on = f.c4;
+
+  BOOST_REQUIRE_NO_THROW(f.feed_competing());
+  BOOST_CHECK_MESSAGE(fatal.fired, "exception escaping OnConnect must raise fatalError");
+  BOOST_CHECK_MESSAGE(f.csm->HadFatalError(), "exception escaping OnConnect must latch fatal error");
+  const ::CBlockIndex* c4i = f.csm->LookupBlockIndex(f.c4);
+  BOOST_REQUIRE(c4i != nullptr);
+  BOOST_CHECK_MESSAGE(!(c4i->nStatus & (BLOCK_FAILED_VALID | BLOCK_FAILED_CHILD)),
+                      "exception in OnConnect is a local fault and must not condemn the block");
+}
+
+BOOST_AUTO_TEST_CASE(disconnect_tip_exception_latches_fatal_error) {
+  struct ThrowingDisconnectSink : specie::chainstate::IStateCommitSink {
+    Result OnConnect(::CBlockIndex&) override { return Result::COMMITTED; }
+    Result OnDisconnect(const ::CBlockIndex&) override {
+      throw std::runtime_error("simulated disconnect sink exception");
+    }
+  };
+
+  LOCK(::cs_main);
+  Fixture f;
+  FatalRec fatal;
+  f.csm->SetNotifications(&fatal);
+  ThrowingDisconnectSink sink;
+  f.csm->SetCommitSink(&sink);
+  f.init_and_build();
+
+  BOOST_REQUIRE_NO_THROW(f.feed_competing());
+  BOOST_CHECK_MESSAGE(fatal.fired, "exception escaping OnDisconnect must raise fatalError");
+  BOOST_CHECK_MESSAGE(f.csm->HadFatalError(), "exception escaping OnDisconnect must latch fatal error");
+  BOOST_CHECK(f.csm->GetTip() && f.csm->GetTip()->GetBlockHash() == f.main3);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
