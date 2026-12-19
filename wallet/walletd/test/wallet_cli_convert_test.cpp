@@ -78,6 +78,11 @@ int main() {
   const UniValue b = specie::walletd::WalletCliConvertValues("importmnemonic", {"true", "false", "true"}, 2);
   Check(b[0].isBool() && b[0].isTrue() && b[1].isBool() && b[1].isFalse() && b[2].isTrue(),
         "importmnemonic flags, including handoff preparation, parse as booleans");
+  const std::string handoff = R"({"transfer_id":"example"})";
+  const auto pos = specie::walletd::WalletCliConvertValues("activatehandoff", {handoff}, 1);
+  const auto named = specie::walletd::WalletCliConvertNamed("activatehandoff", {"handoff=" + handoff});
+  Check(pos[0].isObject() && pos[0].write() == handoff && named["handoff"].write() == handoff,
+        "positional and named activation arguments preserve the handoff object");
   bool threw = false;
   try {
     specie::walletd::WalletCliConvertValues("createwallet", {"twelve"}, 1);

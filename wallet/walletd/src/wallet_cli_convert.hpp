@@ -54,6 +54,7 @@ inline constexpr CliArgSpec kWalletCliArgs[] = {
     {"importmnemonic", 2, "overwrite", CliArgKind::Bool},
     {"importmnemonic", 3, "sole_device", CliArgKind::Bool},
     {"importmnemonic", 4, "prepare_handoff", CliArgKind::Bool},
+    {"activatehandoff", 1, "handoff", CliArgKind::Json},
 };
 
 inline const CliArgSpec* FindCliArg(std::string_view method, int index) {
