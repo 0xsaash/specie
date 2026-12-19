@@ -23,6 +23,11 @@ RPCMethod getnewaddress();
 RPCMethod rotateaddress();
 RPCMethod createinvoice();
 RPCMethod decodeinvoice();
+
+RPCMethod estimatefee();
+RPCMethod buildtx();
+RPCMethod send();
+RPCMethod bumpfee();
 }
 
 #endif
