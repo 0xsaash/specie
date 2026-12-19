@@ -108,6 +108,8 @@ if(BUILD_TESTING)
   target_compile_options(walletd_payment_status_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_payment_status_test
            COMMAND walletd_payment_status_test)
+  add_test(NAME walletd_restart_before_broadcast_test
+           COMMAND walletd_payment_status_test --restart-before-broadcast)
   add_executable(walletd_vault_freshness_test
                  test/walletd_vault_freshness_test.cpp)
   target_link_libraries(walletd_vault_freshness_test PRIVATE specie_walletd)

@@ -64,6 +64,8 @@ static std::string hx(const Hash& h) {
 struct FakeChain : public specie::wallet::test::RegtestChainClient {
   uint64_t count = 200;
   int broadcasts = 0;
+  std::vector<uint8_t> last_wire;
+  std::optional<WBlock> funding;
   std::vector<WTx> mempool;
   bool mempool_unreadable = false;
   bool network_known = true;
@@ -79,12 +81,15 @@ struct FakeChain : public specie::wallet::test::RegtestChainClient {
     return h;
   }
   WBlock get_block(uint64_t h) override {
+    if (funding && funding->height == h)
+      return *funding;
     WBlock b;
     b.height = h;
     return b;
   }
   CoinStatus get_coin(const Hash&) override { return CoinStatus{}; }
-  Hash broadcast(const std::vector<uint8_t>&) override {
+  Hash broadcast(const std::vector<uint8_t>& wire) override {
+    last_wire = wire;
     Hash h{};
     h[0] = uint8_t(++broadcasts);
     return h;
@@ -123,22 +128,11 @@ static UniValue row_for(const UniValue& hist, const std::string& txid) {
       return hist[i];
   return UniValue();
 }
-int main() {
-  const sfs::path dir = sfs::temp_directory_path() / ("specie_wd_paystatus_" + std::to_string(::getpid()));
-  sfs::remove_all(dir);
-  sfs::create_directories(dir / "keys");
-  std::array<uint8_t, 64> seed{};
-  seed.fill(0x5A);
-  const std::string PASS = "correct horse";
-  {
-    std::vector<uint8_t> payload{'S'};
-    payload.insert(payload.end(), seed.begin(), seed.end());
-    at_rest_write((dir / "seed.enc").string(), PASS, payload);
-  }
-  FakeChain chain;
-  CoinTracker tracker;
-  CounterSalt salts;
-  WalletContext ctx;
+static void configure(WalletContext& ctx,
+                      const sfs::path& dir,
+                      FakeChain& chain,
+                      CoinTracker& tracker,
+                      CounterSalt& salts) {
   ctx.net = Network::Regtest;
   ctx.seed_path = (dir / "seed.enc").string();
   ctx.keys_dir = (dir / "keys").string();
@@ -157,6 +151,73 @@ int main() {
   ctx.salts = &salts;
   ctx.digest = specie::walletd::node_digest;
   ctx.serialize_signed = specie::walletd::node_serialize;
+}
+
+// Stop send after the binding is durable but before it can store or broadcast the wire.
+static void check_interrupted_send(Rpc& rpc,
+                                   WalletContext& original,
+                                   const sfs::path& dir,
+                                   FakeChain& chain,
+                                   const std::string& passphrase,
+                                   const std::string& recipient) {
+  std::string err;
+  std::vector<uint8_t> expected_wire;
+  Hash txid{};
+  original.serialize_signed = [&](const SignedTx& tx) -> std::vector<uint8_t> {
+    expected_wire = specie::walletd::node_serialize(tx);
+    txid = tx.txid;
+    throw std::runtime_error("interrupted before wire persistence");
+  };
+  UniValue payment(UniValue::VARR);
+  payment.push_back(recipient);
+  payment.push_back(int64_t(1'000'000));
+  rpc.call(original, "send", payment, err);
+  Check(err.find("interrupted before wire persistence") != std::string::npos && !expected_wire.empty(),
+        "send reached serialization of the signed payment");
+  Check(chain.broadcasts == 0 && !sfs::exists(dir / "pending" / (hx(txid) + ".wire")),
+        "no broadcast or pending wire before restart");
+  specie::walletd::wallet_lock(original);
+
+  WalletContext reopened;
+  CoinTracker tracker;
+  CounterSalt salts;
+  configure(reopened, dir, chain, tracker, salts);
+  if (!specie::walletd::wallet_unlock(reopened, passphrase, err)) {
+    Check(false, "reopen same wallet: " + err);
+    return;
+  }
+  specie::walletd::load_durable_state(reopened);
+  const Path path{0, 0, 0};
+  Check(reopened.signer->size() == 1 && reopened.signer->is_bound(path) == txid,
+        "the original leaf and digest survived restart");
+  const auto cursor = reopened.signer->next_leaf_for(0, 0);
+  UniValue replay(UniValue::VARR);
+  replay.push_back(hx(txid));
+  const auto result = rpc.call(reopened, "rebroadcast", replay, err);
+  Check(err.empty() && result.isArray() && result.size() == 1 && result[0]["status"].get_str() == "resent",
+        "rebroadcast by txid after restart: " + err);
+  Check(chain.broadcasts == 1 && chain.last_wire == expected_wire, "only the identical signed payment was broadcast");
+  Check(cursor == 1 && reopened.signer->next_leaf_for(0, 0) == cursor && reopened.signer->size() == 1,
+        "exact replay consumes no leaf or new binding");
+  specie::walletd::wallet_lock(reopened);
+}
+int main(int argc, char** argv) {
+  const sfs::path dir = sfs::temp_directory_path() / ("specie_wd_paystatus_" + std::to_string(::getpid()));
+  sfs::remove_all(dir);
+  sfs::create_directories(dir / "keys");
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  const std::string PASS = "correct horse";
+  {
+    std::vector<uint8_t> payload{'S'};
+    payload.insert(payload.end(), seed.begin(), seed.end());
+    at_rest_write((dir / "seed.enc").string(), PASS, payload);
+  }
+  FakeChain chain;
+  CoinTracker tracker;
+  CounterSalt salts;
+  WalletContext ctx;
+  configure(ctx, dir, chain, tracker, salts);
   std::string err;
   {
     std::string ce;
@@ -185,6 +246,13 @@ int main() {
   dest[0] = 0x99;
   dest[1] = 0x11;
   const std::string to = encode_address(Network::Regtest, dest);
+  if (argc == 2 && std::string(argv[1]) == "--restart-before-broadcast") {
+    chain.funding = b5;
+    chain.fee_header.pushKV("basefee", 0);
+    check_interrupted_send(rpc, ctx, dir, chain, PASS, to);
+    sfs::remove_all(dir);
+    return g_fail ? 1 : 0;
+  }
   auto hist = [&] {
     std::string e;
     UniValue h = rpc.call(ctx, "gethistory", UniValue(UniValue::VARR), e);
