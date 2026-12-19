@@ -51,11 +51,6 @@ static void remember_writer(WalletContext& w, const VaultContent& content) {
   }
 }
 
-static bool has_restore_history_gap(const WalletContext& w) {
-  return w.provenance_unknown || w.recovered_height >= 0 || has_state_file(w.recovered_path) ||
-         has_state_file(restore_pending_path(w));
-}
-
 static std::string vault_checkpoint_issue(const WalletContext& w, const VaultContent& content) {
   const auto& writer = *content.writer;
   if (writer.device_id == w.device_id)

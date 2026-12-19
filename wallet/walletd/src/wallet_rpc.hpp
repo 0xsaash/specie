@@ -133,6 +133,7 @@ void persist_vault_fresh(WalletContext& w, uint64_t tip);
 void load_vault_fresh(WalletContext& w);
 
 // Restore tier: 0 never restored, 1 vault-assisted, 2 vault-less blanket cool-down.
+bool has_restore_history_gap(const WalletContext& w);
 int restore_tier(const WalletContext& w);
 
 // Throws if the connected node cannot confirm the configured network.

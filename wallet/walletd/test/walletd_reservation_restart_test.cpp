@@ -223,6 +223,23 @@ static void check_payment_requests(const sfs::path& dir, Rpc& rpc) {
         "a reorg clears confirmation without authorizing another payment");
   (void)rpc.call(original.ctx, "send", identified_payment(""), err);
   Check(err.find("PAYMENT_ID_INVALID") != std::string::npos, "empty payment IDs are refused");
+  // The recovered view has one authenticated old payment but cannot prove it has every old ID.
+  w.recovered_height = 1;
+  persist_recovered(w);
+  persist_fence_applied(w);
+  original.restart();
+  if (!w.signer)
+    return;
+  const auto known = rpc.call(w, "send", identified_payment("invoice-42"), err);
+  Check(err.empty() && known.isObject() && known["txid"].get_str() == txid && chain.broadcasts == 1,
+        "an ordinary restore can retrieve a known request");
+  (void)status_by_id(rpc, w, "unseen", err);
+  Check(err.find("PAYMENT_ID_HISTORY_INCOMPLETE") != std::string::npos,
+        "a restored wallet distinguishes a missing payment record from a fresh unused ID");
+  (void)rpc.call(w, "send", identified_payment("unseen"), err);
+  Check(err.find("PAYMENT_ID_HISTORY_INCOMPLETE") != std::string::npos && w.signer->size() == 1 &&
+            chain.broadcasts == 1,
+        "a settled recovery cannot issue a new payment against incomplete ID history");
 }
 
 // The node accepted the first submission, but the client never received its reply.

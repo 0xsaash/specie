@@ -142,8 +142,10 @@ RPCMethod getpaymentstatus() {
         if (!w.signer)
           throw JSONRPCError(RPC_WALLET_ERROR, "payment signing state is unavailable");
         const auto binding = w.signer->find_request(id);
-        if (!binding)
+        if (!binding) {
+          require_request_history(w);
           throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "PAYMENT_ID_UNKNOWN: no local reservation for this ID");
+        }
         const auto ps = observe_payment(w, *binding);
         UniValue result(UniValue::VOBJ);
         result.pushKV("payment_id", req.params[0].get_str());

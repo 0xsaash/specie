@@ -11,6 +11,13 @@
 namespace specie::walletd {
 using namespace specie::wallet;
 
+void require_request_history(const WalletContext& w) {
+  if (has_restore_history_gap(w))
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "PAYMENT_ID_HISTORY_INCOMPLETE: this restore can identify recorded payments, but a missing ID "
+                       "may already have been used on the previous installation. Check the original payment records.");
+}
+
 static std::array<uint8_t, 32> hash_text(const std::string& value) {
   return sha256(reinterpret_cast<const uint8_t*>(value.data()), value.size());
 }

@@ -243,15 +243,15 @@ RPCMethod send() {
             return *existing;
         }
         refresh_signing_replicas(w);
-        const uint64_t tip = sync_logged(w);
         if (request) {
           if (auto existing = recorded_payment(w, *request, req.params[7].get_str()))
             return *existing;
-          if (!single_device_topology(w, tip))
-            throw JSONRPCError(
-                RPC_WALLET_ERROR,
-                "PAYMENT_ID_REQUIRES_SINGLE_SIGNER: this wallet has shared signing ranges or is settling after restore");
+          require_request_history(w);
         }
+        const uint64_t tip = sync_logged(w);
+        if (request && !single_device_topology(w, tip))
+          throw JSONRPCError(RPC_WALLET_ERROR,
+                             "PAYMENT_ID_REQUIRES_SINGLE_SIGNER: a new payment ID requires one active signer");
         OwnerRoot change_at_build{};
         const auto inv = parse_invoice_salt(req.params.size() > 6 ? req.params[6] : NullUniValue,
                                             *owner,

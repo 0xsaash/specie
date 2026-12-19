@@ -9,6 +9,7 @@
 
 namespace specie::walletd {
 struct WalletContext;
+void require_request_history(const WalletContext& w);
 std::array<uint8_t, 32> payment_id_hash(const UniValue& id);
 std::optional<wallet::PaymentRequest> payment_request(const UniValue& params, const wallet::OwnerRoot& recipient);
 std::optional<UniValue> recorded_payment(const WalletContext& w,

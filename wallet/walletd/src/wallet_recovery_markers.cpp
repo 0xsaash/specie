@@ -22,6 +22,11 @@ static constexpr char FRSH_MAGIC[8] = {'S', 'P', 'C', 'F', 'R', 'S', 'H', '1'};
 static constexpr char BKUP_MAGIC[8] = {'S', 'P', 'C', 'B', 'K', 'U', 'P', '1'};
 static constexpr char VFRS_MAGIC[8] = {'S', 'P', 'C', 'V', 'F', 'R', 'S', '1'};
 
+bool has_restore_history_gap(const WalletContext& w) {
+  return w.provenance_unknown || w.recovered_height >= 0 || has_state_file(w.recovered_path) ||
+         has_state_file(restore_pending_path(w));
+}
+
 int restore_tier(const WalletContext& w) {
   if (w.recovered_height < 0)
     return 0;
