@@ -8,6 +8,7 @@ BindingMerge merge_binding_records(std::map<Path, Binding>& local, const std::ma
   bool inconsistent = false;
   std::map<Path, Binding> updates;
   for (const auto& [path, record] : incoming) {
+    validate_input_slots(record);
     auto it = local.find(path);
     if (it == local.end()) {
       updates.emplace(path, record);

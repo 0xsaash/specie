@@ -3,6 +3,7 @@
 // Reopen on either side of the leaf binding and tree cursor writes.
 #include "binding_replay_fixture.h"
 #include "test_util.h"
+#include "specie/wallet/vault.h"
 #include "specie/wallet/atomic_file.h"
 #include <filesystem>
 #include <map>
@@ -44,6 +45,42 @@ struct TreeFiles {
 int main() {
   const auto dig1 = mkdig(0x01);
   const auto rb = mkreplay(500);
+  {
+    BindOnceSigner signer(seed_for, "");
+    Binding candidate{dig1, rb};
+    const Path path{0, 7, 0};
+    for (bool bad_slots : {false, true}) {
+      auto record = candidate;
+      RecoveryLeafMap evidence;
+      if (bad_slots)
+        record.input_slots.resize(rb.inputs.size() + 1);
+      else {
+        evidence[{0, 1}].set(1);
+        evidence[{2, 1}].set(2);
+      }
+      bool refused = false;
+      try {
+        signer.adopt_bindings({{path, record}}, evidence);
+      } catch (const std::invalid_argument&) {
+        refused = true;
+      }
+      CHECK(refused && signer.journal_snapshot().bindings.empty() && signer.recovery_leaves().empty());
+    }
+    CHECK(signer.adopt_bindings({{path, candidate}}) == 1);
+    VaultContent snapshot, incoming;
+    incoming.bindings.emplace(Path{0, 7, DISASTER_LEAF_BEGIN + 9}, candidate);
+    incoming.pending_allocs.push_back({1, 1, 0});
+    Vault::merge(snapshot, incoming);
+    CHECK((snapshot.recovery_leaves.at({0, 7}).test(9) && !snapshot.recovery_leaves.contains({1, 1})));
+    incoming.pending_allocs.push_back({1, 2, 1});
+    bool refused = false;
+    try {
+      Vault::merge(snapshot, incoming);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    CHECK(refused && snapshot.pending_allocs.size() == 1);
+  }
   {
     const fs::path d = fs::temp_directory_path() / ("specie_bind_crashorder_" + std::to_string(::getpid()));
     fs::remove_all(d);

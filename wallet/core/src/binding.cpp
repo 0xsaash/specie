@@ -213,7 +213,8 @@ RecoveryLeafMap BindOnceSigner::recovery_leaves() const {
 // Merges incoming bindings by set union without overwriting local ones; returns the count added.
 size_t BindOnceSigner::adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
-  auto known = observed;
+  RecoveryLeafMap known;
+  merge_recovery_leaves(known, observed);
   for (const auto& entry : incoming)
     record_recovery_path(known, entry.first);
   BindingMerge merged;

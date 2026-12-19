@@ -2,7 +2,7 @@
 // Distributed under the MIT software license.
 // Reserve every signing leaf of a transaction in one journal write before signing its inputs.
 
-#include "specie/wallet/binding.h"
+#include "binding_record.hpp"
 
 #include <algorithm>
 
@@ -59,6 +59,7 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
     throw std::runtime_error("PAYMENT_ID_RESERVED: this payment ID is already recorded");
   const auto& replay = binding.replay;
   validate_replay(replay);
+  validate_input_slots(binding);
   if (addresses.size() != replay.inputs.size())
     throw std::invalid_argument("signer input count differs from replay");
   std::map<std::pair<uint32_t, uint32_t>, Path> paths;

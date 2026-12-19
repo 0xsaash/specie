@@ -387,6 +387,15 @@ std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key
 std::vector<MergeConflict> Vault::merge(VaultContent& into,
                                         const VaultContent& incoming,
                                         std::vector<RangeConflict>* out_range_conflicts) {
+  auto observations = into.recovery_leaves;
+  merge_recovery_leaves(observations, incoming.recovery_leaves);
+  for (const auto& [path, binding] : incoming.bindings)
+    record_recovery_path(observations, path);
+  for (const auto& [path, binding] : into.bindings)
+    record_recovery_path(observations, path);
+  for (const auto& path : incoming.pending_allocs)
+    if (!path.valid() || path.leaf != 0)
+      throw std::invalid_argument("invalid pending address allocation");
   auto ranges = into.ranges;
   std::vector<RangeConflict> rconf;
   for (const auto& in_r : incoming.ranges) {
@@ -415,7 +424,7 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
     throw;
   }
   into.ranges = std::move(ranges);
-  merge_recovery_leaves(into.recovery_leaves, incoming.recovery_leaves);
+  into.recovery_leaves = std::move(observations);
   for (const auto& p : incoming.pending_allocs) {
     bool have = false;
     for (const auto& q : into.pending_allocs)

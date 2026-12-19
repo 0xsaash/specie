@@ -18,6 +18,7 @@ std::optional<SigningFreezes> read_signing_freezes(const uint8_t*& cursor, const
 void record_recovery_path(RecoveryLeafMap& into, const Path& path);
 void append_recovery_leaves(std::vector<uint8_t>& out, const RecoveryLeafMap& leaves);
 std::optional<RecoveryLeafMap> read_recovery_leaves(const uint8_t* p, const uint8_t* end);
+void validate_input_slots(const Binding& binding);
 void append_binding_record(std::vector<uint8_t>& out, const Binding& binding);
 std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t* end);
 }

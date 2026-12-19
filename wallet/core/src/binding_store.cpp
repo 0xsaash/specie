@@ -209,10 +209,15 @@ bool ReplayBlob::operator==(const ReplayBlob& o) const {
 
 static constexpr uint8_t HAS_PAYMENT_REQUEST = 0x80;
 
-void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
+void validate_input_slots(const Binding& binding) {
   const auto& slots = binding.input_slots;
   if (!slots.empty() && (slots.size() != binding.replay.inputs.size() || slots.size() > MAX_INPUTS))
     throw std::invalid_argument("invalid input placement count in binding");
+}
+
+void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
+  const auto& slots = binding.input_slots;
+  validate_input_slots(binding);
   out.insert(out.end(), binding.dig.begin(), binding.dig.end());
   const auto encoded = binding.replay.serialize();
   put_u32(out, uint32_t(encoded.size()));

@@ -11,6 +11,9 @@ void record_recovery_path(RecoveryLeafMap& into, const Path& path) {
 }
 
 bool merge_recovery_leaves(RecoveryLeafMap& into, const RecoveryLeafMap& incoming) {
+  for (const auto& entry : incoming)
+    if (entry.first.first > 1)
+      throw std::invalid_argument("invalid recovery observation branch");
   bool changed = false;
   for (const auto& [address, bits] : incoming) {
     if (bits.none())
