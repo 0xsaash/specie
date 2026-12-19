@@ -19,13 +19,18 @@ namespace specie::walletd {
 using namespace specie::wallet;
 
 // A locked wallet can scan watched roots. Checkpoint their observations once the seed is available.
-bool raise_observed_floors(const WalletContext& w, const CoinTracker& tracker, HighWater& next) {
+bool collect_observed_leaves(const WalletContext& w,
+                             const CoinTracker& tracker,
+                             HighWater& next,
+                             RecoveryLeafMap& observed) {
   if (!w.km)
     return false;
   bool raised = false;
   for (uint32_t change = 0; change <= 1; ++change) {
     const auto ranges = effective_ranges(w.ranges, w.device_id, change);
     for (const auto& [index, owner] : w.km->allocated_roots(change)) {
+      if (const auto bits = tracker.observed_recovery_leaves(owner))
+        observed[{change, index}] |= *bits;
       const auto floor = tracker.observed_leaf_floor(owner, ranges);
       if (floor)
         raised |= next.raise(change, index, floor);
@@ -116,7 +121,8 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   if (tip < w.highwater.last_scanned_height)
     throw JSONRPCError(RPC_WALLET_ERROR, "NODE_BEHIND: rescan did not reach the saved wallet checkpoint.");
   HighWater next = w.highwater;
-  raise_observed_floors(w, scanned, next);
+  RecoveryLeafMap observed;
+  collect_observed_leaves(w, scanned, next, observed);
   for (auto& [key, fence] : rr.leaf_fence) {
     if (!whole_tree_owned) {
       const auto& owner = w.km->tree_for(key.change, key.index).root();
@@ -128,13 +134,12 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   next.last_scanned_height = tip;
   next.last_scanned_hash = view.tip_hash();
   try {
-    if (!rr.observed_recovery_leaves.empty()) {
-      RecoveryLeafMap observed;
-      for (const auto& [key, bits] : rr.observed_recovery_leaves) {
-        if (key.account != w.account || key.change > 1)
-          throw std::runtime_error("recovery observation belongs to another account or branch");
-        observed.emplace(std::pair{key.change, key.index}, bits);
-      }
+    for (const auto& [key, bits] : rr.observed_recovery_leaves) {
+      if (key.account != w.account || key.change > 1)
+        throw std::runtime_error("recovery observation belongs to another account or branch");
+      observed[{key.change, key.index}] |= bits;
+    }
+    if (!observed.empty()) {
       if (!w.signer)
         throw std::runtime_error("cannot persist observed recovery leaves without the signing journal");
       w.signer->adopt_bindings({}, observed);
@@ -194,7 +199,10 @@ uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget) {
     }
   }
   HighWater next = w.highwater;
-  const bool raised = raise_observed_floors(w, *w.tracker, next);
+  RecoveryLeafMap observed;
+  const bool raised = collect_observed_leaves(w, *w.tracker, next, observed);
+  if (w.signer && !observed.empty())
+    w.signer->adopt_bindings({}, observed);
   const bool advanced = tip > next.last_scanned_height && !w.chain_diverged && !w.chain_check_pending;
   if (advanced) {
     next.last_scanned_height = tip;

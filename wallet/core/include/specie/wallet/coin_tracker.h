@@ -19,7 +19,7 @@
 
 #include "specie/wallet/chain_client.h"
 #include "specie/wallet/coin.h"
-#include "specie/wallet/leaf_cursor.h"
+#include "specie/wallet/recovery_leaves.h"
 
 namespace specie::wallet {
 
@@ -79,6 +79,7 @@ public:
 
   // Observed signatures stay public across disconnects. Only leaves inside the device's ranges count.
   uint64_t observed_leaf_floor(const OwnerRoot& owner, const std::vector<LeafRange>& ranges) const;
+  std::optional<RecoveryLeafSet> observed_recovery_leaves(const OwnerRoot& owner) const;
   bool has_unindexed_spend(const OwnerRoot& owner) const;
 
   // Count of distinct confirmed txids spending coins of owner: a lower bound on leaves used.

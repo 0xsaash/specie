@@ -195,8 +195,14 @@ void build_bind_signer(WalletContext& w, uint32_t initial_receive_index, bool re
     return vault_replica_fresh(wp->vault_sync_height, uint64_t(tip));
   });
   HighWater next = w.highwater;
-  if (w.tracker && raise_observed_floors(w, *w.tracker, next))
-    checkpoint_highwater(w, std::move(next));
+  if (w.tracker) {
+    RecoveryLeafMap observed;
+    const bool raised = collect_observed_leaves(w, *w.tracker, next, observed);
+    if (!observed.empty())
+      w.signer->adopt_bindings({}, observed);
+    if (raised)
+      checkpoint_highwater(w, std::move(next));
+  }
   w.signer->set_floor_provider([wp, kmp](uint32_t change, uint32_t index, bool) -> uint64_t {
     const auto floor = wp->highwater.high_water_for(change, index);
     if (!wp->tracker)

@@ -2,6 +2,7 @@
 // Distributed under the MIT software license.
 // Recovery observations persist across restart, reorg and passive backup import.
 #include "bbox_harness.hpp"
+#include "wallet_scan.hpp"
 #include <crypto/hex_base.h>
 
 using namespace specie::walletd;
@@ -68,6 +69,26 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
   Check(err.empty() && merged.contains({0, 0}) && merged.at({0, 0}).count() == 2 && merged.at({0, 0}).test(16383) &&
             merged.at({0, 0}).test(8) && original.ctx.signer->size() == 0,
         "import unions a passive observation and preserves the earlier local one after restart");
+  // The background scan observes another index; the block leaves the chain before a full rescan.
+  chain.funding = WBlock{};
+  chain.funding.height = chain.count++;
+  input.leaf_index = DISASTER_LEAF_BEGIN + 7;
+  spend.inputs = {input};
+  chain.funding.txs = {spend};
+  sync_logged(original.ctx);
+  chain.funding = WBlock{};
+  --chain.count;
+  original.lock();
+  Device reopened;
+  reopened.reopen("reopened", dir, chain, rpc, "primary");
+  if (!reopened.unlock()) {
+    Check(false, "reopen with an empty in-memory tracker");
+    return;
+  }
+  const auto after_disconnect = reopened.ctx.signer->recovery_leaves();
+  Check(after_disconnect.contains({0, 0}) && after_disconnect.at({0, 0}).test(7) &&
+            after_disconnect.at({0, 0}).count() == 3 && reopened.ctx.signer->size() == 0,
+        "an ordinary sync durably records an observed recovery index before its block disappears");
 }
 
 int main() {

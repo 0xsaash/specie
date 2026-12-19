@@ -353,6 +353,20 @@ uint64_t CoinTracker::observed_leaf_floor(const OwnerRoot& owner, const std::vec
   return observed_leaf_floor_in(it->second, ranges);
 }
 
+std::optional<RecoveryLeafSet> CoinTracker::observed_recovery_leaves(const OwnerRoot& owner) const {
+  const auto found = observed_leaves_.find(owner);
+  if (found == observed_leaves_.end())
+    return std::nullopt;
+  const auto& leaves = found->second;
+  auto it = leaves.lower_bound(DISASTER_LEAF_BEGIN);
+  if (it == leaves.end())
+    return std::nullopt;
+  RecoveryLeafSet bits;
+  for (; it != leaves.end(); ++it)
+    bits.set(*it - DISASTER_LEAF_BEGIN);
+  return bits;
+}
+
 bool CoinTracker::has_unindexed_spend(const OwnerRoot& owner) const {
   return std::any_of(unindexed_spends_.begin(), unindexed_spends_.end(), [&](const auto& entry) {
     return entry.second.count(owner);

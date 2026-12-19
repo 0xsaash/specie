@@ -19,7 +19,10 @@ inline constexpr uint64_t SYNC_CHUNK_BLOCKS = 20000;
 inline constexpr auto SYNC_WALL_BUDGET = std::chrono::seconds(20);
 uint64_t sync_logged(WalletContext& w, std::chrono::milliseconds budget = SYNC_WALL_BUDGET);
 
-bool raise_observed_floors(const WalletContext& w, const wallet::CoinTracker& tracker, wallet::HighWater& next);
+bool collect_observed_leaves(const WalletContext& w,
+                             const wallet::CoinTracker& tracker,
+                             wallet::HighWater& next,
+                             wallet::RecoveryLeafMap& observed);
 void checkpoint_highwater(WalletContext& w, wallet::HighWater next);
 
 // Rebuild the unlocked wallet's chain view. A restore verifies and commits the recovery fence.
