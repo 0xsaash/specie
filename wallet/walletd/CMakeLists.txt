@@ -138,6 +138,10 @@ if(BUILD_TESTING)
   target_compile_options(walletd_expiry_unfreeze_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_expiry_unfreeze_test
            COMMAND walletd_expiry_unfreeze_test)
+  add_executable(walletd_reservation_restart_test test/walletd_reservation_restart_test.cpp)
+  target_link_libraries(walletd_reservation_restart_test PRIVATE specie_walletd)
+  add_test(NAME walletd_reservation_restart_test COMMAND walletd_reservation_restart_test)
+
   add_executable(walletd_payment_status_test
                  test/walletd_payment_status_test.cpp)
   target_link_libraries(walletd_payment_status_test PRIVATE specie_walletd)

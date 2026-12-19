@@ -155,11 +155,10 @@ void guard_complete_inputs(const WalletContext& w, const Tx& tx) {
 static void guard_inputs_unused(const WalletContext& w, const Tx& tx) {
   guard_complete_inputs(w, tx);
   for (const auto& in : tx.inputs)
-    if (w.used_coins.count(in.coin.commitment))
+    if (w.used_coins.count(in.coin.commitment) || coin_bound_in_replay(w, in.coin.commitment))
       throw JSONRPCError(RPC_WALLET_ERROR,
-                         "COIN_FROZEN: this coin's one-time key was already used in a broadcast spend; re-signing "
-                         "it would disclose the key (theft). Frozen for safety — only the original transaction "
-                         "may be re-broadcast (wr:bind).");
+                         "COIN_FROZEN: an input is reserved for an earlier spend. Use rebroadcast to replay "
+                         "the original transaction.");
 }
 
 PreparedSpend PreparedSpend::sign(WalletContext& w,
