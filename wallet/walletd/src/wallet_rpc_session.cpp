@@ -34,6 +34,10 @@ static UniValue rescan_result(const WalletContext& w, const RecoveryResult& rr) 
   r.pushKV("highest_change_index", hi(1));
   r.pushKV("tip", int64_t(w.highwater.last_scanned_height));
   r.pushKV("recovered_marker", int64_t(w.recovered_height));
+  size_t recovery_leaves = 0;
+  for (const auto& entry : rr.observed_recovery_leaves)
+    recovery_leaves += entry.second.count();
+  r.pushKV("observed_recovery_leaves", uint64_t(recovery_leaves));
   r.pushKV("quarantined_coins", int64_t(rr.quarantined.size()));
   return r;
 }
@@ -158,6 +162,10 @@ RPCMethod rescan() {
                     {RPCResult::Type::NUM, "spendable_coins", "unspent, mature coins rediscovered"},
                     {RPCResult::Type::NUM, "balance_units", "their total value, in units"},
                     {RPCResult::Type::NUM, "immature_units", "maturing coinbase value rediscovered"},
+                    {RPCResult::Type::NUM,
+                     "observed_recovery_leaves",
+                     "distinct recovery-band leaves this scan found on owned addresses, including mempool spends; "
+                     "zero does not establish first recovery"},
                     {RPCResult::Type::NUM, "highest_receive_index", "highest touched receive (change=0) index, or -1"},
                     {RPCResult::Type::NUM, "highest_change_index", "highest touched change (change=1) index, or -1"},
                     {RPCResult::Type::NUM, "tip", "tip height scanned to"},

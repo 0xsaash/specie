@@ -12,6 +12,9 @@
 #define SPECIE_WALLET_RECOVERY_H
 
 #include <array>
+#include <bitset>
+#include <set>
+#include "specie/wallet/leaf_cursor.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -40,6 +43,9 @@ struct RecoveredCoin {
   uint64_t amount = 0;
 };
 
+// An index into the 16,384-leaf recovery band. A clear bit only means no use was observed.
+using RecoveryLeafSet = std::bitset<LEAF_CAPACITY - DISASTER_LEAF_BEGIN>;
+
 // Coins, balances, quarantine, leaf fences and unfenced addresses found by recovery.
 struct RecoveryResult {
   std::vector<RecoveredCoin> spendable;
@@ -51,6 +57,7 @@ struct RecoveryResult {
 
   // Highest observed leaf + 1 per address; an absent entry means unknown, so refuse to sign.
   std::map<FenceKey, uint64_t> leaf_fence;
+  std::map<FenceKey, RecoveryLeafSet> observed_recovery_leaves;
 
   // Non-empty means the restore cannot be fenced: do not adopt or sign, or leaves may be reused.
   std::vector<FenceKey> unfenced_spent;
@@ -80,6 +87,9 @@ struct RecoveryChainView {
     (void)owner;
     return std::nullopt;
   }
+
+  // Report only the observed recovery indices for this owner. Empty is never proof of first use.
+  virtual std::set<uint32_t> recovery_leaves(const OwnerRoot&) const { return {}; }
 
   // True if owner has a confirmed or pending spend but at least one spend carried no leaf index.
   virtual bool spent_without_leaf_index(const OwnerRoot& owner) const {

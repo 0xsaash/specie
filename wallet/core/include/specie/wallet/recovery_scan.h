@@ -112,6 +112,11 @@ public:
         pending_owners_.insert(r.owner);
   }
 
+  std::set<uint32_t> recovery_leaves(const OwnerRoot& owner) const override {
+    const auto it = recovery_leaves_.find(owner);
+    return it == recovery_leaves_.end() ? std::set<uint32_t>{} : it->second;
+  }
+
   uint64_t pending_leaf_floor(const OwnerRoot& owner, const std::vector<LeafRange>& ranges) const {
     const auto it = pending_leaves_.find(owner);
     return it == pending_leaves_.end() ? 0 : observed_leaf_floor_in(it->second, ranges);
@@ -138,6 +143,8 @@ public:
 private:
   void observe_leaf(const WInput& in) {
     if (in.leaf_index) {
+      if (*in.leaf_index >= DISASTER_LEAF_BEGIN && *in.leaf_index < LEAF_CAPACITY)
+        recovery_leaves_[in.owner].insert(*in.leaf_index);
       auto& hi = highest_leaf_[in.owner];
       hi = std::max(hi, *in.leaf_index);
     } else {
@@ -145,6 +152,7 @@ private:
     }
   }
 
+  std::map<OwnerRoot, std::set<uint32_t>> recovery_leaves_;
   std::map<OwnerRoot, std::set<uint32_t>> pending_leaves_;
   std::map<OwnerRoot, std::vector<Out>> by_owner_;
   std::map<OwnerRoot, uint32_t> highest_leaf_;

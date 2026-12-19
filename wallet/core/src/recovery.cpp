@@ -118,6 +118,12 @@ RecoveryResult recover(const Bip39Seed& seed,
         if (it == r.highest_index.end() || index > it->second)
           r.highest_index[key] = index;
 
+        for (const auto leaf : chain.recovery_leaves(owner)) {
+          if (leaf < DISASTER_LEAF_BEGIN || leaf >= LEAF_CAPACITY)
+            throw std::runtime_error("invalid disaster-recovery leaf from recovery scan");
+          r.observed_recovery_leaves[{account, change, index}].set(leaf - DISASTER_LEAF_BEGIN);
+        }
+
         if (chain.spent_without_leaf_index(owner))
           r.unfenced_spent.push_back({account, change, index});
 
