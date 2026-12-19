@@ -168,7 +168,8 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
     w.used_coins.clear();
     err = e.what();
     if (!err.starts_with("SEED_NETWORK_MISMATCH:") && !err.starts_with("DEVICE_ENROLMENT_REQUIRED:") &&
-        !err.starts_with("SIGNER_BUSY:") && !err.starts_with("SOLE_DEVICE_CONFLICT:"))
+        !err.starts_with("SIGNER_BUSY:") && !err.starts_with("SOLE_DEVICE_CONFLICT:") &&
+        !err.starts_with("HANDOFF_AWAITING_ACTIVATION:"))
       err = "locked: a safety-critical state file failed its integrity check — " + err;
     return false;
   }

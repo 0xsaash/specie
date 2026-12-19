@@ -171,9 +171,16 @@ std::optional<Bytes> read_ticket(const fs::path& keys, const SeedFor& seed_for, 
     throw std::runtime_error("malformed wallet device ticket");
   return ticket;
 }
-void require_active_registration(const NetworkRecord& record, const std::optional<Bytes>& ticket) {
-  if (record.data[1] == AwaitingHandoff || (ticket && (*ticket)[1] == receiver_ticket))
+NetworkRecord active_network_record(const fs::path& directory,
+                                    Network network,
+                                    const SeedFor& seed_for,
+                                    const std::optional<Bytes>& ticket) {
+  if (ticket && (*ticket)[1] == receiver_ticket)
     throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
+  auto record = network_record(directory, network, seed_for);
+  if (record.data[1] == AwaitingHandoff)
+    throw std::runtime_error("HANDOFF_AWAITING_ACTIVATION: this destination has no signing authority");
+  return record;
 }
 void require_separate_installation(const fs::path& directory, const fs::path& keys) {
   const auto relative = fs::canonical(directory).lexically_relative(fs::canonical(keys.parent_path()));
@@ -271,8 +278,7 @@ void reserve_wallet_network(const fs::path& directory,
   DirectoryLock lock(directory);
   const auto seed_for = installation_seed(seed);
   const auto ticket = existing_keys.empty() ? std::nullopt : read_ticket(existing_keys, seed_for, network);
-  const auto record = network_record(directory, network, seed_for);
-  require_active_registration(record, ticket);
+  (void)active_network_record(directory, network, seed_for, ticket);
 }
 
 SigningIdentity register_wallet_device(const fs::path& directory,
@@ -286,8 +292,7 @@ SigningIdentity register_wallet_device(const fs::path& directory,
   // A ticket records the network even when the data directory arrives on a new installation.
   auto ticket = read_ticket(keys, seed_for, network);
   require_separate_installation(directory, keys);
-  auto record = network_record(directory, network, seed_for);
-  require_active_registration(record, ticket);
+  auto record = active_network_record(directory, network, seed_for, ticket);
   const auto here = placement(keys.parent_path(), record.data);
   const auto primary = record.data.begin() + 2 + id_size;
   const bool unclaimed = record.data[1] == Unclaimed;

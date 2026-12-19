@@ -78,6 +78,19 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   Check(read_file(copied.ctx.seed_path, after) && original == after, "a refused restore preserves the sealed phrase");
   Check(!prepare(copied, phrase, error).isObject() && error.find("HANDOFF_DESTINATION_") != std::string::npos,
         "a copied directory cannot claim the original destination");
+  for (bool reserve : {true, false}) {
+    const auto fresh_registry = base / (reserve ? "reserve-registry" : "register-registry");
+    bool refused = false;
+    try {
+      if (reserve)
+        reserve_wallet_network(fresh_registry, seed, Network::Regtest, copy / "keys");
+      else
+        (void)register_wallet_device(fresh_registry, copy / "keys", seed, Network::Regtest);
+    } catch (const std::runtime_error& e) {
+      refused = std::string(e.what()).starts_with("HANDOFF_AWAITING_ACTIVATION:");
+    }
+    Check(refused && sfs::is_empty(fresh_registry), "a copied receiver ticket cannot create a seed registry record");
+  }
   sfs::remove(copy / "keys/device.ticket");
   Check(!wallet_unlock(copied.ctx, PASS, error) && error.starts_with("HANDOFF_AWAITING_ACTIVATION") &&
             !copied.ctx.signer,
@@ -110,6 +123,10 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
         "retry after reserving the identity restores the same ticket and sealed phrase");
   Device source;
   source.setup("original", base / "source", seed, chain, rpc, "", account);
+  source.ctx.installation_dir = registry;
+  Check(!wallet_unlock(source.ctx, PASS, error) && error.starts_with("HANDOFF_AWAITING_ACTIVATION:") &&
+            !source.ctx.signer,
+        "an awaiting registry preserves its activation status on ordinary unlock");
   source.ctx.installation_dir = base / "source-registry";
   if (!source.unlock()) {
     Check(false, "the original remains independently active");
