@@ -27,6 +27,7 @@ add_library(
   src/wallet_replay.cpp
   src/wallet_restore.cpp
   src/wallet_request.cpp
+  src/wallet_rpc_recovery_preview.cpp
   src/wallet_rpc.cpp
   src/wallet_rpc_balances.cpp
   src/wallet_rpc_bridge.cpp
@@ -147,6 +148,10 @@ if(BUILD_TESTING)
   add_executable(walletd_recovery_leaf_journal_test test/walletd_recovery_leaf_journal_test.cpp)
   target_link_libraries(walletd_recovery_leaf_journal_test PRIVATE specie_walletd)
   add_test(NAME walletd_recovery_leaf_journal_test COMMAND walletd_recovery_leaf_journal_test)
+
+  add_executable(walletd_recovery_preview_test test/walletd_recovery_preview_test.cpp)
+  target_link_libraries(walletd_recovery_preview_test PRIVATE specie_walletd)
+  add_test(NAME walletd_recovery_preview_test COMMAND walletd_recovery_preview_test)
 
   add_executable(walletd_handoff_receiver_test test/walletd_handoff_receiver_test.cpp)
   target_link_libraries(walletd_handoff_receiver_test PRIVATE specie_walletd)

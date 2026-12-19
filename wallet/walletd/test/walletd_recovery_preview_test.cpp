@@ -1,0 +1,103 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Recovery quotes expose every destination output without creating a payment.
+#include "bbox_harness.hpp"
+#include "wallet_scan.hpp"
+
+using namespace specie::walletd;
+
+struct QuoteChain : FakeChain {
+  WBlock receipt;
+  std::vector<WTx> pending;
+  bool unavailable = false;
+  bool changed = false;
+  WBlock get_block(uint64_t height) override {
+    return height == receipt.height ? receipt : FakeChain::get_block(height);
+  }
+  Hash get_block_hash(uint64_t height) override {
+    auto hash = get_block(height).hash;
+    if (changed)
+      hash[0] ^= 1;
+    return hash;
+  }
+  std::vector<WTx> get_mempool() override {
+    if (unavailable)
+      throw std::runtime_error("node unavailable");
+    return pending;
+  }
+};
+static void check_preview(const sfs::path& dir, Rpc& rpc) {
+  QuoteChain chain;
+  Device device;
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  device.setup("preview", dir, seed, chain, rpc, "primary");
+  if (!device.unlock()) {
+    Check(false, "open a wallet for the recovery quote");
+    return;
+  }
+  const auto owner = device.ctx.km->active_root();
+  const auto source = encode_address(Network::Regtest, owner);
+  auto external = owner;
+  external[0] ^= 1;
+  const auto to = encode_address(Network::Regtest, external);
+  std::string err;
+  auto quote = [&](const std::string& dest) {
+    UniValue p(UniValue::VARR);
+    p.push_back(source);
+    p.push_back(dest);
+    return rpc.call(device.ctx, "previewrecoverysweep", p, err);
+  };
+  chain.receipt.height = 5;
+  WTx fund;
+  fund.outputs = {{uint64_t(A_MAX), owner, mksalt(51), 5}, {uint64_t(A_MAX), owner, mksalt(51), 9}};
+  chain.receipt.txs = {fund};
+  device.tracker.rewind_scan();
+  sync_logged(device.ctx);
+  const auto before = device.ctx.signer->next_leaf_for(0, 0);
+  const auto result = quote(to);
+  if (!result.isObject()) {
+    Check(false, "obtain recovery quote: " + err);
+    return;
+  }
+  Check(result["network"].get_str() == "regtest" && result["inputs"].size() == 2 &&
+            result["inputs"][0].get_str() != result["inputs"][1].get_str() &&
+            result["remaining_inputs"].getInt<int64_t>() == 0,
+        "both live slots appear as separate inputs to one batch");
+  const auto& outputs = result["outputs"];
+  Check(outputs.size() == 2 && outputs[0]["address"].get_str() == to && outputs[1]["address"].get_str() == to &&
+            outputs[0]["minimum_units"].getInt<int64_t>() + outputs[1]["minimum_units"].getInt<int64_t>() +
+                    result["fee_ceiling_units"].getInt<int64_t>() ==
+                2 * A_MAX,
+        "every minimum receiving amount and the full fee are shown");
+  Check(!quote(source).isObject() && err.find("RECOVERY_DESTINATION_OWNED") != std::string::npos,
+        "refuse a destination on the recovered wallet");
+  WTx contested;
+  contested.inputs = {{device.tracker.coins().front().commitment, owner, DISASTER_LEAF_BEGIN + 8, 9}};
+  chain.pending = {contested};
+  const auto held = quote(to);
+  Check(held.isObject() && held["inputs"].empty() && held["pending_inputs"].getInt<int64_t>() == 2 &&
+            held["known_recovery_leaves"].getInt<int64_t>() == 1,
+        "a pending spend holds the entire twin group and records the recovery index");
+  chain.pending.clear();
+  const auto later = quote(to);
+  Check(later.isObject() && later["known_recovery_leaves"].getInt<int64_t>() == 1,
+        "an evicted recovery spend remains known");
+  chain.unavailable = true;
+  Check(!quote(to).isObject() && err.find("MEMPOOL_UNAVAILABLE") != std::string::npos,
+        "an unavailable mempool cannot clear a quote");
+  chain.unavailable = false;
+  chain.changed = true;
+  Check(!quote(to).isObject() && err.find("RESTORE_TIP_CHANGED") != std::string::npos,
+        "reject a quote across a tip change");
+  Check(chain.broadcasts == 0 && device.ctx.used_coins.empty() && device.ctx.signer->size() == 0 &&
+            device.ctx.signer->next_leaf_for(0, 0) == before,
+        "quoting does not pay, freeze inputs or allocate signing leaves");
+}
+int main() {
+  const auto dir = sfs::temp_directory_path() / ("specie-recovery-preview-" + std::to_string(::getpid()));
+  Rpc rpc;
+  check_preview(dir, rpc);
+  sfs::remove_all(dir);
+  return g_fail ? 1 : 0;
+}

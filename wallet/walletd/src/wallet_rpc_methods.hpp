@@ -10,6 +10,7 @@ namespace specie::walletd {
 RPCMethod consolidationstatus();
 RPCMethod consolidate();
 RPCMethod sweepowner();
+RPCMethod previewrecoverysweep();
 
 RPCMethod gethistory();
 RPCMethod getpaymentstatus();
