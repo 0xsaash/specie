@@ -18,6 +18,7 @@ class CoinTracker;
 namespace specie::walletd {
 struct WalletContext;
 
+int64_t payment_units(const UniValue& value);
 uint64_t required_base_fee(const WalletContext& w);
 std::string coin_selector(const wallet::CoinTracker& tracker, const wallet::Coin& coin);
 wallet::Tx plan_tx(WalletContext& w,

@@ -19,6 +19,7 @@
 #include "specie/wallet/specie_wallet.h"
 #include "specie/wallet/abi.h"
 #include <crypto/hex_base.h>
+#include <util/strencodings.h>
 
 namespace specie::walletd {
 using namespace specie::wallet;
@@ -172,11 +173,11 @@ RPCMethod buildtx() {
             (!coinsP.isNull() && coinsP.isArray() && coinsP.size() > 0) ? fee_for(coinsP.size(), 2) : fee_for(1, 2);
         const auto inv = parse_invoice_salt(req.params.size() > 4 ? req.params[4] : NullUniValue,
                                             *owner,
-                                            uint64_t(req.params[1].getInt<int64_t>()));
+                                            uint64_t(payment_units(req.params[1])));
         if (inv)
           guard_duplicate_invoice(w, inv->commitment);
         Tx tx = plan_tx(w, req.params, tip, *owner, inv ? std::optional<Salt>(inv->salt) : std::nullopt);
-        UniValue r = tx_preview(w, tx, uint64_t(req.params[1].getInt<int64_t>()), base_fee);
+        UniValue r = tx_preview(w, tx, uint64_t(payment_units(req.params[1])), base_fee);
         if (inv)
           r.pushKV("invoice_commitment", HexStr(inv->commitment));
         return r;
@@ -234,17 +235,19 @@ RPCMethod send() {
         auto owner = decode_address(w.net, req.params[0].get_str());
         if (!owner)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "INVALID_ADDRESS: recipient malformed");
-        const int64_t amount = req.params[1].getInt<int64_t>();
+        const int64_t amount = payment_units(req.params[1]);
         if (amount < FLOOR_UNITS)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount below FLOOR");
+        const auto inv = parse_invoice_salt(req.params[6], *owner, uint64_t(amount));
+        const auto invoice = inv ? std::optional<Hash>(inv->commitment) : std::nullopt;
         const auto request = payment_request(req.params, *owner);
         if (request) {
-          if (auto existing = recorded_payment(w, *request, req.params[7].get_str()))
+          if (auto existing = recorded_payment(w, *request, req.params, *owner, invoice))
             return *existing;
         }
         refresh_signing_replicas(w);
         if (request) {
-          if (auto existing = recorded_payment(w, *request, req.params[7].get_str()))
+          if (auto existing = recorded_payment(w, *request, req.params, *owner, invoice))
             return *existing;
           require_request_history(w);
         }
@@ -252,14 +255,11 @@ RPCMethod send() {
         if (request && !single_device_topology(w, tip))
           throw JSONRPCError(RPC_WALLET_ERROR,
                              "PAYMENT_ID_REQUIRES_SINGLE_SIGNER: a new payment ID requires one active signer");
-        const auto inv = parse_invoice_salt(req.params.size() > 6 ? req.params[6] : NullUniValue,
-                                            *owner,
-                                            uint64_t(req.params[1].getInt<int64_t>()));
         if (inv)
           guard_duplicate_invoice(w, inv->commitment);
         Tx tx = plan_tx(w, req.params, tip, *owner, inv ? std::optional<Salt>(inv->salt) : std::nullopt);
         if (req.params.size() > 5 && !req.params[5].isNull()) {
-          const std::string expected = req.params[5].get_str();
+          const std::string expected = ToLower(req.params[5].get_str());
           const std::string got = w.digest ? HexStr(preview_pin_digest(w, tx)) : std::string();
           if (got != expected)
             throw JSONRPCError(

@@ -6,6 +6,7 @@
 #include "wallet_state_files.hpp"
 #include "wallet_spend.hpp"
 #include <future>
+#include <util/strencodings.h>
 #include "specie/wallet/specie_wallet.h"
 #include "specie/wallet/wallet_mac.h"
 
@@ -123,6 +124,55 @@ static UniValue status_by_id(Rpc& rpc, WalletContext& w, const std::string& id, 
   UniValue args(UniValue::VARR);
   args.push_back(id);
   return rpc.call(w, "getpaymentstatus", args, error);
+}
+
+static void check_identified_invoice(const sfs::path& dir, Rpc& rpc) {
+  FundingChain chain;
+  Device wallet;
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  wallet.setup("invoice", dir, seed, chain, rpc, "primary");
+  if (!wallet.unlock()) {
+    Check(false, "open wallet for identified invoice");
+    return;
+  }
+  fund(wallet, chain);
+  const auto salt = mksalt(28);
+  const auto salt_hex = hex(std::vector<uint8_t>(salt.begin(), salt.end()));
+  auto args = [&](bool retry, const std::string& fee) {
+    auto params = identified_payment("salted");
+    UniValue out(UniValue::VARR);
+    for (size_t i = 0; i < params.size(); ++i) {
+      if (i == 1 && retry)
+        out.push_back(UniValue(UniValue::VNUM, "1e6"));
+      else if (i == 3)
+        out.push_back(UniValue(UniValue::VNUM, fee));
+      else if (i == 6)
+        out.push_back(retry ? salt_hex : ToUpper(salt_hex));
+      else
+        out.push_back(params[i]);
+    }
+    return out;
+  };
+  std::string err;
+  const auto paid = rpc.call(wallet.ctx, "send", args(false, "50000"), err);
+  if (!err.empty() || !paid["invoice_commitment"].isStr()) {
+    Check(false, "pay an identified salted invoice: " + err);
+    return;
+  }
+  wallet.restart();
+  if (!wallet.ctx.signer)
+    return;
+  const auto replay = rpc.call(wallet.ctx, "send", args(true, "50000.0"), err);
+  Check(err.empty() && replay["txid"].isStr() && replay["txid"].get_str() == paid["txid"].get_str() &&
+            replay["invoice_commitment"].isStr() &&
+            replay["invoice_commitment"].get_str() == paid["invoice_commitment"].get_str() && chain.broadcasts == 1,
+        "equivalent hex and whole-unit spellings retrieve the same invoice after restart: " + err);
+  (void)rpc.call(wallet.ctx, "send", args(true, "50001"), err);
+  Check(err.find("PAYMENT_ID_CONFLICT") != std::string::npos, "a genuinely different fee still conflicts");
+  (void)rpc.call(wallet.ctx, "send", args(true, "50000.01"), err);
+  Check(err.find("whole units") != std::string::npos && wallet.ctx.signer->size() == 1 && chain.broadcasts == 1,
+        "fractional units cannot round into a previously authorized fee");
 }
 
 static void check_payment_requests(const sfs::path& dir, Rpc& rpc) {
@@ -429,6 +479,7 @@ int main() {
   check_restart(dir / "reservation", chain, rpc);
   check_lost_reply(dir / "reply", rpc);
   check_invoice_file(dir / "invoice-file", rpc);
+  check_identified_invoice(dir / "identified-invoice", rpc);
   check_payment_requests(dir / "requests", rpc);
   check_imported_invoice(dir / "manual-invoice", rpc, true);
   check_imported_invoice(dir / "refresh-invoice", rpc, false);

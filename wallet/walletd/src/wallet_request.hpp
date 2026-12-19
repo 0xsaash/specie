@@ -14,7 +14,9 @@ std::array<uint8_t, 32> payment_id_hash(const UniValue& id);
 std::optional<wallet::PaymentRequest> payment_request(const UniValue& params, const wallet::OwnerRoot& recipient);
 std::optional<UniValue> recorded_payment(const WalletContext& w,
                                          const wallet::PaymentRequest& request,
-                                         const std::string& id);
+                                         const UniValue& params,
+                                         const wallet::OwnerRoot& recipient,
+                                         const std::optional<wallet::Hash>& invoice);
 }
 
 #endif

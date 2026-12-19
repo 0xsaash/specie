@@ -17,6 +17,7 @@
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <univalue.h>
+#include <util/strencodings.h>
 
 #include <algorithm>
 #include <map>
@@ -26,6 +27,18 @@
 
 namespace specie::walletd {
 using namespace specie::wallet;
+
+int64_t payment_units(const UniValue& value) {
+  if (value.isNum()) {
+    const auto& text = value.getValStr();
+    if (text.find_first_of(".eE") == std::string::npos)
+      return value.getInt<int64_t>();
+    int64_t units;
+    if (ParseFixedPoint(text, 0, &units))
+      return units;
+  }
+  throw JSONRPCError(RPC_INVALID_PARAMETER, "payment amount and fee must be whole units");
+}
 
 uint64_t required_base_fee(const WalletContext& w) {
   if (!w.chain)
@@ -59,7 +72,7 @@ static std::vector<Coin> resolve_selection(WalletContext& w, const UniValue& coi
   std::set<std::string> groups;
   std::vector<Coin> out;
   for (size_t i = 0; i < coinsArr.size(); ++i) {
-    auto id = coinsArr[i].get_str();
+    auto id = ToLower(coinsArr[i].get_str());
     if (!selectors.insert(id).second)
       throw JSONRPCError(RPC_INVALID_PARAMETER, "DUPLICATE_COIN: select each coin only once");
     if (auto slot = instances.find(id); slot != instances.end())
@@ -106,7 +119,7 @@ Tx plan_tx(WalletContext& w,
            uint64_t tip,
            const OwnerRoot& recipient,
            std::optional<Salt> invoice_salt) {
-  const int64_t amount = params[1].getInt<int64_t>();
+  const int64_t amount = payment_units(params[1]);
   if (amount < int64_t(FLOOR_UNITS) || amount > int64_t(A_MAX))
     throw JSONRPCError(RPC_INVALID_PARAMETER, "amount out of range (must be FLOOR..A_MAX units)");
   const UniValue& coinsP = params.size() > 2 ? params[2] : NullUniValue;
@@ -132,7 +145,7 @@ Tx plan_tx(WalletContext& w,
     if (!coinsP.isNull() && coinsP.isArray() && coinsP.size() > 0) {
       selected = resolve_selection(w, coinsP, tip);
     } else if (!feeP.isNull()) {
-      br.fee = uint64_t(feeP.getInt<int64_t>());
+      br.fee = uint64_t(payment_units(feeP));
       Tx picked = builder.build(pool, br);
       for (const auto& in : picked.inputs)
         selected.push_back(in.coin);
@@ -142,7 +155,7 @@ Tx plan_tx(WalletContext& w,
         selected.push_back(in.coin);
     }
     const uint64_t min_ceiling = fee_ceiling_for(selected.size(), 2, base_fee);
-    br.fee = feeP.isNull() ? min_ceiling : uint64_t(feeP.getInt<int64_t>());
+    br.fee = feeP.isNull() ? min_ceiling : uint64_t(payment_units(feeP));
     if (!feeP.isNull() && br.fee < min_ceiling)
       throw JSONRPCError(
           RPC_INVALID_PARAMETER,
