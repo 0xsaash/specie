@@ -103,21 +103,33 @@ env -u SPECIE_FOLD_SAMPLE_CACHE cargo test --release --manifest-path "$FOLD" --t
 
 echo "==== [5] re-extract the fingerprint + Lean model + census goldens (EXTRACT_WRITE=1) ===="
 EXTRACT_W=green
-( cd prover/validity && EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract extract_grouping_constraints > /tmp/rebake_extract_write.log 2>&1 ) || EXTRACT_W=red
+# Every golden in the extract suite (step [6] reads them all), not only the grouping one.
+( cd prover/validity && EXTRACT_WRITE=1 cargo test --release --test pq_w24_constraint_extract > /tmp/rebake_extract_write.log 2>&1 ) || EXTRACT_W=red
 ( cd prover/validity && EXTRACT_WRITE=1 cargo test --release --test component_field_census > /tmp/rebake_census_write.log 2>&1 ) || EXTRACT_W=red
+# The compact retained AIR read by the Lean compact proofs.
+( cd prover/validity && SPECIE_EXPORT_COMPACT_RETAINED="$ROOT/formal/extracted/compact_k32_retained.dag" \
+    cargo test --release --test pq_w24_perm_sites compact_transports_retained_assertions -- --exact \
+    > /tmp/rebake_retained_write.log 2>&1 ) || EXTRACT_W=red
+if ! git diff --quiet -- formal/extracted/compact_k32_retained.dag; then
+  echo "  !! formal/extracted/compact_k32_retained.dag CHANGED: the Lean compact proofs"
+  echo "     (formal/Specie/Block/Compact*.lean, ci/lean/replay_compact_retained.lean) cite assertion"
+  echo "     indices and counts in it. Update them before ci/circuit.sh finish."
+fi
 if [ "$EXTRACT_W" = red ]; then
   echo "  !! THE RE-EXTRACTION ITSELF FAILED — the goldens below are PARTIALLY written, not current."
   echo "     The extractor fails closed on an obligation it cannot resolve, and names every one in a"
   echo "     single run. Reconcile those, then re-run step [5]; the bake artifacts already written stand."
   grep -aE "stable gate|IDENTITY \`|NAMED ALIAS|current bodies of" /tmp/rebake_extract_write.log | head -20 | sed 's/^/       /'
 fi
-echo "  regenerated: formal/extracted/block_tx24_full_fingerprint.txt, block_tx24_conservation_constraints.txt,"
-echo "               formal/Specie/Gen/ExtractedConservation.lean, formal/extracted/component_field_coverage.txt"
+echo "  regenerated: every pq_w24_constraint_extract golden (fingerprints, constraint dumps, Extracted*.lean),"
+echo "               formal/extracted/component_field_coverage.txt, formal/extracted/compact_k32_retained.dag"
 
 echo "==== [6] verify the CHEAP cascade — seconds to minutes, so it blocks ===="
 EXTRACT_G=green
 ( cd prover/validity && cargo test --release --test pq_w24_constraint_extract --test component_field_census \
     > /tmp/rebake_extract_read.log 2>&1 ) || EXTRACT_G=red
+( cd prover/validity && cargo test --release --test pq_w24_perm_sites compact_transports_retained_assertions -- --exact \
+    >> /tmp/rebake_extract_read.log 2>&1 ) || EXTRACT_G=red
 grep -aE "^test result|^    [a-z_0-9]+$|^failures:" /tmp/rebake_extract_read.log | sed 's/^/  /' || true
 [ "$EXTRACT_G" = green ] || echo "  !! the cheap cascade is RED — the names are above, the log is /tmp/rebake_extract_read.log"
 RELEASE_KATS_G=green

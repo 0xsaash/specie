@@ -102,6 +102,7 @@ plain_lane axiom_coverage python3 ./ci/lean/check_axiom_coverage.py --selftest
 plain_lane splice_options python3 ./ci/lean/check_splice_options.py --selftest
 # These drivers import the Specie library built by lean_proofs.
 plain_lane lean_proofs env SPECIE_NO_STAMPS=1 SPECIE_SKIP_AUDIT_CONTROLS=0 SPECIE_REQUIRE_EXPORT=1 ./ci/check_lean_proofs.sh --require-lean
+plain_lane compact_retained_replay bash ci/lean/validate_compact_retained.sh
 plain_lane grouping_differential bash -c 'cd prover/validity && LEAN_REQUIRED=1 cargo test --release --test pq_w24_grouping_differential -- --nocapture'
 if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$LOG_DIR/grouping_differential.log"; then
   echo "  FAIL  grouping_differential reported no passing test (or no successful test summary)"

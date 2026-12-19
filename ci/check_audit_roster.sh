@@ -17,11 +17,11 @@ PLAIN=(fold_weld_faithfulness lean_span_pin premise_route_controls premise_trans
        sig_lane_differential builder_gates builder_wiring
        refchain_export_fresh wrapper_derived_fresh perm_wiring_fresh col_builder_fresh wire_attestation
        twin_differential lean_proofs
-       premise_boundary)
+       premise_boundary compact_retained_replay)
 LEAN=(validate_refchain_regtest_tip)
 KATS=(dig accept bridge env exec payload pow)
 # Every record that quotes the lane count must change together with this number.
-EXPECTED_TOTAL=28
+EXPECTED_TOTAL=29
 
 fail=0
 ok()  { printf '  ok   %s\n' "$*"; }
@@ -89,7 +89,8 @@ PDRV="$ROOT/ci/formal_audit_production.sh"
 echo "=== the production tier: declared in its own driver, absent from the full audit ==="
 prod_decl=$(sed -n 's/^PROD_SCRIPTS=(\(.*\))$/\1/p' "$PDRV" | tr ' ' '\n' | sed 's|.*/||; s|\.sh$||' | grep -v '^$' | LC_ALL=C sort)
 prod_files=$(ls "$ROOT"/ci/lean/validate_*.sh 2>/dev/null | sed 's|.*/||; s|\.sh$||' | LC_ALL=C sort \
-             | grep -vx validate_kat | grep -vx validate_refchain_regtest_tip | grep -vE '^validate_refchain_tip_')
+             | grep -vx validate_kat | grep -vx validate_refchain_regtest_tip | grep -vE '^validate_refchain_tip_' \
+             | grep -vx validate_compact_retained)
 if [ -n "$prod_files" ] && [ "$prod_decl" = "$prod_files" ]; then
   ok "production lanes: $(printf '%s\n' "$prod_files" | grep -c .) script(s), exactly as declared in ci/formal_audit_production.sh"
 else
