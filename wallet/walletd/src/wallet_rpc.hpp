@@ -161,6 +161,9 @@ SpendableSplit split_spendable(const WalletContext& w,
                                const std::vector<specie::wallet::Coin>& spendable,
                                uint64_t tip);
 
+// Throws if the connected node cannot confirm the configured network.
+void require_wallet_network(const WalletContext& w);
+
 // Throws unless the node is synced, not regressed, and the wallet scan reached the tip.
 void require_sign_freshness(WalletContext& w, uint64_t tip);
 

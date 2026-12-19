@@ -1,0 +1,159 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Wallet rescans for seed recovery, mnemonic reclaim, and routine chain reconciliation.
+#include "wallet_scan.hpp"
+
+#include "wallet_rpc.hpp"
+#include "wallet_log.hpp"
+#include "specie/wallet/recovery_scan.h"
+
+#include <rpc/protocol.h>
+#include <rpc/request.h>
+#include <univalue.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace specie::walletd {
+using namespace specie::wallet;
+
+// A locked wallet can scan watched roots. Checkpoint their observations once the seed is available.
+bool raise_observed_floors(const WalletContext& w, const CoinTracker& tracker, HighWater& next) {
+  if (!w.km)
+    return false;
+  bool raised = false;
+  for (uint32_t change = 0; change <= 1; ++change) {
+    const auto ranges = effective_ranges(w.ranges, w.device_id, change);
+    for (const auto& [index, owner] : w.km->allocated_roots(change)) {
+      const auto floor = tracker.observed_leaf_floor(owner, ranges);
+      if (floor)
+        raised |= next.raise(change, index, floor);
+    }
+  }
+  return raised;
+}
+
+void checkpoint_highwater(WalletContext& w, HighWater next) {
+  if (w.km && !w.highwater_path.empty()) {
+    auto seed_for = [&w](const Path& p) { return w.km->derive_path_seed(p.change, p.index); };
+    highwater_store(w.highwater_path, next, seed_for);
+  }
+  w.highwater = std::move(next);
+}
+
+// A recovery fence covers the history of the wallet's network through a synced tip.
+static void require_recovery_node(WalletContext& w) {
+  if (!w.chain || !w.chain->node_network_synced())
+    throw JSONRPCError(RPC_WALLET_ERROR, "NODE_NOT_SYNCED: wait for node sync before restoring the wallet.");
+  require_wallet_network(w);
+}
+
+static Hash synced_recovery_tip(WalletContext& w) {
+  require_recovery_node(w);
+  const uint64_t count = w.chain->get_block_count();
+  if (!count)
+    throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_UNFENCED: recovery requires block history from genesis.");
+  return w.chain->get_block_hash(count - 1);
+}
+
+RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
+  const Hash start_hash = is_restore ? synced_recovery_tip(w) : Hash{};
+  specie::wallet::ScanRecoveryView view(*w.chain);
+  const uint64_t tip = view.tip_height();
+  if (is_restore && view.tip_hash() != start_hash)
+    throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
+  specie::wallet::RecoveryResult rr = w.km->recover_against(view, specie::wallet::g_coinbase_maturity);
+  if (is_restore && !rr.unfenced_spent.empty())
+    throw JSONRPCError(RPC_WALLET_ERROR,
+                       "RESTORE_UNFENCED: the node did not report a leaf_index for a spend of an address this "
+                       "wallet owns (a node bug, a pruned node, or an eclipse), so its one-time-key cursor cannot "
+                       "be safely fenced. Refusing to enable signing — a cursor left at 0 would re-sign "
+                       "already-used leaves and DISCLOSE the key. Point the wallet at a fully-synced, non-pruned "
+                       "node and rescan again.");
+  bool whole_tree_owned = true;
+  for (const auto& rec : w.ranges) {
+    if (rec.device_id != w.device_id || rec.range.lo != 0 || rec.range.hi != specie::wallet::LEAF_CAPACITY) {
+      whole_tree_owned = false;
+      break;
+    }
+  }
+  // On a first vault-less (Tier-2) single-device restore, jump every touched address past
+  // leaves that may have signed expired unconfirmed or unbroadcast transactions.
+  if (is_restore && !w.vault_synced && (!w.restore_fence_applied || w.provenance_unknown) && whole_tree_owned) {
+    size_t strided = 0;
+    for (uint32_t change = 0; change <= 1; ++change) {
+      const auto it = rr.highest_index.find({w.account, change});
+      if (it == rr.highest_index.end())
+        continue;
+      for (uint32_t idx = 0; idx <= it->second; ++idx) {
+        const specie::wallet::FenceKey fk{w.account, change, idx};
+        const auto fit = rr.leaf_fence.find(fk);
+        const uint64_t base = fit == rr.leaf_fence.end() ? 0 : fit->second;
+        rr.leaf_fence[fk] = specie::wallet::tier2_restore_leaf_fence(base);
+        ++strided;
+      }
+    }
+    if (strided > 0)
+      wlog(LogLevel::Info,
+           "rescan",
+           "Tier-2 vault-less restore: applied leaf safety stride (+" +
+               std::to_string(specie::wallet::TIER2_RESTORE_LEAF_STRIDE) + ") to " + std::to_string(strided) +
+               " touched address(es)");
+  }
+  auto scanned = *w.tracker;
+  for (const auto& owner : w.km->all_roots())
+    scanned.watch_owner(owner);
+  for (const auto& coin : rr.spendable)
+    scanned.watch_owner(coin.owner);
+  if (!whole_tree_owned)
+    for (const auto& [key, fence] : rr.leaf_fence)
+      scanned.watch_owner(w.km->tree_for(key.change, key.index).root());
+  scanned.rescan_through(*w.chain, tip);
+  const Hash active_hash = is_restore ? synced_recovery_tip(w) : w.chain->get_block_hash(tip);
+  if (scanned.scanned_hash_at(tip) != view.tip_hash() || active_hash != view.tip_hash())
+    throw JSONRPCError(RPC_WALLET_ERROR, "RESTORE_TIP_CHANGED: retry the recovery scan at the new tip.");
+  if (tip < w.highwater.last_scanned_height)
+    throw JSONRPCError(RPC_WALLET_ERROR, "NODE_BEHIND: rescan did not reach the saved wallet checkpoint.");
+  HighWater next = w.highwater;
+  raise_observed_floors(w, scanned, next);
+  for (auto& [key, fence] : rr.leaf_fence) {
+    if (!whole_tree_owned) {
+      const auto& owner = w.km->tree_for(key.change, key.index).root();
+      const auto ranges = effective_ranges(w.ranges, w.device_id, key.change);
+      fence = std::max(scanned.observed_leaf_floor(owner, ranges), view.pending_leaf_floor(owner, ranges));
+    }
+    next.raise(key.change, key.index, fence);
+  }
+  next.last_scanned_height = tip;
+  next.last_scanned_hash = view.tip_hash();
+  try {
+    checkpoint_highwater(w, std::move(next));
+    w.km->adopt_recovered(rr);
+  } catch (...) {
+    wallet_lock(w);
+    throw;
+  }
+  *w.tracker = std::move(scanned);
+  w.chain_diverged = false;
+  w.chain_check_pending = false;
+  if (is_restore) {
+    if (!w.restore_fence_applied || w.recovered_height < 0) {
+      w.recovered_height = std::max(w.recovered_height, int64_t(tip));
+      persist_recovered(w);
+      persist_fence_applied(w);
+      w.restore_fence_applied = true;
+      w.provenance_unknown = false;
+    }
+    wlog(LogLevel::Info,
+         "rescan",
+         "restore marker armed at height " + std::to_string(w.recovered_height) +
+             " — spends of pre-restore coins will warn");
+  }
+  wlog(LogLevel::Info,
+       "rescan",
+       "recovered " + std::to_string(rr.spendable.size()) + " coin(s), balance=" + std::to_string(rr.balance) +
+           "u to tip " + std::to_string(tip));
+  return rr;
+}
+
+}
