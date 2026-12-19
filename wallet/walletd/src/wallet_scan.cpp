@@ -71,7 +71,7 @@ RecoveryResult scan_wallet(WalletContext& w, bool is_restore) {
   specie::wallet::RecoveryResult rr = w.km->recover_against(view, specie::wallet::g_coinbase_maturity);
   if (is_restore && !rr.unfenced_spent.empty())
     throw JSONRPCError(RPC_WALLET_ERROR,
-                       "RESTORE_UNFENCED: the node did not report a leaf_index for a spend of an address this "
+                       "RESTORE_UNFENCED: the node did not report a valid leaf_index for a spend of an address this "
                        "wallet owns (a node bug, a pruned node, or an eclipse), so its one-time-key cursor cannot "
                        "be safely fenced. Refusing to enable signing — a cursor left at 0 would re-sign "
                        "already-used leaves and DISCLOSE the key. Point the wallet at a fully-synced, non-pruned "

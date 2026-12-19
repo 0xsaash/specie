@@ -208,6 +208,20 @@ int main() {
   }
 
   {
+    MockChainClient chain;
+    WBlock block;
+    block.txs = {pay({}, {WInput{mkhash(21), A, uint32_t(LEAF_CAPACITY)}})};
+    chain.add_block(block);
+    chain.set_mempool({pay({}, {WInput{mkhash(22), C, UINT32_MAX}})});
+    const ScanRecoveryView view(chain);
+    const auto result = recover(SEED, {0}, view, 128, 1);
+    CHECK_MSG(view.spent_without_leaf_index(A) && view.spent_without_leaf_index(C) && !view.highest_leaf_used(A) &&
+                  !view.highest_leaf_used(C) && result.unfenced_spent.size() == 2 &&
+                  result.observed_recovery_leaves.empty(),
+              "invalid confirmed and pending leaf indices leave both owned addresses unfenced");
+  }
+
+  {
     struct MaxLeafView : RecoveryChainView {
       std::vector<Out> received_by(const OwnerRoot&) const override { return {}; }
       bool ever_signed(const OwnerRoot&) const override { return false; }

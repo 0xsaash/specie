@@ -101,9 +101,7 @@ public:
     std::set<Hash> mempool_spent;
     for (const auto& tx : recovery_mempool(chain)) {
       for (const auto& input : tx.inputs) {
-        observe_leaf(input);
-        if (input.leaf_index)
-          pending_leaves_[input.owner].insert(*input.leaf_index);
+        observe_leaf(input, true);
         mempool_spent.insert(input.commitment);
       }
     }
@@ -141,9 +139,11 @@ public:
   }
 
 private:
-  void observe_leaf(const WInput& in) {
-    if (in.leaf_index) {
-      if (*in.leaf_index >= DISASTER_LEAF_BEGIN && *in.leaf_index < LEAF_CAPACITY)
+  void observe_leaf(const WInput& in, bool pending = false) {
+    if (in.leaf_index && *in.leaf_index < LEAF_CAPACITY) {
+      if (pending)
+        pending_leaves_[in.owner].insert(*in.leaf_index);
+      if (*in.leaf_index >= DISASTER_LEAF_BEGIN)
         recovery_leaves_[in.owner].insert(*in.leaf_index);
       auto& hi = highest_leaf_[in.owner];
       hi = std::max(hi, *in.leaf_index);

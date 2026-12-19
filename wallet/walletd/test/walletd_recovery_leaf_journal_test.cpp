@@ -34,6 +34,15 @@ static void check_recovery_observations(const sfs::path& dir, Rpc& rpc) {
   chain.funding.height = 5;
   chain.funding.txs = {spend};
   std::string err;
+  const auto good_leaf = chain.funding.txs.front().inputs.front().leaf_index;
+  chain.funding.txs.front().inputs.front().leaf_index = LEAF_CAPACITY;
+  UniValue restore(UniValue::VARR);
+  restore.push_back(true);
+  const auto invalid = rpc.call(original.ctx, "rescan", restore, err);
+  Check(invalid.isNull() && err.find("RESTORE_UNFENCED") != std::string::npos && !original.ctx.restore_fence_applied &&
+            original.ctx.signer && original.ctx.signer->recovery_leaves().empty(),
+        "a malformed indexed spend cannot complete a recovery scan or persist a false fence");
+  chain.funding.txs.front().inputs.front().leaf_index = good_leaf;
   const auto scanned = rpc.call(original.ctx, "rescan", UniValue(UniValue::VARR), err);
   Check(err.empty() && scanned.isObject() && scanned["observed_recovery_leaves"].getInt<int64_t>() == 1,
         "an owned spend creates a recovery observation during the scan");
