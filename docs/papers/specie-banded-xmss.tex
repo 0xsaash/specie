@@ -1,0 +1,1050 @@
+% Build: latexmk -pdf specie-banded-xmss.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm,booktabs,tabularx,array,xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+
+\usepackage[hmargin=19.5mm,vmargin=19.5mm,footskip=10.5mm]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype,multicol,titling,titlesec,enumitem,caption}
+\setlength{\columnsep}{6.5mm}
+\raggedcolumns
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+\setlength{\droptitle}{-2.2em}
+\pretitle{\centering\Large\bfseries}
+\posttitle{\par\medskip}
+\preauthor{\centering\normalsize}
+\postauthor{\par\smallskip}
+\predate{\centering\small}
+\postdate{\par\medskip}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{.55em}{}
+\titlespacing*{\section}{0pt}{1.4ex plus .5ex minus .2ex}{.55ex}
+\titlespacing*{\subsection}{0pt}{1.05ex plus .4ex minus .2ex}{.4ex}
+\setlist[enumerate]{leftmargin=1.55em,topsep=.28\baselineskip,itemsep=.18\baselineskip,parsep=0pt}
+\setlist[itemize]{leftmargin=1.4em,topsep=.25\baselineskip,itemsep=.16\baselineskip,parsep=0pt}
+\captionsetup{font=small,labelfont=bf,labelsep=period}
+\emergencystretch=1.2em
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\brokenpenalty=10000
+
+\title{Banded XMSS: Seed-Only Wallet Recovery for\\Stateful Hash-Based Signatures}
+\author{The Specie Developers}
+\date{}
+
+\usepackage{hyperref}
+\hypersetup{hidelinks,
+  pdftitle={Banded XMSS: Seed-Only Wallet Recovery for Stateful Hash-Based Signatures},
+  pdfsubject={Stateful hash-based signatures, seed-only wallet recovery, disjoint leaf partitioning},
+  pdfauthor={The Specie Developers},
+  bookmarksnumbered=true}
+\urlstyle{tt}
+
+% Propositions, corollaries and theorems share one counter.
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+
+\newcommand{\alg}[1]{\textnormal{\rmfamily #1}}
+% Bands are calligraphic so that they cannot be confused with installation B.
+\newcommand{\Bnorm}{\mathcal{B}_{\mathrm{norm}}}
+\newcommand{\Beol}{\mathcal{B}_{\mathrm{eol}}}
+\newcommand{\Brec}{\mathcal{B}_{\mathrm{rec}}}
+\newcommand{\tabtitle}[2]{\par\medskip\refstepcounter{table}\label{#1}\noindent\textbf{Table~\thetable.} #2\par\smallskip}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\definecolor{bandNormBg}{RGB}{234,241,248}
+\definecolor{bandNormBd}{RGB}{44,74,110}
+\definecolor{bandEolBg}{RGB}{254,246,230}
+\definecolor{bandEolBd}{RGB}{154,103,0}
+\definecolor{bandRecBg}{RGB}{253,237,237}
+\definecolor{bandRecBd}{RGB}{164,14,38}
+\definecolor{okBg}{RGB}{232,244,235}
+\definecolor{okBd}{RGB}{22,112,56}
+\definecolor{mutedTxt}{RGB}{75,85,99}
+
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Stateful hash-based signatures such as XMSS (RFC~8391) rest on
+hash-function assumptions alone and verify cheaply inside arithmetic
+proof systems, but signing two messages with one one-time leaf can
+compromise the key. After a wallet device is lost, the ledger cannot
+reveal signatures that were never confirmed, so recovery from a
+mnemonic alone is unsafe. \emph{Banded XMSS} applies disjoint state
+partitioning to this problem without changing XMSS verification: each
+address reserves a band of leaves that the everyday signer can never
+reach, used only to evacuate funds to a fresh seed. Under stated
+conformance and attestation assumptions, a first-loss evacuation shares
+no leaf with the lost signer, including its unbroadcast signatures. We
+also specify a single-writer device handoff, give exact collision
+probabilities for a second, unobserved loss, and validate the state
+machine by bounded finite-state model checking. We evaluate native evacuation
+costs and compare the design with confirmed-window signing and
+stateless-fallback alternatives.
+\end{abstract}
+
+\begin{multicols}{2}
+
+\section{Introduction}\label{sec:intro}
+Hash-based digital signatures~\cite{lamport,merkle} rely solely on
+standard properties of a cryptographic hash function, avoiding
+structured lattice assumptions~\cite{fips204}. In particular, the
+eXtended Merkle Signature Scheme (XMSS)~\cite{rfc8391}, which aggregates
+\(2^H\) one-time WOTS+ keys~\cite{wotsplus} under a single Merkle
+root~\cite{merkle}, verifies using hash evaluations alone. When
+instantiated with an algebraic hash such as Poseidon2~\cite{poseidon2},
+XMSS verification requires only a few hundred native field permutations
+(at most \(565\) in \S\ref{sec:instantiation}), avoiding the non-native
+polynomial arithmetic of standardized lattice schemes
+(ML-DSA~\cite{fips204}) or the thousands of bitwise hash calls required
+inside prime-field STARK circuits by standardized stateless hash-based
+schemes (SLH-DSA over SHA-2/SHAKE~\cite{fips205}).
+
+Despite these advantages, stateful signatures carry severe operational
+hazards. Each leaf may sign at most one distinct message; signing two
+distinct messages under the same leaf discloses intermediate WOTS+ chain
+values and can make forgery feasible~\cite{bh16,fluhrer23}. In
+self-custodial wallets, three failure modes dominate:
+\begin{enumerate}
+\item \emph{Total device loss:} after failure, a ledger scan reveals
+  only confirmed spends, leaving unconfirmed, unbroadcast, or orphaned
+  signatures invisible during mnemonic restore.
+\item \emph{Premature exhaustion and retries:} small tree heights can
+  exhaust an address before funds are swept, while fee-bump retries or
+  storage rollbacks risk signing a modified transaction under a used
+  leaf.
+\item \emph{Passive backup staleness:} an encrypted backup from cloud
+  storage or removable media can authenticate cleanly while omitting the
+  lost signer's final local reservations.
+\end{enumerate}
+
+Earlier deployments illustrated these limits: the Quantum Resistant Ledger
+(QRL)~\cite{qrl-wp,qrl-docs} tracked used XMSS indices on-chain via a
+bitfield (for the first \(8{,}192\) indices before switching to
+sequential enforcement), yet confirmed-only bitfields cannot observe
+unbroadcast signatures, small default tree heights risked lockup, and
+smart-contract and Proof-of-Stake requirements later motivated a move
+toward stateless schemes~\cite{qrl-docs}.
+
+\paragraph{Contributions.}
+Partitioning a stateful hash-based key into disjoint ranges is an
+established pattern~\cite{mcgrew,sp800208,rfc10033,eip8310}. We apply it
+to seed-only recovery in single-signer UTXO wallets without changing
+XMSS verification. We derive a reachability criterion for safe recovery
+(\S\ref{sec:model}), define a three-band leaf partition with a
+dual-state signer combining a scalar monotonic cursor and an atomic
+write-ahead recovery bitmap (\S\ref{sec:construction}), specify a
+retire-before-export device handoff with its liveness limits
+(\S\ref{sec:handoff}), show single-writer and evacuation non-overlap properties alongside exact
+blind-repeat collision probabilities and a finite-state TLC model check
+(\S\ref{sec:analysis}), and evaluate Banded XMSS's native evacuation
+cost and monolithic AIR footprint against confirmed-window signing and
+stateless-fallback designs (\S\ref{sec:instantiation}).
+
+\section{Preliminaries and system model}\label{sec:model}
+
+\subsection{XMSS syntax and one-time leaf security}
+An XMSS instance of height \(H \ge 1\) binds \(N = 2^H\) one-time WOTS+
+key pairs indexed by \(\ell \in \mathcal{L} = \{0,\dots,N-1\}\) to a
+single public root \(\mathrm{pk} = \alg{Root}(\mathrm{sk})\), where the
+one-time secret key \(\mathrm{otsk}_\ell\) and authentication path
+\(\mathrm{auth}_\ell\) are deterministically derivable from a master
+seed \(s\), an address path, and \(\ell\). Signing a message digest
+\(d \in \mathcal{M}\) (e.g., a bit string or field-element vector) at
+leaf \(\ell\) produces a signature
+\(\sigma = \alg{XMSS.Sign}(s, \ell, d)\) verifiable under
+\(\mathrm{pk}\).
+
+\begin{definition}[Leaf reuse]\label{def:reuse}
+An address \(\mathrm{pk}\) suffers \emph{leaf reuse} if there exist
+distinct message digests \(d_1 \neq d_2\) and a leaf index
+\(\ell \in \mathcal{L}\) such that both \(\alg{XMSS.Sign}(s, \ell, d_1)\)
+and \(\alg{XMSS.Sign}(s, \ell, d_2)\) are generated.
+\end{definition}
+
+Re-evaluating \(\alg{XMSS.Sign}(s, \ell, d)\) on the \emph{same} digest
+\(d\) yields the identical signature and reveals no additional key
+material. By contrast, an adversary observing both
+\(\sigma(\ell, d_1)\) and \(\sigma(\ell, d_2)\) with \(d_1 \neq d_2\)
+learns intermediate WOTS+ chain values wherever the digests differ,
+which can make forgery feasible~\cite{bh16,fluhrer23}. We treat any leaf
+reuse as a failure and do not rely on the remaining margin.
+
+\subsection{Wallet installations and failure model}
+A \emph{wallet installation} \(I\) consists of a unique installation
+identifier \(\mathrm{id}_I\), a local non-volatile write-ahead store
+\(\mathcal{D}_I\), and read/broadcast access to a validating node
+supplying the synchronized active ledger and mempool. We study the
+single-active-signer setting under five fault classes:
+\begin{enumerate}
+\item \emph{Fail-stop crash:} \(I\) halts abruptly at any instruction,
+  including mid-commit or between signing and network broadcast.
+\item \emph{Unpublished signatures:} \(I\) emits a signature whose
+  transaction is lost prior to broadcast, dropped by peers, or orphaned
+  by a chain reorganization.
+\item \emph{Total device loss:} \(I\) and \(\mathcal{D}_I\) are
+  permanently lost; the operator retains the mnemonic seed \(s\) and
+  optionally an authenticated passive backup file.
+\item \emph{Offline resurrection:} Original installation \(A\) becomes
+  unreachable before recovery starts on \(B\), then later powers on,
+  still running conforming software, and emits normal transactions.
+\item \emph{Double loss during recovery:} Recovery installation \(B\)
+  commits one or more recovery batches and is itself destroyed without
+  completing a planned handoff.
+\end{enumerate}
+
+\paragraph{Assumptions.}
+The results of \S\ref{sec:analysis} rely on four assumptions:
+\begin{itemize}[leftmargin=2.2em]
+\item[(A1)] \emph{Conformance.} Every installation holding \(s\) runs
+  the signer of \S\ref{sec:construction}. An adversary who extracts
+  \(s\) from a stolen device can sign with any leaf; that is key
+  compromise, which no leaf-management scheme prevents.
+\item[(A2)] \emph{Honest durability.} A commit to \(\mathcal{D}_I\)
+  returns only once the written state survives power loss.
+\item[(A3)] \emph{Fixed public parameters.} The height \(H\) and the
+  band sizes of Definition~\ref{def:partition} are protocol-fixed
+  constants for the wallet derivation version, never user-configurable,
+  so a replacement holding only \(s\) recomputes the exact same band
+  boundaries as the lost signer.
+\item[(A4)] \emph{No cloning or rollback.} We exclude live installation
+  cloning and full-disk state rollback of an active signer (e.g.,
+  duplicating a running VM snapshot); without a remote lock or hardware
+  monotonic counter, no purely local protocol can detect rollback of an
+  active image~\cite{mcgrew,rfc10033}.
+\end{itemize}
+
+\paragraph{Passive backups and reachability.}
+Because a local signer \(A\) commits reservations to \(\mathcal{D}_A\)
+without contacting a consensus lock or trusted third party, an
+authenticated passive backup \(V_k\) (together with \(s\) and the synced
+ledger and mempool) gives a replacement \(B\) the exact same view
+whether \(A\) failed immediately after exporting \(V_k\) or committed an
+unbroadcast reservation after \(V_k\) and crashed before exporting
+\(V_{k+1}\). Passive backups therefore cannot establish freshness.
+
+However, \(B\) need not learn which execution occurred---only find a
+leaf unused in every execution consistent with its view. Call a leaf
+\(\ell\) \emph{reachable} for \(B\) if some execution consistent with
+\(B\)'s view has \(A\) binding \(\ell\) to a digest absent from that
+view, and write \(\mathrm{Reach}_A\) for the set of reachable leaves.
+
+\begin{proposition}[Reachability criterion]\label{prop:reach}
+A replacement \(B\) can sign a fresh digest at leaf \(\ell\) without
+risking leaf reuse against \(A\) if and only if
+\(\ell \notin \mathrm{Reach}_A\).
+\end{proposition}
+
+\begin{proof}
+If \(\ell \in \mathrm{Reach}_A\), some execution consistent with
+\(B\)'s view has \(A\) holding a signature on \((\ell, d^*)\) for a
+digest \(d^*\) absent from \(B\)'s view, and \(B\) cannot exclude that
+execution. Conversely, if \(\ell \notin \mathrm{Reach}_A\), no
+consistent execution has \(A\) signing an unseen digest at \(\ell\).
+\end{proof}
+
+Chain-tip scans, cooldowns, and local ``sole device'' assertions do not
+shrink \(\mathrm{Reach}_A\) for an unconstrained monotonic signer, and a
+fixed leaf-stride jump is safe only if the signer itself enforces a
+matching bound. Safe recovery therefore needs a bound on
+\(\mathrm{Reach}_A\) that \(B\) can compute: an explicit retirement
+proof from an intact source (\S\ref{sec:handoff}), a \emph{static} bound
+leaving part of the tree unreachable by construction
+(\S\ref{sec:construction}), or a \emph{dynamic} bound tied to confirmed
+ledger state (\S\ref{sec:alternatives}).
+
+\section{Banded XMSS construction}\label{sec:construction}
+
+\subsection{Three-band leaf partition}
+\begin{definition}[Three-band leaf partition]\label{def:partition}
+Let \(N = 2^H\) and let \(R_{\mathrm{eol}}, R_{\mathrm{rec}}\) be
+positive reserve parameters satisfying
+\(R_{\mathrm{eol}} + R_{\mathrm{rec}} < N\). Set
+\(\beta_1 = N - R_{\mathrm{eol}} - R_{\mathrm{rec}}\) and
+\(\beta_2 = N - R_{\mathrm{rec}}\). The leaf space
+\(\mathcal{L} = \{0,\dots,N-1\}\) is partitioned into three pairwise
+disjoint inclusive intervals:
+\begin{align*}
+  \Bnorm &= [0,\; \beta_1 - 1], \\
+  \Beol  &= [\beta_1,\; \beta_2 - 1], \\
+  \Brec  &= [\beta_2,\; N - 1].
+\end{align*}
+Every signing invocation carries a purpose tag
+\(\tau \in \{\mathrm{norm}, \mathrm{eol}, \mathrm{rec}\}\) and is
+rejected if \(\ell \notin \mathcal{B}_\tau\).
+\end{definition}
+
+By~(A3), \(H\) is a consensus constant and
+\((R_{\mathrm{eol}}, R_{\mathrm{rec}})\) are fixed by the wallet
+derivation version, so any change to band sizes requires a distinct
+derivation domain tag. Separating \(\Beol\) from \(\Brec\) ensures that
+ordinary address exhaustion sweeps funds using \(\Beol\) without
+touching \(\Brec\), while XMSS verification remains unchanged.
+
+\subsection{Dual-state signer specification}\label{sec:dual}
+A single scalar monotonic cursor \(c \in \{0,\dots,N\}\) is incompatible
+with unordered random draws in \(\Brec\): if batch~1 of a first recovery
+draws \(\ell_1 = N - 1\), the cursor advances to \(c = N\) and strands
+the remaining \(R_{\mathrm{rec}} - 1\) unused recovery leaves.
+Conversely, calling an exact-replay helper directly for fresh digests
+would bypass write-ahead durability and leaf-reuse checks. Banded XMSS
+therefore separates signing into three primitives over one shared tree.
+
+For each address \(\mathrm{pk}\), durable storage \(\mathcal{D}_I\)
+maintains: (i) a mode flag
+\(\mathrm{mode} \in \{\mathrm{active}, \mathrm{retired}, \mathrm{rec\_only}\}\);
+(ii) a monotonic cursor \(c \in [0, \beta_2]\) governing
+\(\Bnorm \cup \Beol\); (iii) an \(R_{\mathrm{rec}}\)-bit allocation
+bitmap \(U \subseteq \Brec\) recording known used or observed disaster
+leaves; (iv) a write-once binding map
+\(M : \mathcal{L} \rightharpoonup (d, \mathrm{intent})\) storing each
+bound digest and its \emph{intent} (the canonical unsigned transaction
+from which \(d\) is recomputed); and (v) an optional pinned evacuation
+destination \(\mathrm{dst}^*\) under a seed independent of \(s\).
+
+\paragraph{1. Monotonic signing (\(\alg{SignMonotonic}\)).}
+On input \((\tau, \ell, d, \mathrm{intent})\) with
+\(\tau \in \{\mathrm{norm}, \mathrm{eol}\}\):
+\begin{enumerate}
+\item Assert \(\mathrm{mode} = \mathrm{active}\),
+  \(\ell \in \mathcal{B}_\tau\), \(\ell \ge c\), and
+  \(\ell \notin \mathrm{dom}(M)\).
+\item Atomically commit \(c \leftarrow \ell + 1\) and
+  \(M[\ell] \leftarrow (d, \mathrm{intent})\) to \(\mathcal{D}_I\).
+\item Compute \(\sigma \leftarrow \alg{XMSS.Sign}(s, \ell, d)\), verify
+  \(\alg{XMSS.Verify}(\mathrm{pk}, d, \sigma) = 1\), and return
+  \(\sigma\).
+\end{enumerate}
+
+\paragraph{2. Disaster-band signing (\(\alg{SignEvac}\)).}
+On input \((\ell, d, \mathrm{intent}, \mathrm{auth}_{\mathrm{human}})\):
+\begin{enumerate}
+\item Assert \(\mathrm{mode} = \mathrm{rec\_only}\),
+  \(\ell \in \Brec\), \(\ell \notin U\), and
+  \(\ell \notin \mathrm{dom}(M)\).
+\item Verify interactive on-device human authorization
+  \(\mathrm{auth}_{\mathrm{human}}\) (gated by passphrase or hardware
+  confirmation, unavailable to automated or delegated RPC credentials)
+  bound to \((\mathrm{intent}, \mathrm{dst}^*)\), and assert that every
+  output of \(\mathrm{intent}\) pays to \(\mathrm{dst}^*\) with no
+  change back to \(s\). The wallet rejects any destination in its finite
+  discovered address set (up to the scan gap limit); for an external
+  address, verifying seed independence rests with the operator.
+\item Atomically commit \(U \leftarrow U \cup \{\ell\}\) and
+  \(M[\ell] \leftarrow (d, \mathrm{intent})\) to \(\mathcal{D}_I\) under
+  an exclusive lock so concurrent callers observe at most one winner
+  for \(\ell\).
+\item Derive \(\mathrm{otsk}_\ell\) and \(\mathrm{auth}_\ell\) from
+  \((s, \ell)\), compute \(\sigma \leftarrow \alg{XMSS.Sign}(s, \ell, d)\),
+  verify against \(\mathrm{pk}\), and return \(\sigma\).
+\end{enumerate}
+
+\paragraph{3. Exact replay (\(\alg{Replay}\)).}
+On input \((\ell, d)\): assert \(\mathrm{mode} \neq \mathrm{retired}\)
+and that \((\ell, d)\) matches \(M[\ell]\) in \(\mathcal{D}_I\),
+recompute \(\sigma \leftarrow \alg{XMSS.Sign}(s, \ell, d)\), verify
+against \(\mathrm{pk}\), and return \(\sigma\). \(\alg{Replay}\) never
+mutates \(c\), \(U\), or \(M\), and never signs a digest absent from
+\(M[\ell]\). Disallowing \(\alg{Replay}\) on a retired installation
+keeps post-handoff broadcasts on the activated destination.
+
+\paragraph{Evacuation leaf selection.}
+The replacement first latches \(\mathrm{rec\_only}\) mode (disabling
+\(\alg{SignMonotonic}\)), then scans the synchronized ledger, the
+connected node's mempool, and all imported authenticated backups to
+initialize \(U\) to the union of all observed Band-3 leaves (blocking on
+any node read failure). Each new evacuation batch selects \(\ell\)
+uniformly without replacement from \(\Brec \setminus U\) (or via
+random-start cyclic stepping in ascending index order; \S\ref{sec:analysis})
+and calls \(\alg{SignEvac}\).
+
+\end{multicols}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  proc/.style={draw, rounded corners=2pt, fill=bandNormBg, draw=bandNormBd, align=center, inner sep=4pt, minimum height=0.82cm},
+  dec/.style={draw, diamond, aspect=2.3, fill=gray!8, draw=gray!60, align=center, inner sep=2pt},
+  ok/.style={draw, rounded corners=2pt, fill=okBg, draw=okBd, line width=0.9pt, align=center, inner sep=4pt, minimum height=0.82cm},
+  rec/.style={draw, rounded corners=2pt, fill=bandRecBg, draw=bandRecBd, line width=0.9pt, align=center, inner sep=4pt, minimum height=0.82cm},
+  warn/.style={draw, rounded corners=2pt, fill=bandEolBg, draw=bandEolBd, line width=0.9pt, align=center, inner sep=4pt, minimum height=0.82cm},
+  arr/.style={-{Stealth[length=2.1mm]}, semithick}
+]
+  \node[dec] (q1) {Original signer \(A\)\\intact?};
+
+  \node[proc, right=0.95cm of q1, yshift=0.95cm, text width=3.1cm] (p1)
+    {\textbf{1. Quiesce \& Retire \(A\)}\\Halt new spends, settle\\bindings, set \(\mathrm{mode}_A = \mathrm{retired}\)};
+  \node[proc, right=0.5cm of p1, text width=3.1cm] (p2)
+    {\textbf{2. Bound Transfer}\\Emit \(\mathcal{T}_{A\to B}\) bound to\\\((\mathrm{id}_B, \text{net}, \text{epoch})\)};
+  \node[ok, right=0.5cm of p2, text width=3.2cm] (p3)
+    {\textbf{3. Activate \(B\)}\\Commit state \& epoch;\\resume normal signing on \(B\)};
+
+  \node[rec, right=0.95cm of q1, yshift=-0.95cm, text width=3.1cm] (r1)
+    {\textbf{1. Latch \(\mathrm{rec\_only}\)}\\Disable \(\Bnorm, \Beol\);\\populate \(U\) from chain/mempool};
+  \node[rec, right=0.5cm of r1, text width=3.1cm] (r2)
+    {\textbf{2. Pin Destination}\\Human attests first loss \&\\pins \(\mathrm{dst}^*\) (no old change)};
+  \node[ok, right=0.5cm of r2, text width=3.2cm] (r3)
+    {\textbf{3. Band-3 Evacuation}\\Sample \(\ell \in \Brec\setminus U\);\\atomic commit \(\to \alg{SignEvac}\)};
+
+  \node[warn, below=0.68cm of r1, xshift=1.35cm, text width=4.65cm] (m1)
+    {\textbf{Verified Resumption of \(B\):}\\(a) \(B\) restarts from intact \(\mathcal{D}_B\), or\\(b) \(B\) retires and hands \(\mathrm{rec\_only}\) state to \(C\)};
+  \node[warn, right=0.55cm of m1, text width=4.75cm] (m2)
+    {\textbf{Passive Backup Import (after losing \(B\)):}\\Set-union merge into \(U\) + exact \(\alg{Replay}\) of verified\\batches; never establishes coverage of \(B\)'s last write};
+
+  \draw[arr] (q1.north) |- node[pos=0.72, above, font=\scriptsize\bfseries, text=okBd] {Yes (Planned Move)} (p1.west);
+  \draw[arr] (p1) -- (p2);
+  \draw[arr] (p2) -- (p3);
+
+  \draw[arr] (q1.south) |- node[pos=0.72, below, font=\scriptsize\bfseries, text=bandRecBd] {No (Total Loss)} (r1.west);
+  \draw[arr] (r1) -- (r2);
+  \draw[arr] (r2) -- (r3);
+
+  \draw[arr, dashed, bandEolBd] (r3.south) -- ++(0,-0.25) -| (m1.north);
+  \draw[arr, dashed, bandEolBd] (r3.south) -- ++(0,-0.25) -| (m2.north);
+\end{tikzpicture}
+\caption{Operational lifecycle of Banded XMSS: retire-before-export planned migration (\(A \to B\)), one-way Band-3 disaster evacuation after total loss, and the distinction between verified resumption and passive backup replay.}
+\label{fig:flows}
+\end{figure*}
+
+\begin{multicols}{2}
+
+\section{Planned handoff and verified resumption}\label{sec:handoff}
+
+\subsection{Retire-before-export handoff protocol}
+When an intact installation \(A\) migrates to a replacement \(B\),
+normal signing continues on the same seed via a four-step key/state
+transfer protocol~\cite{rfc10033} (Figure~\ref{fig:flows}, top branch)
+parameterized by a monotonic epoch \(e \in \mathbb{N}\). A fresh
+original signer initializes \(e = 1\); an unactivated replacement \(B\)
+initializes \(e_B = 0\). Transfers are authenticated under a
+seed-derived key \(K_{\mathrm{xfer}} = \alg{KDF}(s, \text{``HANDOFF''})\)
+disjoint from passive backup keys
+\(K_{\mathrm{bak}} = \alg{KDF}(s, \text{``BACKUP''})\), carrying an
+explicit activation tag and target \(\mathrm{id}_B\) so passive backups
+are rejected by \(\alg{Activate}\).
+\begin{enumerate}
+\item \(\alg{Prepare}(B)\): \(B\) generates \(\mathrm{id}_B\) with
+  \(e_B = 0\) and signing disabled; the operator confirms
+  \(\mathrm{id}_B\).
+\item \(\alg{QuiesceRetire}(A, \mathrm{id}_B)\): \(A\) locks all
+  accounts, blocks new signing calls, settles in-flight bindings, and
+  atomically writes \(\mathrm{mode}_A \leftarrow \mathrm{retired}\)
+  together with a retryable payload
+  \begin{align*}
+    \mathcal{T}_{A \to B} = \alg{Auth}_{K_{\mathrm{xfer}}}\bigl(&\text{``ACTIVATE''},\, \mathrm{id}_B,\, \text{net},\, e+1,\\
+    &\mathrm{role},\, c,\, U,\, M,\, \mathrm{dst}^*\bigr)
+  \end{align*}
+  for \(\mathrm{role} \in \{\mathrm{active}, \mathrm{rec\_only}\}\)
+  (with \(\mathrm{dst}^* = \bot\) when \(\mathrm{role} = \mathrm{active}\)).
+\item \(\alg{Transfer}\): \(\mathcal{T}_{A \to B}\) moves over any
+  untrusted channel (local file, QR, or cloud folder).
+\item \(\alg{Activate}(B, \mathcal{T}_{A \to B})\): \(B\) verifies
+  \(\alg{Auth}_{K_{\mathrm{xfer}}}\), the activation tag,
+  \(\mathrm{id}_B\), network identifier, and \(e_{\mathcal{T}} > e_B\),
+  then atomically commits the imported state,
+  \(e_B \leftarrow e_{\mathcal{T}}\), and
+  \(\mathrm{mode}_B \leftarrow \mathrm{role}\) before reconciling with
+  the ledger and enabling signing.
+\end{enumerate}
+
+If interrupted before step~2 commits, only \(A\) can sign. If
+interrupted between steps~2 and~4, neither can sign until \(A\)
+redelivers \(\mathcal{T}_{A \to B}\) to \(B\); a missing acknowledgment
+never reactivates \(A\) or authorizes a third installation \(C\).
+Duplicate delivery after \(B\) advances is ignored since
+\(e_{\mathcal{T}} \le e_B\), preventing cursor rollback.
+
+\paragraph{Liveness limits.}
+The protocol trades liveness for safety. If \(B\) is destroyed after
+step~2, \(A\) stays retired and \(\mathcal{T}_{A \to B}\) is bound to
+an identity that no longer exists. For \(\mathrm{role} = \mathrm{active}\)
+the operator treats this as a first total loss and evacuates through
+Band~3 on a fresh installation; Proposition~\ref{thm:firstloss} still
+applies because no installation has signed in \(\Brec\). For
+\(\mathrm{role} = \mathrm{rec\_only}\) the retired source still holds
+its complete \((U, M)\), but a new installation can import that state
+only as a passive backup: whether the lost destination activated and
+drew further Band-3 leaves cannot be verified, so continuing is a blind
+repeat (\S\ref{sec:analysis}) even though the source is intact.
+
+\subsection{Verified resumption versus passive backups}
+Consistent with Proposition~\ref{prop:reach}, \emph{verified
+resumption}---machine certainty that the journal covers the last local
+reservation---holds in exactly two cases:
+\begin{enumerate}
+\item \emph{Intact local restart:} \(B\) reopens its own uncopied,
+  unrolled-back store \(\mathcal{D}_B\) and reconciles any interrupted
+  commit before drawing new leaves.
+\item \emph{Retired recovery handoff (\(B \to C\)):} \(B\) runs the
+  handoff protocol above with \(\mathrm{role} = \mathrm{rec\_only}\),
+  durably retiring before exporting \((U, M, \mathrm{dst}^*)\) to \(C\).
+\end{enumerate}
+
+After unexpected loss of \(B\), importing an authenticated passive
+backup of \(B\)'s journal onto \(C\) merges it by set union: every
+recorded Band-3 leaf is added to \(U\), and every recorded batch whose
+digest recomputes from its stored intent for the same network and whose
+inputs remain unspent is offered for exact \(\alg{Replay}\). Importing
+that backup never grants verified resumption for fresh Band-3 draws.
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.14}
+\caption{Summary of Banded XMSS guarantees and boundaries across fault scenarios. ``Guaranteed'' means under assumptions (A1)--(A4).}\label{tab:security}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.27\textwidth}L{.14\textwidth}L{.16\textwidth}Y@{}}
+\toprule
+\textbf{Scenario} & \textbf{Reuse risk} & \textbf{Guarantee} & \textbf{Mechanism and assumption}\\
+\midrule
+Planned move (\(A \to B\)) & \(0\) & Guaranteed & Retire-before-export transfer bound to \(\mathrm{id}_B\) and epoch \(e\) (Proposition~\ref{thm:handoff}).\\
+Evacuation with observed Band-3 history (incl.\ first total loss) & \(0\) & Guaranteed, given attestation & Disjoint \(\Brec\) and ledger/backup exclusions in \(U\) (Proposition~\ref{thm:firstloss}); human attests no unobserved prior Band-3 signatures.\\
+Crash before broadcast or reorg on active/recovery host & \(0\) & Guaranteed & Commit-before-sign write-ahead durability~\cite{rfc10033,eip8310} with deterministic \(\alg{Replay}\).\\
+Verified resumption on \(B\) or retired handoff \(B \to C\) & \(0\) & Guaranteed & Intact local store \(\mathcal{D}_B\) or retired \(\mathrm{rec\_only}\) handoff \(B \to C\) (\S\ref{sec:handoff}).\\
+Passive backup import after unexpected loss of \(B\) & \(0\) (replay) & Replay only & Set-union merge into \(U\) and exact \(\alg{Replay}\) of verified batches; never claims freshness.\\
+Blind repeat after unobserved prior Band-3 draw & \(P_{\mathrm{unif}}\) or \(P_{\mathrm{cyc}}\) & Probabilistic & Outside verified resumption; \(1/16{,}384\) for \((1,1)\) (Theorem~\ref{thm:blind}); human-only policy decision.\\
+Destination lost mid-handoff (\S\ref{sec:handoff}) & \(0\) or blind repeat & Depends on role & Active role: first-loss evacuation. Recovery role: blind repeat.\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Security analysis}\label{sec:analysis}
+The propositions below are stated relative to the model of
+\S\ref{sec:model} and assumptions (A1)--(A4), and are complemented by a
+bounded finite-state TLC model check (\S\ref{sec:tlc}).
+Both \(\alg{SignMonotonic}\) and \(\alg{SignEvac}\) follow the standard
+commit-before-sign ordering~\cite{rfc10033,eip8310}: under~(A2), a crash
+before commit emits no signature (with ambiguous writes reconciled by
+preferring to burn \(\ell\)), while a crash after commit or a chain
+reorganization permits byte-identical replay via \(\alg{Replay}\)
+without consuming another leaf.
+
+\begin{proposition}[No leaf reuse on observed-history evacuation]\label{thm:firstloss}
+Suppose an address \(\mathrm{pk}\) is governed by Banded XMSS
+(Definition~\ref{def:partition}) from key generation, (A1)--(A4) hold
+for every prior installation, and every leaf in \(\Brec\) signed prior
+to the current evacuation appears in \(U\) (which holds on any first
+disaster recovery and on any repeat recovery whose prior evacuation
+leaves confirmed on-chain or were imported into \(U\)). Let
+\(S_{\mathrm{prior}} \subseteq \mathcal{L}\) be the set of all leaves
+ever signed by prior normal/EOL installations (including unconfirmed,
+unbroadcast, expired, and post-loss offline signatures) together with
+any prior Band-3 leaves, and let \(S_{\mathrm{rec}} \subseteq \mathcal{L}\)
+be the set of leaves freshly allocated by a single conforming recovery
+installation \(B\) during the evacuation. Then
+\[
+  S_{\mathrm{prior}} \cap S_{\mathrm{rec}} = \varnothing,
+\]
+and no leaf in \(S_{\mathrm{rec}}\) signs two distinct digests.
+\end{proposition}
+
+\begin{proof}
+By Definition~\ref{def:partition}, \(\alg{SignMonotonic}\), and~(A3),
+every prior normal or EOL signature lies in
+\(\Bnorm \cup \Beol = [0, \beta_2 - 1]\), disjoint from
+\(\Brec = [\beta_2, N - 1]\), while by hypothesis every prior Band-3
+signature lies in \(U\). Within \(B\), \(\alg{SignEvac}\) selects only
+\(\ell \in \Brec \setminus (U \cup \mathrm{dom}(M))\) and atomically
+records \((\ell, d)\) in \(U\) and \(M\) before invoking
+\(\alg{XMSS.Sign}\); replays of \(d\) invoke \(\alg{Replay}\) on the
+same \((\ell, d)\), while any \(d' \neq d\) requires a fresh
+\(\ell' \notin U\). Thus \(S_{\mathrm{prior}} \cap S_{\mathrm{rec}} =
+\varnothing\) and no leaf in \(S_{\mathrm{rec}}\) signs two distinct
+digests.
+\end{proof}
+
+\paragraph{What the proposition does not cover.}
+The hypothesis that no \emph{unobserved} prior Band-3 signatures exist
+is supplied by the human operator and cannot be checked by \(B\):
+concurrent recovery installations from the same seed, or an aborted
+unconfirmed recovery omitted from \(U\), fall under
+Theorem~\ref{thm:blind}. The proposition also concerns leaf reuse only:
+a surviving conforming installation \(A\) may still race \(B\) to spend
+the same coin using distinct leaves without compromising the address
+key.
+
+\begin{proposition}[Single-writer handoff]\label{thm:handoff}
+Under (A1)--(A4), the retire-before-export protocol
+(\S\ref{sec:handoff}) maintains at most one installation in
+\(\mathrm{active}\) mode at every point in time across crashes, dropped
+messages, duplicate deliveries, and replayed historical transfers.
+\end{proposition}
+
+\begin{proof}
+\(A\) commits \(\mathrm{mode}_A = \mathrm{retired}\) strictly before
+emitting \(\mathcal{T}_{A \to B}\), and both \(\alg{SignMonotonic}\) and
+\(\alg{SignEvac}\) refuse once retired (persisted across restarts
+by~(A2)). \(B\) stays inactive until \(\alg{Activate}\) verifies
+\(\mathcal{T}_{A \to B}\), so \(A\)'s signing interval strictly precedes
+\(B\)'s. Binding \(\mathrm{id}_B\) under \(K_{\mathrm{xfer}}\) prevents
+acceptance by any third installation \(C\) or from passive backups, and
+requiring \(e_{\mathcal{T}} > e_B\) (with \(e_B = 0\) initially)
+prevents duplicate or stale transfers from rolling back state.
+\end{proof}
+
+\subsection{Finite-state model checking}\label{sec:tlc}
+To verify that no interleaved sequence of crashes, replays, passive
+backup imports, offline resurrections, or mid-handoff failures violates
+the state machine, we formalize the signer and handoff protocol in
+TLA+~\cite{specie-tla} and check a finite instance with TLC: \(N = 6\)
+leaves (\(\Bnorm = \{0,1\}\), \(\Beol = \{2\}\),
+\(\Brec = \{3,4,5\}\)), three installations \(\{A,B,C\}\), and two
+digests \(\{d_1,d_2\}\), under the state constraint
+\(|\mathit{emitted}| \le 4\) and \(|\mathit{channel}| \le 2\). The
+specification splits \(\alg{SignMonotonic}\) into separate
+durable-commit and signature-emission actions so crashes can occur
+pre-broadcast, models unordered Band-3 evacuation across restarts,
+allows passive backup export and import, allows drop/redeliver and
+destination destruction during handoff, and allows \(A\) to keep signing
+normally after \(B\) enters recovery. Entry into recovery is gated by a
+first-loss guard encoding the human attestation (no prior Band-3 use);
+the no-leaf-reuse invariant holds only under that guard.
+
+Exhaustive within these bounds, TLC explores \(465{,}654{,}076\)
+generated states (\(48{,}178{,}142\) distinct states, graph diameter
+\(22\)) in \(9\)\,min~\(18\)\,s with \(0\) errors across seven safety
+invariants (type safety, no leaf reuse, at most one active normal
+writer, band disjointness, write-ahead commit before emission, monotonic
+epochs without rollback, and no promotion from passive backups) together
+with write-once binding persistence. Four mutation checks (under
+single-worker BFS, giving minimal counterexample depths) confirm
+sensitivity of both the protocol and its assumptions: emitting a
+transfer before retiring violates single-writer safety at depth~\(4\);
+promoting a passive backup violates backup non-promotion at depth~\(3\);
+removing the human-attestation guard produces a Band-3 leaf-reuse trace
+between two recovery installations at depth~\(5\) (exhibiting
+Theorem~\ref{thm:blind}); and allowing local store rollback of an active
+signer produces normal-band leaf reuse at depth~\(6\) (confirming
+assumption~(A4) is necessary). Four negated-invariant witness runs
+confirm reachability of key behaviors: chained \(A \to B \to C\) handoff
+(depth~\(7\)), descending Band-3 evacuation (\(5 \to\) restart \(\to 3\)
+with \(c = 0\) preserved, depth~\(5\)), pre-broadcast crash followed by
+\(\alg{Replay}\) (depth~\(4\)), and offline resurrection of \(A\) after
+\(B\) enters recovery (depth~\(3\)). Unbounded-parameter mechanized proofs
+remain future work.
+
+\subsection{Blind-repeat collision analysis}
+Each evacuation batch is one transaction consuming one leaf. Suppose
+recovery installation \(B\) signs \(b_1 \ge 1\) Band-3 leaves that
+remain unobserved (absent from the ledger, mempool, and imported
+backups), \(B\) is lost without retiring, and a subsequent recovery
+draws \(b_2 \ge 1\) fresh leaves from the \(R \le R_{\mathrm{rec}}\)
+apparently unused leaves of \(\Brec\).
+
+\begin{theorem}[Blind-repeat collision probabilities]\label{thm:blind}
+Suppose \(b_1\) unobserved prior leaves lie inside \(R\) apparently
+unused indices of \(\Brec\), with \(b_1 + b_2 \le R\).
+\begin{enumerate}
+\item Under independent uniform sampling without replacement of \(b_2\)
+  indices, the exact probability of at least one leaf collision is
+  \begin{align*}
+    P_{\mathrm{unif}}(R, b_1, b_2)
+      &= 1 - \frac{\binom{R - b_1}{b_2}}{\binom{R}{b_2}} \\
+      &= 1 - \prod_{i=0}^{b_2 - 1}\left(1 - \frac{b_1}{R - i}\right).
+  \end{align*}
+\item Under random-start cyclic allocation---each recovery orders the
+  \(R\) available leaves in ascending leaf-index order, samples one
+  uniform start \(t \in \{0,\dots,R-1\}\), and allocates positions
+  \((t + k) \bmod R\)---the exact probability that two runs of lengths
+  \(b_1\) and \(b_2\) intersect is
+  \[
+    P_{\mathrm{cyc}}(R, b_1, b_2) = \frac{b_1 + b_2 - 1}{R}.
+  \]
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For~(1), among the \(\binom{R}{b_2}\) equiprobable \(b_2\)-subsets of
+the \(R\) available leaves, \(\binom{R - b_1}{b_2}\) avoid the \(b_1\)
+hidden indices. For~(2), fixing the first cyclic interval of length
+\(b_1\) modulo \(R\), the second interval of length \(b_2\) intersects
+it if and only if its start \(t_2\) falls in the \(b_1\) positions of
+the first interval or the \(b_2 - 1\) preceding positions modulo \(R\);
+since \(b_1 + b_2 \le R\), these are \(b_1 + b_2 - 1\) distinct starts
+out of \(R\).
+\end{proof}
+
+Part~(2) assumes both recoveries order available leaves in ascending
+index order, which preserves cyclic contiguity of hidden leaves even if
+part of the first recovery confirmed. For more than two blind
+recoveries, pairwise probabilities combine by a union bound.
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:blind}{Exact blind-repeat collision probabilities for \(R = 16{,}384\) under uniform sampling without replacement versus random-start cyclic allocation.}
+\noindent\begin{tabularx}{\linewidth}{@{}L{.25\linewidth}R{.24\linewidth}R{.24\linewidth}Y@{}}
+\toprule
+\textbf{Leaves \((b_1, b_2)\)} & \textbf{Uniform \(P_{\mathrm{unif}}\)} & \textbf{Cyclic \(P_{\mathrm{cyc}}\)} & \textbf{Ratio}\\
+\midrule
+\((1,\; 1)\)   & 0.0061\% & 0.0061\% & \(1.0\times\)\\
+\((1,\; 5)\)   & 0.0305\% & 0.0305\% & \(1.0\times\)\\
+\((5,\; 5)\)   & 0.1525\% & 0.0549\% & \(2.8\times\)\\
+\((10,\; 10)\) & 0.6088\% & 0.1160\% & \(5.2\times\)\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+Table~\ref{tab:blind} shows that random-start cyclic allocation matches
+uniform sampling at \(1/R = 0.0061035\%\) for single-batch addresses
+while reducing multi-batch collision probability from roughly
+\(b_1 b_2 / R\) to \((b_1 + b_2 - 1)/R\). A probability of \(1/16{,}384\)
+is still large by cryptographic standards, and we do not present it as a
+security level: at \(w = 4\) with \(128\) message chains, a single reuse
+reduces forgery to roughly \(2^{57}\) work for a typical colliding
+pair,\footnote{Under the two-message model~\cite{bh16,fluhrer23}, two
+independent uniform digests at \(w = 4\) give minimum per-chain digit
+probabilities \((7/16, 5/16, 3/16, 1/16)\) and conditional forgery
+probability \((4-m)/4\), yielding
+\(128\sum_{m=0}^3 \Pr[m]\log_2(4/(4-m)) \approx 56.6\)~bits for a
+typical pair (arithmetic-mean forgeability \((50/64)^{128} \approx
+2^{-45.6}\) across random pairs) before checksum constraints.} so any
+collision is treated as key compromise. Beyond the confirmed-recovery
+exclusion noted above, exploiting a collision requires an adversary to
+possess \emph{both} \(\sigma(\ell, d_1)\) and \(\sigma(\ell, d_2)\),
+which does not occur if \(B\)'s storage failed before transmitting an
+unbroadcast batch. Even so, a blind repeat sits outside verified
+resumption and must remain inaccessible to automated callers.
+
+\section{Instantiation, alternatives, and related work}\label{sec:instantiation}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.14}
+\caption{Comparison of post-quantum custody designs for STARK-verified UTXO ledgers. Circuit counts are structural (for Specie's \(8{,}718\)-column monolithic constraint system); relative proving costs are qualitative and not measured here.}\label{tab:compare}
+\noindent\begin{tabularx}{\textwidth}{@{}L{.19\textwidth}L{.14\textwidth}L{.18\textwidth}L{.22\textwidth}Y@{}}
+\toprule
+\textbf{Scheme} & \textbf{Assumption} & \textbf{In-circuit verification} & \textbf{Seed-only loss recovery} & \textbf{Exhaustion and retry properties}\\
+\midrule
+Unbanded XMSS (e.g.\ QRL~v1~\cite{qrl-wp,qrl-docs}) & Hash only & One circuit; low cost & Unsafe for unbroadcast txs & Confirmed-only bitfield; small defaults risked lockup.\\
+ML-DSA (FIPS~204) & Module lattices & One circuit; high cost & Stateless (safe) & Unbounded signatures; lattice assumptions.\\
+SLH-DSA (FIPS~205) & Hash only & One circuit; very high cost & Stateless (safe) & Large signatures; high in-circuit hash count.\\
+SHRINCS-style (Poseidon2 analogue)~\cite{shrincs} & Hash only & \textbf{Two circuits}; low cost, higher on fallback (not measured) & Safe on every loss (restore flips key to stateless path; no human attestation) & One public key committing to both paths; larger fallback signatures; new stateless parameter set needed.\\
+Confirmed-window XMSS (\S\ref{sec:alternatives}) & Hash only & One circuit; low cost & No overlap on loss; unsafe if lost device resurfaces & Address survives recovery; window can stall; depends on ledger view.\\
+\textbf{Banded XMSS} & \textbf{Hash only (algebraic hash)} & \textbf{One circuit; low cost (\(\le 565\) perms)} & \textbf{No overlap if no unobserved prior recovery; probabilistic otherwise} & \textbf{Dedicated EOL band + write-ahead replay; address abandoned after recovery.}\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Instantiation}
+We instantiate Banded XMSS for the Specie reserve
+ledger~\cite{specie,specie-security}, where each owner address is a
+height-\(16\) XMSS root (\(N = 65{,}536\) leaves) over
+Poseidon2-instantiated WOTS+ (\(w = 4\), \(133\) chains; full hash,
+wire, and security parameters appear in~\cite{specie-security}). The
+instantiation targets \(128\)-bit classical unforgeability (bounded by
+both the \(256\)-bit expanded WOTS+ message and the Poseidon2 round
+schedule) and \(\approx 124\)-bit generic quantum collision resistance
+on ledger commitments~\cite{specie-security}. Verifying one signature
+takes at most \(565\) width-24 Poseidon2 permutations (\(\approx 365.5\)
+on average natively). Fixing
+\(R_{\mathrm{eol}} = 1{,}024 = 2^{10}\) and
+\(R_{\mathrm{rec}} = 16{,}384 = 2^{14}\) yields:
+\begin{align*}
+  \Bnorm &= [0,\; 48{,}127]        && (48{,}128\text{ leaves}), \\
+  \Beol  &= [48{,}128,\; 49{,}151] && (1{,}024\text{ leaves}), \\
+  \Brec  &= [49{,}152,\; 65{,}535] && (16{,}384\text{ leaves}).
+\end{align*}
+Because \(48{,}128 = 47 \times 2^{10}\) and
+\(49{,}152 = 3 \times 2^{14}\), \(\Beol\) is an aligned height-10
+subtree (subtree~47 of~64) and \(\Brec\) is an aligned height-14
+subtree (subtree~3 of~4). At one spend per day, \(\Bnorm\) supports over
+131~years of ordinary use per static address (consuming one leaf per
+transaction even when spending up to 32 same-owner inputs, though the
+wire format carries one signature field per input), and the Band-3 bitmap \(U\) takes
+\(16{,}384\text{ bits} = 2{,}048\text{ bytes}\) (\(2\)~KiB) per address.
+Specie's ledger-level RBF prohibition and floating-change fee ceilings
+avoid congestion-driven re-signing~\cite{specie-security}; on a ledger
+that permits replacement, each replacement is a new digest consuming a
+fresh normal-band leaf.
+
+\subsection{Alternatives considered}\label{sec:alternatives}
+Proposition~\ref{prop:reach} admits designs other than a static band.
+
+\paragraph{Confirmed-window signing.}
+Let \(m\) be one more than the highest leaf index of \(\mathrm{pk}\)
+appearing in a transaction buried at least \(\Delta\) blocks, and let
+the signer refuse any \(\ell \ge m + K\). Then
+\(\mathrm{Reach}_A \subseteq [0, m_A + K - 1]\), and a seed-only
+replacement with \(m_B \ge m_A\) can resume at \(m_B + K\). Although
+this dynamic bound preserves the address after recovery, we do not adopt
+it for three reasons:
+\begin{enumerate}
+\item \emph{It fails under offline resurrection (fault class~4).}
+  Suppose \(m_A = m_B = m\) and \(B\) signs at leaf \(m + K\) without
+  that transaction confirming. If \(A\) resurfaces and one of its own
+  pending transactions at \(\ell_A \ge m\) is buried, \(A\)'s window
+  advances to \(\ell_A + 1 + K > m + K\), letting \(A\) sign a different
+  digest at leaf \(m + K\). A static boundary does not move when \(A\)'s
+  transactions confirm.
+\item \emph{It depends on the ledger view.} Safety requires
+  \(m_B \ge m_A\) with no reorganization deeper than \(\Delta\), whereas
+  Proposition~\ref{thm:firstloss} uses the ledger only to populate
+  \(U\), not to locate the boundary.
+\item \emph{It can stall.} If \(K\) consecutive signed transactions
+  expire unconfirmed, the window exhausts with nothing to advance it, so
+  a reserve band is still required.
+\end{enumerate}
+A second loss before the replacement's first transaction is buried is
+unsafe in both designs.
+
+\paragraph{Stateless fallback.}
+SHRINCS~\cite{shrincs}, proposed for Bitcoin, commits a single public
+key to both a stateful XMSS-style tree (using WOTS+C, supporting roughly
+256 signatures in its compact unbalanced shape and up to \(2^D\) in a
+balanced shape) and a few-signature stateless SPHINCS+-style fallback
+tree. On seed restore, the wallet marks the stateful path lost and signs
+via the stateless branch, eliminating both human attestation and the
+second-loss risk of Theorem~\ref{thm:blind}. In the SHA-256 draft,
+few-signature tuning keeps fallback verification within roughly a
+\(5\times\) worst-case compression ratio of the stateful path, with
+substantially larger fallback signatures.
+
+We do not adopt a Poseidon2 stateless fallback in Specie because its
+cost is permanent and its benefit narrow. Specie proves block validity
+with a single monolithic hand-written AIR of \(8{,}718\) trace columns
+(\(6{,}203\) for transaction logic, \(1{,}803\) for the WOTS+ batch, and
+\(712\) for the XMSS authentication-path region, using \(256\) rows per
+signature), so supporting a second verifier requires two verification
+circuits---either widening every normal block's trace matrix or adding a
+separate proof class. (A
+VM-style prover would instead use one program with two branches.) Adding
+a stateless fallback introduces a second consensus signature type and
+second verification circuit---each to be specified, audited, and
+formally verified---together with a new stateless parameter set over
+Poseidon2, all for a path exercised only after device loss. Relative to \(\Brec\), it improves one narrow case: a
+second loss whose prior recovery signatures never confirmed (since
+confirmed recoveries are caught by the ledger scan, \S\ref{sec:analysis},
+and the unconfirmed exposure window lasts only for the duration of an
+evacuation). Meanwhile, \(1/R\) is already lowered to \(1/16{,}384\) at
+modest cost to \(\Bnorm\). A ledger whose proving architecture can
+afford a second in-circuit verifier on a rarely used path should still
+prefer the stateless fallback.
+
+\subsection{Evacuation timings and limitations}
+We measure native evacuation rebuilds, Band-3 signing, and signature
+verification against Specie's scalar C++ reference implementation of
+Poseidon2 XMSS (median of five runs on a \(2.20\)\,GHz Intel Xeon
+E5-2630~v4 host with \(40\) hardware threads; Table~\ref{tab:bench}). Pure mnemonic recovery must regenerate each
+funded address's full height-16 tree (\(43{,}778{,}046\) width-24
+Poseidon2 permutations, parallelizable across leaves). However, because
+\(\Brec\) is an aligned height-14 subtree, caching its two immutable
+public 48-byte upper sibling hashes (\(96\)~bytes per address) in any
+passive backup or watch-only record lets recovery rebuild only the
+\(16{,}384\)-leaf disaster subtree (\(10{,}944{,}510\) permutations),
+giving a \(4.00\times\) serial and \(3.96\times\) parallel speedup.
+Before allocating or committing any Band-3 leaf, the wallet folds the
+subtree root with the two cached siblings and verifies equality against
+\(\mathrm{pk}\), discarding the cache without burning a leaf and
+falling back to full-tree regeneration on any mismatch. Once the subtree
+is built, signing and self-verifying one Band-3 leaf takes
+\(4.697\)\,ms median, and native signature verification averages
+\(1.387\)\,ms over \(100\) random digests.
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\tabtitle{tab:bench}{Measured native tree rebuild times per address (median of 5 runs, \texttt{g++\nobreakdash-13 -O2}, 40 hardware threads).}
+\noindent\begin{tabularx}{\linewidth}{@{}Y R{.19\linewidth} R{.20\linewidth}@{}}
+\toprule
+\textbf{Rebuild scope} & \textbf{1 thread} & \textbf{40 threads}\\
+\midrule
+Full \(H = 16\) (\(65{,}536\) leaves) & \(166.776\)\,s & \(9.300\)\,s\\
+Band-3 \(H = 14 + 96\)\,B (\(16{,}384\)) & \(41.674\)\,s & \(2.351\)\,s\\
+Speedup & \(4.00\times\) & \(3.96\times\)\\
+\bottomrule
+\end{tabularx}
+\endgroup
+
+\medskip
+Three limitations remain. First, we do not measure end-to-end STARK
+proving latency or implement a Poseidon2 stateless fallback circuit, so
+Table~\ref{tab:compare}'s relative proving costs remain qualitative.
+Second, the non-overlap guarantee (Proposition~\ref{thm:firstloss})
+rests on an unverified human attestation that no unobserved prior
+recovery occurred, whose operator reliability we have not studied. Third,
+recovery abandons every address derived from the old seed.
+
+\subsection{Related work}
+McGrew et al.~\cite{mcgrew} identify the operational failure modes of
+stateful hash-based signatures and propose state reservation; NIST
+SP~800-208~\cite{sp800208} and RFC~8554~\cite{rfc8554} distribute
+multi-tree keys across hardware modules. RFC~10033~\cite{rfc10033}
+catalogues operational patterns including \emph{sectorization}
+(power-of-two sectors under one public key), key/state transfer,
+time-based allocation, and reserve trees held back for total module
+loss. EIP-8310~\cite{eip8310} specifies commit-before-sign ordering and
+disjoint leaf ranges for concurrent validator signers, making import
+without authoritative state a hard error.
+
+Banded XMSS applies these patterns rather than introducing a new
+primitive. Unlike RFC~10033's sectorization---where each power-of-two
+sector carries its own sector seed---Banded XMSS derives all bands from
+one mnemonic seed and allows arbitrary reserve sizes in
+Definition~\ref{def:partition} (with power-of-two choices aligning
+\(\Beol\) and \(\Brec\) to subtrees). Specific to self-custodial wallets
+are: (i) recovery requires no separate sector keys; (ii) the reserved
+band serves one-way human-authorized evacuation to a fresh seed where
+EIP-8310 refuses to sign; (iii) a bitmap replaces the cursor on
+\(\Brec\) to enable randomized allocation with exact blind-repeat
+bounds; and (iv) a separate end-of-life band keeps ordinary exhaustion
+from consuming recovery capacity.
+
+\section{Conclusion}\label{sec:conclusion}
+Banded XMSS applies disjoint state partitioning at the wallet layer to
+enable non-overlapping seed evacuation after unexpected device loss
+without changing XMSS verification or adding a second in-circuit
+verifier. Its boundaries are explicit: a second unobserved loss remains
+probabilistic (\(1/16{,}384\) for a single batch), non-overlap relies on
+human attestation that no unobserved prior recovery occurred, and
+recovery abandons the old addresses. Bounded finite-state model checking
+and native rebuild benchmarks validate the state machine and evacuation
+cost; unbounded mechanized proofs, end-to-end proving benchmarks for a
+stateless fallback circuit, and hardware-enforced monotonic counters
+remain future work.
+
+{\footnotesize\raggedright
+\begin{thebibliography}{99}
+\setlength{\itemsep}{2pt}
+\bibitem{rfc8391}
+A.~Huelsing, D.~Butin, S.~Gazdag, J.~Rijneveld, and A.~Mohaisen.
+\newblock \emph{XMSS: eXtended Merkle Signature Scheme}.
+\newblock IETF RFC~8391, May 2018.
+
+\bibitem{rfc8554}
+D.~McGrew, M.~Curcio, and S.~Fluhrer.
+\newblock \emph{Leighton-Micali Hash-Based Signatures}.
+\newblock IETF RFC~8554, April 2019.
+
+\bibitem{sp800208}
+D.~A.~Cooper, D.~C.~Apon, Q.~H.~Dang, M.~S.~Davidson, M.~J.~Dworkin, and
+C.~A.~Miller.
+\newblock \emph{Recommendation for Stateful Hash-Based Signature Schemes}.
+\newblock NIST Special Publication 800-208, October 2020.
+
+\bibitem{wotsplus}
+A.~H\"ulsing.
+\newblock \emph{W-OTS+: Shorter Signatures for Hash-Based Signature Schemes}.
+\newblock AFRICACRYPT~2013, LNCS 7918, pp.~173--188, Springer, 2013.
+
+\bibitem{lamport}
+L.~Lamport.
+\newblock \emph{Constructing Digital Signatures from a One-Way Function}.
+\newblock Technical Report SRI-CSL-98, SRI International, October 1979.
+
+\bibitem{merkle}
+R.~C.~Merkle.
+\newblock \emph{A Certified Digital Signature}.
+\newblock CRYPTO~'89, LNCS 435, pp.~218--238, Springer, 1990.
+
+\bibitem{fips204}
+National Institute of Standards and Technology.
+\newblock \emph{Module-Lattice-Based Digital Signature Standard (ML-DSA)}.
+\newblock FIPS PUB 204, August 2024.
+
+\bibitem{fips205}
+National Institute of Standards and Technology.
+\newblock \emph{Stateless Hash-Based Digital Signature Standard (SLH-DSA)}.
+\newblock FIPS PUB 205, August 2024.
+
+\bibitem{poseidon2}
+L.~Grassi, D.~Khovratovich, and M.~Schofnegger.
+\newblock \emph{Poseidon2: A Faster Version of the Poseidon Hash Function}.
+\newblock AFRICACRYPT~2023, LNCS 14064, pp.~177--203, Springer, 2023.
+
+\bibitem{mcgrew}
+D.~McGrew, P.~Kampanakis, S.~Fluhrer, S.-L.~Gazdag, D.~Butin, and
+J.~Buchmann.
+\newblock \emph{State Management for Hash-Based Signatures}.
+\newblock Security Standardisation Research (SSR~2016), LNCS 10074,
+pp.~244--260, Springer, 2016; Cryptology ePrint Archive, Paper 2016/357.
+
+\bibitem{rfc10033}
+T.~Wiggers, K.~Bashiri, S.~K\"olbl, J.~Goodman, and S.~Kousidis.
+\newblock \emph{Hash-Based Signatures: State and Backup Management}.
+\newblock IETF RFC~10033, September 2026.
+
+\bibitem{eip8310}
+A.~Shukla, B.~Wagner, G.~Singh, G.~Ballet, J.~Drake, et al.
+\newblock \emph{EIP-8310: Post-Quantum Keystore for Stateful Keys}.
+\newblock Ethereum Improvement Proposal (Draft), June 2026.
+
+\bibitem{shrincs}
+M.~Kudinov and J.~Nick.
+\newblock \emph{Hash-based Signature Schemes for Bitcoin} (appendix
+introducing SHRINCS).
+\newblock Cryptology ePrint Archive, Paper 2025/2203, December 2025.
+Follow-up specifications: J.~Nick, \emph{SHRINCS: 324-byte stateful
+post-quantum signatures with static backups}, Delving Bitcoin, December
+2025, and the SHRINCS draft BIP specification.
+
+\bibitem{bh16}
+L.~Groot Bruinderink and A.~H\"ulsing.
+\newblock \emph{``Oops, I Did It Again'' -- Security of One-Time Signatures
+under Two-Message Attacks}.
+\newblock SAC~2017, LNCS 10719, pp.~299--322, Springer, 2018;
+Cryptology ePrint Archive, Paper 2016/1042.
+
+\bibitem{fluhrer23}
+S.~Fluhrer.
+\newblock \emph{Oops, I Did It Again Revisited: Another Look at Reusing
+One-Time Signatures}.
+\newblock Cryptology ePrint Archive, Paper 2023/1905, 2023.
+
+\bibitem{qrl-wp}
+P.~Waterland.
+\newblock \emph{The Quantum Resistant Ledger}.
+\newblock Technical Whitepaper, initial release 2016 (revised 2017--2018).
+
+\bibitem{qrl-docs}
+The QRL Foundation.
+\newblock \emph{QRL Developer Documentation: OTS Keys and Public API
+(\texttt{ots\_bitfield})}.
+\newblock \url{https://docs.theqrl.org/developers/ots-keys/} and
+\url{https://docs.theqrl.org/api/public-api/}, accessed December 2026.
+
+\bibitem{specie}
+The Specie Developers.
+\newblock \emph{Specie: A Post-Quantum Reserve Chain for Layered Digital Cash}.
+\newblock Technical Whitepaper, 2026. Available at
+\url{https://github.com/0xsaash/specie}
+(\texttt{docs/whitepaper/specie-whitepaper.pdf}).
+
+\bibitem{specie-security}
+The Specie Developers.
+\newblock \emph{Security of the Specie Reserve Ledger}.
+\newblock Technical Report, 2026. Available at
+\url{https://github.com/0xsaash/specie}
+(\texttt{docs/papers/specie-security.pdf}).
+
+\bibitem{specie-tla}
+The Specie Developers.
+\newblock \emph{Banded XMSS TLA+ Specification and TLC Configurations}.
+\newblock Formal artifact, 2026. Available at
+\url{https://github.com/0xsaash/specie}
+(\texttt{formal/banded-xmss/}).
+\end{thebibliography}
+}
+
+\end{multicols}
+\end{document}

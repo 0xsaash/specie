@@ -170,12 +170,15 @@ cryptography} (recursive succinctness that accelerates verification).
 All ledger commitments, state-tree nodes, coinbase salts, nullifiers,
 registry digests and transaction message digests use width-24
 Poseidon2 over the KoalaBear prime field
-\(p=2^{31}-2^{24}+1=2{,}130{,}706{,}433\) (\(\log_2 p\approx 30.989\)),
+\(p=2^{31}-2^{24}+1=2{,}130{,}706{,}433\) (\(\log_2 p\approx 30.989\),
+\(x^3\) S-box, \(R_F=8\) full rounds and \(R_P=23\) partial rounds),
 producing 12-element digests (\(48\)~bytes, \(371.86\)~bits). Against
-generic attacks this yields roughly \(185.9\)~bits of classical
-collision resistance, \(124.0\)~bits of quantum collision resistance
-under BHT~\cite{bht}, and \(185.9\)~bits of quantum preimage
-resistance under Grover search. Block payload commitments use
+generic attacks this digest width yields roughly \(185.9\)~bits of
+classical collision resistance, \(124.0\)~bits of quantum collision
+resistance under BHT~\cite{bht}, and \(185.9\)~bits of quantum preimage
+resistance under Grover search; the Poseidon2 round schedule targets
+\(128\)-bit classical algebraic security, capping the effective
+classical bound at \(128\)~bits. Block payload commitments use
 RFC-6962 SHA-256 (\fld{payloadRoot}), and proof of work uses BLAKE3
 over canonical header bytes under ASERT difficulty adjustment
 (600-second target, 2-day half-life, anchored at block~1).
@@ -189,13 +192,37 @@ leaves and the same width-24 Poseidon2 compression function:
   keeping a static receiving address.
 \item Each WOTS+ leaf uses Winternitz parameter \(w=4\) across
   \(133\) hash chains (\(128\) message digits plus \(5\) checksum
-  digits) with a per-leaf domain-separated 5-element public randomizer
-  (\(\approx 155\)~bits) derived from a 4-element tree randomizer,
-  yielding a fixed \(7{,}192\)-byte wire signature.
+  digits of length \(w-1=3\)). To obtain the \(256\)-bit expanded
+  message, one domain-separated width-24 Poseidon2 permutation maps the
+  12-element transaction digest \(d\) (padded with \fld{DOM_DIGEST} and
+  eleven zeros) to sixteen 16-bit words extracted from the low bits of
+  lanes \(0\text{--}15\) (a single-shot truncated permutation leaving
+  \(\approx 487.7\) state bits hidden). Because this expansion is a
+  deterministic function of \(d\) without a per-signature message
+  randomizer, unforgeability rests on \(256\)-bit collision resistance:
+  \(128\)-bit classical security and an \(\approx 85.3\)-bit generic
+  quantum query bound under BHT~\cite{bht} (with physical memory-bounded
+  quantum collision search remaining impractical relative to classical
+  parallel search~\cite{bernstein09}). Each leaf carries a 5-element
+  (\(20\)-byte, \(\approx 155\)-bit) public WOTS+ tweak derived at key
+  generation as the first five elements of
+  \(h_2(\mathrm{kp}_{\mathrm{tree}}, \ell)\) and hashed into every
+  chain step and leaf public-key compression, while the 4-element
+  (\(16\)-byte) tree tweak \(\mathrm{kp}_{\mathrm{tree}}\) is hashed
+  with the tree domain tag, height and index into every internal Merkle
+  node. Each wire signature occupies \(7{,}192\)~bytes
+  (\(6{,}384\)~B chains, \(20\)~B leaf tweak, \(768\)~B auth path,
+  \(4\)~B leaf index, \(16\)~B tree tweak) and verifies in at most
+  \(565\) width-24 Poseidon2 permutations (\(\approx 365.5\) average
+  natively).
 \item Unforgeability holds only while no leaf signs two distinct
   messages. Consensus therefore prohibits replace-by-fee (RBF), and
-  stateful wallets maintain monotonic leaf counters and a restore
-  fence when recovering from a seed alone.
+  stateful wallets enforce \emph{Banded XMSS}~\cite{bandedxmss}:
+  disjoint leaf bands for normal spends (\(0\text{--}48{,}127\)),
+  end-of-life sweeps (\(48{,}128\text{--}49{,}151\)) and
+  human-authorized disaster evacuations
+  (\(49{,}152\text{--}65{,}535\)), together with write-ahead bind-once
+  replay and retire-before-export device handoffs.
 \item Signatures bind a domain tag consisting of the network and fork
   identifiers \((\mathit{network\_id},\mathit{fork\_id})\) into every
   transaction digest, preventing cross-network replay between networks
@@ -238,6 +265,7 @@ proximity and Schwartz--Zippel soundness (Table~\ref{tab:soundness}):
   \(2^{19}\)-row block wrapper, the binding layer.
 \end{itemize}
 
+\par\medskip\noindent\begin{minipage}{\linewidth}
 \tabtitle{tab:soundness}{Component soundness exponents (bits) for the designated verifier configuration~\cite{soundness}. Governing terms are italicized.}
 \begingroup
 \footnotesize
@@ -254,11 +282,11 @@ Aggregate FRI (arity 4, 59 rounds) & 139.90 & 69.95 \\
 Release wrapper FRI (\(2^{15}\), arity 4) & 139.97 & 69.98 \\
 Permutation argument (23 reps, \(2^{19}\) wrapper) & 137.74 & \emph{68.87} \\
 \midrule
-12-element ledger hash (custody) & 185.93 & 123.95 \\
+12-element ledger hash (commitments) & 185.93 & 123.95 \\
 \bottomrule
 \end{tabularx}
 \endgroup
-\smallskip
+\end{minipage}\par\smallskip
 
 \subsection{Post-quantum posture and fallback}
 Native custody is protected retroactively: even a future fault-tolerant
@@ -437,8 +465,8 @@ no aggregate proof can yet cover the release-referencing history.
 
 \subsection{Release admission and P2P DoS boundaries}
 Batched release proofs are substantially larger and costlier to verify
-than ordinary transactions (\(\approx 0.28\)--\(1.1\)~MB per
-\(\Pi_{\mathrm{meta}}\) proof). An unthrottled P2P relay would let
+than ordinary transactions (\(\approx 280\)--\(400\)~KB per
+\(\Pi_{\mathrm{meta}}\) proof, capped at \(512\)~KiB by consensus). An unthrottled P2P relay would let
 an attacker exhaust node CPU by flooding invalid proofs. The node's
 release-relay and admission pipeline layers five defenses:
 \begin{enumerate}
@@ -500,7 +528,7 @@ Deep PoW reorg & Cumulative-work fork choice; Bitcoin anchor floor (6~BTC + 6~Sp
 Quantum adversary & 372-bit Poseidon2 + XMSS/WOTS+ protect custody; full nodes re-execute. & Proof soundness drops to \(\approx 63\)~bits (Cat~1); light clients fall back to finality wait. \\
 State-slot dust exhaustion & \(\mathrm{FLOOR}=21{,}000\) on multi-out and v2 lock change; \(\mathrm{MIN\_LOCK}=21{,}084\). & Slot ceiling \(2^{30}\) remains above supply/\(\mathrm{FLOOR}\). \\
 P2P FRI CPU flood & Phase-A pre-screen, 5/s FRI bucket, 32-inflight cap, negative cache. & Bounded overhead only; eclipse attacks out of scope. \\
-XMSS leaf reuse & Consensus forbids RBF; wallet enforces monotonic leaf counter and restore fence. & Seed-only restore without fence can reuse an unconfirmed leaf. \\
+XMSS leaf reuse & Consensus forbids RBF; wallets enforce Banded XMSS (disjoint normal, EOL and disaster bands, write-ahead bindings, retired handoffs)~\cite{bandedxmss}. & Second unobserved loss during evacuation is probabilistic (\(1/16{,}384\) single-batch); live cloning/rollback out of scope. \\
 Duplicate lock / coin commitment & Slots distinguish coins in consensus; nullifiers prevent release replay. & Wallet commitment-keyed tracker and external mint deduplication remain open. \\
 \bottomrule
 \end{tabularx}
@@ -529,9 +557,12 @@ boundary obligations:
   established by reproducible build provenance, weld checks and
   mutation matrices, not a mechanized proof; until mainnet genesis is
   cut, testnet verifies under the same depth-7 key).
-\item \textbf{Acceptance path.} That a node accepts a block only when
-  a proof verified over public inputs matching that block's header,
-  body and authenticated parent.
+\item \textbf{Acceptance path.} That proof-trusting consumers (and nodes
+  enforcing lagged aggregate coverage trailing the tip by
+  \(\mathrm{AGG\_LAG}\) blocks, while blocks propagate and validate
+  natively without waiting on proving) accept a covered height only when
+  a proof verified over public inputs matching that block's header, body
+  and authenticated parent.
 \item \textbf{Native checks.} The composed Lean theorem takes 21
   native predicates (\fld{NativeChecks}) from the node, including
   proof of work, ASERT difficulty, median-time-past, payload root,
@@ -643,6 +674,8 @@ Appendix~\ref{app:open}):
   \emph{A verified algebraic model of block execution in Specie: Conditional soundness and completeness}.
 \bibitem{soundness} The Specie Developers.
   \emph{Classical and Post-Quantum Soundness of the Specie Proof System}.
+\bibitem{bandedxmss} The Specie Developers.
+  \emph{Banded XMSS: Seed-Only Wallet Recovery for Stateful Hash-Based Signatures}.
 \bibitem{fri} Eli Ben-Sasson, Iddo Bentov, Yinon Horesh and Michael Riabzev.
   \href{https://eprint.iacr.org/2018/046}{\emph{Scalable, transparent, and post-quantum secure computational integrity}}.
   Cryptology ePrint Archive, 2018/046, 2018.
@@ -652,6 +685,9 @@ Appendix~\ref{app:open}):
 \bibitem{bht} Gilles Brassard, Peter H{\o}yer and Alain Tapp.
   \emph{Quantum cryptanalysis of hash and claw-free functions}.
   LATIN 1998, LNCS 1380, pp.~163--169, 1998.
+\bibitem{bernstein09} Daniel J.~Bernstein.
+  \emph{Cost analysis of hash collisions: Will quantum computers make SHARCS obsolete?}
+  Workshop Record of SHARCS~'09, pp.~105--116, 2009.
 \end{thebibliography}
 \endgroup
 \end{multicols}\clearpage
