@@ -15,6 +15,14 @@ struct FundingChain : FakeChain {
   }
 };
 
+static void fund(Device& device, FundingChain& chain) {
+  chain.funding.height = 5;
+  WTx credit;
+  credit.outputs = {{50'000'000, device.ctx.km->active_receive_address(), mksalt(17)}};
+  chain.funding.txs = {credit};
+  device.tracker.process_block(chain.funding);
+}
+
 static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
   Device original;
   std::array<uint8_t, 64> seed{};
@@ -24,11 +32,7 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
   if (!original.ctx.signer)
     return;
 
-  chain.funding.height = 5;
-  WTx credit;
-  credit.outputs = {{50'000'000, original.ctx.km->active_receive_address(), mksalt(17)}};
-  chain.funding.txs = {credit};
-  original.tracker.process_block(chain.funding);
+  fund(original, chain);
 
   const auto salt = mksalt(28);
   OwnerRoot recipient{};
@@ -98,11 +102,67 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
         "the original payment still replays without allocating a leaf: " + err);
 }
 
+// The node accepted the first submission, but the client never received its reply.
+struct LostReplyChain : FundingChain {
+  std::vector<std::vector<uint8_t>> submissions;
+  Hash broadcast(const std::vector<uint8_t>& wire) override {
+    submissions.push_back(wire);
+    if (submissions.size() == 1)
+      throw std::runtime_error("connection closed before reply");
+    if (submissions.back() == submissions.front())
+      throw std::runtime_error("txn-already-in-mempool");
+    throw std::runtime_error("unexpected different transaction");
+  }
+};
+
+static void check_lost_reply(const sfs::path& dir, Rpc& rpc) {
+  LostReplyChain chain;
+  Device original;
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  original.setup("original", dir, seed, chain, rpc, "primary");
+  Check(original.unlock(), "open the wallet before submission");
+  if (!original.ctx.signer)
+    return;
+  fund(original, chain);
+  std::string err;
+  Check(!original.pay(err) && err.find("connection closed before reply") != std::string::npos &&
+            chain.submissions.size() == 1,
+        "the node received the payment before the reply was lost");
+  original.lock();
+
+  Device restarted;
+  restarted.reopen("restarted", dir, chain, rpc, "primary");
+  Check(restarted.unlock(), "reopen after the lost node reply");
+  if (!restarted.ctx.signer)
+    return;
+  auto& w = restarted.ctx;
+  const auto pending = rpc.call(w, "listpending", UniValue(UniValue::VARR), err);
+  if (!pending.isArray() || pending.size() != 1) {
+    Check(false, "the pending payment is discoverable after restart: " + err);
+    return;
+  }
+  const auto txid = pending[0]["txid"].get_str();
+  const auto balance = rpc.call(w, "getbalance", UniValue(UniValue::VARR), err);
+  Check(err.empty() && balance.isObject() && balance["available_units"].getInt<int64_t>() == 0,
+        "the reserved input stays out of the available balance");
+  const auto cursor = w.signer->next_leaf_for(0, 0);
+  UniValue replay(UniValue::VARR);
+  replay.push_back(txid);
+  const auto result = rpc.call(w, "rebroadcast", std::move(replay), err);
+  Check(err.empty() && result.isArray() && result.size() == 1 && result[0]["txid"].get_str() == txid &&
+            result[0]["status"].get_str() == "pending" && chain.submissions.size() == 2 &&
+            chain.submissions[0] == chain.submissions[1] && w.signer->size() == 1 &&
+            w.signer->next_leaf_for(0, 0) == cursor,
+        "the node recognizes the identical payment and the wallet preserves its one reservation");
+}
+
 int main() {
   const auto dir = sfs::temp_directory_path() / ("specie-reservation-restart-" + std::to_string(::getpid()));
   FundingChain chain;
   Rpc rpc;
-  check_restart(dir, chain, rpc);
+  check_restart(dir / "reservation", chain, rpc);
+  check_lost_reply(dir / "reply", rpc);
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;
 }
