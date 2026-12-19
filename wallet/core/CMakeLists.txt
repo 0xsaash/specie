@@ -46,6 +46,7 @@ add_library(
   src/signer.cpp
   src/binding.cpp
   src/binding_sign.cpp
+  src/binding_store.cpp
   src/leaf_cursor.cpp
   src/xmss_tree.cpp
   src/vault.cpp
