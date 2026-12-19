@@ -188,13 +188,11 @@ secret store or a read-only mount. Keep the wallet directory, the operator’s
 `.cookie`, and the passphrase outside the agent’s filesystem access. The RPC
 permissions apply to the credential the client presents.
 
-An observer can call `getinfo`, `getbalance`, `gethistory`, `getpaymentstatus`,
-`listpending`, and `previewrecoverysweep`. Balance, history, status by payment
-ID, and recovery quotes require the operator to have unlocked the wallet.
-Polling leaves the idle-lock timer alone. A balance or history query can
-refresh the wallet scan, and a recovery quote retains observed recovery leaves.
-The daemon returns HTTP 403 for methods outside this list, including any batch
-that contains one.
+An observer can call `getinfo`, `getbalance`, `gethistory`, `getpaymentstatus`
+and `listpending`. Balance, history and status by payment ID require an
+unlocked wallet. Polling leaves the idle-lock timer alone. A balance or
+history query can refresh the wallet scan. The daemon returns HTTP 403 for
+a method outside this list and rejects an entire batch containing one.
 
 Point the CLI at the agent’s copy of the cookie to check a payment.
 
@@ -204,6 +202,35 @@ specie-wallet-cli --rpccookiefile=/run/secrets/specie-observer getpaymentstatus 
 
 Each daemon start with the option issues a new cookie. Refresh the agent’s copy
 after a restart. To revoke access, restart the daemon with the option omitted.
+
+### Giving an agent a spending allowance
+
+On the ordinary single-signer wallet, the operator can start `specie-walletd`
+with `--delegated-payments=5000000,20000000,86400`. This example allows
+5,000,000 base units per payment and 20,000,000 in any rolling 86,400
+seconds. A payment uses the recipient amount plus its maximum signed fee.
+A payment exactly at either cap qualifies. The wallet rejects an excess
+with `DELEGATED_PAYMENT_LIMIT` or `DELEGATED_WINDOW_LIMIT`.
+
+Give the agent the owner-readable `<datadir>/.delegate.cookie` through its
+own secret store. It authorizes only `send` and `getpaymentstatus`. Only
+the operator can unlock the wallet, manage backups, hand off a device,
+quote or perform recovery, rebroadcast, or change the configured caps.
+The daemon checks every method in a batch before executing any of them.
+
+Persist the payment ID and authorized terms before calling `send`. The
+signer reserves the charge with the payment ID before signing, including
+when concurrent calls arrive. A timeout, restart, reorg or lost broadcast
+reply leaves that debit in its original window. Retrying the same terms
+under the same ID returns the original transaction ID. An incomplete
+restored history blocks new identified payments.
+
+The window uses whole seconds on the daemon clock. A charge leaves the
+window when its age reaches the configured duration. A clock behind a
+recorded charge blocks new delegated payments. To rotate the credential,
+restart with the option enabled and replace the agent's copy. To revoke
+it, restart with the option omitted. Changing credentials or limits keeps
+the signing wallet's existing reservations.
 
 ### Preparing the receiving installation for a planned move
 
@@ -255,12 +282,18 @@ The original keeps one package in `handoff.stage`. To retrieve that exact
 package after a restart or a later payment, supply the ID as the third
 argument. With two arguments, the wallet stages its current state. Changed
 state or a different verified receiver replaces the previous package.
-Staging leaves the original signer active. The receiver still needs a
-separate activation following retirement of the source.
+Staging leaves the original signer active. After verifying the destination and
+transfer ID, the operator re-authenticates with `retirehandoff` on the source
+and delivers the complete result to `activatehandoff` on the prepared receiver.
+Use a trusted client that accepts the passphrase privately for both calls.
+The source durably retires before returning the activation authority. If
+delivery is interrupted, repeat the same retirement request to retrieve it.
+On the receiver, exact redelivery preserves later payments. Unlock the
+activated receiver and check its wallet before disposing of the source.
 
 ### Reviewing an evacuation batch
 
-After the wallet has scanned the synced node, an operator or agent can request
+After the wallet has scanned the synced node, the operator can request
 an unsigned quote for one funded source address and one independently controlled
 destination.
 
@@ -337,8 +370,8 @@ supply an eligible exact replay or identify previously reserved leaves. A new re
 
 ### Confirming a recovery review on the operator terminal
 
-For a first recovery or a blind repeat after device loss, start
-`specie-walletd` in the foreground on a terminal you control, with
+To inspect a recovery batch after device loss, start `specie-walletd`
+in the foreground on a terminal you control, with
 `--recovery-console` in addition to your usual options. Keep that terminal
 and the operator cookie outside the agent's access. From a second terminal,
 use the operator cookie to request review of a saved quote.
@@ -354,11 +387,10 @@ batch. Use the code shown on that terminal to record your decision.
 
 - Choose `FIRST` only if you know this seed has had no previous or concurrent
   recovery. A quiet chain and a zero count cannot establish that history.
-- Choose `REPEAT` if an earlier recovery may have been interrupted. Its last
-  reservation may be absent from the backup and the chain. Another draw can
-  reuse that leaf and put funds at risk. When `account_recovery_observed` is
-  true, the wallet requires this acknowledgment even if the selected source's
-  own count is zero.
+- Choose `REPEAT` in the review if an earlier recovery may have been
+  interrupted. It acknowledges a potentially missing reservation. When
+  `account_recovery_observed` is true, the review requires that answer even
+  if this source's count is zero. The signing command refuses a blind repeat.
 
 Any other answer cancels. The wallet also cancels on lock or after 90 seconds.
 After confirmation it checks the quote again. A changed batch requires a new
@@ -388,9 +420,11 @@ reservation exists and delivery still needs checking. Retrying the same
 source, destination and quote ID returns that receipt. Check the transaction in `recorded_payments` with `previewrecoverysweep`.
 Use `rebroadcast` for eligible exact replay.
 
-If a recovery device dies mid-sweep, choose `REPEAT` on the signing prompt.
-The wallet returns `RECOVERY_BLIND_REPEAT_REFUSED`. A passive copy can supply
-known batches for exact replay. It cannot establish the latest reservation.
+If a recovery device dies mid-sweep and its latest journal is lost, the
+wallet refuses fresh signing with `RECOVERY_BLIND_REPEAT_REFUSED`. Choose
+`REPEAT` if the signing prompt asks for the device's history. A passive
+copy can supply known batches for exact replay. It cannot establish the
+latest reservation.
 Restoring both the operating system's installation record and the wallet
 directory from an old snapshot also loses that evidence. Treat that situation
 as an interrupted recovery.

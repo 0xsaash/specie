@@ -27,13 +27,18 @@ mnemonic import identify the file before opening the journal. Previous
 plaintext development journals are refused and preserved.
 
 Both the local journal and writer snapshots store original input placement alongside each
-portable replay blob. The low seven bits of the placement byte give the number of ledger slots, followed by their
+portable replay blob. The low six bits of the placement byte give the number of ledger slots, followed by their
 little-endian 32-bit indices in transaction input order. A nonzero count must match
 the number of replay inputs. Zero indicates that placement was unavailable when
 the binding was made. Reconstructing the original wire requires the recorded slots for
 every input. A binding without slots can still be replayed from its saved wire. When the high bit is set,
 two 32-byte SHA-256 digests follow the slots. They identify the caller's payment ID
-and authorized send parameters. These fields commit with the input reservations.
+and authorized send parameters. Bit 6 marks a delegated payment and requires
+the payment ID flag. Two little-endian 64-bit unsigned integers then give
+the amount charged in base units and the reservation time in Unix seconds.
+The amount includes the maximum signed fee. Records without bit 6 have no
+delegated charge. These fields commit with the input reservations and
+travel with the binding in an authenticated backup or handoff.
 
 Both stores encode signing freezes as a 32-bit count followed by branch numbers,
 then a 32-bit count followed by branch and address-index pairs. Each number is
