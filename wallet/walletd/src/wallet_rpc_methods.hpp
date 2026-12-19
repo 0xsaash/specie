@@ -1,0 +1,15 @@
+// Copyright (c) 2026 The Specie developers
+// Distributed under the MIT software license.
+// Factories for wallet methods registered on the RPC table.
+#ifndef SPECIE_WALLETD_WALLET_RPC_METHODS_HPP
+#define SPECIE_WALLETD_WALLET_RPC_METHODS_HPP
+
+class RPCMethod;
+
+namespace specie::walletd {
+RPCMethod consolidationstatus();
+RPCMethod consolidate();
+RPCMethod sweepowner();
+}
+
+#endif
