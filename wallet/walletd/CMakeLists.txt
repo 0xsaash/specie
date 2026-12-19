@@ -26,6 +26,7 @@ add_library(
   src/wallet_recovery_markers.cpp
   src/wallet_replay.cpp
   src/wallet_restore.cpp
+  src/wallet_request.cpp
   src/wallet_rpc.cpp
   src/wallet_rpc_balances.cpp
   src/wallet_rpc_bridge.cpp

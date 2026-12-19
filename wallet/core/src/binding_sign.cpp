@@ -56,6 +56,8 @@ std::vector<std::vector<uint8_t>> BindOnceSigner::bind_inputs(
     std::optional<uint32_t> sweep_change_index,
     const std::function<void()>& on_reserved) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (binding.request && find_request(binding.request->id))
+    throw std::runtime_error("PAYMENT_ID_RESERVED: this payment ID is already recorded");
   const auto& replay = binding.replay;
   validate_replay(replay);
   if (addresses.size() != replay.inputs.size())

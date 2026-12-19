@@ -20,7 +20,8 @@ public:
                             const wallet::Tx& tx,
                             SpendKind kind,
                             uint64_t tip,
-                            bool allow_recovery_risk);
+                            bool allow_recovery_risk,
+                            const std::optional<wallet::PaymentRequest>& request = std::nullopt);
   // Returns false if this wallet has no serializer. Storage and node failures propagate.
   bool broadcast() const;
   const wallet::Hash& txid() const { return signed_tx_.txid; }

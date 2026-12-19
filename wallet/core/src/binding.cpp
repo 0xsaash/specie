@@ -34,6 +34,21 @@ bool BindOnceSigner::has_input_reservation(const Hash& commitment, uint64_t sett
   return false;
 }
 
+std::optional<Binding> BindOnceSigner::find_request(const std::array<uint8_t, 32>& id) const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (storage_failed_)
+    throw std::runtime_error("signer storage write failed; reopen the wallet before looking up payments");
+  const Binding* found = nullptr;
+  for (const auto& [path, binding] : map_) {
+    if (!binding.request || binding.request->id != id)
+      continue;
+    if (found && (found->dig != binding.dig || found->request->terms != binding.request->terms))
+      throw std::runtime_error("PAYMENT_ID_CONFLICT: more than one payment is recorded for this ID");
+    found = &binding;
+  }
+  return found ? std::optional<Binding>(*found) : std::nullopt;
+}
+
 std::map<Path, Binding> BindOnceSigner::bindings() const {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   return map_;

@@ -165,7 +165,8 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
                                   const Tx& tx,
                                   SpendKind kind,
                                   uint64_t tip,
-                                  bool allow_recovery_risk) {
+                                  bool allow_recovery_risk,
+                                  const std::optional<PaymentRequest>& request) {
   guard_inputs_unused(w, tx);
   guard_inputs_not_quarantined(w, tx);
   guard_withheld_risk(w, tx, kind != SpendKind::Consolidation && allow_recovery_risk);
@@ -178,13 +179,16 @@ PreparedSpend PreparedSpend::sign(WalletContext& w,
   }
   SignedTx st;
   try {
-    st = sign_tx(tx, *w.km, w.digest, w.signer.get(), kind == SpendKind::OwnerSweep, [&] {
+    SigningReservation reservation;
+    reservation.request = request;
+    reservation.on_reserved = [&] {
       for (const auto& input : tx.inputs)
         w.used_coins.insert(input.coin.commitment);
       if (kind == SpendKind::Payment)
         record_paid_outputs(w, {tx.outputs.at(0)});
       persist_used(w);
-    });
+    };
+    st = sign_tx(tx, *w.km, w.digest, w.signer.get(), kind == SpendKind::OwnerSweep, reservation);
   } catch (const DisasterLeafReserved& e) {
     if (kind == SpendKind::OwnerSweep)
       throw JSONRPCError(RPC_WALLET_ERROR, e.what());

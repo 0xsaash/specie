@@ -30,6 +30,12 @@ struct SignedTx {
 // Computes the consensus digest dig(tx) of a transaction.
 using TxDigester = std::function<Hash(const Tx&)>;
 
+struct SigningReservation {
+  std::optional<PaymentRequest> request;
+  // Runs after all input reservations commit and before the first signature.
+  std::function<void()> on_reserved;
+};
+
 // Signs each input over dig(tx) through the bind-once signer; throws on unknown owner or null signer.
 SignedTx sign_tx(const Tx& tx,
                  KeyManager& km,
@@ -38,8 +44,7 @@ SignedTx sign_tx(const Tx& tx,
                  // allow_reserve is true only for a sweep, which may consume the tree's reserve leaves;
                  // ordinary sends are refused there to avoid exhausting the address.
                  bool allow_reserve = false,
-                 // Runs after all input reservations commit and before the first signature.
-                 const std::function<void()>& on_reserved = {});
+                 const SigningReservation& reservation = {});
 
 }
 

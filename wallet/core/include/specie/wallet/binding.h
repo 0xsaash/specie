@@ -59,12 +59,19 @@ struct ReplayBlob {
   bool operator==(const ReplayBlob& o) const;
 };
 
+struct PaymentRequest {
+  std::array<uint8_t, 32> id{};
+  std::array<uint8_t, 32> terms{};
+  bool operator==(const PaymentRequest&) const = default;
+};
+
 // One bound path record: the signed digest and the replay blob that reproduces its transaction.
 struct Binding {
   Msg dig{};
   ReplayBlob replay;
   // Wire indices in input order. Direct bindings without a built transaction have no placement record.
   std::vector<uint32_t> input_slots{};
+  std::optional<PaymentRequest> request{};
 };
 
 // Thrown when a path is already bound to a different digest; carries the prior digest.
@@ -99,6 +106,7 @@ SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::fu
 
 class KeyManager;
 struct SignedTx;
+struct SigningReservation;
 
 // Signer that binds each path to one digest durably before emitting its signature.
 class BindOnceSigner {
@@ -152,6 +160,9 @@ public:
   // A zero expiry stays reserved. Positive expiries through settled_expiry are released.
   bool has_input_reservation(const Hash& commitment, uint64_t settled_expiry) const;
 
+  // Looks up a committed payment request, refusing conflicting or uncertain local records.
+  std::optional<Binding> find_request(const std::array<uint8_t, 32>& id) const;
+
   // Returns a snapshot copy of the binding map, taken under the lock.
   std::map<Path, Binding> bindings() const;
   size_t size() const {
@@ -166,7 +177,7 @@ private:
                           const std::function<Msg(const Tx&)>&,
                           BindOnceSigner*,
                           bool,
-                          const std::function<void()>&);
+                          const SigningReservation&);
   // Select one leaf per address under one lock and freshness decision, returning signatures in input order.
   // Reserve leaves require a sweep to outputs owned by the supplied change address.
   std::vector<std::vector<uint8_t>> bind_inputs(const std::vector<std::pair<uint32_t, uint32_t>>& addresses,

@@ -201,6 +201,8 @@ bool ReplayBlob::operator==(const ReplayBlob& o) const {
   return true;
 }
 
+static constexpr uint8_t HAS_PAYMENT_REQUEST = 0x80;
+
 void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
   const auto& slots = binding.input_slots;
   if (!slots.empty() && (slots.size() != binding.replay.inputs.size() || slots.size() > MAX_INPUTS))
@@ -209,9 +211,13 @@ void append_binding_record(std::vector<uint8_t>& out, const Binding& binding) {
   const auto encoded = binding.replay.serialize();
   put_u32(out, uint32_t(encoded.size()));
   out.insert(out.end(), encoded.begin(), encoded.end());
-  out.push_back(uint8_t(slots.size()));
+  out.push_back(uint8_t(slots.size()) | (binding.request ? HAS_PAYMENT_REQUEST : 0));
   for (const auto slot : slots)
     put_u32(out, slot);
+  if (binding.request) {
+    out.insert(out.end(), binding.request->id.begin(), binding.request->id.end());
+    out.insert(out.end(), binding.request->terms.begin(), binding.request->terms.end());
+  }
 }
 
 std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t* end) {
@@ -229,13 +235,24 @@ std::optional<Binding> read_binding_record(const uint8_t*& cursor, const uint8_t
   if (!replay)
     return std::nullopt;
   p += size;
-  const auto count = *p++;
+  const auto tag = *p++;
+  const size_t count = tag & ~HAS_PAYMENT_REQUEST;
   if (count > MAX_INPUTS || (count && count != replay->inputs.size()) || size_t(end - p) < size_t(count) * 4)
     return std::nullopt;
   binding.replay = std::move(*replay);
   for (size_t i = 0; i < count; ++i) {
     binding.input_slots.push_back(get_u32(p));
     p += 4;
+  }
+  if (tag & HAS_PAYMENT_REQUEST) {
+    PaymentRequest request;
+    if (size_t(end - p) < request.id.size() + request.terms.size())
+      return std::nullopt;
+    std::copy_n(p, request.id.size(), request.id.begin());
+    p += request.id.size();
+    std::copy_n(p, request.terms.size(), request.terms.begin());
+    p += request.terms.size();
+    binding.request = request;
   }
   cursor = p;
   return binding;

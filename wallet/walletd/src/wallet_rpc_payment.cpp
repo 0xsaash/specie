@@ -14,6 +14,7 @@
 #include "wallet_log.hpp"
 #include "wallet_payment_plan.hpp"
 #include "wallet_spend.hpp"
+#include "wallet_request.hpp"
 #include "specie/wallet/fee_model.h"
 #include "specie/wallet/specie_wallet.h"
 #include "specie/wallet/abi.h"
@@ -207,7 +208,11 @@ RPCMethod send() {
        {"salt",
         RPCArg::Type::STR_HEX,
         RPCArg::Optional::OMITTED,
-        "the invoice's salt, exactly as passed to buildtx (the pin covers it)"}},
+        "the invoice's salt, exactly as passed to buildtx (the pin covers it)"},
+       {"payment_id",
+        RPCArg::Type::STR,
+        RPCArg::Optional::OMITTED,
+        "caller-supplied ID (1 to 128 bytes) for a single signer. Retry the same arguments to retrieve its txid."}},
       RPCResult{RPCResult::Type::OBJ,
                 "",
                 "",
@@ -217,7 +222,8 @@ RPCMethod send() {
                     {RPCResult::Type::NUM, "fee_units", ""},
                     {RPCResult::Type::NUM, "inputs", ""},
                     {RPCResult::Type::NUM, "outputs", ""},
-                    {RPCResult::Type::NUM, "signatures", ""},
+                    {RPCResult::Type::STR, "payment_id", true, "caller ID for an identified payment"},
+                    {RPCResult::Type::NUM, "signatures", true, "signatures produced on the initial send"},
                     {RPCResult::Type::STR, "status", ""},
                 }},
       RPCExamples{HelpExampleCli("send", "\"rspc1...\" 1000000")},
@@ -231,8 +237,21 @@ RPCMethod send() {
         const int64_t amount = req.params[1].getInt<int64_t>();
         if (amount < FLOOR_UNITS)
           throw JSONRPCError(RPC_INVALID_PARAMETER, "amount below FLOOR");
+        const auto request = payment_request(req.params, *owner);
+        if (request) {
+          if (auto existing = recorded_payment(w, *request, req.params[7].get_str()))
+            return *existing;
+        }
         refresh_signing_replicas(w);
         const uint64_t tip = sync_logged(w);
+        if (request) {
+          if (auto existing = recorded_payment(w, *request, req.params[7].get_str()))
+            return *existing;
+          if (!single_device_topology(w, tip))
+            throw JSONRPCError(
+                RPC_WALLET_ERROR,
+                "PAYMENT_ID_REQUIRES_SINGLE_SIGNER: this wallet has shared signing ranges or is settling after restore");
+        }
         OwnerRoot change_at_build{};
         const auto inv = parse_invoice_salt(req.params.size() > 6 ? req.params[6] : NullUniValue,
                                             *owner,
@@ -251,7 +270,7 @@ RPCMethod send() {
                 "so the transaction the daemon would sign no longer matches the preview (different inputs, "
                 "change, or signing leaf). Nothing was signed — review the payment again.");
         }
-        const auto spend = PreparedSpend::sign(w, tx, SpendKind::Payment, tip, armed_recovery_risk(req, 4));
+        const auto spend = PreparedSpend::sign(w, tx, SpendKind::Payment, tip, armed_recovery_risk(req, 4), request);
         w.last_built_tx = tx;
         std::string status = "signed (no serializer wired)";
         try {
@@ -283,6 +302,8 @@ RPCMethod send() {
                  std::to_string(tx.outputs.size()) + " fee=" + std::to_string(tx.fee) + "u [" + status + "]");
         UniValue r(UniValue::VOBJ);
         r.pushKV("txid", HexStr(spend.txid()));
+        if (request)
+          r.pushKV("payment_id", req.params[7].get_str());
         if (inv)
           r.pushKV("invoice_commitment", HexStr(inv->commitment));
         r.pushKV("fee_units", int64_t(tx.fee));

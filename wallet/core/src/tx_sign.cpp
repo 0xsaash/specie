@@ -19,7 +19,7 @@ SignedTx sign_tx(const Tx& tx,
                  const TxDigester& digest,
                  BindOnceSigner* signer,
                  bool allow_reserve,
-                 const std::function<void()>& on_reserved) {
+                 const SigningReservation& reservation) {
   for (const auto& out : tx.outputs)
     if (!canonical_word(out.owner) || !canonical_word(out.salt))
       throw std::invalid_argument("sign_tx: noncanonical output owner or salt");
@@ -33,6 +33,7 @@ SignedTx sign_tx(const Tx& tx,
     throw std::runtime_error("sign_tx requires a BindOnceSigner");
   Binding binding;
   binding.dig = dig;
+  binding.request = reservation.request;
   auto& rb = binding.replay;
   rb.version = uint8_t(tx.version);
   rb.network_id = tx.network_id;
@@ -62,7 +63,7 @@ SignedTx sign_tx(const Tx& tx,
       throw AddressSweepOnly();
     sweep_change_index = target->second;
   }
-  st.sigs = signer->bind_inputs(addresses, binding, sweep_change_index, on_reserved);
+  st.sigs = signer->bind_inputs(addresses, binding, sweep_change_index, reservation.on_reserved);
   return st;
 }
 

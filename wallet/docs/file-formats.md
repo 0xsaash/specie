@@ -17,11 +17,13 @@ current implementation, not a cross-wallet interchange format.
 | Vault sealed container | `SPCVAUL2` | A 24-byte random nonce and 16-byte scope tag followed by XChaCha20-Poly1305 ciphertext. The entire header is associated data. |
 
 Both the local journal and writer snapshots store original input placement alongside each
-portable replay blob. One byte gives the number of ledger slots, followed by their
+portable replay blob. The low seven bits of the placement byte give the number of ledger slots, followed by their
 little-endian 32-bit indices in transaction input order. A nonzero count must match
 the number of replay inputs. Zero indicates that placement was unavailable when
 the binding was made. Reconstructing a payment with indistinguishable coins needs
-the original placement, even when those coins share the same commitment.
+the original placement, even when those coins share the same commitment. When the high bit is set,
+two 32-byte SHA-256 digests follow the slots. They identify the caller's payment ID
+and authorized send parameters. These fields commit with the input reservations.
 
 The first three files carry a 32-byte seed fingerprint as well as a keyed
 MAC. `keys/highwater` uses the keyed MAC without a separate fingerprint. The

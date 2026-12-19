@@ -56,7 +56,7 @@ bool same_content(const VaultContent& x, const VaultContent& y) {
   for (const auto& [p, b] : x.bindings) {
     auto it = y.bindings.find(p);
     if (it == y.bindings.end() || it->second.dig != b.dig || !(it->second.replay == b.replay) ||
-        it->second.input_slots != b.input_slots)
+        it->second.input_slots != b.input_slots || it->second.request != b.request)
       return false;
   }
   for (size_t i = 0; i < x.pending_allocs.size(); i++)
@@ -106,6 +106,10 @@ int main() {
     c.bindings[Path{0, 0}] = Binding{mkdig(0x01), mkreplay(100)};
     c.bindings.at(Path{0, 0}).input_slots.assign(c.bindings.at(Path{0, 0}).replay.inputs.size(), 17);
     c.bindings[Path{1, 3}] = Binding{mkdig(0x02), mkreplay(200)};
+    PaymentRequest request;
+    request.id[0] = 9;
+    request.terms[0] = 41;
+    c.bindings.at(Path{0, 0}).request = request;
     c.pending_allocs = {Path{0, 5}, Path{1, 4}};
 
     auto blob = Vault::seal(vkey, test_scope, c);

@@ -4,6 +4,7 @@
 #include "bbox_harness.hpp"
 #include "wallet_scan.hpp"
 #include "wallet_spend.hpp"
+#include <future>
 #include "specie/wallet/specie_wallet.h"
 
 using namespace specie::walletd;
@@ -102,6 +103,87 @@ static void check_restart(const sfs::path& dir, FundingChain& chain, Rpc& rpc) {
         "the original payment still replays without allocating a leaf: " + err);
 }
 
+static UniValue identified_payment(const std::string& id, int64_t amount = 1'000'000) {
+  OwnerRoot recipient{};
+  recipient[0] = 0x99;
+  UniValue params(UniValue::VARR);
+  params.push_back(encode_address(Network::Regtest, recipient));
+  params.push_back(amount);
+  while (params.size() < 7)
+    params.push_back(NullUniValue);
+  params.push_back(id);
+  return params;
+}
+
+static void check_payment_requests(const sfs::path& dir, Rpc& rpc) {
+  FundingChain chain;
+  Device original;
+  std::array<uint8_t, 64> seed{};
+  seed.fill(0x5A);
+  original.setup("original", dir, seed, chain, rpc, "primary");
+  Check(original.unlock(), "open the wallet before two requests");
+  if (!original.ctx.signer)
+    return;
+  fund(original, chain);
+  auto submit = [&]() {
+    std::string error;
+    const auto reply = rpc.call(original.ctx, "send", identified_payment("invoice-42"), error);
+    return std::pair{reply, error};
+  };
+  std::promise<void> start;
+  auto gate = start.get_future().share();
+  auto concurrent = std::async(std::launch::async, [&] {
+    gate.wait();
+    return submit();
+  });
+  start.set_value();
+  const auto [first, e1] = submit();
+  const auto [second, e2] = concurrent.get();
+  if (!e1.empty() || !e2.empty() || !first.isObject() || !second.isObject()) {
+    Check(false, "both ID requests completed: " + e1 + " " + e2);
+    return;
+  }
+  const auto txid = first["txid"].get_str();
+  Check(txid == second["txid"].get_str() && first["payment_id"].get_str() == "invoice-42" &&
+            second["payment_id"].get_str() == "invoice-42" && chain.broadcasts == 1 && original.ctx.signer->size() == 1,
+        "concurrent identical requests produce one payment and one broadcast");
+  original.restart();
+  if (!original.ctx.signer)
+    return;
+  const auto [retry, e3] = submit();
+  Check(e3.empty() && retry["status"].get_str() == "recorded" && retry["txid"].get_str() == txid &&
+            chain.broadcasts == 1,
+        "an identical retry after restart retrieves the stored payment");
+  std::string err;
+  (void)rpc.call(original.ctx, "send", identified_payment("invoice-42", 1'000'001), err);
+  Check(err.find("PAYMENT_ID_CONFLICT") != std::string::npos && original.ctx.signer->size() == 1 &&
+            chain.broadcasts == 1,
+        "an existing ID cannot authorize a different amount");
+  for (size_t arg = 2; arg <= 6; ++arg) {
+    auto params = identified_payment("invoice-42");
+    UniValue changed(UniValue::VARR);
+    for (size_t i = 0; i < params.size(); ++i) {
+      if (i != arg)
+        changed.push_back(params[i]);
+      else if (arg == 2) {
+        UniValue coins(UniValue::VARR);
+        coins.push_back(std::string(96, '0'));
+        changed.push_back(coins);
+      } else if (arg == 3)
+        changed.push_back(int64_t(1500));
+      else if (arg == 4)
+        changed.push_back(true);
+      else
+        changed.push_back(std::string(96, '0'));
+    }
+    (void)rpc.call(original.ctx, "send", changed, err);
+    Check(err.find("PAYMENT_ID_CONFLICT") != std::string::npos && chain.broadcasts == 1,
+          "changing send parameter " + std::to_string(arg) + " is refused");
+  }
+  (void)rpc.call(original.ctx, "send", identified_payment(""), err);
+  Check(err.find("PAYMENT_ID_INVALID") != std::string::npos, "empty payment IDs are refused");
+}
+
 // The node accepted the first submission, but the client never received its reply.
 struct LostReplyChain : FundingChain {
   std::vector<std::vector<uint8_t>> submissions;
@@ -126,8 +208,8 @@ static void check_lost_reply(const sfs::path& dir, Rpc& rpc) {
     return;
   fund(original, chain);
   std::string err;
-  Check(!original.pay(err) && err.find("connection closed before reply") != std::string::npos &&
-            chain.submissions.size() == 1,
+  (void)rpc.call(original.ctx, "send", identified_payment("lost-node-ack"), err);
+  Check(err.find("connection closed before reply") != std::string::npos && chain.submissions.size() == 1,
         "the node received the payment before the reply was lost");
   original.lock();
 
@@ -143,6 +225,10 @@ static void check_lost_reply(const sfs::path& dir, Rpc& rpc) {
     return;
   }
   const auto txid = pending[0]["txid"].get_str();
+  const auto retry = rpc.call(w, "send", identified_payment("lost-node-ack"), err);
+  Check(err.empty() && retry.isObject() && retry["txid"].get_str() == txid && retry["status"].get_str() == "recorded" &&
+            chain.submissions.size() == 1,
+        "an identified retry after a lost reply returns the original payment without a second submission");
   const auto balance = rpc.call(w, "getbalance", UniValue(UniValue::VARR), err);
   Check(err.empty() && balance.isObject() && balance["available_units"].getInt<int64_t>() == 0,
         "the reserved input stays out of the available balance");
@@ -163,6 +249,7 @@ int main() {
   Rpc rpc;
   check_restart(dir / "reservation", chain, rpc);
   check_lost_reply(dir / "reply", rpc);
+  check_payment_requests(dir / "requests", rpc);
   sfs::remove_all(dir);
   return g_fail ? 1 : 0;
 }
