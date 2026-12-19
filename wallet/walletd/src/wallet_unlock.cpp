@@ -30,6 +30,12 @@
 namespace specie::walletd {
 using namespace specie::wallet;
 
+bool installation_refuses_unlock(std::string_view error) {
+  return error.starts_with("SEED_NETWORK_MISMATCH:") || error.starts_with("DEVICE_ENROLMENT_REQUIRED:") ||
+         error.starts_with("SIGNER_BUSY:") || error.starts_with("SOLE_DEVICE_CONFLICT:") ||
+         error.starts_with("HANDOFF_SOURCE_RETIRED:") || error.starts_with("HANDOFF_AWAITING_ACTIVATION:");
+}
+
 std::optional<specie::wallet::Bip39Seed> seed_from_blob(const std::vector<uint8_t>& b, std::string* out_mnemonic) {
   using namespace specie::wallet;
   Bip39Seed seed{};
@@ -177,9 +183,7 @@ bool unlock_seed_wallet(WalletContext& w, Bip39Seed& seed, std::string& err, Dev
     wallet_lock(w);
     w.used_coins.clear();
     err = e.what();
-    if (!err.starts_with("SEED_NETWORK_MISMATCH:") && !err.starts_with("DEVICE_ENROLMENT_REQUIRED:") &&
-        !err.starts_with("SIGNER_BUSY:") && !err.starts_with("SOLE_DEVICE_CONFLICT:") &&
-        !err.starts_with("HANDOFF_SOURCE_RETIRED:") && !err.starts_with("HANDOFF_AWAITING_ACTIVATION:"))
+    if (!installation_refuses_unlock(err))
       err = "locked: a safety-critical state file failed its integrity check — " + err;
     return false;
   }

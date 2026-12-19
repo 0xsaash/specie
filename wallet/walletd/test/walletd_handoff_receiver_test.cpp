@@ -6,6 +6,7 @@
 #include "installation.hpp"
 #include "installation_record.hpp"
 #include "wallet_enrollment.hpp"
+#include "wallet_unlock.hpp"
 #include "specie/wallet/wallet_mac.h"
 #include "handoff_request.hpp"
 #include "specie/wallet/bip39.h"
@@ -73,6 +74,26 @@ static void check_receiver(const sfs::path& base, Rpc& rpc) {
   Check(!wallet_unlock(restarted.ctx, PASS, error) && error.starts_with("HANDOFF_AWAITING_ACTIVATION") &&
             !restarted.ctx.signer,
         "ordinary unlock refuses a prepared receiver");
+  auto unlock_error = [&](const std::string& passphrase) {
+    JSONRPCRequest req;
+    req.strMethod = "walletunlock";
+    req.context = std::any(&restarted.ctx);
+    req.params = UniValue(UniValue::VARR);
+    req.params.push_back(passphrase);
+    try {
+      (void)rpc.table.execute(req);
+    } catch (const UniValue& e) {
+      return e["code"].getInt<int>();
+    }
+    return 0;
+  };
+  for (int attempt = 0; attempt < 3; ++attempt)
+    Check(unlock_error(PASS) == RPC_WALLET_ERROR && restarted.ctx.unlock_fails == 0,
+          "waiting for activation reports a wallet refusal without charging a passphrase attempt");
+  Check(unlock_error("wrong passphrase") == RPC_WALLET_PASSPHRASE_INCORRECT && restarted.ctx.unlock_fails == 1,
+        "an incorrect passphrase on the same receiver still counts");
+  Check(installation_refuses_unlock("SOLE_DEVICE_CONFLICT: recorded device grants require enrolment"),
+        "a sole-device conflict has the same unlock error policy");
   std::vector<uint8_t> original;
   Check(read_file(restarted.ctx.seed_path, original), "read the sealed receiver before retry");
   Check(!restore_from_mnemonic(restarted.ctx, phrase, PASS, error, false, true) &&
