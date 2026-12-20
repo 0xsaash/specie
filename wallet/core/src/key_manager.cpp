@@ -11,6 +11,7 @@
 #include "specie/wallet/key_manager.h"
 #include "specie/wallet/xmss_tree.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
