@@ -74,6 +74,20 @@ int main() {
     Check(rgk.has_value() && rgk->net == Network::Regtest, "network byte 2 stays valid (Regtest)");
   }
 
+  {
+    auto branches = m;
+    auto change = m.roots.front();
+    change.change = 1;
+    branches.roots.push_back(change);
+    const auto both = deserialize_manifest(serialize_manifest(branches));
+    Check(both && both->roots.back().change == 1, "receive and change at the same index survive");
+    branches.roots.push_back(change);
+    Check(!deserialize_manifest(serialize_manifest(branches)), "duplicate branch and index refused");
+    branches.roots.pop_back();
+    branches.roots.back().change = 2;
+    Check(!deserialize_manifest(serialize_manifest(branches)), "unknown address branch refused");
+  }
+
   KeychainManifest e;
   const auto eb = serialize_manifest(e);
   const auto ebk = deserialize_manifest(eb);

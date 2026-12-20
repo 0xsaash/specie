@@ -48,6 +48,7 @@ static OwnerRoot mkowner(uint8_t b) {
 }
 static Coin mkcoin(uint64_t amount, uint8_t id, const OwnerRoot& owner) {
   Coin c;
+  c.slot = id;
   c.amount = amount;
   c.owner = owner;
   c.salt[0] = id;
@@ -75,6 +76,24 @@ int main() {
   specie::walletd::stamp_signing_domain(tx, Network::Regtest, 0);
   Check(tx.network_id == 3 && tx.fork_id == 0, "regtest tip 0 stamps (network 3, fork 0 — the launch schedule entry)");
 
+  auto missing = tx;
+  missing.inputs.front().coin.slot.reset();
+  for (bool serialize : {false, true}) {
+    bool refused = false;
+    try {
+      if (serialize) {
+        SignedTx unsigned_tx{missing, {}, {}};
+        unsigned_tx.sigs.resize(missing.inputs.size());
+        specie::walletd::node_serialize(unsigned_tx);
+      } else {
+        specie::walletd::node_digest(missing);
+      }
+    } catch (const std::invalid_argument& e) {
+      refused = std::string_view(e.what()).starts_with("INPUT_SLOT_REQUIRED");
+    }
+    Check(refused, "unknown placement cannot be digested or serialized as slot zero");
+  }
+  tx.inputs.front().coin.slot = 0;
   SignedTx st;
   st.tx = tx;
   st.sigs.resize(tx.inputs.size());

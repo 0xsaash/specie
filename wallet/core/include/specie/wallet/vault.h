@@ -57,11 +57,14 @@ using VaultSequences = std::map<std::string, uint64_t>;
 // Plaintext vault replica: bindings, pending allocations and leaf-range claims.
 struct VaultContent {
   std::map<Path, Binding> bindings;
+  // Pending address discovery only. Its leaf field must be zero.
   std::vector<Path> pending_allocs;
   // Safety-critical: ranges record authority (which leaves a device may take), bindings record fact;
   // losing or corrupting a range can cause leaf reuse.
   std::vector<RangeRecord> ranges;
   std::optional<VaultWriter> writer;
+  RecoveryLeafMap recovery_leaves;
+  SigningFreezes freezes;
 };
 
 // Overlapping leaf ranges on one branch; reuse may already have occurred, so signing must freeze.
@@ -76,13 +79,6 @@ struct UnhandledRangeConflict : std::runtime_error {
   UnhandledRangeConflict()
       : std::runtime_error("vault merge found overlapping leaf ranges but the caller "
                            "provided no sink — refusing to merge silently (spec vault)") {}
-};
-
-// Same path bound to two different digests across replicas: a double-sign that discloses the key.
-struct MergeConflict {
-  Path path;
-  Msg local;
-  Msg incoming;
 };
 
 class Vault {

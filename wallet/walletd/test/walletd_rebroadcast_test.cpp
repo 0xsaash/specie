@@ -163,6 +163,7 @@ int main() {
     st.tx.fee = tag + 10;
     st.tx.expiry_height = 100;
     Coin input;
+    input.slot = 0;
     input.amount = 100'000;
     input.owner = tree.root();
     st.tx.inputs.push_back({input});

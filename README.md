@@ -84,6 +84,9 @@ soundness, security and monetary policy.
 | [Design trade-offs](docs/design-tradeoffs.md) | Summary of key architectural, monetary, custody and cryptographic trade-offs |
 | [Consensus specification](docs/spec/specie-data-structures-spec.pdf) | Normative data structures and rules: state tree, transactions, blocks, bridge, proof objects, launch parameters |
 | [Wallet specification](docs/spec/specie-wallet-spec.pdf) | Key derivation, addresses, the one-time-key discipline, transaction construction and recovery |
+| [Wallet operator guide](wallet/docs/operator-guide.md) | Day-to-day wallet custody, backups, delegated agent spending limits, handoffs and recovery |
+| [Wallet restore & trust model](wallet/docs/restore-trust-model.md) | Backup guarantees, idempotent payments, agent credentials, planned handoff and disaster recovery |
+| [Agent operations](docs/agent-operations.md) | Least-privilege agent access across `specie-walletd`, `specied` and `specie-miner` |
 | [Block validity in Lean](docs/papers/specie-block-validity.pdf) | Soundness and completeness of the block circuit against the formal ledger |
 | [Soundness analysis](docs/papers/specie-soundness-analysis.pdf) | Concrete soundness of the recursive proof system against classical and quantum adversaries |
 | [Security of the reserve ledger](docs/papers/specie-security.pdf) | Trust assumptions, custody, proof soundness, bridge isolation and anchoring |
@@ -265,10 +268,17 @@ Write the recovery phrase down when it is shown. It recovers the addresses. Back
 vault as well to preserve the record of prior signatures. The daemon stores the encrypted seed in
 `<datadir>/seed.enc`. The optional argument selects a 12- or 24-word phrase and defaults to 24.
 Restarting the daemon locks the wallet. Unlock it again with `specie-wallet-cli walletunlock`.
-To move a wallet, follow the [device and vault recovery procedure](wallet/docs/restore-trust-model.md).
-`specie-wallet-cli help`
-and `specie-wallet-cli help <method>` list the daemon's RPC methods. The desktop wallet uses the
-same create/unlock/restore flow on first run.
+To move an active wallet to another machine, use the planned handoff workflow (`stagehandoff`,
+`retirehandoff`, `activatehandoff`); use `specie-wallet-cli importmnemonic` for phrase restore or
+preparing a handoff receiver. See [Wallet restore and node trust](wallet/docs/restore-trust-model.md).
+`specie-wallet-cli help` and `specie-wallet-cli help <method>` list the daemon's RPC methods. The
+desktop wallet uses the same create/unlock/handoff/restore flows.
+
+For automated clients or AI agents, start `specie-walletd` with `--observer-cookie` for read-only
+access or `--delegated-payments=<per_payment>,<per_window>,<window_seconds>` for a fee-inclusive
+spending allowance, and keep the operator cookie and recovery phrase out of agent access. See
+[docs/agent-operations.md](docs/agent-operations.md) and
+[wallet/docs/operator-guide.md](wallet/docs/operator-guide.md).
 
 ## Formal verification
 

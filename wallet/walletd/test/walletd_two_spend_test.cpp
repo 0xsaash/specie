@@ -204,7 +204,7 @@ int main() {
     b.height = height;
     WTx t;
     t.coinbase = false;
-    t.outputs = {{50'000'000, R, mksalt(salt_tag)}};
+    t.outputs = {{50'000'000, R, mksalt(salt_tag), salt_tag}};
     b.txs = {t};
     tracker.process_block(b);
   };
@@ -250,6 +250,17 @@ int main() {
         "buildtx with an omitted fee auto-sizes and previews (control)");
   Check(Has(call("buildtx", R"([")" + to + R"(",-1])").body, "out of range"),
         "buildtx with a NEGATIVE amount is REFUSED (was: uint64 wrap past the FLOOR guard)");
+
+  const auto before_bad_fee = ctx.signer->next_leaf_for(0, 0);
+  for (const std::string method : {"buildtx", "send"}) {
+    for (const std::string value : {"-1", "-1.0", "-1e1", "9223372036854775808"}) {
+      const auto reply = call(method, R"([")" + to + R"(",1000000,null,)" + value + "]").body;
+      Check(Has(reply, "\"code\":-8") && Has(reply, "whole units"), "invalid fee returns RPC_INVALID_PARAMETER");
+    }
+  }
+  Check(ctx.signer->size() == 0 && ctx.signer->next_leaf_for(0, 0) == before_bad_fee && ctx.used_coins.empty() &&
+            chain.n_ == 0,
+        "an invalid payment fee leaves signing state and funds available");
 
   const std::string mid_fee = R"([")" + to + R"(",1000000,null,10000])";
   Check(!Has(call("buildtx", mid_fee).body, "TIGHT_CEILING"),

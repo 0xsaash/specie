@@ -6,6 +6,7 @@
 // as empty, so a truncated, corrupt or unreadable file cannot erase the floor and allow leaf reuse.
 
 #include "specie/wallet/highwater.h"
+#include "specie/wallet/leaf_cursor.h"
 
 #include <cstring>
 #include <stdexcept>
@@ -17,6 +18,10 @@
 namespace specie::wallet {
 
 namespace {
+
+bool valid_floor(uint32_t branch, uint64_t cursor) {
+  return branch <= 1 && cursor <= LEAF_CAPACITY;
+}
 
 constexpr char MAGIC[8] = {'S', 'P', 'C', 'H', 'W', 'T', 'R', '1'};
 
@@ -53,8 +58,12 @@ std::vector<uint8_t> highwater_serialize(const HighWater& h, const std::function
   put_u64(v, h.birthday);
   put_u64(v, h.last_scanned_height);
   v.insert(v.end(), h.last_scanned_hash.begin(), h.last_scanned_hash.end());
+  if (h.hw.size() > UINT32_MAX)
+    throw std::invalid_argument("too many wallet signing floors");
   put_u32(v, uint32_t(h.hw.size()));
   for (const auto& [key, leaf] : h.hw) {
+    if (!valid_floor(key.first, leaf))
+      throw std::invalid_argument("invalid address or cursor in wallet signing floors");
     put_u32(v, key.first);
     put_u32(v, key.second);
     put_u64(v, leaf);
@@ -96,7 +105,8 @@ std::optional<HighWater> highwater_deserialize(const std::vector<uint8_t>& b,
     p += 4;
     const uint64_t leaf = get_u64(&body[p]);
     p += 8;
-    h.hw[{change, index}] = leaf;
+    if (!valid_floor(change, leaf) || !h.hw.emplace(std::make_pair(change, index), leaf).second)
+      return std::nullopt;
   }
   if (p != signed_len)
     return std::nullopt;

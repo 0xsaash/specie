@@ -17,11 +17,22 @@
 namespace specie::wallet {
 
 namespace {
+uint64_t payment_fee(const BuildRequest& req) {
+  const uint64_t fee = req.fee == 0 ? uint64_t(F_FEE_UNITS) : req.fee;
+  if (fee < uint64_t(F_FEE_UNITS))
+    throw BuildError("fee below F_FEE floor");
+  if (fee > uint64_t(A_MAX))
+    throw BuildError("fee exceeds A_max");
+  if (req.amount < uint64_t(FLOOR_UNITS))
+    throw BuildError("amount below FLOOR");
+  if (req.amount > uint64_t(A_MAX))
+    throw BuildError("recipient amount exceeds A_max");
+  return fee;
+}
+
 void check_capacity_2out(uint64_t sum, uint64_t amount, uint64_t fee) {
   if (fee > uint64_t(A_MAX))
     throw BuildError("fee_max exceeds A_max");
-  if (amount > uint64_t(A_MAX))
-    throw BuildError("recipient amount exceeds A_max");
   if (sum - amount > uint64_t(A_MAX))
     throw BuildError("self-change can exceed A_max at low fee — split the payment across outputs");
   if (sum > uint64_t(2) * uint64_t(A_MAX) + fee)
@@ -30,11 +41,7 @@ void check_capacity_2out(uint64_t sum, uint64_t amount, uint64_t fee) {
 }
 
 Tx TxBuilder::build(const std::vector<Coin>& spendable, const BuildRequest& req) {
-  uint64_t fee = req.fee == 0 ? uint64_t(F_FEE_UNITS) : req.fee;
-  if (fee < uint64_t(F_FEE_UNITS))
-    throw BuildError("fee below F_FEE floor");
-  if (req.amount < uint64_t(FLOOR_UNITS))
-    throw BuildError("amount below FLOOR");
+  const uint64_t fee = payment_fee(req);
 
   const uint64_t target = req.amount + fee;
   // The node recomputes the last output, so the recipient must not be last: always fund a
@@ -112,11 +119,7 @@ Tx TxBuilder::build_autosized(const std::vector<Coin>& spendable, const BuildReq
 }
 
 Tx TxBuilder::build_from(const std::vector<Coin>& selected, const BuildRequest& req) {
-  uint64_t fee = req.fee == 0 ? uint64_t(F_FEE_UNITS) : req.fee;
-  if (fee < uint64_t(F_FEE_UNITS))
-    throw BuildError("fee below F_FEE floor");
-  if (req.amount < uint64_t(FLOOR_UNITS))
-    throw BuildError("amount below FLOOR");
+  const uint64_t fee = payment_fee(req);
   if (selected.empty())
     throw BuildError("no coins selected");
   if (selected.size() > size_t(MAX_INPUTS))

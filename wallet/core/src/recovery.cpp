@@ -88,15 +88,19 @@ RecoveryResult recover(const Bip39Seed& seed,
                        const std::vector<uint32_t>& accounts,
                        const RecoveryChainView& chain,
                        uint32_t coinbase_maturity,
-                       int gap_limit) {
+                       int gap_limit,
+                       const OwnerRoot* excluded_destination) {
   RecoveryResult r;
   const uint64_t tip = chain.tip_height();
 
   for (uint32_t account : accounts) {
     for (uint32_t change = 0; change <= 1; change++) {
       int gap = 0;
-      for (uint32_t index = 0; gap < gap_limit; index++) {
+      for (uint32_t index = 0; gap < gap_limit || (excluded_destination && index < RECOVERY_DESTINATION_PROBE);
+           index++) {
         OwnerRoot owner = derive_owner(seed, account, change, index);
+        if (excluded_destination && owner == *excluded_destination)
+          throw RecoveryDestinationOwned({account, change, index});
         auto outs = chain.received_by(owner);
         bool touched = !outs.empty() || chain.ever_signed(owner);
         if (const auto hi = chain.highest_leaf_used(owner)) {
@@ -113,10 +117,17 @@ RecoveryResult recover(const Bip39Seed& seed,
         }
 
         gap = 0;
+        r.touched_roots.emplace(FenceKey{account, change, index}, owner);
         auto key = std::make_pair(account, change);
         auto it = r.highest_index.find(key);
         if (it == r.highest_index.end() || index > it->second)
           r.highest_index[key] = index;
+
+        for (const auto leaf : chain.recovery_leaves(owner)) {
+          if (leaf < DISASTER_LEAF_BEGIN || leaf >= LEAF_CAPACITY)
+            throw std::runtime_error("invalid disaster-recovery leaf from recovery scan");
+          r.observed_recovery_leaves[{account, change, index}].set(leaf - DISASTER_LEAF_BEGIN);
+        }
 
         if (chain.spent_without_leaf_index(owner))
           r.unfenced_spent.push_back({account, change, index});

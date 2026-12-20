@@ -134,6 +134,7 @@ int main(int argc, char** argv) {
   OwnerRoot recipient{};
   recipient[0] = 0x99;
   Coin coin;
+  coin.slot = cli.get_block(1 + REGTEST_MATURITY).matured_slots.at(0);
   coin.commitment = C;
   coin.amount = coin_amt;
   coin.owner = mine;

@@ -6,15 +6,24 @@
 #define BITCOIN_HTTPRPC_H
 
 #include <any>
+#include <span>
+#include <string>
 
 class JSONRPCRequest;
 class UniValue;
 enum HTTPStatusCode : int;
 
+// SPECIE: extra per-server RPC users and method whitelists for delegated credentials.
+/** Additional verifier and method whitelist scoped to this server instance. */
+struct HTTPRPCUser {
+    std::string rpcauth;
+    std::string whitelist;
+};
+
 /** Start HTTP RPC subsystem.
  * Precondition; HTTP and RPC has been started.
  */
-bool StartHTTPRPC(const std::any& context);
+bool StartHTTPRPC(const std::any& context, std::span<const HTTPRPCUser> extra_users = {});
 /** Interrupt HTTP RPC subsystem.
  */
 void InterruptHTTPRPC();

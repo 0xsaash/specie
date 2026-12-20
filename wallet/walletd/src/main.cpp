@@ -11,8 +11,10 @@
 #include "node_tx.hpp"
 #include "real_chain_client.hpp"
 #include "seed_boot_policy.hpp"
+#include "wallet_boot_secrets.hpp"
 #include "wallet_log.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_recovery_review.hpp"
 #include "wallet_server.hpp"
 
 #include "specie/wallet/address.h"
@@ -33,7 +35,6 @@
 #include <cstdlib>
 #include <filesystem>
 
-#include <fcntl.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -69,26 +70,6 @@ const char* NetChain(specie::wallet::Network n) {
     return "regtest";
   }
 }
-bool ParseHexSeed(const std::string& h, specie::wallet::Bip39Seed& out) {
-  if (h.size() != 128)
-    return false;
-  auto nib = [](char c) -> int {
-    if (c >= '0' && c <= '9')
-      return c - '0';
-    if (c >= 'a' && c <= 'f')
-      return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-      return c - 'A' + 10;
-    return -1;
-  };
-  for (int i = 0; i < 64; i++) {
-    int hi = nib(h[2 * i]), lo = nib(h[2 * i + 1]);
-    if (hi < 0 || lo < 0)
-      return false;
-    out[i] = uint8_t((hi << 4) | lo);
-  }
-  return true;
-}
 void Log(const std::string& m) {
   wlog(specie::walletd::LogLevel::Info, "daemon", m);
 }
@@ -113,6 +94,8 @@ int main(int argc, char** argv) {
   int rpcport = 18645;
   bool debug = false;
   bool await_setup = false;
+  specie::walletd::WalletServerOptions opts;
+  bool recovery_console = false;
   int64_t idle_lock_s = 0;
   uint32_t account = 0;
   std::string passphrase;
@@ -121,31 +104,6 @@ int main(int argc, char** argv) {
   bool seed_from_cli = false;
   bool passphrase_from_cli = false;
   bool allow_insecure_seed = false;
-
-  auto read_pw_file = [](const std::string& path) -> std::string {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-      return {};
-    struct stat st{};
-    if (::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & (S_IRWXG | S_IRWXO))) {
-      ::close(fd);
-      return {};
-    }
-    std::string s;
-    char buf[1024];
-    ssize_t n;
-    while ((n = ::read(fd, buf, sizeof(buf))) > 0)
-      s.append(buf, size_t(n));
-    sodium_memzero(buf, sizeof(buf));
-    ::close(fd);
-    if (n < 0) {
-      sodium_memzero(s.data(), s.size());
-      return {};
-    }
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
-      s.pop_back();
-    return s;
-  };
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -156,6 +114,9 @@ int main(int argc, char** argv) {
           "  --chain=<main|test|regtest>   network (default regtest)\n"
           "  --datadir=<path>              walletd datadir (its .cookie lives here)\n"
           "  --rpcport=<n>                 walletd RPC listen port (default 18645)\n"
+          "  --observer-cookie             issue a separate wallet observation credential in <datadir>/.observer.cookie\n"
+          "  --delegated-payments=<payment>,<total>,<seconds>  issue .delegate.cookie with caps in base units\n"
+          "  --recovery-console            accept recovery reviews on this foreground terminal\n"
           "  --node-endpoint=<host:port>   specied RPC endpoint (default 127.0.0.1:29591)\n"
           "  --node-cookie=<path>          specied's .cookie (to reach the node)\n"
           "  --allow-insecure-node-rpc     permit plaintext RPC to a NON-loopback node (unsafe: the\n"
@@ -192,14 +153,24 @@ int main(int argc, char** argv) {
         Log("bad --rpcport (out of range 1-65535)");
         return 1;
       }
-    } else if (a.rfind("--node-endpoint=", 0) == 0)
+    } else if (a == "--observer-cookie")
+      opts.observer_cookie = true;
+    else if (a.starts_with("--delegated-payments=")) {
+      if (opts.delegated_limits ||
+          !(opts.delegated_limits = specie::walletd::parse_delegated_limits(val("--delegated-payments=")))) {
+        Log("bad --delegated-payments: supply positive payment units, window units and seconds once");
+        return 1;
+      }
+    } else if (a == "--recovery-console")
+      recovery_console = true;
+    else if (a.rfind("--node-endpoint=", 0) == 0)
       node_endpoint = val("--node-endpoint=");
     else if (a.rfind("--node-cookie=", 0) == 0)
       node_cookie = val("--node-cookie=");
     else if (a == "--allow-insecure-node-rpc")
       allow_insecure_node_rpc = true;
     else if (a.rfind("--seed-hex=", 0) == 0) {
-      if (!ParseHexSeed(val("--seed-hex="), seed)) {
+      if (!specie::walletd::parse_hex_seed(val("--seed-hex="), seed)) {
         Log("bad --seed-hex");
         return 1;
       }
@@ -214,7 +185,7 @@ int main(int argc, char** argv) {
       Log("WARNING: --passphrase is a SECRET on the command line — visible in `ps` and shell history. "
           "Prefer --passphrase-file=<path> (headless) instead.");
     } else if (a.rfind("--passphrase-file=", 0) == 0) {
-      passphrase = read_pw_file(val("--passphrase-file="));
+      passphrase = specie::walletd::read_passphrase_file(val("--passphrase-file="));
       if (passphrase.empty()) {
         Log("--passphrase-file must be a nonempty regular file owned and readable only by this user");
         return 1;
@@ -344,6 +315,14 @@ int main(int argc, char** argv) {
       (net == specie::wallet::Network::Regtest) ? 8 : specie::wallet::COINBASE_MATURITY_BLOCKS;
 
   specie::walletd::WalletContext ctx;
+  if (recovery_console) {
+    try {
+      ctx.recovery_console = std::make_shared<specie::walletd::RecoveryConsole>();
+    } catch (const std::exception& e) {
+      Log(e.what());
+      return 1;
+    }
+  }
 
   try {
     ctx.installation_dir = specie::walletd::installation_directory();
@@ -454,7 +433,8 @@ int main(int argc, char** argv) {
     }
     try {
       const bool legacy_creation_state = specie::walletd::datadir_in_creation_state(ctx);
-      ctx.installation_device = specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net);
+      ctx.installation_device =
+          specie::walletd::register_wallet_device(ctx.installation_dir, keys_dir, seed, net, account);
       ctx.km_store =
           std::make_unique<specie::wallet::KeyManager>(specie::wallet::KeyManager::open(keys_dir, seed, account));
       ctx.set_vault_key(seed);
@@ -491,7 +471,6 @@ int main(int argc, char** argv) {
     }
   }
 
-  specie::walletd::WalletServerOptions opts;
   opts.datadir = datadir;
   opts.chaintype = NetChain(net);
   opts.port = rpcport;

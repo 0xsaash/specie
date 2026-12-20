@@ -21,15 +21,15 @@
 
 namespace specie::wallet {
 
-// One generated root: an address index and its owner (the address's XMSS root).
+// A generated receiving or change address in the public view of the wallet.
 struct ManifestRoot {
   uint32_t index = 0;
   OwnerRoot owner{};
+  uint8_t change = 0;
 };
 
 // Public keychain description: network, account, active index, leaf range and roots.
 struct KeychainManifest {
-  uint32_t version = 1;
   Network net = Network::Regtest;
   uint32_t account = 0;
   uint32_t active_index = 0;

@@ -19,6 +19,33 @@
 
 namespace specie::wallet {
 
+// Cover the gross value even if the fee at inclusion falls below the quoted ceiling.
+uint64_t sweep_output_count(uint64_t value) {
+  return value == 0 ? 1 : 1 + (value - 1) / uint64_t(A_MAX);
+}
+
+SweepAmounts plan_sweep_amounts(const std::vector<Coin>& selected, uint64_t tip, uint64_t base_fee) {
+  if (selected.empty() || selected.size() > size_t(MAX_INPUTS))
+    throw BuildError("invalid sweep input count");
+  SweepAmounts plan;
+  for (const auto& coin : selected) {
+    if (coin.amount > uint64_t(A_MAX))
+      throw BuildError("invalid sweep input amount");
+    plan.value += coin.amount;
+  }
+  const auto count = sweep_output_count(plan.value);
+  if (count > uint64_t(MAX_OUTPUTS))
+    throw BuildError("TWIN_OUTPUT_LIMIT: sweep exceeds the available output capacity");
+  plan.fee = fee_ceiling_for(selected.size(), count, base_fee) + security_fee_ceiling(plan.value, tip);
+  const uint64_t fixed = plan.value / count;
+  if (plan.fee > uint64_t(A_MAX) || fixed < plan.fee + uint64_t(FLOOR_UNITS))
+    throw BuildError("NOTHING_TO_SWEEP: swept value does not clear fee + FLOOR + security fee");
+  for (uint64_t j = 0; j < count; ++j)
+    plan.outputs.push_back(fixed + (j < plan.value % count ? 1 : 0));
+  plan.outputs.back() -= plan.fee;
+  return plan;
+}
+
 // Selects the coins to sweep so the resulting transaction stays buildable at any base fee.
 std::vector<Coin> select_sweep(std::vector<Coin> at_owner, uint64_t tip, int n_out, uint64_t base_fee) {
   if (n_out < 1)

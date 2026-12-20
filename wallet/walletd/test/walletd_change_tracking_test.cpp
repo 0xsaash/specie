@@ -168,6 +168,7 @@ int main() {
   ctx.vault_path = (dir / "vault.bin").string();
   ctx.vault_location_path = (dir / "vault.location").string();
   ctx.vault_synced_path = (dir / "vault.synced").string();
+  ctx.watchonly_path = (dir / "watchonly.dat").string();
   ctx.account = 0;
   ctx.chain = &chain;
   ctx.tracker = &tracker;
@@ -194,7 +195,7 @@ int main() {
     b.height = 5;
     WTx t;
     t.coinbase = false;
-    t.outputs = {{50'000'000, R, mksalt(0x01)}};
+    t.outputs = {{50'000'000, R, mksalt(0x01), 0}};
     b.txs = {t};
     tracker.process_block(b);
   }
@@ -270,6 +271,31 @@ int main() {
   Check(bal_after == bal_before + 7'000'000,
         "the change coin at the OWN change address is tracked / counted in getbalance after bridgelock "
         "with an explicit-null change_to (was: params.size()>5 skipped the watch -> invisible until a rescan)");
+
+  // Boot the public reader from the on-disk manifest while the signer is still
+  // open, so a shutdown hook cannot mask an omitted change-root checkpoint.
+  CoinTracker public_tracker;
+  WalletContext reader;
+  reader.tracker = &public_tracker;
+  reader.watchonly_path = ctx.watchonly_path;
+  reader.net = Network::Testnet;
+  Check(specie::walletd::load_watchonly(reader) == 0 && !reader.pub_active_root,
+        "an otherwise valid public manifest cannot cross networks");
+  reader.net = Network::Regtest;
+  reader.account = 1;
+  Check(specie::walletd::load_watchonly(reader) == 0 && !reader.pub_active_root,
+        "an otherwise valid public manifest cannot cross accounts");
+  reader.account = 0;
+  Check(specie::walletd::load_watchonly(reader) == 2 && reader.pub_active_root == R,
+        "locked startup loads both branches and displays the receiving owner at their common index");
+  WBlock receipt;
+  receipt.height = 25;
+  WTx payment;
+  payment.outputs = {{7'000'000, change_owner, mksalt(0x33)}};
+  receipt.txs = {payment};
+  public_tracker.process_block(receipt);
+  Check(public_tracker.balance(25).confirmed == 7'000'000,
+        "the public reader counts change from the first payment without unlocking");
 
   specie::walletd::StopWalletRpcServer();
   specie::walletd::wallet_lock(ctx);

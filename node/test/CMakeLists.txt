@@ -590,29 +590,17 @@ if(NOT TARGET PkgConfig::SODIUM)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 endif()
-add_executable(
-  binding_tree_test
-  ${PROJECT_SOURCE_DIR}/node/test/util/binding_tree_test.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/xmss_tree.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/sha256.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/atomic_file.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/address.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/binding.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/signer.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/leaf_cursor.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/kdf_derive.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/atomic_file.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/sha256.cpp
-  ${PROJECT_SOURCE_DIR}/wallet/core/src/wallet_mac.cpp)
-target_include_directories(
-  binding_tree_test PRIVATE ${PROJECT_SOURCE_DIR}/node/src
-                            ${PROJECT_SOURCE_DIR}/wallet/core/include)
-target_link_libraries(binding_tree_test PRIVATE specie_signer PkgConfig::SODIUM)
-add_test(NAME binding_tree_test COMMAND binding_tree_test)
-set_tests_properties(binding_tree_test PROPERTIES ENVIRONMENT "SPECIE_TEST_TREE_CACHE=${CMAKE_BINARY_DIR}/test-tree-cache")
-set_tests_properties(
-  binding_tree_test PROPERTIES LABELS "slow;nightly" PROCESSORS ${SPECIE_NPROC}
-                               TIMEOUT 600)
+if(SPECIE_BUILD_WALLET)
+  # Links the wallet core library: the bind-once signer spans many wallet sources.
+  add_executable(binding_tree_test ${PROJECT_SOURCE_DIR}/node/test/util/binding_tree_test.cpp)
+  target_include_directories(binding_tree_test PRIVATE ${PROJECT_SOURCE_DIR}/node/src)
+  target_link_libraries(binding_tree_test PRIVATE walletcore specie_signer PkgConfig::SODIUM)
+  add_test(NAME binding_tree_test COMMAND binding_tree_test)
+  set_tests_properties(binding_tree_test PROPERTIES ENVIRONMENT "SPECIE_TEST_TREE_CACHE=${CMAKE_BINARY_DIR}/test-tree-cache")
+  set_tests_properties(
+    binding_tree_test PROPERTIES LABELS "slow;nightly" PROCESSORS ${SPECIE_NPROC}
+                                 TIMEOUT 600)
+endif()
 
 add_executable(
   wallet_kat_conformance_test

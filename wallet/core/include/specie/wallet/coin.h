@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include "specie/wallet/consts.h"
@@ -91,6 +92,12 @@ struct Coin {
   uint32_t tx_position = 0;
   uint32_t spent_tx_position = 0;
   uint32_t spent_input = 0;
+
+  uint32_t placement_slot() const {
+    if (!slot)
+      throw std::invalid_argument("INPUT_SLOT_REQUIRED: the wallet has no confirmed placement for this input");
+    return *slot;
+  }
 
   // True when the coin is not a coinbase, or the coinbase has reached maturity depth.
   bool mature(uint64_t tip) const {

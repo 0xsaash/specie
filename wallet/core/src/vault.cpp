@@ -5,6 +5,7 @@
 // The vault key is derived from the BIP39 seed; contents are sealed with XChaCha20-Poly1305.
 // Merging never overwrites a binding or range it already holds and reports conflicts.
 
+#include "binding_record.hpp"
 #include "specie/wallet/vault.h"
 
 #include <algorithm>
@@ -24,7 +25,7 @@ namespace specie::wallet {
 namespace {
 
 constexpr char PT_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'P', 'F'};
-constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '1'};
+constexpr char WRITER_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'W', '3'};
 constexpr char LOCAL_MAGIC[8] = {'S', 'P', 'C', 'V', 'L', 'T', 'L', '1'};
 constexpr char BLOB_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', '2'};
 constexpr char UNSCOPED_MAGIC[8] = {'S', 'P', 'C', 'V', 'A', 'U', 'L', 'F'};
@@ -87,18 +88,19 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u64(v, uint64_t(w.scanned_height));
     v.insert(v.end(), w.scanned_hash.begin(), w.scanned_hash.end());
   }
+  auto reserved = c.recovery_leaves;
   put_u32(v, uint32_t(c.bindings.size()));
   for (const auto& [path, b] : c.bindings) {
+    record_recovery_path(reserved, path);
     put_u32(v, path.change);
     put_u32(v, path.index);
     put_u32(v, path.leaf);
-    v.insert(v.end(), b.dig.begin(), b.dig.end());
-    const auto rb = b.replay.serialize();
-    put_u32(v, uint32_t(rb.size()));
-    v.insert(v.end(), rb.begin(), rb.end());
+    append_binding_record(v, b);
   }
   put_u32(v, uint32_t(c.pending_allocs.size()));
   for (const auto& p : c.pending_allocs) {
+    if (!p.valid() || p.leaf != 0)
+      throw std::invalid_argument("invalid pending address allocation");
     put_u32(v, p.change);
     put_u32(v, p.index);
     put_u32(v, p.leaf);
@@ -110,6 +112,10 @@ std::vector<uint8_t> serialize_content(const VaultContent& c) {
     put_u32(v, r.change);
     put_u32(v, uint32_t(r.range.lo));
     put_u32(v, uint32_t(r.range.hi));
+  }
+  if (c.writer) {
+    append_signing_freezes(v, c.freezes);
+    append_recovery_leaves(v, reserved);
   }
   return v;
 }
@@ -147,7 +153,7 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     p += 4;
     path.leaf = get_u32(p);
     p += 4;
-    return true;
+    return path.valid();
   };
   if (!need(4))
     return std::nullopt;
@@ -157,21 +163,9 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     Path path;
     if (!read_path(path))
       return std::nullopt;
-    if (!need(48 + 4))
+    auto binding = read_binding_record(p, end);
+    if (!binding || !c.bindings.emplace(path, std::move(*binding)).second)
       return std::nullopt;
-    Binding b;
-    std::memcpy(b.dig.data(), p, 48);
-    p += 48;
-    uint32_t rblen = get_u32(p);
-    p += 4;
-    if (!need(rblen))
-      return std::nullopt;
-    auto rb = ReplayBlob::deserialize(std::vector<uint8_t>(p, p + rblen));
-    if (!rb)
-      return std::nullopt;
-    b.replay = *rb;
-    p += rblen;
-    c.bindings[path] = std::move(b);
   }
   if (!need(4))
     return std::nullopt;
@@ -179,7 +173,7 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
   p += 4;
   for (uint32_t i = 0; i < np; i++) {
     Path path;
-    if (!read_path(path))
+    if (!read_path(path) || path.leaf != 0)
       return std::nullopt;
     c.pending_allocs.push_back(path);
   }
@@ -205,12 +199,24 @@ std::optional<VaultContent> parse_content(const std::vector<uint8_t>& v, bool wr
     p += 4;
     r.range.hi = get_u32(p);
     p += 4;
-    if (r.device_id.empty() || r.change > 1 || !r.range.valid())
+    if (!r.valid())
       return std::nullopt;
     c.ranges.push_back(std::move(r));
   }
-  if (p != end)
+  if (writer_snapshot) {
+    auto freezes = read_signing_freezes(p, end);
+    if (!freezes)
+      return std::nullopt;
+    c.freezes = std::move(*freezes);
+    auto leaves = read_recovery_leaves(p, end);
+    if (!leaves)
+      return std::nullopt;
+    c.recovery_leaves = std::move(*leaves);
+    for (const auto& entry : c.bindings)
+      record_recovery_path(c.recovery_leaves, entry.first);
+  } else if (p != end) {
     return std::nullopt;
+  }
   return c;
 }
 
@@ -381,15 +387,52 @@ std::optional<VaultContent> Vault::open(const std::array<uint8_t, 48>& vault_key
 std::vector<MergeConflict> Vault::merge(VaultContent& into,
                                         const VaultContent& incoming,
                                         std::vector<RangeConflict>* out_range_conflicts) {
-  std::vector<MergeConflict> conflicts;
-  for (const auto& [path, b] : incoming.bindings) {
-    auto it = into.bindings.find(path);
-    if (it == into.bindings.end()) {
-      into.bindings[path] = b;
-    } else if (it->second.dig != b.dig) {
-      conflicts.push_back(MergeConflict{path, it->second.dig, b.dig});
-    }
+  auto observations = into.recovery_leaves;
+  merge_recovery_leaves(observations, incoming.recovery_leaves);
+  for (const auto& [path, binding] : incoming.bindings)
+    record_recovery_path(observations, path);
+  for (const auto& [path, binding] : into.bindings)
+    record_recovery_path(observations, path);
+  for (const auto& path : incoming.pending_allocs)
+    if (!path.valid() || path.leaf != 0)
+      throw std::invalid_argument("invalid pending address allocation");
+  if (!incoming.freezes.valid())
+    throw std::invalid_argument("invalid frozen wallet branch or address");
+  auto ranges = into.ranges;
+  std::vector<RangeConflict> rconf;
+  for (const auto& in_r : incoming.ranges) {
+    if (!in_r.valid())
+      throw std::invalid_argument("invalid leaf range claim");
+    bool held = false;
+    for (const auto& x : ranges)
+      if (x.change == in_r.change && x.device_id == in_r.device_id && x.range.lo == in_r.range.lo &&
+          x.range.hi == in_r.range.hi) {
+        held = true;
+        break;
+      }
+    if (held)
+      continue;
+    for (const auto& ex : ranges)
+      if (ranges_conflict(ex, in_r))
+        rconf.push_back(RangeConflict{in_r.change, ex.device_id, in_r.device_id, ex.range, in_r.range});
+    ranges.push_back(in_r);
   }
+  BindingMerge merged;
+  try {
+    merged = stage_binding_records(into.bindings, incoming.bindings);
+  } catch (VaultReplayConflict& error) {
+    error.freezes.owners.insert(incoming.freezes.owners.begin(), incoming.freezes.owners.end());
+    error.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
+    for (const auto& conflict : rconf)
+      error.freezes.branches.insert(conflict.change);
+    error.recovery_leaves = std::move(observations);
+    throw;
+  }
+  if (!rconf.empty() && !out_range_conflicts)
+    throw UnhandledRangeConflict();
+  merged.apply_to(into.bindings);
+  into.ranges = std::move(ranges);
+  into.recovery_leaves = std::move(observations);
   for (const auto& p : incoming.pending_allocs) {
     bool have = false;
     for (const auto& q : into.pending_allocs)
@@ -401,30 +444,15 @@ std::vector<MergeConflict> Vault::merge(VaultContent& into,
       into.pending_allocs.push_back(p);
   }
 
-  std::vector<RangeConflict> rconf;
-  for (const auto& in_r : incoming.ranges) {
-    bool held = false;
-    for (const auto& x : into.ranges)
-      if (x.change == in_r.change && x.device_id == in_r.device_id && x.range.lo == in_r.range.lo &&
-          x.range.hi == in_r.range.hi) {
-        held = true;
-        break;
-      }
-    if (held)
-      continue;
-    for (const auto& ex : into.ranges)
-      if (ranges_conflict(ex, in_r))
-        rconf.push_back(RangeConflict{in_r.change, ex.device_id, in_r.device_id, ex.range, in_r.range});
-    into.ranges.push_back(in_r);
-  }
-  if (!rconf.empty()) {
-    // Range conflicts are safety-critical evidence of overlapping leaf grants and are never
-    // dropped silently; a caller without a conflict sink gets an exception.
-    if (!out_range_conflicts)
-      throw UnhandledRangeConflict();
+  if (out_range_conflicts)
     out_range_conflicts->insert(out_range_conflicts->end(), rconf.begin(), rconf.end());
-  }
-  return conflicts;
+  into.freezes.branches.insert(incoming.freezes.branches.begin(), incoming.freezes.branches.end());
+  into.freezes.owners.insert(incoming.freezes.owners.begin(), incoming.freezes.owners.end());
+  for (const auto& conflict : merged.conflicts)
+    into.freezes.owners.emplace(conflict.path.change, conflict.path.index);
+  for (const auto& conflict : rconf)
+    into.freezes.branches.insert(conflict.change);
+  return std::move(merged.conflicts);
 }
 
 std::vector<RangeRecord> Vault::usable_after_conflicts(const std::vector<RangeRecord>& claims,

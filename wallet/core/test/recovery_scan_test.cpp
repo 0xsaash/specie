@@ -150,6 +150,11 @@ int main() {
     return false;
   };
   CHECK(known(A) && known(B) && known(C));
+  const auto reopened = KeyManager::open(dir.string(), SEED, 0);
+  CHECK_MSG(known(E) && reopened.locate_owner(E).has_value(),
+            "an immature address retains its derivation path on restart");
+  CHECK_MSG(known(F) && reopened.locate_owner(F).has_value(),
+            "a spent-only address retains its derivation path on restart");
   Msg msg{};
   msg[0] = 9;
   CHECK(!unsafe_sign_leaf0(km, A, msg).empty());
@@ -184,6 +189,41 @@ int main() {
     CHECK_MSG(
         it != rr.leaf_fence.end() && it->second == 43,
         "recover() populates leaf_fence = highest on-chain leaf + 1 (the cursor floor a restore MUST NOT start below)");
+  }
+
+  {
+    MockChainClient chain;
+    WInput low{mkhash(10), A, uint32_t(DISASTER_LEAF_BEGIN - 1)};
+    WInput first{mkhash(11), A, uint32_t(DISASTER_LEAF_BEGIN)};
+    WInput last{mkhash(12), A, uint32_t(LEAF_CAPACITY - 1)};
+    WInput change{mkhash(13), C, uint32_t(DISASTER_LEAF_BEGIN)};
+    WInput foreign{mkhash(14), mkhash(99), uint32_t(DISASTER_LEAF_BEGIN + 1)};
+    WBlock block;
+    block.txs = {pay({}, {low, last, foreign})};
+    chain.add_block(block);
+    chain.set_mempool({pay({}, {first, last, change})});
+    const auto result = recover(SEED, {0}, ScanRecoveryView(chain), 128, 1);
+    const auto& leaves = result.observed_recovery_leaves;
+    const auto& a = leaves.at({0, 0, 0});
+    const auto& c = leaves.at({0, 1, 0});
+    CHECK_MSG(leaves.size() == 2 && a.count() == 2 && a.test(0) && a.test(a.size() - 1),
+              "scan unions distinct observed recovery leaves from block and mempool for the same address");
+    CHECK_MSG(c.count() == 1 && c.test(0) && result.spendable.empty(),
+              "spent-only addresses carry independent recovery evidence");
+  }
+
+  {
+    MockChainClient chain;
+    WBlock block;
+    block.txs = {pay({}, {WInput{mkhash(21), A, uint32_t(LEAF_CAPACITY)}})};
+    chain.add_block(block);
+    chain.set_mempool({pay({}, {WInput{mkhash(22), C, UINT32_MAX}})});
+    const ScanRecoveryView view(chain);
+    const auto result = recover(SEED, {0}, view, 128, 1);
+    CHECK_MSG(view.spent_without_leaf_index(A) && view.spent_without_leaf_index(C) && !view.highest_leaf_used(A) &&
+                  !view.highest_leaf_used(C) && result.unfenced_spent.size() == 2 &&
+                  result.observed_recovery_leaves.empty(),
+              "invalid confirmed and pending leaf indices leave both owned addresses unfenced");
   }
 
   {

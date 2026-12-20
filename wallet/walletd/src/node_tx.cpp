@@ -75,7 +75,7 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   for (size_t i = 0; i < tx.inputs.size(); ++i) {
     specie::tx::TxInput in;
     in.amount = tx.inputs[i].coin.amount;
-    in.index = tx.inputs[i].coin.slot.value_or(0);
+    in.index = tx.inputs[i].coin.placement_slot();
     in.owner = CanonicalW48(tx.inputs[i].coin.owner, "input owner");
     in.salt = CanonicalW48(tx.inputs[i].coin.salt, "input salt");
     if (sigs && i < sigs->size())
@@ -92,18 +92,19 @@ specie::tx::SpecieTransaction to_node_tx(const specie::wallet::Tx& tx, const std
   return nt;
 }
 
-static std::optional<uint64_t> height_where_fork_applies(uint32_t network_id, uint32_t fork_id) {
+static bool designated_network(uint32_t id) {
+  return id == specie_core::NET_MAINNET || id == specie_core::NET_TESTNET || id == specie_core::NET_REGTEST;
+}
+
+}
+
+std::optional<uint64_t> height_where_fork_applies(uint32_t network_id, uint32_t fork_id) {
   size_t n = 0;
   const specie_core::ForkEntry* s = specie_core::fork_schedule_of(network_id, &n);
   for (size_t i = 0; i < n; ++i)
     if (s[i].fork_id == fork_id)
       return s[i].height;
   return std::nullopt;
-}
-static bool designated_network(uint32_t id) {
-  return id == specie_core::NET_MAINNET || id == specie_core::NET_TESTNET || id == specie_core::NET_REGTEST;
-}
-
 }
 
 // Maps a wallet network to the consensus network id used in the signing domain.
@@ -177,6 +178,7 @@ std::optional<ReplayWireCheck> check_replay_wire(const std::vector<uint8_t>& wir
   if (!specie::tx::Deserialize(wire, tx) || !specie::tx::Txid(tx, signing_network_id(net), inclusion_height, id))
     return std::nullopt;
   return ReplayWireCheck{id,
+                         tx.expiry_height,
                          !tx.inputs.empty() &&
                              specie::tx::VerifyTxSignatures(tx, signing_network_id(net), inclusion_height)};
 }

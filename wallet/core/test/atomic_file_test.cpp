@@ -63,6 +63,26 @@ int main() {
   }
 
   {
+    set_crash_hook([](const char* point) {
+      if (std::string_view(point) == "pre_rename")
+        throw std::runtime_error("injected write failure");
+    });
+    bool failed = false;
+    try {
+      atomic_write(path, {1});
+    } catch (const std::runtime_error&) {
+      failed = true;
+    }
+    clear_crash_hook();
+    std::vector<uint8_t> prior;
+    bool temp_left = false;
+    for (const auto& file : fs::directory_iterator(dir))
+      temp_left |= file.path().filename().string().starts_with("state.tmp.");
+    Check(failed && !temp_left && read_file(path, prior) && prior == std::vector<uint8_t>(4, 9),
+          "a failed replacement keeps the old contents and removes its temporary file");
+  }
+
+  {
     const std::string secret = (dir / "elsewhere").string();
     {
       std::ofstream f(secret);

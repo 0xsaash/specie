@@ -11,8 +11,58 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_library(
   specie_walletd STATIC
-  src/installation.cpp src/installation_directory.cpp src/real_chain_client.cpp src/wallet_rpc.cpp src/wallet_server.cpp
-  src/wallet_log.cpp src/node_tx.cpp)
+  src/installation_record.cpp
+  src/installation.cpp
+  src/installation_storage.cpp
+  src/installation_recovery.cpp
+  src/installation_lock.cpp
+  src/handoff_activation.cpp
+  src/installation_directory.cpp
+  src/node_rpc_transport.cpp
+  src/node_tx.cpp
+  src/real_chain_client.cpp
+  src/wallet_boot_secrets.cpp
+  src/wallet_bridge_plan.cpp
+  src/wallet_coins.cpp
+  src/wallet_commitment_store.cpp
+  src/wallet_log.cpp
+  src/wallet_payment_plan.cpp
+  src/wallet_payments.cpp
+  src/wallet_recovery_markers.cpp
+  src/wallet_replay.cpp
+  src/wallet_restore.cpp
+  src/wallet_request.cpp
+  src/wallet_rpc_recovery_preview.cpp
+  src/wallet_recovery_console.cpp
+  src/wallet_recovery_native.cpp
+  src/wallet_disaster_restore.cpp
+  src/wallet_rpc_recovery_review.cpp
+  src/wallet_rpc.cpp
+  src/handoff_retirement.cpp
+  src/handoff_stage.cpp
+  src/handoff_state.cpp
+  src/handoff_replay.cpp
+  src/handoff_request.cpp
+  src/wallet_rpc_handoff.cpp
+  src/wallet_rpc_transfer.cpp
+  src/wallet_rpc_balances.cpp
+  src/wallet_rpc_bridge.cpp
+  src/wallet_rpc_context.cpp
+  src/wallet_rpc_history.cpp
+  src/wallet_rpc_mining.cpp
+  src/wallet_rpc_payment.cpp
+  src/wallet_rpc_receive.cpp
+  src/wallet_rpc_session.cpp
+  src/wallet_rpc_setup.cpp
+  src/wallet_rpc_sweeps.cpp
+  src/wallet_rpc_vault.cpp
+  src/wallet_scan.cpp
+  src/wallet_server.cpp
+  src/wallet_signer_setup.cpp
+  src/wallet_spend.cpp
+  src/wallet_state_files.cpp
+  src/wallet_unlock.cpp
+  src/wallet_vault_store.cpp)
 target_include_directories(specie_walletd
                            PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(
@@ -41,6 +91,13 @@ if(BUILD_TESTING)
   target_link_libraries(walletd_smoke_test PRIVATE specie_walletd)
   target_compile_options(walletd_smoke_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_smoke_test COMMAND walletd_smoke_test)
+  add_test(
+    NAME walletd_observer_cookie_test
+    COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/test/walletd_observer_cookie_test.py $<TARGET_FILE:specie-walletd>)
+  set_tests_properties(walletd_observer_cookie_test PROPERTIES RESOURCE_LOCK live_daemon TIMEOUT 60)
+  if(TARGET check-fast)
+    add_dependencies(check-fast specie-walletd)
+  endif()
 
   add_library(walletd_fixture_installation OBJECT test/fixture_installation_directory.cpp)
   target_link_libraries(walletd_fixture_installation PRIVATE specie_walletd)
@@ -78,10 +135,19 @@ if(BUILD_TESTING)
     SPECIE_SWEEP_TREE_FIXTURE="${CMAKE_SOURCE_DIR}/wallet/walletd/test/fixtures/sweepowner_tree0_near_reserve.bin")
   add_test(NAME walletd_receive_gap_test COMMAND walletd_receive_gap_test)
 
+  add_executable(walletd_mempool_fence_test test/walletd_mempool_fence_test.cpp)
+  target_link_libraries(walletd_mempool_fence_test PRIVATE specie_walletd)
+  add_test(NAME walletd_mempool_fence_test COMMAND walletd_mempool_fence_test)
+
   add_executable(walletd_rescan_rpc_test test/walletd_rescan_rpc_test.cpp)
   target_link_libraries(walletd_rescan_rpc_test PRIVATE specie_walletd)
   target_compile_options(walletd_rescan_rpc_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_rescan_rpc_test COMMAND walletd_rescan_rpc_test)
+
+  add_executable(walletd_rescan_floor_test test/walletd_rescan_floor_test.cpp)
+  target_link_libraries(walletd_rescan_floor_test PRIVATE specie_walletd)
+  target_compile_options(walletd_rescan_floor_test PRIVATE -w -UNDEBUG)
+  add_test(NAME walletd_rescan_floor_test COMMAND walletd_rescan_floor_test)
 
   add_executable(walletd_sweepowner_rpc_test
                  test/walletd_sweepowner_rpc_test.cpp)
@@ -102,28 +168,42 @@ if(BUILD_TESTING)
   target_compile_options(walletd_expiry_unfreeze_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_expiry_unfreeze_test
            COMMAND walletd_expiry_unfreeze_test)
+  foreach(test IN ITEMS
+      walletd_delegated_payment_test
+      walletd_recovery_leaf_journal_test
+      walletd_vault_freeze_transfer_test
+      walletd_recovery_preview_test
+      walletd_recovery_sign_test
+      walletd_recovery_review_test
+      walletd_handoff_move_test
+      walletd_handoff_retirement_test
+      walletd_handoff_state_test
+      walletd_handoff_receiver_test
+      walletd_reservation_restart_test
+      walletd_slotless_payment_test)
+    add_executable(${test} test/${test}.cpp)
+    target_link_libraries(${test} PRIVATE specie_walletd)
+    add_test(NAME ${test} COMMAND ${test})
+  endforeach()
+  set_tests_properties(walletd_recovery_sign_test PROPERTIES TIMEOUT 270)
+  set_tests_properties(walletd_recovery_review_test PROPERTIES TIMEOUT 360)
+
   add_executable(walletd_payment_status_test
                  test/walletd_payment_status_test.cpp)
   target_link_libraries(walletd_payment_status_test PRIVATE specie_walletd)
   target_compile_options(walletd_payment_status_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_payment_status_test
            COMMAND walletd_payment_status_test)
-  add_executable(walletd_vault_freshness_test
-                 test/walletd_vault_freshness_test.cpp)
-  target_link_libraries(walletd_vault_freshness_test PRIVATE specie_walletd)
-  target_compile_options(walletd_vault_freshness_test PRIVATE -w -UNDEBUG)
-  add_test(NAME walletd_vault_freshness_test
-           COMMAND walletd_vault_freshness_test)
+  add_test(NAME walletd_restart_before_broadcast_test
+           COMMAND walletd_payment_status_test --restart-before-broadcast)
+  add_test(NAME walletd_twin_replay_restart_test
+           COMMAND walletd_payment_status_test --restart-with-twins)
   add_executable(walletd_freshness_unavailable_test
                  test/walletd_freshness_unavailable_test.cpp)
   target_link_libraries(walletd_freshness_unavailable_test PRIVATE specie_walletd)
   target_compile_options(walletd_freshness_unavailable_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_freshness_unavailable_test
            COMMAND walletd_freshness_unavailable_test)
-  add_executable(walletd_freshness_blackbox_test test/walletd_freshness_blackbox_test.cpp)
-  target_link_libraries(walletd_freshness_blackbox_test PRIVATE specie_walletd)
-  target_compile_options(walletd_freshness_blackbox_test PRIVATE -w -UNDEBUG)
-  add_test(NAME walletd_freshness_blackbox_test COMMAND walletd_freshness_blackbox_test)
   add_executable(walletd_model_replay_test test/walletd_model_replay_test.cpp)
   target_link_libraries(walletd_model_replay_test PRIVATE specie_walletd)
   target_compile_options(walletd_model_replay_test PRIVATE -w -UNDEBUG)
@@ -265,9 +345,15 @@ if(BUILD_TESTING)
   target_compile_options(walletd_datadir_lock_test PRIVATE -w -UNDEBUG)
   add_test(NAME walletd_datadir_lock_test COMMAND walletd_datadir_lock_test)
 
-  add_executable(walletd_vault_replicas_test test/walletd_vault_replicas_test.cpp)
-  target_link_libraries(walletd_vault_replicas_test PRIVATE specie_walletd)
-  add_test(NAME walletd_vault_replicas_test COMMAND walletd_vault_replicas_test)
+  add_executable(walletd_passive_backup_test test/walletd_passive_backup_test.cpp)
+  target_link_libraries(walletd_passive_backup_test PRIVATE specie_walletd)
+  target_compile_options(walletd_passive_backup_test PRIVATE -w -UNDEBUG)
+  add_test(NAME walletd_passive_backup_test COMMAND walletd_passive_backup_test)
+
+  add_executable(walletd_backup_integrity_test test/walletd_backup_integrity_test.cpp)
+  target_link_libraries(walletd_backup_integrity_test PRIVATE specie_walletd)
+  target_compile_options(walletd_backup_integrity_test PRIVATE -w -UNDEBUG)
+  add_test(NAME walletd_backup_integrity_test COMMAND walletd_backup_integrity_test)
 
   add_executable(walletd_installation_identity_test test/walletd_installation_identity_test.cpp)
   target_link_libraries(walletd_installation_identity_test PRIVATE specie_walletd)

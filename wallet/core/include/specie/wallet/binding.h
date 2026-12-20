@@ -18,13 +18,15 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "specie/wallet/signer.h"
-#include "specie/wallet/leaf_cursor.h"
+#include "specie/wallet/recovery_leaves.h"
+#include "specie/wallet/recovery_approval.h"
 #include "specie/wallet/xmss_tree.h"
 #include "specie/wallet/tx.h"
 
@@ -35,6 +37,7 @@ struct Path {
   uint32_t change = 0;
   uint32_t index = 0;
   uint32_t leaf = 0;
+  bool valid() const { return change <= 1 && leaf < LEAF_CAPACITY; }
   bool operator<(const Path& o) const { return std::tie(change, index, leaf) < std::tie(o.change, o.index, o.leaf); }
   bool operator==(const Path& o) const { return change == o.change && index == o.index && leaf == o.leaf; }
 };
@@ -59,11 +62,86 @@ struct ReplayBlob {
   bool operator==(const ReplayBlob& o) const;
 };
 
+class DelegatedPaymentError : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
+
+struct DelegatedLimits {
+  uint64_t per_payment{};
+  uint64_t per_window{};
+  uint64_t window_seconds{};
+  bool valid() const { return per_payment && per_payment <= per_window && window_seconds; }
+};
+
+struct DelegatedCharge {
+  uint64_t units{};
+  uint64_t reserved_at{};  // UTC seconds at reservation, independent of chain position.
+  bool operator==(const DelegatedCharge&) const = default;
+};
+
+struct PaymentRequest {
+  std::array<uint8_t, 32> id{};
+  std::array<uint8_t, 32> terms{};
+  std::optional<DelegatedCharge> charge{};
+  bool operator==(const PaymentRequest&) const = default;
+};
+
 // One bound path record: the signed digest and the replay blob that reproduces its transaction.
 struct Binding {
   Msg dig{};
   ReplayBlob replay;
+  // Wire indices in input order. Direct bindings without a built transaction have no placement record.
+  std::vector<uint32_t> input_slots{};
+  std::optional<PaymentRequest> request{};
+  bool operator==(const Binding&) const = default;
 };
+
+// Recovery evidence for one address. An observed leaf need not have a payment binding.
+struct AddressRecoveryRecords {
+  RecoveryLeafSet leaves;
+  std::map<uint32_t, Binding> bindings;
+  bool account_has_recovery_history = false;
+};
+
+// Same path bound to two different digests across replicas: a double-sign that discloses the key.
+struct MergeConflict {
+  Path path;
+  Msg local;
+  Msg incoming;
+};
+
+// Conflicts permanently close the affected branch or individual address to signing.
+struct SigningFreezes {
+  std::set<uint32_t> branches;
+  std::set<std::pair<uint32_t, uint32_t>> owners;
+  bool valid() const {
+    return (branches.empty() || *branches.rbegin() <= 1) && (owners.empty() || owners.rbegin()->first <= 1);
+  }
+};
+
+// A rejected payment metadata merge may still contain independent signing alarms.
+struct VaultReplayConflict : std::runtime_error {
+  SigningFreezes freezes;
+  RecoveryLeafMap recovery_leaves;
+  VaultReplayConflict()
+      : std::runtime_error(
+            "VAULT_REPLAY_CONFLICT: authenticated records disagree on the same payment; preserve both copies") {}
+};
+
+// All durable signing records from one instant, suitable for an encrypted backup.
+struct SigningJournalSnapshot {
+  std::map<Path, Binding> bindings;
+  RecoveryLeafMap recovery_leaves;
+  SigningFreezes freezes;
+  void append_to(std::vector<uint8_t>& bytes) const;
+};
+
+// Fingerprint all known disaster indices and their recorded digests independently of ordinary signing state.
+RecoveryHash recovery_coverage(const RecoveryLeafMap& leaves, const std::map<Path, Binding>& bindings);
+
+// Decode an authenticated journal body using the local signing-store format.
+SigningJournalSnapshot decode_signing_journal(std::span<const uint8_t> body);
 
 // Thrown when a path is already bound to a different digest; carries the prior digest.
 struct AlreadyBoundToOther : std::runtime_error {
@@ -97,12 +175,26 @@ SeedStoreMatch binding_store_seed_matches(const std::string& path, const std::fu
 
 class KeyManager;
 struct SignedTx;
+struct SigningReservation;
 
 // Signer that binds each path to one digest durably before emitting its signature.
 class BindOnceSigner {
 public:
   // Takes a per-path seed function and the map file (empty means in-memory); loads existing bindings.
-  BindOnceSigner(std::function<Seed(const Path&)> seed_for, std::string store_path);
+  BindOnceSigner(std::function<Seed(const Path&)> seed_for,
+                 std::string store_path,
+                 std::optional<OwnerRoot> recovery_destination = std::nullopt,
+                 std::filesystem::path recovery_head = {},
+                 RecoveryBackend recovery_backend = nullptr);
+  const std::optional<OwnerRoot>& recovery_destination() const { return recovery_destination_; }
+
+  RecoveryUse recovery_use() const;
+  SignedTx sign_recovery_leaf(const Tx& tx,
+                              KeyManager& km,
+                              const std::function<Msg(const Tx&)>& digest,
+                              uint64_t tip,
+                              RecoveryApproval&& approval);
+  bool permits_replay(const Path& path, const ReplayBlob& replay) const;
 
   // Enables static-address mode: signs leaf p.leaf of an address tree and persists its state.
   void set_tree_provider(
@@ -139,13 +231,33 @@ public:
   // Returns the stored replay blob of a bound path, or nullopt.
   std::optional<ReplayBlob> replay_of(const Path& p) const;
 
+  bool needs_reopen() const {
+    std::lock_guard lock(mu_);
+    return storage_failed_;
+  }
+  // Persist the complete journal, including an empty one, before admitting a handoff receiver.
+  void checkpoint_journal() const {
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    require_reconciled_recovery();
+    persist();
+  }
   // Merges vault bindings by set union, keeping existing paths; returns the number added.
-  size_t adopt_bindings(const std::map<Path, Binding>& incoming);
+  size_t adopt_bindings(const std::map<Path, Binding>& incoming, const RecoveryLeafMap& observed = {});
+  RecoveryLeafMap recovery_leaves() const;
+  AddressRecoveryRecords recovery_records_for(uint32_t change, uint32_t index) const;
 
   // Latch vault alarms before a write-merge can replace the conflicting replica.
   void freeze_conflicts(const std::set<uint32_t>& branches, const std::set<std::pair<uint32_t, uint32_t>>& owners);
   std::set<uint32_t> frozen_branches() const;
+  std::set<std::pair<uint32_t, uint32_t>> frozen_owners() const;
+  SigningJournalSnapshot journal_snapshot() const;
   bool owner_conflicted(uint32_t change, uint32_t index) const;
+
+  // A zero expiry stays reserved. Positive expiries through settled_expiry are released.
+  bool has_input_reservation(const Hash& commitment, uint64_t settled_expiry) const;
+
+  // Looks up a committed payment request, refusing conflicting or uncertain local records.
+  std::optional<Binding> find_request(const std::array<uint8_t, 32>& id) const;
 
   // Returns a snapshot copy of the binding map, taken under the lock.
   std::map<Path, Binding> bindings() const;
@@ -156,24 +268,43 @@ public:
 
 private:
   // The transaction entry point derives the digest, addresses and replay data from the same transaction.
-  friend SignedTx sign_tx(const Tx&, KeyManager&, const std::function<Msg(const Tx&)>&, BindOnceSigner*, bool);
+  friend SignedTx sign_tx(const Tx&,
+                          KeyManager&,
+                          const std::function<Msg(const Tx&)>&,
+                          BindOnceSigner*,
+                          bool,
+                          const SigningReservation&);
   // Select one leaf per address under one lock and freshness decision, returning signatures in input order.
   // Reserve leaves require a sweep to outputs owned by the supplied change address.
   std::vector<std::vector<uint8_t>> bind_inputs(const std::vector<std::pair<uint32_t, uint32_t>>& addresses,
-                                                const Msg& dig,
-                                                const ReplayBlob& replay,
-                                                std::optional<uint32_t> sweep_change_index);
+                                                Binding& binding,
+                                                std::optional<uint32_t> sweep_change_index,
+                                                const SigningReservation& reservation);
 
   void require_fresh() const;
-  std::vector<uint8_t> sign_new(const Path& p, const Msg& dig, const ReplayBlob& replay);
+  void reserve(std::map<Path, Binding> batch);
+  std::vector<uint8_t> sign_reserved(const Path& p);
+  const std::optional<OwnerRoot> recovery_destination_;
+  RecoveryLeafMap recovery_leaves_;
   bool storage_failed_ = false;
   std::vector<uint8_t> regenerate_(const Path& p, const Msg& dig) const;
   void persist() const;
+  void persist_records(const std::map<Path, Binding>& bindings,
+                       const RecoveryLeafMap& leaves,
+                       std::optional<RecoveryHash> coverage,
+                       bool clear_coverage = false) const;
+  void require_reconciled_recovery() const;
+  const std::vector<uint8_t>* checked_cached_signature(const Path& path,
+                                                       const Msg& digest,
+                                                       const OwnerRoot& owner) const;
+  std::unique_ptr<RecoveryJournal> recovery_journal_;
+  const RecoveryBackend recovery_backend_;
+  std::vector<uint8_t> sign_bound_recovery(const Path& path) const;
   void load();
 
   void require_unfrozen(uint32_t change, uint32_t index) const;
-  std::set<uint32_t> frozen_branches_;
-  std::set<std::pair<uint32_t, uint32_t>> frozen_owners_;
+  SigningFreezes freezes_;
+  bool freezes_pending_ = false;
   std::function<Seed(const Path&)> seed_for_;
   std::function<uint64_t(uint32_t, uint32_t, bool)> floor_for_;
   std::string device_id_;

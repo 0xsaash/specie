@@ -84,4 +84,24 @@ describe("Restore-from-lock flow", () => {
     expect(await screen.findByText(/Recovery scan pending/)).toBeTruthy();
     expect(screen.getByText(/node still syncing/)).toBeTruthy();
   });
+
+  it("prepares a locked handoff receiver and displays destination_id and receiver_request", async () => {
+    const imp = vi.spyOn(wallet, "importmnemonic").mockResolvedValueOnce({
+      status: "awaiting_handoff",
+      destination_id: "dst-ready-1",
+      receiver_request: "99".repeat(32),
+      account: 0,
+      network: "regtest",
+    });
+    render(<Restore onDone={() => {}} onCancel={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Prepare handoff receiver" }));
+    fill();
+    const buttons = screen.getAllByRole("button", { name: "Prepare handoff receiver" });
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    expect(await screen.findByText(/Handoff receiver prepared/)).toBeTruthy();
+    expect(imp).toHaveBeenCalledWith(PHRASE12, PW, false, false, { prepareHandoff: true });
+    expect(screen.getByText("dst-ready-1")).toBeTruthy();
+    expect(screen.getByText("99".repeat(32))).toBeTruthy();
+  });
 });

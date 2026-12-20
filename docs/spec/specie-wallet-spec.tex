@@ -69,9 +69,10 @@ A Specie address is the root of an XMSS Merkle tree over $2^{H}$ one-time WOTS+ 
 Each spend consumes one leaf, allowing an address to authorize up to $\valXMSSCAPACITYNUM$ spends while no
 leaf key ever signs more than one distinct message. This document normatively specifies wallet-layer
 behavior for Specie: deterministic key, salt and bridge-nonce derivation from a BIP39 seed; \texttt{bech32m}
-address encoding; the stateful signer interface and write-ahead binding map; encrypted vault replication and
-multi-device leaf-range control; transaction construction under the floating-fee model; the one-time-leaf
-discipline; payment discovery and recovery; and behavioral conformance scenarios. Wallet conventions are not
+address encoding; the stateful signer interface and write-ahead binding map; encrypted backup vaults,
+single-signer installation control, planned handoff and delegated spending limits; transaction construction
+under the floating-fee model; the three-band one-time-leaf discipline; payment discovery and recovery; and
+behavioral conformance scenarios. Wallet conventions are not
 consensus rules, but conforming wallets restoring the same seed MUST reproduce identical keys, addresses and
 spendable sets. Consensus signature verification and transaction validity are defined in the \consfull{}
 (\texttt{rulesVersion}~$\valRulesVersion$).
@@ -199,7 +200,7 @@ modulo $p$ discards approximately $1$ bit per $32$-bit limb ($\approx 16$ of $51
 $372$-bit canonical Word $\mathit{master}$.
 
 Each address index selects a distinct XMSS tree of $2^{H}$ leaves ($H = \valXMSSHEIGHT$). The signing leaf
-$\ell \in [0, 2^{H})$ is not a derivation-path axis; it is selected at signing time by the leaf cursor
+$\ell \in [0, 2^{H})$ is selected at signing time under the allocation rule for its band
 (Wallet Rule~\ref{wr:cursor}). A full signing coordinate is $(\mathit{account}, \mathit{change},
 \mathit{index}, \ell)$.
 
@@ -408,12 +409,12 @@ map} is a write-once set of immutable records $(\mathit{path}, \dig, \mathit{rep
 most one record per signing path.
 \end{definition}
 
-The binding map is the single authoritative record of used leaves; implementations SHOULD NOT maintain a
-separate independent cursor table that can diverge from it. The binding map records only what the signer
+The binding map records the signer's reservations. In the disaster band an authenticated per-address
+bitmap additionally excludes observed leaves without a local binding (Rule~\ref{wr:cursor}). The binding map records only what the signer
 produced, not broadcast or confirmation status; implementations MUST NOT treat it as a transaction ledger.
 
 \paragraph{Next-leaf selection.}
-Within a device's active leaf range $[\mathit{lo}, \mathit{hi})$ (\S\ref{sec:vault}), the next leaf for a
+For ordinary and end-of-life signing within a device's active leaf range $[\mathit{lo}, \mathit{hi})$ (\S\ref{sec:vault}), the next leaf for a
 new binding is
 \[
 \ell_{\mathrm{next}} = \max\Bigl\{\ \text{handle cursor},\ 1 + \max(\text{leaves bound in }[\mathit{lo}, \mathit{hi})),\ \mathit{lo},\ \text{anti-rollback floor}\ \Bigr\},
@@ -429,7 +430,7 @@ bindings for that address until the scan can establish its floor. The wallet MUS
 floors and applied restore fences in the authenticated high-water record. A disconnect MUST NOT
 lower a recorded floor. The wallet MUST also raise the high-water cursor before releasing a new signature.
 
-Reconciliation with the handle cursor obeys two asymmetric rules for any new binding:
+For these bands, reconciliation with the handle cursor obeys two rules for a new binding:
 \begin{itemize}[nosep,leftmargin=1.4em]
 \item If $\ell_{\mathrm{next}}$ is ahead of the handle cursor, the signer MUST advance the handle via
   \texttt{specie\_xmss\_skip\_to} to $\ell_{\mathrm{next}}$ before signing.
@@ -488,7 +489,7 @@ fixed-output $\mathit{amount} > A_{\max} = 2^{32}-1 = \valAMAX$. Both layouts ar
 \toprule
 Operation & Behavior \\
 \midrule
-\texttt{bind\_and\_sign(path, dig, replay\_blob)} & Returns $\sigma$, or fails with \texttt{AlreadyBoundToOther(dig$'$)} or \texttt{StaleFreshness} (\S\ref{sec:vault}). \\
+\texttt{bind\_and\_sign(path, dig, replay\_blob)} & Returns $\sigma$, or fails with \texttt{AlreadyBoundToOther(dig$'$)} or \texttt{StaleFreshness} when the chain tip is unavailable (\S\ref{sec:vault}). \\
 \texttt{resign(path)} & Regenerates $\sigma$ from the stored binding, or returns \texttt{Unbound}. Performs no freshness check. \\
 \texttt{is\_bound(path)} & Returns bound $\dig$ or $\bot$. \\
 \texttt{merge(vault\_blob)} & Set-union merge; returns any detected conflicts (\S\ref{sec:vault}). \\
@@ -499,12 +500,14 @@ The interface provides no \texttt{unbind}, delete or seed-enumeration operation.
 the signer pass derivation paths, not seeds.
 
 % ============================================================================
-\chapter{Vault replication and multi-device control}\label{ch:vault}
+\chapter{Encrypted backups, installation identity, and handoff}\label{ch:vault}
 
 \section{Encrypted vault}\label{sec:vault}
-The \emph{vault} is an authenticated, encrypted container replicating three sections: (i)~the binding map
-(\S\ref{sec:binding}, safety-critical), (ii)~per-device leaf-range claims (\S\ref{sec:ranges},
-safety-critical), and (iii)~optionally, pending address allocations (convenience only).
+The \emph{vault} is an authenticated, encrypted backup container storing: (i)~the binding map
+(\S\ref{sec:binding}, including optional caller payment IDs and delegated spending charges, safety-critical),
+(ii)~observed or reserved disaster-recovery leaves (Rule~\ref{wr:cursor}, safety-critical),
+(iii)~persisted double-sign and range-conflict freezes (safety-critical), (iv)~sole-signer ownership records
+(\S\ref{sec:ranges}) and writer metadata, and (v)~optionally, pending address allocations (convenience only).
 
 \begin{definition}[Vault encryption key]\label{def:vaultkey}
 The wallet-global vault key Word is derived from the second $32$-byte half of $\mathit{bip39}$:
@@ -518,93 +521,82 @@ The AEAD algorithm and container framing are implementation-defined; embedded \t
 MUST use Def.~\ref{def:replayblob}, and $\mathit{vault\_key}$ is pinned in
 \path{wallet_kats.json}.
 
-\paragraph{Channel trust model.}
-The replication transport requires availability only. Confidentiality and integrity derive from
-$\mathit{vault\_key}$ authenticated encryption; safety against conflicting updates derives from monotonic
-union merge and the freshness gate below.
+\paragraph{Backup trust model.}
+Backup storage requires availability only. Confidentiality and integrity derive from
+$\mathit{vault\_key}$ authenticated encryption scoped to the seed fingerprint, network and account.
+A passive backup supplies exact-replay bindings, recovery exclusions and conflict detection; it does not
+prove that no later signing reservation occurred and MUST NOT by itself grant or transfer ordinary signing
+authority.
 
-\section{Merge semantics and freshness gate}\label{sec:freshness}
-\paragraph{Union merge.}
-Merging two vault replicas is pure set union over bindings and leaf-range records: a merge MUST NOT delete
-or overwrite existing records, and non-conflicting records MUST merge even when conflicts exist elsewhere.
-Two bindings for the same signing path with distinct $\dig$ values constitute a \emph{double-sign alarm}:
-the wallet MUST surface the alarm immediately, MUST freeze all coins at the affected owner, and MUST refuse
-all further signing on that path.
+\section{Backup persistence, union merge, and planned handoff}\label{sec:freshness}
+\paragraph{Write-ahead persistence.}
+Before first broadcasting a newly signed transaction, the wallet MUST durably commit its local signing
+journal (\texttt{bindings.dat}) and update its configured backup vault (\nolinkurl{vault.bin} or configured
+backup folder). A failed durability write MUST leave the inputs bound and withhold the transaction.
+A single-signer wallet loads only its own configured backup file on startup and does not scan or merge
+arbitrary peer-writer replicas from a shared folder to grant or advance signing authority.
 
-Devices sharing a backup directory MUST publish to separate wallet- and device-specific files.
-On load, the wallet MUST authenticate and merge all available replicas for its wallet account and
-network. Before first broadcasting a newly signed transaction it MUST durably save the bindings
-to its configured replica. A failed save MUST leave the inputs bound and withhold the transaction.
+\paragraph{Passive backup union merge.}
+Explicitly importing an authenticated backup (\texttt{vaultimport}) performs pure set union over bindings,
+recovery-band leaves and conflict freezes: a merge MUST NOT delete or overwrite existing records, and
+non-conflicting records MUST merge even when conflicts exist elsewhere. Two bindings for the same signing
+path with distinct $\dig$ values constitute a \emph{double-sign alarm}: the wallet MUST surface the alarm
+immediately, MUST freeze all coins at the affected owner, and MUST refuse all further signing on that path.
+Each backup snapshot authenticates its writer identity, a strictly increasing sequence reserved durably
+before export, and the writer's last scanned block height and hash. Importing a passive backup MUST NOT
+promote a new installation to ordinary signing authority or clear an incomplete-history hold.
 
-\paragraph{Freshness gate.}
-A signer MUST NOT create a new binding unless its vault replica's last successful sync checkpoint is within
-the staleness window $W$, where
-\[
-W \ge \max(\text{mempool-expiry horizon},\ \text{practical reorg window})
-\]
-(reference value $W = 2016$ blocks). Regenerating an existing binding (\texttt{resign}) is exempt from the
-freshness gate so offline replay remains possible. When the gate fails, the signer MUST refuse new bindings
-(\texttt{StaleFreshness}), not merely warn.
+\paragraph{Planned single-signer handoff.}
+Moving an active ordinary signer to another machine while the original signer functions MUST use a
+verified planned handoff:
+\begin{enumerate}[nosep,leftmargin=1.8em]
+\item The receiving installation prepares a locked, network- and account-bound destination identity.
+\item The source verifies the destination identity, checks exclusive source coverage across its local
+  signing state and configured backup, and stages the transfer package (bindings, cursors, recovery
+  exclusions and freezes).
+\item After operator confirmation, the source durably retires its own signing authority \emph{before}
+  returning the activation package. Repeating the same retirement request redelivers the package without
+  re-enabling signing on the retired source.
+\item The receiver checks the activation package against its prepared identity and scanned chain, writes
+  the complete signing state atomically, and becomes the sole active signer.
+\end{enumerate}
 
-Each vault writer MUST authenticate its device identity, a strictly increasing sequence, and the height
-and hash of its last scanned block in each snapshot. It MUST reserve the sequence durably before export.
-A receiver MUST persist the greatest sequence it has observed per writer across restarts. To authorize
-Tier~1 recovery, a replica MUST come from another writer with a strictly newer sequence and a scan
-checkpoint matching the receiver's synchronized chain within $W$ blocks of its tip. Replicas with an
-unknown scan position, and previously observed or superseded sequences, remain eligible for union
-merge and conflict detection only. The wallet rejects snapshots without writer metadata. A receiver
-with no surviving history for a writer can check the chain position but cannot establish whether a
-later sequence exists.
+\paragraph{Installation identity, copy protection, and network binding.}
+An installation MUST bind each seed to one network across its data directories and wallet accounts, and
+MUST refuse the seed on a different network before creating or replacing signing state. An installation
+MUST retain state outside the signing directory sufficient to distinguish a copied directory from the
+original installation. Copying a signing directory MUST NOT duplicate signing authority over the original
+leaves: opening an unrecognized copy or an unactivated second installation MUST refuse ordinary signing
+rather than bootstrapping fresh authority. A sole surviving signer with no active sibling installation
+MAY perform an explicit Tier-2 reclaim (\texttt{sole\_device}) only after verifying that no foreign or
+partial range claims exist and completing a synced recovery scan and cool-down (Rule~\ref{wr:restore}).
 
-Successful-sync accounting depends on enrollment topology:
-\begin{itemize}[nosep,leftmargin=1.4em]
-\item \emph{Multi-device enrollment.} When another device is enrolled on any branch, only an imported
-  replica that passes these writer and chain checks and supplies at least one binding or range record
-  previously absent locally advances the sync checkpoint to the writer's scanned height. Local writes and re-imports of identical bytes do not advance it (though they MAY be retained
-  as backups).
-\item \emph{Sole-device tree.} When a device provably holds $[0, 2^{H})$ alone on every branch, its own
-  durable replica write advances the sync checkpoint, and the gate MUST NOT refuse signing on staleness
-  alone. That checkpoint MUST persist across restarts. A Tier-2 seed-only restored wallet (Wallet
-  Rule~\ref{wr:restore}) retains the multi-device rule until its cool-down completes.
-\item \emph{Monotonicity and initialization.} The sync checkpoint is a block height tracked as the maximum
-  across sources and never moves backward. A newly initialized wallet with no checkpoint MAY grant one
-  initial window of $W$ blocks and MUST persist that window's start height immediately.
-\end{itemize}
+\paragraph{Delegated agent credentials.}
+An operator MAY expose a read-only observation credential and a separate delegated payment credential.
+The delegated credential MUST be restricted at RPC dispatch (including every member of a batch) to
+ordinary identified payments and payment-status queries, MUST NOT reset the operator's idle-lock timer,
+and MUST enforce per-payment and rolling-window caps (charging recipient amount plus maximum signed fee)
+atomically under the signer lock at the durable reservation boundary. Recorded charges MUST persist with
+their binding so retries, restarts, reorgs and handoffs retain the original debit; a daemon clock behind
+a recorded charge MUST fail closed.
 
-\paragraph{Installation identity.}
-An installation MUST bind each seed to one network across its data directories and wallet accounts.
-It MUST refuse the seed on a different network before creating or replacing signing state.
-Opening a copy of a signing directory MUST require a new device identity. An additional signer
-MUST obtain authenticated grants on both branches. A sole surviving signer MAY reclaim primary
-authority by importing the mnemonic, explicitly confirming sole ownership, and completing a
-Tier-2 recovery scan through a synced tip on the reserved network. Known delegated ranges or
-an active signer on the installation MUST prevent the transfer. The installation MUST persist
-the recovery fences before activating the new identity and retiring prior tickets.
-An installation MUST retain enough state outside the signing directory to distinguish a copy
-from its original. Copying a directory MUST NOT duplicate authority over the original leaves.
-
-\section{Leaf-range claims}\label{sec:ranges}
-Per-device leaf ranges partition signing authority across devices sharing a seed (Wallet
-Rule~\ref{wr:multidevice}). A range claim is a write-once record
-$(\mathit{device\_id}, \mathit{branch}, [\mathit{lo}, \mathit{hi}))$ scoped to a branch (applying uniformly
-to all present and future addresses on that branch).
+\section{Single-signer ownership and conflict freezes}\label{sec:ranges}
+Launch scope permits at most one active ordinary signer per seed (Wallet Rule~\ref{wr:multidevice}). A
+newly created single-signer wallet records sole whole-tree ownership
+$(\mathit{device\_id}, \mathit{branch}, [0, 2^{H}))$ on both branches ($\mathit{branch} \in \{0, 1\}$).
+Concurrent multi-device leaf-range enrollment (\texttt{enroldevice}) is retired from the launch protocol.
 
 \begin{itemize}[nosep,leftmargin=1.4em]
-\item \emph{Nesting and effective intervals.} A device may hold multiple records on one branch: an initial
-  whole-tree claim and subsequent sub-range grants nested within the granter's record. Granting a sub-range
-  adds the grantee's record without modifying the granter's record. A device's \emph{effective signing
-  intervals} are each of its records minus any records nested within it; effective intervals across distinct
-  devices MUST be pairwise disjoint. A device signs in the lowest effective interval containing an unused
-  leaf at or above its tree cursor.
-\item \emph{Enrollment.} Range assignment occurs during connected device enrollment and MUST be durably
-  recorded and replicated before signing. A device enrolled in a multi-device wallet MUST NOT sign without a
-  recorded range and MUST NOT default to $[0, 2^{H})$.
-\item \emph{Overlap alarm.} Two records on the same branch that partially overlap (neither nested within
-  the other), or two overlapping records belonging to one device, constitute a range-integrity failure. The
-  wallet MUST complete the union merge, surface the alarm without silently trimming intervals, and freeze
-  signing on the affected branch.
-\item \emph{Range exhaustion.} Reaching $\mathit{hi}$ halts signing for that device on that address until
-  it obtains a fresh disjoint sub-range grant.
+\item \emph{Sole ownership verification.} At unlock and before planned handoff, an ordinary signer checks
+  that its recorded ownership covers $[0, 2^{H})$ on both branches exclusively for its own writer identity.
+  Foreign writer claims or partial sub-range records MUST NOT be silently upgraded to whole-tree authority.
+\item \emph{Overlap and conflict alarms.} Any two partially overlapping range records on a branch, or any
+  overlapping records belonging to one writer, encountered in local state or an imported backup constitute
+  a range-integrity failure. The wallet MUST preserve the conflict freeze durably, surface the alarm
+  without silently trimming intervals, and refuse signing on the affected branch.
+\item \emph{Band boundaries.} Ordinary payments use leaves $[0, 48\,128)$ and end-of-life sweeps use
+  $[48\,128, 49\,152)$; leaves $[49\,152, 65\,536)$ remain strictly reserved for disaster recovery
+  (Rule~\ref{wr:cursor}).
 \end{itemize}
 
 % ============================================================================
@@ -810,21 +802,28 @@ $\dig(tx)$ and MAY share one leaf without additional key disclosure.
 \end{walletrule}
 
 \begin{walletrule}[Monotonic leaf cursor]\label{wr:cursor}
-A wallet MUST maintain a strictly monotonic next-unused-leaf cursor per address. It MUST advance the cursor
-durably before releasing a signature, MUST NOT move the cursor backward, MUST fail closed when cursor state
-is unavailable, and MUST apply the lower bounds of \S\ref{sec:binding} on restore or merge.
+For ordinary payments (leaves $0$ through $48\,127$) and end-of-life sweeps
+($48\,128$ through $49\,151$), a wallet MUST maintain a strictly monotonic cursor per address.
+It MUST advance the cursor durably before releasing a signature, MUST NOT move it backward, MUST fail closed
+when cursor state is unavailable, and MUST apply the lower bounds of \S\ref{sec:binding} on restore or merge.
+
+Leaves $49\,152$ through $65\,535$ are reserved exclusively for a recovery-only sweep to an
+independently controlled destination. For a fresh batch the recovery signer MUST exclude the union of
+durable reservations, authenticated imports and observed chain and mempool leaves. It MUST choose
+uniformly among the remaining indices, and durably commit the used bit, digest, input slots and exact
+unsigned replay intent together before signing. This allocation MUST leave the ordinary cursor unchanged.
+Only an operator may confirm the first recovery of a seed. Verified resumption requires the original
+replacement installation's current write-ahead journal or a destination-bound transfer from a recovery
+installation that durably retired before exporting activation authority. A passive journal can supply exclusions and exact replay, but cannot establish complete coverage of the
+last reservation. When the local recovery journal is missing or unusable, fresh recovery signing MUST be refused and only exact replay of recorded batches permitted. When a usable local recovery journal exists with incomplete prior recovery history, \texttt{FIRST} and \texttt{RESUME} MUST be refused; fresh recovery signing MAY proceed only after explicit operator confirmation (\texttt{REPEAT}) on the foreground recovery console acknowledging unseen-leaf collision risk over the remaining disaster band, and the installation MUST durably retain its unverified-history status across subsequent batches, restarts, and handoff checks (refusing verified recovery handoff).
 \end{walletrule}
 
-\begin{walletrule}[Multi-device seed use]\label{wr:multidevice}
-A wallet MUST NOT sign concurrently from multiple devices sharing one seed unless both controls hold:
-\begin{enumerate}[nosep,leftmargin=2.2em]
-\item \emph{Disjoint leaf ranges (key safety).} Each device is enrolled while connected with a disjoint
-  effective leaf interval $[\mathit{lo}, \mathit{hi})$ on the branch, recorded and replicated in the vault
-  (\S\ref{sec:ranges}). Unenrolled devices MUST refuse to sign.
-\item \emph{Shared vault with freshness gate (coin safety).} All devices replicate the binding vault and
-  enforce the freshness gate of \S\ref{sec:freshness} before creating new bindings.
-\end{enumerate}
-A wallet that cannot enforce both controls MUST prohibit concurrent multi-device use of one seed.
+\begin{walletrule}[Single active signer per seed]\label{wr:multidevice}
+Concurrent multi-device signing from one seed is prohibited in the launch wallet protocol. At most one
+ordinary signing installation may be active for a seed at any time. Moving signing authority to another
+machine requires a verified planned handoff (\S\ref{sec:freshness}) that durably retires the source before
+activating the receiver. Watch-only clients, observer credentials and operator-capped delegated payment
+credentials (\S\ref{sec:freshness}) operate through that single signer without duplicating signing keys.
 \end{walletrule}
 
 \begin{walletrule}[Address retirement]\label{wr:exhaust}
@@ -834,7 +833,8 @@ exhaustion are permanently unspendable. A wallet MUST:
 \item Stop handing out an address for new receipts while a reserve of at least $R$ unused leaves remains.
 \item Size $R \ge \lceil n / \valMAXINPUTS \rceil$ plus headroom for $n$ live coins at the address (fixed
   $R = 1024$ RECOMMENDED).
-\item Restrict the final $R$ leaves exclusively to sweeping funds out to a fresh address.
+\item Restrict the end-of-life reserve to sweeps, keeping the disaster band of Rule~\ref{wr:cursor}
+  unavailable to the ordinary signer.
 \end{enumerate}
 \end{walletrule}
 
@@ -861,22 +861,31 @@ durability barrier before releasing $\sigma$ so the binding survives process or 
 tracking alone is non-conforming.
 \end{walletrule}
 
-\begin{walletrule}[Two-tier restore safety]\label{wr:restore}
-On any restore, a wallet MUST fence each address's cursor to at least the maximum of any surviving local or
+\begin{walletrule}[Restore and disaster-recovery safety]\label{wr:restore}
+Before resuming ordinary or end-of-life signing after restore, a wallet MUST fence each address's cursor to at least the maximum of any surviving local or
 vault cursor and $1 + \max(\text{observed on-chain leaf indices } \ell)$, refusing any lower cursor.
 Because chain scanning cannot detect unconfirmed, orphaned, expired or cross-domain signatures, recovery
-operates in two tiers:
+follows three distinct paths:
 \begin{enumerate}[nosep,leftmargin=2.2em]
-\item \emph{Tier 1 (vault available).} Import and \texttt{merge} the vault (\S\ref{sec:vault}), verify the
-  freshness gate (\S\ref{sec:freshness}), quarantine any double-sign conflicts, and \texttt{resign} and
-  rebroadcast any bound-but-unconfirmed transactions whose stored domain applies.
-\item \emph{Tier 2 (vault lost, seed-only).} Treat recovery as a hazardous mode:
+\item \emph{Planned handoff (original signer available).} Transfer signing authority via the verified
+  planned handoff protocol (\S\ref{sec:freshness}): retire the original signer durably before activating
+  the replacement, preserving all bindings, cursors, freezes and payment-ID history.
+\item \emph{Disaster evacuation (original signer lost).} Open a recovery-only installation pinned to an
+  independently controlled destination on a fresh seed, keeping ordinary and end-of-life signing disabled.
+  Import any passive backup for exact replay of recorded batches, exclusions and conflict freezes, and
+  evacuate remaining funds strictly through the disaster-recovery band (Rule~\ref{wr:cursor}). If the
+  local recovery journal is missing or unusable, refuse fresh recovery signing and permit only exact
+  replay of backed-up batches. If prior recovery history exists without verified journal coverage,
+  refuse \texttt{FIRST}, \texttt{RESUME}, and verified recovery handoff; fresh draws require explicit
+  operator \texttt{REPEAT} confirmation on the foreground recovery console and preserve unverified-history
+  status durably.
+\item \emph{Explicit sole-device reclaim (Tier 2).} When no active sibling installation or foreign range
+  claim exists and the operator explicitly confirms sole ownership, treat ordinary restore as hazardous:
   \begin{enumerate}[label=(\roman*),nosep,leftmargin=2.0em]
-  \item On the initial fence pass of a single-device vault-less restore, advance every touched address's
-    cursor by a safety stride beyond its chain floor ($+1024$ leaves, clamped at $2^{H}-R$; $+64$ leaves
-    within the sweep reserve, preserving at least $16$ sweep leaves), including touched addresses with zero
-    confirmed spends, so expired unconfirmed or unbroadcast transactions just above the on-chain high-water
-    mark are not collided with.
+  \item Advance every touched address's cursor by a safety stride beyond its chain floor ($+1024$ leaves,
+    clamped at $48\,128$; $+64$ leaves within the sweep reserve, preserving at least $16$ sweep leaves),
+    including touched addresses with zero confirmed spends, so expired unconfirmed or unbroadcast
+    transactions just above the on-chain high-water mark are not collided with.
   \item Before signing any coin, scan reachable mempools and recent blocks for spends of recovered coins
     and quarantine any coin with an unmatched visible spend until it confirms to depth $D$ or disappears
     for longer than the cool-down below.
@@ -884,8 +893,7 @@ operates in two tiers:
     position. Observe a global first-spend cool-down of at least the network's mempool-expiry and
     practical-reorg window across the entire recovered set (or hold the delay for every coin not verified
     across all prior relay paths).
-  \item Prohibit concurrent multi-device signing until both controls of Wallet Rule~\ref{wr:multidevice}
-    are re-established.
+  \item Keep concurrent multi-device signing prohibited (Wallet Rule~\ref{wr:multidevice}).
   \end{enumerate}
 \end{enumerate}
 \end{walletrule}
@@ -959,13 +967,13 @@ No. & Condition & Required behavior (continued) \\
 \endhead
 1 & Crash after binding durability barrier, before $\sigma$ is emitted. & After restart, \texttt{bind\_and\_sign} for the same path and a different $\dig$ returns \texttt{AlreadyBoundToOther}; \texttt{resign} emits the original $\sigma$ (Rule~\ref{wr:writeahead}). \\
 2 & Merge two vaults binding one path to different $\dig$ values. & Double-sign alarm fires, all coins at the affected owner freeze, signing on the path is refused; non-conflicting records still merge (\S\ref{sec:freshness}). \\
-3 & Vault replica older than staleness window $W$. & New bindings fail with \texttt{StaleFreshness}; \texttt{resign} of an existing binding succeeds offline (\S\ref{sec:freshness}). \\
-4 & Tier-1 restore with a bound-but-unconfirmed spend (tested both broadcast and never-broadcast). & Where the stored domain applies, the wallet \texttt{resign}s and rebroadcasts the bound transaction identically in both arms and never builds a new spend (Rule~\ref{wr:restore}). \\
-5 & Tier-2 restore without vault. & Scan-and-quarantine executes, global first-spend cool-down gates every spend, and no index-position exemption is applied (Rule~\ref{wr:restore}). \\
+3 & Passive backup imported on a second installation, or a copied signing directory opened without handoff. & Passive import merges bindings, recovery exclusions and conflict freezes for exact replay without granting ordinary signing authority; opening a copied signing directory refuses signing (\S\ref{sec:freshness}). \\
+4 & Planned handoff with an active original signer and an in-flight bound-but-unconfirmed spend. & Source durably retires before exporting activation authority; after restart the retired source refuses signing and the activated receiver preserves bindings, exact replay and cursors (\S\ref{sec:freshness}, Rule~\ref{wr:restore}). \\
+5 & Disaster recovery or explicit Tier-2 sole-device reclaim after device loss. & Disaster-recovery installation keeps ordinary signing disabled, sweeps only through $[49\,152, 65\,536)$ to its fixed destination, and refuses fresh signing if its latest recovery journal is lost; Tier-2 reclaim applies cursor fencing, scan-and-quarantine and global cool-down (Rules~\ref{wr:cursor}, \ref{wr:restore}). \\
 6 & Reconstruct a broadcast transaction from vault \texttt{replay\_blob} and on-chain input openings. & Reconstructed wire matches the original up to the floating last-output amount with identical $\mathit{txid} = \dig(tx)$ (\S\ref{sec:fee}). \\
-7 & Multi-device wallet holding no leaf-range claim for a branch. & Refuses all signing on that branch without defaulting to $[0, 2^{H})$; after enrollment signs only within $[\mathit{lo}, \mathit{hi})$ and refuses at $\mathit{hi}$ (\S\ref{sec:ranges}). \\
-8 & Merge two vaults with partially overlapping range claims on one branch; merge a nested sub-range grant. & Partial overlap completes union merge, fires range-integrity alarm and freezes branch signing without trimming; a nested grant merges cleanly and narrows the granter's effective interval (\S\ref{sec:ranges}). \\
-9 & Merge a peer's bindings at higher leaves. & Next-leaf computation scans only bindings inside the local device's effective range and does not jump into the peer's range (\S\ref{sec:binding}). \\
+7 & Delegated agent sends concurrent payments at the configured per-payment and rolling-window caps. & Only payments within both fee-inclusive caps reserve and sign; retries, restarts and reorgs retain the original debit, clock regression fails closed, and unauthorized methods (including in batches) are denied (\S\ref{sec:freshness}). \\
+8 & Import a backup containing partially overlapping range claims on a branch, or foreign-writer claims. & Union merge completes, range-integrity alarm fires and freezes branch signing durably without trimming; foreign claims never grant whole-tree authority (\S\ref{sec:ranges}). \\
+9 & Import a seed on a second network on the same installation. & Installation refuses the seed on the second network before creating or replacing signing state (\S\ref{sec:freshness}). \\
 10 & \texttt{specie\_xmss\_skip\_to} called with target ahead, at/below cursor, and $\ge 2^{H}$. & Advances strictly for valid higher targets without signing; rejects all other targets without altering the cursor (\S\ref{sec:signer}). \\
 11 & New binding requested behind handle cursor; \texttt{resign} of an existing binding behind handle cursor. & New binding is refused; \texttt{resign} emits byte-identical $\sigma$ without moving the cursor (\S\ref{sec:binding}). \\
 12 & Statically invalid binding ($\sum a_{\mathrm{in}} > n_{\mathrm{out}} A_{\max} + \mathit{fee\_max}$) versus an unexpired orphaned binding with removed input. & Static case allows re-spending inputs under a fresh leaf; fee-only overflow at current height remains contingent; orphan stays frozen until a conflicting block is buried $\ge D$ (Rule~\ref{wr:bind}). \\

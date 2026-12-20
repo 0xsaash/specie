@@ -46,6 +46,7 @@ OwnerRoot mkowner(uint8_t b) {
 }
 Coin mkcoin(uint64_t amount, uint8_t id, const OwnerRoot& owner) {
   Coin c;
+  c.slot = id;
   c.amount = amount;
   c.commitment[0] = id;
   c.owner = owner;
@@ -81,12 +82,37 @@ int main() {
     }
     CHECK(refused && signer.size() == 0);
   }
+  tx.inputs.front().coin.slot.reset();
+  bool missing_slot = false;
+  try {
+    sign_tx(tx, km, mock::digest_tx, &signer);
+  } catch (const std::invalid_argument& e) {
+    missing_slot = std::string_view(e.what()).starts_with("INPUT_SLOT_REQUIRED");
+  }
+  CHECK(missing_slot && signer.size() == 0 && km.durable_cursor(0, 0) == 0);
+  tx.inputs.front().coin.slot = 0;
   SignedTx st = sign_tx(tx, km, mock::digest_tx, &signer);
+  CHECK(signer.bindings().at(p00).input_slots == std::vector<uint32_t>{0});
   CHECK(st.sigs.size() == 1);
   CHECK_MSG(signer.is_bound(p00).has_value() && *signer.is_bound(p00) == st.txid, "v1 sign binds the key to dig(tx)");
 
   CHECK_MSG(signer.resign(p00) == st.sigs[0], "resigning the same tx is byte-identical");
 
+  {
+    auto imported = signer.bindings();
+    PaymentRequest request;
+    request.id[0] = 27;
+    request.terms[0] = 81;
+    imported.at(p00).request = request;
+    CHECK_MSG(signer.adopt_bindings(imported) == 0, "completing an existing record consumes no leaf");
+    imported.at(p00).request.reset();
+    CHECK(signer.adopt_bindings(imported) == 0);
+    BindOnceSigner reopened([&km](const Path& p) { return km.derive_path_seed(p.change, p.index); },
+                            (dir / "bindings.dat").string());
+    const auto found = reopened.find_request(request.id);
+    CHECK_MSG(found && found->request == request && found->dig == st.txid,
+              "an imported ID survives an older replica and a restart");
+  }
   Tx tx3 = builder.build({mkcoin(3000000, 2, o0)}, BuildRequest{R, 1000000, CHG, std::nullopt, 0});
   bool refused = false;
   try {
@@ -216,7 +242,7 @@ int main() {
                            [&km](uint32_t change, uint32_t index, const std::vector<uint8_t>& s) {
                              km.persist_tree_state(change, index, s);
                            });
-    km.tree_for(0, 1).skip_to(LEAF_CAPACITY - LEAF_RESERVE_R);
+    km.tree_for(0, 1).skip_to(SWEEP_LEAF_BEGIN);
 
     Tx tx2;
     tx2.inputs.push_back(TxIn{mkcoin(2000000, 30, o0)});
@@ -256,7 +282,7 @@ int main() {
     CHECK_MSG(invalid_sweep && asig.size() == 0, "every sweep output must pay the wallet's change address");
     tx2.outputs.pop_back();
     auto sweep = sign_tx(tx2, km, mock::digest_tx, &asig, true);
-    CHECK_MSG(sweep.sigs.size() == 2 && asig.is_bound({0, 1, LEAF_CAPACITY - LEAF_RESERVE_R}) == sweep.txid,
+    CHECK_MSG(sweep.sigs.size() == 2 && asig.is_bound({0, 1, SWEEP_LEAF_BEGIN}) == sweep.txid,
               "a sweep into wallet change may use the reserve");
   }
 
@@ -301,8 +327,9 @@ int main() {
     txf.fee = 1000;
 
     bool threw = false;
+    SignedTx stf;
     try {
-      SignedTx stf = sign_tx(txf, km, mock::digest_tx, &fsig);
+      stf = sign_tx(txf, km, mock::digest_tx, &fsig);
       CHECK_MSG(stf.sigs.size() == 3 && stf.sigs[0] == stf.sigs[2] && fsig.size() == 2,
                 "repeated inputs from one owner share a leaf and preserve input order");
     } catch (const StaleFreshness&) {
@@ -314,6 +341,40 @@ int main() {
     CHECK_MSG(b0 == b1, "all-or-nothing: a mid-commit freshness flip left NO partial binding");
     CHECK_MSG(b0 && b1, "both inputs bound under a single, hoisted freshness evaluation");
     CHECK_MSG(fresh_calls == 1, "freshness evaluated EXACTLY once for the whole batch, not per-input");
+
+    // Lose the first tree-state write of the same three-input payment.
+    const auto journal = (dir / "interrupted_batch.dat").string();
+    auto derive = [&](const Path& p) { return km.derive_path_seed(p.change, p.index); };
+    {
+      BindOnceSigner interrupted(derive, journal);
+      interrupted.set_freshness([] { return true; });
+      std::map<uint32_t, XmssTree> trees;
+      struct TreeWriteFailed {};
+      interrupted.set_tree_provider(
+          [&](uint32_t branch, uint32_t index) -> XmssTree& {
+            return trees.try_emplace(index, km.derive_path_seed(branch, index)).first->second;
+          },
+          [](uint32_t, uint32_t, const std::vector<uint8_t>&) { throw TreeWriteFailed{}; });
+      bool failed = false;
+      try {
+        sign_tx(txf, km, mock::digest_tx, &interrupted);
+      } catch (const TreeWriteFailed&) {
+        failed = true;
+      }
+      CHECK_MSG(failed, "the first tree-state save interrupts the payment");
+    }
+    test::SignerWithTrees reopened(derive, journal);
+    CHECK_MSG(reopened.size() == 2, "both address reservations survive the first tree-state failure");
+    for (size_t i = 0; i < txf.inputs.size(); ++i) {
+      const Path path = txf.inputs[i].coin.owner == o0 ? p00 : p01;
+      const auto replay = reopened.replay_of(path);
+      CHECK_MSG(reopened.is_bound(path) == stf.txid && replay.has_value(), "each input has a durable binding");
+      if (replay) {
+        CHECK(replay->serialize() == fsig.replay_of(path)->serialize());
+        CHECK(reopened.resign(path) == stf.sigs.at(i));
+      }
+      CHECK(reopened.next_leaf_for(path.change, path.index) == 1);
+    }
   }
 
   fs::remove_all(dir);

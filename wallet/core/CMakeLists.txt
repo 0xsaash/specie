@@ -45,6 +45,12 @@ add_library(
   src/bip39_wordlist.cpp
   src/signer.cpp
   src/binding.cpp
+  src/binding_merge.cpp
+  src/binding_sign.cpp
+  src/delegated_budget.cpp
+  src/recovery_journal.cpp
+  src/recovery_sign.cpp
+  src/binding_store.cpp
   src/leaf_cursor.cpp
   src/xmss_tree.cpp
   src/vault.cpp
@@ -54,11 +60,13 @@ add_library(
   src/salt_source.cpp
   src/tx_builder.cpp
   src/consolidation.cpp
+  src/key_manager_store.cpp
   src/key_manager.cpp
   src/tx_sign.cpp
   src/address.cpp
   src/kdf_derive.cpp
   src/sweep.cpp
+  src/recovery_leaves.cpp
   src/recovery.cpp
   src/keychain_manifest.cpp
   src/at_rest.cpp)
@@ -78,6 +86,10 @@ if(BUILD_TESTING)
       coin_tracker_test
       bip39_test
       binding_test
+      binding_crash_test
+      binding_store_test
+      delegated_budget_test
+      replay_codec_test
       vault_test
       tx_bind_test
       tx_builder_test
@@ -91,6 +103,8 @@ if(BUILD_TESTING)
       at_rest_test
       recovery_scan_test
       leaf_cursor_test
+      leaf_bands_test
+      recovery_sign_test
       highwater_test
       wallet_mac_test
       atomic_file_test
@@ -131,7 +145,7 @@ if(BUILD_TESTING)
   )
   if(EXISTS "${SPECIE_WALLET_KATS}")
     target_compile_definitions(
-      binding_test PRIVATE SPECIE_WALLET_KATS="${SPECIE_WALLET_KATS}")
+      replay_codec_test PRIVATE SPECIE_WALLET_KATS="${SPECIE_WALLET_KATS}")
   endif()
 endif()
 

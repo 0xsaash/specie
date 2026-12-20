@@ -64,6 +64,13 @@ int main() {
       throws([&] { b.build({mkcoin(1000000, 9)}, BuildRequest{R, 100, CHG, std::nullopt, uint64_t(A_MAX) + 1}); }),
       "fee_max > A_max rejected client-side");
 
+  for (const uint64_t fee : {uint64_t(A_MAX) + 1, UINT64_MAX}) {
+    const BuildRequest req{R, 1000000, CHG, std::nullopt, fee};
+    const std::vector<Coin> funding{mkcoin(5000000, 1)};
+    CHECK(throws([&] { b.build(funding, req); }));
+    CHECK(throws([&] { b.build_from(funding, req); }));
+  }
+
   {
     BuildRequest req{R, 1000000, CHG, std::nullopt, 0};
     Tx tx = b.build({mkcoin(5000000, 2)}, req);

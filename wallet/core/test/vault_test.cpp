@@ -51,11 +51,13 @@ ReplayBlob mkreplay(uint64_t fee) {
   return r;
 }
 bool same_content(const VaultContent& x, const VaultContent& y) {
-  if (x.bindings.size() != y.bindings.size() || x.pending_allocs.size() != y.pending_allocs.size())
+  if (x.recovery_leaves != y.recovery_leaves || x.bindings.size() != y.bindings.size() ||
+      x.pending_allocs.size() != y.pending_allocs.size())
     return false;
   for (const auto& [p, b] : x.bindings) {
     auto it = y.bindings.find(p);
-    if (it == y.bindings.end() || it->second.dig != b.dig || !(it->second.replay == b.replay))
+    if (it == y.bindings.end() || it->second.dig != b.dig || !(it->second.replay == b.replay) ||
+        it->second.input_slots != b.input_slots || it->second.request != b.request)
       return false;
   }
   for (size_t i = 0; i < x.pending_allocs.size(); i++)
@@ -103,12 +105,49 @@ int main() {
     VaultContent c;
     c.writer = VaultWriter{"test-writer", 1};
     c.bindings[Path{0, 0}] = Binding{mkdig(0x01), mkreplay(100)};
+    c.bindings.at(Path{0, 0}).input_slots.assign(c.bindings.at(Path{0, 0}).replay.inputs.size(), 17);
     c.bindings[Path{1, 3}] = Binding{mkdig(0x02), mkreplay(200)};
+    PaymentRequest request;
+    request.id[0] = 9;
+    request.terms[0] = 41;
+    c.bindings.at(Path{0, 0}).request = request;
     c.pending_allocs = {Path{0, 5}, Path{1, 4}};
 
+    c.recovery_leaves[{0, 3}].set(0).set(16383);
+    c.recovery_leaves[{1, 0}].set(7).set(8);
     auto blob = Vault::seal(vkey, test_scope, c);
     auto back = Vault::open(vkey, test_scope, blob);
     CHECK_MSG(back.has_value() && same_content(*back, c), "seal -> open round-trips the content");
+
+    auto malformed = c;
+    malformed.bindings.at(Path{0, 0}).input_slots.push_back(18);
+    bool refused = false;
+    try {
+      (void)Vault::seal(vkey, test_scope, malformed);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    CHECK_MSG(refused, "a placement list cannot describe more inputs than its replay record");
+
+    auto reserved = c;
+    reserved.bindings.emplace(Path{0, 3, 49153}, c.bindings.begin()->second);
+    reserved.pending_allocs.emplace_back(Path{1, 0, 0});
+    const auto restored = Vault::open(vkey, test_scope, Vault::seal(vkey, test_scope, reserved));
+    CHECK_MSG(restored && restored->recovery_leaves.at({0, 3}).test(1) &&
+                  restored->recovery_leaves.at({1, 0}) == c.recovery_leaves.at({1, 0}) &&
+                  restored->bindings.size() == reserved.bindings.size(),
+              "a binding reserves its recovery leaf and a pending address does not imply signing");
+    for (const auto path : {Path{0, 0, 65536}, Path{2, 0, 0}, Path{0, 0, 49152}}) {
+      auto invalid = c;
+      invalid.pending_allocs = {path};
+      bool refused_path = false;
+      try {
+        (void)Vault::seal(vkey, test_scope, invalid);
+      } catch (const std::invalid_argument&) {
+        refused_path = true;
+      }
+      CHECK_MSG(refused_path, "an invalid or ambiguous pending address allocation cannot become a backup record");
+    }
 
     auto blob2 = Vault::seal(vkey, test_scope, c);
     CHECK(blob2 != blob);
@@ -137,6 +176,8 @@ int main() {
 
     auto conflicts = Vault::merge(local, incoming);
 
+    CHECK_MSG(local.freezes.owners.count({p01.change, p01.index}) == 1,
+              "the merged snapshot retains the affected owner when it keeps only the local binding");
     CHECK_MSG(conflicts.size() == 1, "one double-sign conflict");
     const bool conflict_ok =
         conflicts[0].path == p01 && conflicts[0].local == mkdig(0x0A) && conflicts[0].incoming == mkdig(0xFF);
@@ -145,6 +186,35 @@ int main() {
     CHECK(local.bindings.at(p01).dig == mkdig(0x0A));
     CHECK(local.bindings.count(p02) == 1);
     CHECK(local.pending_allocs.size() == 1 && local.pending_allocs[0] == p09);
+
+    PaymentRequest request;
+    request.id[0] = 23;
+    incoming.bindings.at(p00).request = request;
+    incoming.bindings.at(p00).input_slots = {9};
+    Vault::merge(local, incoming);
+    CHECK_MSG(local.bindings.at(p00).request == request &&
+                  local.bindings.at(p00).input_slots == std::vector<uint32_t>{9},
+              "matching authenticated bindings contribute the caller ID and input placement");
+    for (int field = 0; field < 3; ++field) {
+      auto bad = incoming;
+      const Path extra{0, 0, 77};
+      bad.bindings.emplace(extra, bad.bindings.at(p00));
+      auto& record = bad.bindings.at(p00);
+      if (field == 0)
+        record.input_slots = {10};
+      else if (field == 1)
+        record.request->terms[1] = 5;
+      else
+        record.replay.fee_max += 1;
+      bool refused = false;
+      try {
+        Vault::merge(local, bad);
+      } catch (const std::runtime_error& e) {
+        refused = std::string(e.what()).starts_with("VAULT_REPLAY_CONFLICT");
+      }
+      CHECK_MSG(refused && !local.bindings.contains(extra),
+                "contradictory replay details reject the entire binding import");
+    }
 
     auto again = Vault::merge(local, incoming);
     CHECK(again.size() == 1 && local.bindings.size() == 3);

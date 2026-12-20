@@ -8,6 +8,7 @@
 #include "regtest_chain_client.hpp"
 #include "specie/wallet/testutil/binding_trees.h"
 #include "wallet_rpc.hpp"
+#include "wallet_coins.hpp"
 #include "seed_boot_policy.hpp"
 #include <univalue.h>
 
@@ -162,8 +163,8 @@ int main() {
     Coin c;
     c.owner = own;
     c.commitment.fill(0xC1);
-    const auto frozen = specie::walletd::conflicted_owner_coins({c}, *ctx.km, conflicts);
-    Check(frozen.size() == 1 && frozen[0] == c.commitment, "every coin at the affected owner freezes");
+    const auto frozen = specie::walletd::conflicted_owner_coins({c}, *ctx.km, local.freezes.owners);
+    Check(frozen.size() == 1 && frozen.contains(c.commitment), "every coin at the affected owner freezes");
     bool refused = false;
     try {
       ctx.signer->bind_and_sign(p, mkdig(9), mkreplay(999));

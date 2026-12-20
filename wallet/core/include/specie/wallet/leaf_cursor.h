@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -27,8 +28,9 @@ inline constexpr uint32_t LEAF_TREE_HEIGHT = 16;
 // Number of leaves, so signatures, per address.
 inline constexpr uint64_t LEAF_CAPACITY = uint64_t(1) << LEAF_TREE_HEIGHT;
 
-// Terminal leaves reserved for sweeping an address; ordinary sends may not use them.
-inline constexpr uint64_t LEAF_RESERVE_R = 1024;
+// Half-open bands per address: payments, end-of-life sweeps, then disaster recovery.
+inline constexpr uint64_t DISASTER_LEAF_BEGIN = LEAF_CAPACITY - 16384;
+inline constexpr uint64_t SWEEP_LEAF_BEGIN = DISASTER_LEAF_BEGIN - 1024;
 // Safety stride added to every touched address on a vault-less (Tier-2) seed restore to clear
 // leaves that may have signed expired unconfirmed or unbroadcast transactions.
 inline constexpr uint64_t TIER2_RESTORE_LEAF_STRIDE = 1024;
@@ -37,21 +39,13 @@ inline constexpr uint64_t TIER2_RESTORE_RESERVE_STRIDE = 64;
 // Minimum sweep leaves preserved when clamping the reserve-zone stride.
 inline constexpr uint64_t TIER2_RESTORE_MIN_SWEEP_LEAVES = 16;
 
-// True if the leaf lies in the sweep-only reserve zone.
-inline bool leaf_in_reserve(uint64_t leaf) {
-  return leaf >= LEAF_CAPACITY - LEAF_RESERVE_R;
-}
-
 // Compute the Tier-2 vault-less restore leaf fence from the observed on-chain floor.
 inline uint64_t tier2_restore_leaf_fence(uint64_t chain_floor) {
-  if (chain_floor >= LEAF_CAPACITY)
-    return chain_floor;
-  const uint64_t normal_cap = LEAF_CAPACITY - LEAF_RESERVE_R;
-  if (chain_floor < normal_cap) {
+  if (chain_floor < SWEEP_LEAF_BEGIN) {
     const uint64_t jumped = chain_floor + TIER2_RESTORE_LEAF_STRIDE;
-    return jumped > normal_cap ? normal_cap : jumped;
+    return jumped > SWEEP_LEAF_BEGIN ? SWEEP_LEAF_BEGIN : jumped;
   }
-  const uint64_t reserve_cap = LEAF_CAPACITY - TIER2_RESTORE_MIN_SWEEP_LEAVES;
+  const uint64_t reserve_cap = DISASTER_LEAF_BEGIN - TIER2_RESTORE_MIN_SWEEP_LEAVES;
   if (chain_floor < reserve_cap) {
     const uint64_t jumped = chain_floor + TIER2_RESTORE_RESERVE_STRIDE;
     return jumped > reserve_cap ? reserve_cap : jumped;
@@ -67,11 +61,15 @@ struct LeafRange {
   bool contains(uint64_t leaf) const { return leaf >= lo && leaf < hi; }
 };
 
+// One past the highest observed leaf in the supplied device ranges, or zero if none.
+uint64_t observed_leaf_floor_in(const std::set<uint32_t>& leaves, const std::vector<LeafRange>& ranges);
+
 // Write-once record of the leaf range a device holds on one branch; grants nest inside it.
 struct RangeRecord {
   std::string device_id;
   uint32_t change = 0;
   LeafRange range;
+  bool valid() const { return !device_id.empty() && change <= 1 && range.valid(); }
 };
 
 // Thrown when the device has no enrolled range for the branch; it must not sign.
@@ -91,9 +89,15 @@ struct LeafRangeExhausted : std::runtime_error {
 // Thrown when an ordinary spend would use a reserve leaf; only a sweep may.
 struct AddressSweepOnly : std::runtime_error {
   AddressSweepOnly()
-      : std::runtime_error("address is SWEEP-ONLY: its leaf budget is nearly exhausted, so "
-                           "its remaining leaves are reserved for sweeping its coins to a "
-                           "fresh address. Sweep it out; do not send from it (wr:exhaust).") {}
+      : std::runtime_error("address is SWEEP-ONLY: this leaf is reserved for an end-of-life sweep to a fresh "
+                           "address (wr:exhaust).") {}
+};
+
+// Fresh ordinary and end-of-life signatures cannot use the disaster-recovery band.
+struct DisasterLeafReserved : std::runtime_error {
+  DisasterLeafReserved()
+      : std::runtime_error(
+            "RECOVERY_LEAF_RESERVED: ordinary payments and end-of-life sweeps cannot use recovery leaves") {}
 };
 
 // Thrown when the cursor cannot be read, so signing fails closed.
@@ -117,7 +121,7 @@ struct UngrantableRange : std::runtime_error {
   explicit UngrantableRange(const std::string& why) : std::runtime_error("cannot grant leaf range: " + why) {}
 };
 
-// Carves leaves from the top of the granter's effective interval for a grantee, or throws.
+// Grants normal-payment leaves and any adjacent sweep tail held by the granter.
 RangeGrant carve_range(const std::vector<RangeRecord>& claims,
                        const std::string& granter,
                        const std::string& grantee,

@@ -45,6 +45,7 @@ public:
   std::string endpoint() const { return host_ + ":" + std::to_string(port_); }
 
 private:
+  UniValue rpc_call(const std::string& method, const std::string& params_json, int timeout_s = -1);
   std::string host_;
   int port_;
   std::string cookie_path_;
@@ -57,7 +58,9 @@ void request_node_io_abort();
 void clear_node_io_abort();
 // True if an abort or a shutdown of node I/O has been requested.
 bool node_io_abort_requested();
-// Permanently aborts node I/O; never cleared.
+// Begin a new RPC server lifetime after the previous instance has joined its workers.
+void start_node_io_session();
+// Abort node I/O for the remainder of this RPC server lifetime.
 void request_node_io_shutdown();
 // Sets the wall-clock limit of one node call in seconds, clamped to at least 1.
 void set_node_call_timeout_s(int seconds);

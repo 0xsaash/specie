@@ -56,6 +56,11 @@ void WipeJsonStrings(UniValue& v) {
     WipeJsonStrings(child);
 }
 
+struct JsonWipeGuard {
+  UniValue& v;
+  ~JsonWipeGuard() { WipeJsonStrings(v); }
+};
+
 std::string HomeDatadir() {
   const char* home = std::getenv("HOME");
   if (!home || !*home)
@@ -90,12 +95,13 @@ std::string ReadLine(bool echo) {
   struct termios oldt{};
   bool restored = true;
   if (!echo && StdinIsTty()) {
-    if (tcgetattr(STDIN_FILENO, &oldt) == 0) {
-      struct termios newt = oldt;
-      newt.c_lflag &= static_cast<decltype(newt.c_lflag)>(~ECHO);
-      tcsetattr(STDIN_FILENO, TCSANOW, &newt);
-      restored = false;
-    }
+    if (tcgetattr(STDIN_FILENO, &oldt) != 0)
+      throw std::runtime_error("cannot disable terminal echo for secret prompt");
+    struct termios newt = oldt;
+    newt.c_lflag &= static_cast<decltype(newt.c_lflag)>(~ECHO);
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &newt) != 0)
+      throw std::runtime_error("cannot disable terminal echo for secret prompt");
+    restored = false;
   }
   std::string line;
   std::getline(std::cin, line);
@@ -117,6 +123,12 @@ std::string PromptSecret(const char* prompt, const char* what) {
   return s;
 }
 
+std::string PromptOptionalSecret(const char* prompt) {
+  if (StdinIsTty())
+    std::fputs(prompt, stderr);
+  return ReadLine(/*echo=*/false);
+}
+
 std::string PromptNewPassphrase() {
   std::string a = PromptSecret("Passphrase: ", "passphrase");
   if (!StdinIsTty())
@@ -132,7 +144,8 @@ std::string PromptNewPassphrase() {
 }
 
 bool IsSecretMethod(std::string_view m) {
-  return m == "createwallet" || m == "walletunlock" || m == "exportmnemonic" || m == "importmnemonic";
+  return m == "createwallet" || m == "walletunlock" || m == "exportmnemonic" || m == "importmnemonic" ||
+         m == "vaultsetlocation" || m == "retirehandoff" || m == "activatehandoff";
 }
 
 bool LooksNamedSecret(const std::string& a) {
@@ -143,12 +156,22 @@ bool IsJsonBool(const std::string& a) {
   return a == "true" || a == "false";
 }
 
+bool LooksLikeAddress(std::string_view s) {
+  return (s.rfind("spc1", 0) == 0 || s.rfind("tspc1", 0) == 0 || s.rfind("rspc1", 0) == 0) &&
+         s.find_first_of(" \t\r\n") == std::string_view::npos;
+}
+
+bool LooksLikeJsonObject(std::string_view s) {
+  const auto i = s.find_first_not_of(" \t\r\n");
+  return i != std::string_view::npos && s[i] == '{';
+}
+
 void RefuseSecretArgs(const std::string& method, bool named, const std::vector<std::string>& args) {
   if (!IsSecretMethod(method))
     return;
   if (named) {
     for (const auto& a : args) {
-      if (LooksNamedSecret(a))
+      if (LooksNamedSecret(a) || a.find('=') == std::string::npos)
         throw std::runtime_error(method + " refuses passphrase and mnemonic as arguments");
     }
     return;
@@ -161,10 +184,35 @@ void RefuseSecretArgs(const std::string& method, bool named, const std::vector<s
     return;
   }
   if (method == "importmnemonic") {
-    for (const auto& a : args) {
-      if (!IsJsonBool(a))
+    if (args.size() > 4)
+      throw std::runtime_error("importmnemonic refuses a mnemonic or passphrase as an argument");
+    for (size_t i = 0; i < args.size(); ++i) {
+      const bool ok = (i < 3) ? IsJsonBool(args[i]) : LooksLikeAddress(args[i]);
+      if (!ok)
         throw std::runtime_error("importmnemonic refuses a mnemonic or passphrase as an argument");
     }
+    return;
+  }
+  if (method == "vaultsetlocation") {
+    if (args.size() > 1)
+      throw std::runtime_error("vaultsetlocation refuses a passphrase as an argument");
+    if (args.empty())
+      throw std::runtime_error("vaultsetlocation expects <dir> (passphrase is prompted when needed)");
+    return;
+  }
+  if (method == "retirehandoff") {
+    if (args.size() > 3)
+      throw std::runtime_error("retirehandoff refuses a passphrase as an argument");
+    if (args.size() < 3)
+      throw std::runtime_error("retirehandoff expects <destination_id> <receiver_request> <transfer_id> "
+                               "(passphrase is prompted)");
+    return;
+  }
+  if (method == "activatehandoff") {
+    if (args.size() > 1 || (args.size() == 1 && !LooksLikeJsonObject(args[0])))
+      throw std::runtime_error("activatehandoff refuses a passphrase as an argument");
+    if (args.empty())
+      throw std::runtime_error("activatehandoff expects <handoff-json> (passphrase is prompted)");
     return;
   }
   if (!args.empty())
@@ -277,8 +325,11 @@ int main(int argc, char** argv) {
         continue;
       if (ConsumeOpt(i, argc, argv, "--rpcport", port_s))
         continue;
-      if (a.rfind("--", 0) == 0)
-        throw std::runtime_error("unknown option " + a + " (try --help)");
+      if (a.rfind("--", 0) == 0) {
+        const auto eq = a.find('=');
+        const std::string opt_name = (eq == std::string::npos) ? a : a.substr(0, eq);
+        throw std::runtime_error("unknown option " + opt_name + " (try --help)");
+      }
       rest.emplace_back(a);
     }
     if (rest.empty()) {
@@ -288,17 +339,6 @@ int main(int argc, char** argv) {
     const std::string method = rest.front();
     rest.erase(rest.begin());
     RefuseSecretArgs(method, named, rest);
-
-    std::string passphrase;
-    std::string mnemonic;
-    specie::wallet::ScopeWipe<std::string> wipe_pass(passphrase);
-    specie::wallet::ScopeWipe<std::string> wipe_mn(mnemonic);
-    if (method == "createwallet" || method == "walletunlock" || method == "exportmnemonic")
-      passphrase = (method == "createwallet") ? PromptNewPassphrase() : PromptSecret("Passphrase: ", "passphrase");
-    else if (method == "importmnemonic") {
-      mnemonic = PromptSecret("Recovery phrase: ", "mnemonic");
-      passphrase = PromptNewPassphrase();
-    }
 
     if (datadir.empty())
       datadir = HomeDatadir();
@@ -311,19 +351,40 @@ int main(int argc, char** argv) {
         throw std::runtime_error("invalid --rpcport");
     }
 
+    std::string passphrase;
+    std::string mnemonic;
+    specie::wallet::ScopeWipe<std::string> wipe_pass(passphrase);
+    specie::wallet::ScopeWipe<std::string> wipe_mn(mnemonic);
+    if (method == "createwallet")
+      passphrase = PromptNewPassphrase();
+    else if (method == "walletunlock" || method == "exportmnemonic" || method == "retirehandoff" ||
+             method == "activatehandoff")
+      passphrase = PromptSecret("Passphrase: ", "passphrase");
+    else if (method == "vaultsetlocation")
+      passphrase = PromptOptionalSecret("Passphrase (leave empty for default/cloud dir): ");
+    else if (method == "importmnemonic") {
+      mnemonic = PromptSecret("Recovery phrase: ", "mnemonic");
+      passphrase = PromptNewPassphrase();
+    }
+
+    const std::string cookie = ReadCookie(cookiefile);
     int start = 0;
-    if (method == "createwallet" || method == "walletunlock" || method == "exportmnemonic")
+    if (method == "createwallet" || method == "walletunlock" || method == "exportmnemonic" ||
+        method == "retirehandoff" || method == "activatehandoff")
       start = 1;
     else if (method == "importmnemonic")
       start = 2;
     UniValue params = named ? specie::walletd::WalletCliConvertNamed(method, rest, start)
                             : specie::walletd::WalletCliConvertValues(method, rest, start);
+    JsonWipeGuard wipe_params{params};
     if (!passphrase.empty() || !mnemonic.empty()) {
       if (named) {
         if (!mnemonic.empty())
           params.pushKV("mnemonic", mnemonic);
         if (!passphrase.empty())
           params.pushKV("passphrase", passphrase);
+      } else if (method == "vaultsetlocation") {
+        params.push_back(passphrase);
       } else {
         UniValue filled(UniValue::VARR);
         if (!mnemonic.empty())
@@ -336,9 +397,10 @@ int main(int argc, char** argv) {
       }
     }
 
-    const std::string cookie = ReadCookie(cookiefile);
     UniValue request = JSONRPCRequestObj(method, params, "1");
+    JsonWipeGuard wipe_request{request};
     std::string body = request.write();
+    specie::wallet::ScopeWipe<std::string> wipe_body(body);
     Wipe(passphrase);
     Wipe(mnemonic);
     WipeJsonStrings(params);

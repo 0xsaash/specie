@@ -9,6 +9,7 @@
 
 #include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
+#include "wallet_coins.hpp"
 #include <stdexcept>
 #include <univalue.h>
 
@@ -312,17 +313,17 @@ int main() {
       return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     };
     const std::vector<uint8_t> own = readfile(ctx.vault_path);
-    Check(specie::walletd::vault_is_own_replica(ctx, own), "the wallet recognizes its own autosave replica");
-    Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
-          "restored wallet does NOT arm Tier-1 from its OWN replica (was: unsound self-vouch -> theft)");
+    Check(specie::walletd::vault_is_own_replica(ctx, own), "the wallet recognizes its own autosave backup");
+    Check(!specie::walletd::import_vault(ctx, own).tier1_armed,
+          "restored wallet does NOT arm Tier-1 from its OWN backup");
     specie::walletd::autosave_vault(ctx);
     const std::vector<uint8_t> newer = readfile(ctx.vault_path);
-    Check(newer != own, "second autosave produced a distinct replica (fresh nonce)");
+    Check(newer != own, "second autosave produced a distinct backup (fresh nonce)");
     Check(specie::walletd::vault_is_own_replica(ctx, own),
-          "an OLDER own replica is still recognized as self (the authenticated writer ID survives later writes)");
-    Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
-          "restored wallet does NOT arm Tier-1 from an OLDER own replica (was: stale self-replica bypass -> theft)");
-    Check(specie::walletd::vault_is_own_replica(ctx, newer), "the newest own replica is recognized too");
+          "an OLDER own backup is still recognized as self (the authenticated writer ID survives later writes)");
+    Check(!specie::walletd::import_vault(ctx, own).tier1_armed,
+          "restored wallet does NOT arm Tier-1 from an OLDER own backup");
+    Check(specie::walletd::vault_is_own_replica(ctx, newer), "the newest own backup is recognized too");
     VaultContent evc;
     evc.writer = VaultWriter{"test-writer", 1};
     Binding eb;
@@ -334,12 +335,11 @@ int main() {
     eb.replay.outputs.push_back(eo);
     evc.bindings[Path{0, 0, 2}] = eb;
     const std::vector<uint8_t> external = Vault::seal(ctx.vault_key, ctx.vault_scope(), evc);
-    Check(!specie::walletd::vault_is_own_replica(ctx, external), "an external backup is NOT our replica");
-    Check(!specie::walletd::vault_authorizes_tier1(ctx, external),
-          "an external backup without a writer checkpoint cannot authorize Tier-1");
+    Check(!specie::walletd::vault_is_own_replica(ctx, external), "an external backup is NOT our backup");
+    Check(!specie::walletd::import_vault(ctx, external).tier1_armed,
+          "an external passive backup cannot authorize Tier-1");
     ctx.recovered_height = -1;
-    Check(!specie::walletd::vault_authorizes_tier1(ctx, own),
-          "an own snapshot is recognized before any recovery marker exists");
+    Check(!specie::walletd::import_vault(ctx, own).tier1_armed, "importing an own snapshot does not arm Tier-1");
     specie::walletd::wallet_lock(ctx);
   }
 
@@ -388,19 +388,11 @@ int main() {
     Coin other;
     other.owner.fill(0x9A);
     other.commitment.fill(0xC2);
-    MergeConflict cf;
-    cf.path = Path{0, 0, 5};
-    cf.local = dig1;
-    cf.incoming = dig2;
-    auto frozen = specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {cf});
-    Check(frozen.size() == 1 && frozen[0] == hit.commitment,
+    auto frozen = specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {{0, 0}});
+    Check(frozen.size() == 1 && frozen.contains(hit.commitment),
           "a leaf-5 conflict at address (0,0) freezes that address's coin (any leaf forfeits the tree)");
     Check(specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {}).empty(), "no conflicts -> nothing frozen");
-    MergeConflict other_addr;
-    other_addr.path = Path{0, 1, 5};
-    other_addr.local = dig1;
-    other_addr.incoming = dig2;
-    Check(specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {other_addr}).empty(),
+    Check(specie::walletd::conflicted_owner_coins({hit, other}, *ctx.km, {{0, 1}}).empty(),
           "a conflict at address (0,1) does NOT freeze the (0,0) coin (per-address, not branch-wide)");
     specie::walletd::wallet_lock(ctx);
   }
@@ -906,7 +898,7 @@ int main() {
   }
 
   {
-    const fs::path de = fs::temp_directory_path() / ("specie_enroll_" + std::to_string(::getpid()));
+    const fs::path de = fs::temp_directory_path() / ("specie_sole_vault_" + std::to_string(::getpid()));
     fs::remove_all(de);
     fs::create_directories(de / "keys");
     const std::string mnem = bip39_generate(256);
@@ -916,122 +908,57 @@ int main() {
       at_rest_write((de / "seed.enc").string(), PASS, pl);
     }
     std::string err;
-    auto w = make_ctx(de);
-    w.device_id = "device-A";
-    Check(specie::walletd::wallet_unlock(w, PASS, err), "enroll: unlock (ranges auto-seed [0,LEAF_CAPACITY))");
-    w.km->generate(1);
-    w.km->tree_for(0, 1).skip_to(5000);
-    Check(w.signer->next_leaf_for(0, 0) < 5000 && w.signer->next_leaf_for(0, 1) >= 5000,
-          "enroll setup: index 0 fresh (<5000), retired index 1 cursor >= 5000");
-    bool refused = false;
-    try {
-      specie::walletd::enroll_device(w, "device-C", LEAF_CAPACITY - 2536);
-    } catch (...) {
-      refused = true;
-    }
-    Check(refused, "enroll REFUSES a grant dipping below the RETIRED index's cursor (was: index-0-only allowed it)");
-    std::vector<uint8_t> before_grant;
-    Check(read_file(w.vault_path, before_grant), "save the original single-device replica");
-    const auto grants = specie::walletd::enroll_device(w, "device-B", 1000);
-    Check(grants.size() == 2 && grants[0].grantee.range.lo > 5000,
-          "enroll: a safe grant carves both branches, slice ABOVE the retired cursor");
-    std::vector<uint8_t> after_grant;
-    Check(read_file(w.vault_path, after_grant), "successful grant reached the replica");
-    const fs::path peer = de / "B";
-    fs::create_directories(peer / "keys");
-    fs::copy_file(de / "seed.enc", peer / "seed.enc");
-    auto open_peer = [&] {
-      auto b = make_ctx(peer);
-      b.device_id = "device-B";
-      return b;
+    auto open_w = [&] {
+      auto x = make_ctx(de);
+      x.device_id = "device-A";
+      return x;
     };
-    auto b = open_peer();
-    atomic_write(b.vault_path, after_grant);
-    Check(specie::walletd::wallet_unlock(b, PASS, err), "open device B with its assigned ranges");
-    if (!b.signer)
-      return 1;
-    for (const auto& g : grants)
-      Check(b.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
-            "B starts at the lower end of its grant");
-    specie::walletd::wallet_lock(b);
-    fs::remove(b.vault_path);
-    auto missing = open_peer();
+    auto w = open_w();
+    Check(specie::walletd::wallet_unlock(w, PASS, err), "sole signer unlock auto-claims [0,LEAF_CAPACITY)");
+    std::vector<uint8_t> clean_backup;
+    Check(read_file(w.vault_path, clean_backup), "initial unlock writes the single-signer backup");
+    specie::walletd::wallet_lock(w);
+    fs::remove(w.vault_path);
+    auto missing = open_w();
     Check(!specie::walletd::wallet_unlock(missing, PASS, err) && !missing.signer,
-          "an enrolled wallet stays locked with its replica missing");
+          "an existing wallet stays locked when its configured backup is missing");
     Check(!specie::walletd::restore_from_mnemonic(missing, mnem, PASS, err) && !missing.signer &&
               err.find(missing.vault_path) != std::string::npos,
-          "same-seed import in the enrolled data directory still requires the configured vault");
-    atomic_write(b.vault_path, {1, 2, 3});
-    auto corrupt = open_peer();
+          "same-seed import still requires the configured backup");
+    atomic_write(w.vault_path, {1, 2, 3});
+    auto corrupt = open_w();
     Check(!specie::walletd::wallet_unlock(corrupt, PASS, err) && !corrupt.signer,
-          "an unauthenticated replica cannot authorize self-enrolment");
-    atomic_write(b.vault_path, before_grant);
-    auto stale = open_peer();
-    Check(specie::walletd::wallet_unlock(stale, PASS, err), "merge an older authentic replica with local grants");
-    if (!stale.signer)
-      return 1;
-    for (const auto& g : grants)
-      Check(stale.signer->next_leaf_for(g.grantee.change, 0) == g.grantee.range.lo,
-            "the stale replica cannot widen or erase B's assignment");
-    const LeafRange slice{LEAF_CAPACITY - 50, LEAF_CAPACITY};
-    VaultContent concurrent;
-    concurrent.writer = VaultWriter{"test-writer", 1};
-    concurrent.ranges = stale.ranges;
-    concurrent.ranges.push_back({"device-C", 0, slice});
-    atomic_write(stale.vault_path, Vault::seal(stale.vault_key, stale.vault_scope(), concurrent));
-    std::string grant_error;
-    try {
-      specie::walletd::enroll_device(stale, "device-D", 50);
-    } catch (const UniValue& e) {
-      grant_error = e["message"].get_str();
+          "an unauthenticated backup refuses unlock");
+    atomic_write(w.vault_path, clean_backup);
+    auto active = open_w();
+    Check(specie::walletd::wallet_unlock(active, PASS, err) && active.signer, "reopen with valid backup");
+    VaultContent conflicting;
+    conflicting.writer = VaultWriter{"other-writer", 1};
+    conflicting.ranges.push_back(RangeRecord{"device-A", 0, LeafRange{0, LEAF_CAPACITY / 2}});
+    const auto imp =
+        specie::walletd::import_vault(active, Vault::seal(active.vault_key, active.vault_scope(), conflicting));
+    Check(imp.range_conflicts == 1 && specie::walletd::frozen_branches_of(active) == std::set<uint32_t>{0},
+          "importing an overlapping range freezes only the affected branch");
+    specie::walletd::wallet_lock(active);
+    atomic_write(w.vault_path, clean_backup);
+    auto reopened = open_w();
+    Check(specie::walletd::wallet_unlock(reopened, PASS, err) && reopened.signer &&
+              specie::walletd::frozen_branches_of(reopened) == std::set<uint32_t>{0},
+          "conflict freeze survives restart even against a pre-conflict backup");
+    for (uint32_t branch : {0u, 1u}) {
+      bool signing_frozen = false;
+      try {
+        (void)reopened.signer->next_leaf_for(branch, 0);
+      } catch (const std::runtime_error&) {
+        signing_frozen = true;
+      }
+      Check(signing_frozen, "the reopened signer refuses fresh leaves after an overlapping range conflict");
     }
-    Check(grant_error.find("recorded locally and in the vault") != std::string::npos &&
-              grant_error.find("FROZEN") != std::string::npos,
-          "a conflict discovered while saving enrolment reports that the claims were recorded and signing froze");
-    auto recorded = [&](const std::vector<RangeRecord>& ranges) {
-      std::set<uint32_t> branches;
-      for (const auto& r : ranges)
-        if (r.device_id == "device-D" && r.range.lo == slice.lo && r.range.hi == slice.hi)
-          branches.insert(r.change);
-      return branches == std::set<uint32_t>{0, 1};
-    };
-    std::vector<uint8_t> saved;
-    Check(read_file(stale.vault_path, saved), "read the vault after the enrolment error");
-    const auto replica = Vault::open(stale.vault_key, stale.vault_scope(), saved);
-    Check(replica && recorded(replica->ranges), "the vault contains both grants after the enrolment error");
-    specie::walletd::wallet_lock(stale);
-    atomic_write(stale.vault_path, after_grant);
-    auto reopened = open_peer();
-    Check(specie::walletd::wallet_unlock(reopened, PASS, err) && reopened.signer,
-          "reopen device B with a vault backup from before the enrolment conflict");
-    if (!reopened.signer)
-      return 1;
-    Check(recorded(reopened.ranges) && specie::walletd::frozen_branches_of(reopened) == std::set<uint32_t>{0},
-          "both grants survive restart and only the branch with the competing claim is frozen");
-    bool signing_frozen = false;
-    try {
-      reopened.signer->next_leaf_for(0, 0);
-    } catch (const std::runtime_error&) {
-      signing_frozen = true;
-    }
-    Check(signing_frozen, "the reopened signer refuses a leaf on the frozen branch");
-    Check(reopened.signer->next_leaf_for(1, 0) == grants[1].grantee.range.lo,
-          "the reopened signer can still use its range on the unaffected branch");
     specie::walletd::wallet_lock(reopened);
-    atomic_write((peer / "keys" / "ranges.dat").string(), {0});
-    auto bad_local = open_peer();
+    atomic_write((de / "keys" / "ranges.dat").string(), {0});
+    auto bad_local = open_w();
     Check(!specie::walletd::wallet_unlock(bad_local, PASS, err) && !bad_local.signer,
-          "a malformed local range record refuses signing even with a valid replica");
-    fs::remove(w.vault_path);
-    fs::create_directory(w.vault_path);
-    bool write_refused = false;
-    try {
-      (void)specie::walletd::enroll_device(w, "device-D", 100);
-    } catch (const std::exception&) {
-      write_refused = true;
-    }
-    Check(write_refused && !w.signer, "failed grant replication returns no grant and locks the signer");
-    specie::walletd::wallet_lock(w);
+          "a malformed local range record refuses signing even with a valid backup");
     fs::remove_all(de);
   }
 
@@ -1080,19 +1007,17 @@ int main() {
     Check(br0_claims == 3 && br1_claims == 1,
           "vaultimport KEEPS every claim on an overlap (A, B, C on branch 0 = the evidence; none dropped)");
     Check(specie::walletd::frozen_branches_of(w) == std::set<uint32_t>{0}, "branch 0 is FROZEN, branch 1 is not");
-    bool usable0 = false, usable1 = false;
-    for (const auto& r : specie::walletd::usable_ranges(w))
-      (r.change == 0 ? usable0 : usable1) = true;
-    Check(!usable0 && usable1,
-          "the usable set holds nothing on the frozen branch and keeps the other (spec: freeze the AFFECTED branch)");
-    bool refused0 = false;
-    try {
-      (void)w.signer->next_leaf_for(0, 0);
-    } catch (const specie::wallet::NoLeafRange&) {
-      refused0 = true;
+    Check(specie::walletd::usable_ranges(w).empty(),
+          "legacy partial grants and foreign claims leave no usable single-signer range");
+    for (uint32_t branch : {0u, 1u}) {
+      bool refused = false;
+      try {
+        (void)w.signer->next_leaf_for(branch, 0);
+      } catch (const specie::wallet::NoLeafRange&) {
+        refused = true;
+      }
+      Check(refused, "the signer refuses fresh leaves under partial/foreign grants (NoLeafRange)");
     }
-    Check(refused0, "the signer refuses a leaf on the frozen branch (NoLeafRange through the live range callback)");
-    Check(w.signer->next_leaf_for(1, 0) < 30000, "the signer still hands out leaves on the unfrozen branch");
     {
       std::vector<uint8_t> blob;
       Check(specie::wallet::read_file(w.vault_path, blob) && !blob.empty(), "vimport: replica autosaved");
@@ -1153,7 +1078,13 @@ int main() {
         replay_refused = true;
       }
       Check(replay_refused, "an alarmed address cannot regenerate a signature");
-      Check(wallet.signer->next_leaf_for(1, 1) == 0, "another address on the unaffected branch remains usable");
+      bool foreign_refused = false;
+      try {
+        (void)wallet.signer->next_leaf_for(1, 1);
+      } catch (const specie::wallet::NoLeafRange&) {
+        foreign_refused = true;
+      }
+      Check(foreign_refused, "a foreign range claim blocks fresh signing on branch 1 too");
     };
     check_freezes(w);
     VaultContent old_replica;

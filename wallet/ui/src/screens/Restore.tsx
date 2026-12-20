@@ -1,24 +1,25 @@
 import { useState } from "react";
 import { passphraseHint, passphraseOk } from "../app/passphrase";
 import { wallet } from "../app/wallet";
-import type { RescanResult } from "../rpc/types";
+import type { ImportMnemonicResult, RescanResult } from "../rpc/types";
 import { IconLock } from "../components/icons";
-import { ErrText, Spinner } from "../components/ui";
+import { Copy, ErrText, Spinner, Stat } from "../components/ui";
 
 // Restore-from-backup screen: imports a BIP39 recovery phrase, sets a new passphrase, then runs
-// a seed-only recovery scan to rediscover the wallet's coins.
-// One-time signing keys derive deterministically from the phrase, but a freshly restored wallet knows
-// none of its used addresses until it scans both HD branches (receive and change) against the chain.
+// a seed-only recovery scan to rediscover the wallet's coins — or prepares a locked receiving
+// installation for a planned single-signer handoff.
 // Shared by the Unlock screen (locked wallet) and Onboarding (first run, no wallet yet).
 export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [intent, setIntent] = useState<"restore" | "handoff">("restore");
   const [phrase, setPhrase] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [phase, setPhase] = useState<"form" | "scanning" | "done">("form");
+  const [phase, setPhase] = useState<"form" | "scanning" | "done" | "handoff_ready">("form");
   const [scan, setScan] = useState<RescanResult>();
   const [scanErr, setScanErr] = useState<string>();
+  const [handoffPrep, setHandoffPrep] = useState<ImportMnemonicResult>();
   const [needsOverwrite, setNeedsOverwrite] = useState(false);
   const [overwriteAck, setOverwriteAck] = useState(false);
   const [needsSoleDevice, setNeedsSoleDevice] = useState(false);
@@ -27,7 +28,8 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   const words = phrase.trim().split(/\s+/).filter(Boolean);
   const wordsOk = words.length === 12 || words.length === 24;
   const pwOk = passphraseOk(pw) && pw === pw2;
-  const valid = wordsOk && pwOk && (!needsOverwrite || overwriteAck) && (!needsSoleDevice || soleDeviceAck);
+  const valid = wordsOk && pwOk &&
+    (intent === "handoff" || ((!needsOverwrite || overwriteAck) && (!needsSoleDevice || soleDeviceAck)));
 
   const onPhraseChange = (v: string) => {
     setPhrase(v.toLowerCase());
@@ -42,6 +44,15 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
     setBusy(true);
     setErr(undefined);
     try {
+      if (intent === "handoff") {
+        const r = await wallet.importmnemonic(words.join(" "), pw, false, false, { prepareHandoff: true });
+        setPhrase("");
+        setPw("");
+        setPw2("");
+        setHandoffPrep(r);
+        setPhase("handoff_ready");
+        return;
+      }
       await wallet.importmnemonic(words.join(" "), pw, needsOverwrite && overwriteAck, needsSoleDevice && soleDeviceAck);
       setPhrase("");
       setPw("");
@@ -70,6 +81,32 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       <span className="mark">Spe<b>cie</b></span>
     </div>
   );
+
+  if (phase === "handoff_ready" && handoffPrep) {
+    return (
+      <div className="center"><div className="card stagger">
+        {brand}
+        <div className="lock-badge"><IconLock /></div>
+        <h1 className="unlock-title">Handoff receiver prepared</h1>
+        <p className="unlock-sub">
+          This installation is locked until the active source retires. On your active wallet, open{" "}
+          <b>Settings → Move wallet (Planned handoff)</b> and paste the destination ID and receiver request below.
+        </p>
+        <div style={{ marginTop: 14, textAlign: "left" }}>
+          <Stat k="Network · account" v={`${handoffPrep.network ?? "—"} · ${handoffPrep.account ?? 0}`} />
+          <div className="k" style={{ marginTop: 10 }}>Destination ID</div>
+          <div className="hash" style={{ margin: "4px 0 8px", wordBreak: "break-all" }}>{handoffPrep.destination_id}</div>
+          {handoffPrep.destination_id && <Copy text={handoffPrep.destination_id} />}
+          <div className="k" style={{ marginTop: 12 }}>Receiver request (hex)</div>
+          <div className="hash" style={{ margin: "4px 0 8px", wordBreak: "break-all" }}>{handoffPrep.receiver_request}</div>
+          {handoffPrep.receiver_request && <Copy text={handoffPrep.receiver_request} />}
+        </div>
+        <button className="btn primary btn-full" style={{ marginTop: 20 }} onClick={onCancel}>
+          Back to unlock (activate after source retires)
+        </button>
+      </div></div>
+    );
+  }
 
   if (phase === "scanning") {
     return (
@@ -109,15 +146,16 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
               </p>
             )}
             <div className="notice" style={{ marginTop: 14, textAlign: "left", fontSize: 13, lineHeight: 1.45 }}>
-              <b>Recovered-wallet safety.</b> A restore can't tell which coins you may have already spent on
-              another device, so coins from before this restore are held under a short <b>cool-down</b> before
-              their first spend — they'll show as <span className="mono">settling</span> on the Coins screen.
+              <b>Recovered-wallet safety.</b> A seed-only restore cannot tell whether an earlier copy signed an
+              unpublished transaction, so pre-restore coins stay under a <b>cool-down</b> before their first spend —
+              they'll show as <span className="mono">settling</span> on the Coins screen.
               {scan!.quarantined_coins ? (
                 <> {scan!.quarantined_coins} coin{scan!.quarantined_coins === 1 ? "" : "s"} with a spend
                 already broadcast to the network {scan!.quarantined_coins === 1 ? "is" : "are"} held until
                 that spend confirms or expires.</>
               ) : null}{" "}
-              To clear the cool-down immediately, import your <b>pre-restore</b> backup vault in Settings.
+              You can import a passive backup vault in Settings for exact-replay records and conflict detection
+              (passive import never authorizes a second signer).
             </div>
           </>
         ) : (
@@ -139,8 +177,28 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         {brand}
 
         <div className="lock-badge"><IconLock /></div>
-        <h1 className="unlock-title">Restore from backup</h1>
-        <p className="unlock-sub">Enter your 12- or 24-word recovery phrase and set a new passphrase.</p>
+        <h1 className="unlock-title">{intent === "handoff" ? "Prepare handoff receiver" : "Restore from backup"}</h1>
+        <div className="row" style={{ gap: 8, justifyContent: "center", marginBottom: 12 }}>
+          <button
+            type="button"
+            className={intent === "restore" ? "btn primary" : "btn ghost"}
+            onClick={() => { setIntent("restore"); setErr(undefined); }}
+          >
+            Standard restore
+          </button>
+          <button
+            type="button"
+            className={intent === "handoff" ? "btn primary" : "btn ghost"}
+            onClick={() => { setIntent("handoff"); setNeedsOverwrite(false); setNeedsSoleDevice(false); setErr(undefined); }}
+          >
+            Prepare handoff receiver
+          </button>
+        </div>
+        <p className="unlock-sub">
+          {intent === "handoff"
+            ? "Seal the recovery phrase on this new device in a locked receiver state, then finish moving signing authority from your active wallet."
+            : "Enter your 12- or 24-word recovery phrase and set a new passphrase."}
+        </p>
         <p className="k faint" style={{ marginTop: 6 }}>
           The passphrase you set here protects this device only. A phrase that was created in another wallet with an
           extra BIP39 passphrase will not restore here — this wallet always derives without one.
@@ -182,12 +240,13 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
           </div>
         )}
 
-        {needsSoleDevice && (
+        {needsSoleDevice && intent === "restore" && (
           <div className="notice" style={{ marginTop: 14, textAlign: "left", fontSize: 13, lineHeight: 1.45, borderColor: "var(--gold)" }}>
             <b style={{ color: "var(--gold)" }}>Is this your only device with this phrase?</b> This device will
-            claim the whole signing key. If the <b>same phrase is also loaded on another device</b> (e.g. your old
-            phone), do <b>not</b> continue here — the two would sign the same keys and could lose your funds.
-            Instead, back up that device's vault and import it. Only confirm if no other device holds this phrase.
+            claim the whole signing key. If the <b>same phrase is still active on another device</b>, do <b>not</b>{" "}
+            continue here — two signers would reuse one-time keys and lose your funds. Switch to{" "}
+            <b>Prepare handoff receiver</b> above to move signing authority safely, or confirm only if no other
+            device holds this phrase.
             <label className="optin" style={{ marginTop: 10 }}>
               <input type="checkbox" checked={soleDeviceAck} onChange={(e) => setSoleDeviceAck(e.target.checked)} />
               <span>This is the only device with this recovery phrase.</span>
@@ -196,7 +255,8 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         )}
 
         <button className="btn primary btn-full" style={{ marginTop: 16 }} onClick={restore} disabled={busy || !valid}>
-          {busy ? <><Spinner /> Restoring…</>
+          {busy ? <><Spinner /> {intent === "handoff" ? "Preparing…" : "Restoring…"}</>
+                : intent === "handoff" ? "Prepare handoff receiver"
                 : needsOverwrite ? "Replace wallet & restore"
                 : needsSoleDevice ? "Confirm & restore"
                 : "Restore wallet"}

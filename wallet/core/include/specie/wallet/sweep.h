@@ -15,6 +15,16 @@
 
 namespace specie::wallet {
 
+// Gross input value, fee ceiling, and the minimum amount at each output in wire order.
+struct SweepAmounts {
+  uint64_t value = 0;
+  uint64_t fee = 0;
+  std::vector<uint64_t> outputs;
+};
+
+uint64_t sweep_output_count(uint64_t value);
+SweepAmounts plan_sweep_amounts(const std::vector<Coin>& selected, uint64_t tip, uint64_t base_fee);
+
 // Take the most valuable subset fitting n_out*A_max + fee, not the top MAX_INPUTS coins,
 // which overflows capacity for near-A_max coins.
 // Selects the coins a single sweep to n_out self outputs may spend (depth-gated, grouped by commitment).

@@ -94,6 +94,12 @@ public:
   // Returns the live tree for an address, reloading persisted state or building it once.
   XmssTree& tree_for(uint32_t change, uint32_t index);
 
+  // Checks the active indices and allocated roots against the existing authenticated keychain.
+  void verify_durable_keychain() const;
+
+  // Reads and authenticates the saved cursor for a move without allocating a new tree.
+  uint64_t durable_cursor(uint32_t change, uint32_t index) const;
+
   // Durably records an address's post-sign cursor state.
   void persist_tree_state(uint32_t change, uint32_t index, const std::vector<uint8_t>& state);
 
@@ -126,17 +132,28 @@ public:
   // Runs the gap-limit seed-only recovery scan for this account against a chain view.
   RecoveryResult recover_against(const RecoveryChainView& chain,
                                  uint32_t coinbase_maturity = 128,
-                                 int gap_limit = 1) const;
+                                 int gap_limit = 1,
+                                 const OwnerRoot* excluded_destination = nullptr) const;
   // Records recovered roots and advances the active pointers past them.
   void adopt_recovered(const RecoveryResult& r);
+
+  // Install the exact address inventory, including allocated but inactive receive and change roots.
+  void adopt_handoff_addresses(const std::array<std::map<uint32_t, OwnerRoot>, 2>& roots,
+                               uint32_t active_receive,
+                               uint32_t active_change);
 
   // Exports the public manifest (no secret) for backup metadata and watch-only use.
   KeychainManifest export_manifest(Network net) const;
 
 private:
+  static KeyManager open_keychain(const std::string& dir,
+                                  const Bip39Seed& seed,
+                                  uint32_t account,
+                                  bool create_if_missing);
   KeyManager(std::string dir, Bip39Seed seed, uint32_t account);
 
   SecretSeed seed_for(uint32_t change, uint32_t address_index) const;
+  std::unique_ptr<XmssTree> read_tree(uint32_t change, uint32_t index) const;
   XmssTree* load_tree(uint32_t change, uint32_t index, bool create_if_missing);
   std::string tree_path(uint32_t change, uint32_t index) const;
   uint32_t active_change_index();

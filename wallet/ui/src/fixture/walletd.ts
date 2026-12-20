@@ -196,8 +196,8 @@ export function fixtureCall(method: string, params: Record<string, unknown>): un
         account: 0,
         active_index: 0,
         range_lo: 0,
-        range_hi: 1048576,
-        roots: [{ index: 0, owner: OWNER_ROOT }],
+        range_hi: 65536,
+        roots: [{ change: 0, index: 0, owner: OWNER_ROOT }],
         manifest_hex: fakeHex(160),
       };
 
@@ -271,6 +271,27 @@ export function fixtureCall(method: string, params: Record<string, unknown>): un
     case "importmnemonic": {
       const m = String(params.mnemonic || "").trim().split(/\s+/);
       if (m.length !== 12 && m.length !== 24) return err(-8, "invalid recovery phrase (word count)");
+      if (params.prepare_handoff) {
+        if (params.overwrite || params.sole_device)
+          return err(-8, "handoff preparation excludes overwrite and sole_device");
+        return {
+          status: "awaiting_handoff",
+          destination_id: "dst-" + fakeHex(8),
+          account: 0,
+          receiver_request: fakeHex(64),
+          network: "regtest",
+        };
+      }
+      if (params.recovery_destination) {
+        if (params.overwrite || params.sole_device || params.prepare_handoff)
+          return err(-8, "disaster recovery excludes overwrite, sole_device and prepare_handoff");
+        return {
+          status: "recovery_only",
+          recovery_destination: String(params.recovery_destination),
+          account: 0,
+          network: "regtest",
+        };
+      }
       const differentSeed = m.join(" ") !== DEV_MNEMONIC;
       if (differentSeed) {
         const parts: string[] = [];
@@ -316,6 +337,90 @@ export function fixtureCall(method: string, params: Record<string, unknown>): un
       if (!dir) return err(-8, "not a directory");
       vaultDir = dir;
       return { path: `${dir}/vault.bin`, bindings: coins.filter((c) => c.spent).length };
+    }
+
+    case "previewhandoff": {
+      const dest = String(params.destination_id || "").trim();
+      if (!dest) return err(-8, "destination_id required");
+      const req = params.receiver_request ? String(params.receiver_request).trim() : "";
+      const bound = coins.filter((c) => c.spent).length;
+      return {
+        network: "regtest",
+        account: 0,
+        source_id: "src-dev-device",
+        destination_id: dest,
+        receiver_verified: req.length > 0,
+        receive_addresses: 2,
+        change_addresses: 1,
+        address_floors: [{ branch: 0, index: 0, cursor_floor: bound }],
+        bound_leaves: bound,
+        frozen_branches: 0,
+        frozen_addresses: 0,
+        cached_payments: 0,
+        paid_invoices: 0,
+      };
+    }
+    case "stagehandoff": {
+      const dest = String(params.destination_id || "").trim();
+      const req = String(params.receiver_request || "").trim();
+      if (!dest || !req) return err(-8, "destination_id and receiver_request required");
+      return {
+        status: "staged",
+        source_id: "src-dev-device",
+        destination_id: dest,
+        transfer_id: params.transfer_id ? String(params.transfer_id) : fakeHex(64),
+        blob_hex: fakeHex(128),
+      };
+    }
+    case "retirehandoff": {
+      const pw = String(params.passphrase || "");
+      const dest = String(params.destination_id || "").trim();
+      const tid = String(params.transfer_id || "").trim();
+      if (!pw) return err(-14, "cannot authenticate the sealed wallet");
+      if (!dest || !tid) return err(-8, "destination_id and transfer_id required");
+      return {
+        source_id: "src-dev-device",
+        destination_id: dest,
+        transfer_id: tid,
+        blob_hex: fakeHex(128),
+        authority_hex: fakeHex(64),
+      };
+    }
+    case "activatehandoff": {
+      const pw = String(params.passphrase || "");
+      const h = params.handoff as Record<string, unknown> | undefined;
+      if (!pw) return err(-14, "cannot authenticate the sealed wallet");
+      if (!h || !h.transfer_id || !h.blob_hex || !h.authority_hex)
+        return err(-8, "invalid handoff package");
+      return { status: "activated" };
+    }
+    case "previewrecoverysweep": {
+      const source = String(params.source || "").trim();
+      const destination = String(params.destination || "").trim();
+      if (!source || !destination) return err(-8, "Supply a wallet source address and a destination on this network");
+      if (source === destination)
+        return err(-8, "RECOVERY_DESTINATION_OWNED: choose a destination independent of the recovered seed");
+      const live = unspentMature();
+      const batch = live.slice(0, 4);
+      const total = batch.reduce((s, c) => s + c.amount, 0);
+      const fee = batch.length ? FEE : 0;
+      const outAmt = Math.max(0, total - fee);
+      return {
+        network: "regtest",
+        account: 0,
+        source,
+        tip,
+        tip_hash: fakeHex(64),
+        ...(batch.length ? { expiry_height: tip + 2016, quote_id: fakeHex(64), input_slots: batch.map((_, i) => i) } : {}),
+        inputs: batch.map((c) => c.commitment),
+        outputs: outAmt > 0 ? [{ address: destination, minimum_units: outAmt }] : [],
+        fee_ceiling_units: fee,
+        remaining_inputs: Math.max(0, live.length - batch.length),
+        pending_inputs: 0,
+        known_recovery_leaves: 0,
+        account_recovery_observed: false,
+        recorded_payments: [],
+      };
     }
 
     case "rescan": {

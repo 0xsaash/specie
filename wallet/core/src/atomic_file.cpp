@@ -73,11 +73,23 @@ void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes) {
   int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
   if (fd < 0)
     fail("open temp");
+  struct TemporaryFile {
+    const std::string& path;
+    bool pending = true;
+    ~TemporaryFile() {
+      if (pending)
+        ::unlink(path.c_str());
+    }
+  } cleanup{tmp};
   size_t off = 0;
   while (off < bytes.size()) {
     ssize_t n = ::write(fd, bytes.data() + off, bytes.size() - off);
-    if (n < 0) {
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0) {
+      const int error = n < 0 ? errno : EIO;
       ::close(fd);
+      errno = error;
       fail("write temp");
     }
     off += size_t(n);
@@ -87,12 +99,14 @@ void atomic_write(const std::string& path, const std::vector<uint8_t>& bytes) {
   fire("pre_rename");
   if (::rename(tmp.c_str(), path.c_str()) != 0)
     fail("rename");
+  cleanup.pending = false;
   fire("post_rename");
 
   sync_directory(dirname_of(path));
 }
 
 void sync_directory(const std::string& path) {
+  fire("pre_dirsync");
   int dfd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (dfd < 0)
     fail("open dir");

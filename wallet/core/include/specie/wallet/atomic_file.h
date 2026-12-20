@@ -14,7 +14,7 @@
 
 namespace specie::wallet {
 
-// Test-only hook called at "pre_rename" and "post_rename" points inside atomic_write.
+// Test-only hook called before and after rename, and before directory sync ("pre_dirsync").
 using CrashHook = std::function<void(const char* point)>;
 void set_crash_hook(CrashHook h);
 void clear_crash_hook();

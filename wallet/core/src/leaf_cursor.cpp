@@ -11,6 +11,21 @@
 
 namespace specie::wallet {
 
+uint64_t observed_leaf_floor_in(const std::set<uint32_t>& leaves, const std::vector<LeafRange>& ranges) {
+  uint64_t floor = 0;
+  for (const auto& range : ranges) {
+    if (!range.valid())
+      continue;
+    const auto end = leaves.lower_bound(uint32_t(range.hi));
+    if (end != leaves.begin()) {
+      const auto leaf = *std::prev(end);
+      if (leaf >= range.lo && leaf < range.hi)
+        floor = std::max(floor, uint64_t(leaf) + 1);
+    }
+  }
+  return floor;
+}
+
 // Returns the next unconsumed leaf in range, throwing if none remains or no range is enrolled.
 uint64_t next_leaf(const LeafRange& range,
                    std::optional<uint64_t> highest_bound_in_range,
@@ -55,17 +70,19 @@ RangeGrant carve_range(const std::vector<RangeRecord>& claims,
       throw UngrantableRange("the grantee already holds a range on this branch (intervals are write-once)");
 
   const LeafRange mine = signing_range(claims, granter, change, cursor);
-  if (leaves >= mine.hi - mine.lo)
-    throw UngrantableRange("grant would consume the granter's whole range");
-  const uint64_t split = mine.hi - leaves;
+  const uint64_t normal_end = std::min(mine.hi, SWEEP_LEAF_BEGIN);
+  if (mine.lo >= normal_end)
+    throw UngrantableRange("normal-payment range exhausted");
+  if (leaves >= normal_end - mine.lo)
+    throw UngrantableRange("grant would consume the granter's whole range of normal-payment leaves");
+  const uint64_t split = normal_end - leaves;
 
-  if (cursor >= mine.hi)
-    throw UngrantableRange("the granter's range is already exhausted");
   if (split <= cursor)
     throw UngrantableRange("grant would hand out leaves at or below the granter's cursor — those may "
                            "already be spent, and two devices signing one leaf forfeits the address");
 
-  const LeafRange gift{split, mine.hi};
+  // The uppermost grant also owns the available end-of-life tail.
+  const LeafRange gift{split, std::min(mine.hi, DISASTER_LEAF_BEGIN)};
   for (const auto& r : claims) {
     if (r.change != change || r.device_id == granter)
       continue;

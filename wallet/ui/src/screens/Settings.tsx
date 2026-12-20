@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
+import { HandoffPanel } from "../components/HandoffPanel";
+import { RecoverySweepPanel } from "../components/RecoverySweepPanel";
 import { Copy, ErrText, Panel, Spinner, Stat } from "../components/ui";
 import type { RescanResult, VaultExport, VaultImport, WatchOnlyExport } from "../rpc/types";
 
-// Settings screen: node and backend info, recovery rescan, binding vault, backups, recovery phrase.
-// The binding vault records which one-time keys have signed; it can be exported, imported to merge
-// a replica, and carries no spendable secret. The recovery phrase is revealed only after re-entering
-// the passphrase.
+// Settings screen: node and backend info, recovery rescan, binding vault, planned handoff,
+// disaster recovery preview, watch-only backup, and recovery phrase.
+// The binding vault records which one-time keys have signed; passive backup export/import
+// preserves exact replay and detects conflicts without granting signing authority to a second
+// device. The recovery phrase is revealed only after re-entering the passphrase.
 /** Label for how a restore ran: vault-assisted (Tier-1) or vault-less (Tier-2). */
 function tierLabel(tier?: number, synced?: boolean): string {
   if (synced) return "Tier-1 · vault-assisted";
@@ -171,10 +174,10 @@ export function Settings() {
 
       <Panel title="Binding vault">
         <p className="notice" style={{ marginBottom: 14 }}>
-          An <b>encrypted replica of your one-time-key bindings</b> — the record of which key signed which
-          transaction. It <b>auto-saves to your wallet data directory after every payment</b>, so a current
-          backup always exists. On restore, dropping it back in (or importing below) clears coins your keys
-          provably never signed (Tier-1) and flags any double-sign. It carries <b>no spendable secret</b>.
+          An <b>encrypted passive backup of your one-time-key bindings</b> — the record of which key signed which
+          transaction. It <b>auto-saves after every payment</b>, preserving exact-replay records and conflict
+          detection while carrying <b>no spendable secret</b>. Specie allows only <b>one active signer per recovery
+          phrase</b>; importing a passive backup never authorizes a second device to sign.
         </p>
         <Stat k="Bound keys" v={vstat.data ? String(vstat.data.bindings) : "—"} />
         <Stat k="Vault key" v={vstat.data?.vault_key_ready ? `ready · ${vstat.data.vault_key_fp}…` : "unavailable"} />
@@ -192,9 +195,9 @@ export function Settings() {
           {vloc.data?.path ?? "—"}
         </div>
         <p className="notice" style={{ marginBottom: 10 }}>
-          Save the encrypted vault into a folder your <b>iCloud, Google Drive, or Dropbox</b> already syncs,
-          and it reaches your other devices automatically. It's encrypted under your recovery phrase, so the
-          cloud provider never sees a spendable secret.
+          Save the encrypted backup into a folder your <b>iCloud, Google Drive, or Dropbox</b> already syncs so an
+          off-machine copy survives device loss. It is encrypted under your recovery phrase, so the storage provider
+          never sees a spendable secret.
         </p>
         {vloc.data && vloc.data.candidates.length > 0 && (
           <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
@@ -230,7 +233,8 @@ export function Settings() {
         <ErrText msg={locErr} />
 
         <p className="notice" style={{ marginTop: 16, marginBottom: 10 }}>
-          Or export a copy to move it to <b>another of your own devices</b> manually (same recovery phrase only).
+          Or export an encrypted backup copy to archive offline or import for exact replay on the same wallet
+          (same recovery phrase only; does not transfer signing authority).
         </p>
         <div className="row" style={{ gap: 10 }}>
           <button className="btn primary" onClick={exportVault} disabled={vExpBusy}>
@@ -252,7 +256,12 @@ export function Settings() {
         )}
         <ErrText msg={vExpErr} />
 
-        <div className="k" style={{ marginTop: 20 }}>Import a vault replica</div>
+        <div className="k" style={{ marginTop: 20 }}>Import a passive backup</div>
+        <p className="notice" style={{ marginTop: 6, marginBottom: 8 }}>
+          Merges historical bindings for exact replay and freezes any conflicting key paths. Passive import never
+          grants signing authority to a second device — use <b>Move wallet (Planned handoff)</b> below to move the
+          active signer.
+        </p>
         <textarea
           value={importHex}
           onChange={(e) => setImportHex(e.target.value)}
@@ -272,16 +281,15 @@ export function Settings() {
         </div>
         {vimp && vimp.tier1_enabled === false && vimp.note && (
           <div className="notice" style={{ marginTop: 10, borderColor: "var(--warn, #c08a2b)" }}>
-            <b>⚠ Tier-1 not enabled.</b> {vimp.note} The bindings were still merged, but pre-restore coins
-            stay under the cool-down until you import your <b>pre-restore</b> backup vault.
+            <b>Passive backup merged.</b> {vimp.note} Bindings were adopted for exact replay and conflict detection;
+            passive import does not arm a second signer or clear pre-restore cool-down.
           </div>
         )}
         {vimp && vimp.conflicts.length > 0 && (
           <div className="notice" style={{ marginTop: 12, borderColor: "var(--neg, #c0392b)" }}>
             <b className="neg">⚠ DOUBLE-SIGN ALARM</b> — {vimp.conflicts.length} key
-            {vimp.conflicts.length === 1 ? "" : "s"} signed two different transactions across devices. The
-            key is disclosed; freeze the affected owner and race rotation immediately. No further signing is
-            safe on the conflicted path.
+            {vimp.conflicts.length === 1 ? "" : "s"} signed two different transactions across installations. The
+            affected path is frozen; stop ordinary signing and evacuate funds using disaster recovery.
             {vimp.conflicts.map((c, i) => (
               <div key={i} className="hash" style={{ marginTop: 6 }}>path {c.change}/{c.index}</div>
             ))}
@@ -289,6 +297,10 @@ export function Settings() {
         )}
         <ErrText msg={vImpErr} />
       </Panel>
+
+      <HandoffPanel />
+
+      <RecoverySweepPanel />
 
       <Panel title="Backup">
         <p className="notice" style={{ marginBottom: 14 }}>

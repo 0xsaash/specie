@@ -2,7 +2,7 @@
 // Distributed under the MIT software license.
 // Tests the `sweepowner` RPC handler through the real dispatch (CRPCTable::execute).
 // It is the only signing path with allow_reserve=true, the sanctioned consumer of an address's
-// terminal reserve leaves. Uses a real KeyManager and BindOnceSigner with a scripted node:
+// end-of-life sweep leaves. Uses a real KeyManager and BindOnceSigner with a scripted node:
 //   1. happy path: a reused address's coins are swept in one tx; freeze (used.dat) and wire persisted
 //   2. reserve: with the cursor inside the reserve, where a normal send is refused, the sweep signs
 //   3. armed_recovery_risk(req, 1): the risk guard refuses unarmed and passes with param[1] = true
@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   const OwnerRoot R = ctx.km->active_receive_address();
-  constexpr uint64_t near_reserve = LEAF_CAPACITY - LEAF_RESERVE_R - 2;
+  constexpr uint64_t near_reserve = SWEEP_LEAF_BEGIN - 2;
   if (write_fixture) {
     if (g_fail)
       return 1;
@@ -210,7 +210,8 @@ int main(int argc, char** argv) {
     b.height = height;
     WTx t;
     t.coinbase = false;
-    t.outputs = {{amount, R, mksalt(tag++)}};
+    t.outputs = {{amount, R, mksalt(tag), tag}};
+    ++tag;
     b.txs = {t};
     tracker.process_block(b);
   };
@@ -243,7 +244,7 @@ int main(int argc, char** argv) {
           "both inputs FROZEN (used) and marked pending after the broadcast");
     Check(sfs::exists(dir / "used.dat") && sfs::exists(dir / "pending") && !sfs::is_empty(dir / "pending"),
           "used.dat + the pending wire are durable on disk");
-    Check(cursor() > c0 && leaf_in_reserve(cursor()), "the sweep consumed a leaf and crossed into the reserve");
+    Check(cursor() > c0 && cursor() >= SWEEP_LEAF_BEGIN, "the sweep consumed a leaf and crossed into the reserve");
     const auto used = ctx.used_coins;
     const auto pending = ctx.pending_spends;
     ctx.used_coins.clear();
@@ -259,16 +260,17 @@ int main(int argc, char** argv) {
     ctx.pending_spends = pending;
   }
 
-  std::printf("\n[2] allow_reserve: the sweep signs from the terminal reserve\n");
+  std::printf("\n[2] allow_reserve: the sweep signs from the end-of-life band\n");
   {
     fund(6, 40'000'000);
-    Check(leaf_in_reserve(ctx.signer->next_leaf_for(0, 0)),
+    Check(ctx.signer->next_leaf_for(0, 0) >= SWEEP_LEAF_BEGIN,
           "precondition — the next leaf IS a reserve leaf (a plain send would throw AddressSweepOnly here)");
     std::string e;
     const UniValue r = rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e);
     Check(!r.isNull() && e.empty() && chain.broadcasts == 2,
           "sweepowner signs from the RESERVE (allow_reserve=true is the sanctioned consumer)");
-    Check(ctx.km->leaves_remaining_at(0, 0) < LEAF_RESERVE_R, "a reserve leaf was consumed (leaves remaining < R)");
+    Check(ctx.km->leaves_remaining_at(0, 0) < LEAF_CAPACITY - SWEEP_LEAF_BEGIN,
+          "a reserve leaf was consumed (leaves remaining < R)");
   }
 
   std::printf("\n[3] withheld-risk arming via param index 1\n");
@@ -306,7 +308,7 @@ int main(int argc, char** argv) {
   std::printf("\n[5] broadcast rejected: freeze + wire already durable (never re-signable)\n");
   {
     fund(9, 40'000'000);
-    const size_t used_before = ctx.used_coins.size();
+    const auto used_before = ctx.used_coins;
     size_t wires_before = 0;
     for (auto& _ : sfs::directory_iterator(dir / "pending"))
       ++wires_before;
@@ -318,13 +320,33 @@ int main(int argc, char** argv) {
     size_t wires_after = 0;
     for (auto& _ : sfs::directory_iterator(dir / "pending"))
       ++wires_after;
-    Check(ctx.used_coins.size() == used_before + 1, "the input was frozen (record_used) BEFORE the broadcast attempt");
+    Check(ctx.used_coins.size() == used_before.size() + 1,
+          "the input was frozen (record_used) BEFORE the broadcast attempt");
+    for (const auto& commitment : ctx.used_coins)
+      if (!used_before.count(commitment))
+        Check(!ctx.pending_spends.count(commitment), "a rejected input is frozen without being marked pending");
     Check(wires_after == wires_before + 1,
           "the signed wire was persisted BEFORE the broadcast attempt (replayable, never re-signed)");
     std::string e2;
     (void)rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e2);
     Check(e2.find("NOTHING_TO_SWEEP") != std::string::npos,
           "the coin stays frozen after the failed broadcast (rebroadcast is the only exit)");
+  }
+
+  {
+    fund(9, 40'000'000);
+    ctx.serialize_signed = {};
+    const auto used_before = ctx.used_coins;
+    std::string e;
+    const auto r = rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e);
+    Check(r.isObject() && e.empty() && chain.broadcasts == 4 && ctx.used_coins.size() == used_before.size() + 1,
+          "with no serializer the sweep still signs and freezes its input without broadcasting");
+    if (r.isObject())
+      Check(!sfs::exists(dir / "pending" / (r["txid"].get_str() + ".wire")), "there is no wire to replay from disk");
+    for (const auto& commitment : ctx.used_coins)
+      if (!used_before.count(commitment))
+        Check(!ctx.pending_spends.count(commitment), "an unbroadcast input is not pending");
+    ctx.serialize_signed = specie::walletd::node_serialize;
   }
 
   std::printf("\n[6] FLOOR underflow check\n");
@@ -337,14 +359,39 @@ int main(int argc, char** argv) {
         "a sweep whose output would sit below FLOOR is refused before signing (would be dead at inclusion -> frozen)");
   }
 
-  std::printf("\n[7] OWNER_EXHAUSTED\n");
+  std::printf("\n[7] automatic and operator sweeps respect the disaster band\n");
   {
-    fund(11, 40'000'000);
+    auto credit_twins = [&](uint64_t height) {
+      WBlock block;
+      block.height = height;
+      WTx tx;
+      const WOutput output{40'000'000, R, mksalt(tag++)};
+      tx.outputs = {output, output};
+      tx.outputs[0].slot = 2 * height;
+      tx.outputs[1].slot = 2 * height + 1;
+      block.txs = {tx};
+      tracker.process_block(block);
+    };
+    credit_twins(11);
+    Check(specie::walletd::wallet_sync_tick(ctx, 0) && chain.broadcasts == 5,
+          "the automatic sweep can spend twins in the end-of-life band");
+    credit_twins(12);
+    ctx.signer->set_floor_provider([](uint32_t branch, uint32_t index, bool) {
+      return branch == 0 && index == 0 ? DISASTER_LEAF_BEGIN : uint64_t(0);
+    });
+    const auto before = ctx.signer->size();
+    Check(specie::walletd::wallet_sync_tick(ctx, 0) && ctx.signer->size() == before && chain.broadcasts == 5,
+          "the same automatic sweep cannot allocate the first disaster leaf");
+    std::string reserved;
+    (void)rpc.call(ctx, "sweepowner", P(addr, std::nullopt), reserved);
+    Check(reserved.find("RECOVERY_LEAF_RESERVED") != std::string::npos && ctx.signer->size() == before &&
+              chain.broadcasts == 5,
+          "operator sweep refuses the first disaster leaf before binding or broadcast");
     (void)ctx.km->apply_leaf_fence(0, 0, LEAF_CAPACITY);
     Check(ctx.km->leaves_remaining_at(0, 0) == 0, "precondition — no leaf remains");
     std::string e;
     const UniValue r = rpc.call(ctx, "sweepowner", P(addr, std::nullopt), e);
-    Check(r.isNull() && e.find("OWNER_EXHAUSTED") != std::string::npos && chain.broadcasts == 4,
+    Check(r.isNull() && e.find("OWNER_EXHAUSTED") != std::string::npos && chain.broadcasts == 5,
           "an exhausted address is refused OWNER_EXHAUSTED (coins stranded, never an unsafe sign)");
   }
 

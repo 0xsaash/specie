@@ -4,6 +4,7 @@
 // it opens. Without it the payer would derive its own salt and produce a different commitment from
 // the one the receiver precomputed, so owner-scan finds the funds but reconciliation never does.
 // Also covers the review pin (expected_txid) and restart and rescan behavior over one datadir.
+#include "wallet_state_files.hpp"
 #include "regtest_chain_client.hpp"
 #include "wallet_rpc.hpp"
 #include "node_tx.hpp"
@@ -177,7 +178,7 @@ int main() {
     WBlock b;
     b.height = 5;
     WTx t;
-    t.outputs = {{50'000'000, R1, mksalt(2)}, {50'000'000, R1, mksalt(3)}, {50'000'000, R1, mksalt(4)}};
+    t.outputs = {{50'000'000, R1, mksalt(2), 0}, {50'000'000, R1, mksalt(3), 1}, {50'000'000, R1, mksalt(4), 2}};
     b.txs = {t};
     tracker.process_block(b);
     for (const auto& c : tracker.coins()) {
@@ -355,7 +356,7 @@ int main() {
       WBlock b;
       b.height = 5;
       WTx t;
-      t.outputs = {{50'000'000, R1, mksalt(3)}};
+      t.outputs = {{50'000'000, R1, mksalt(3), 1}};
       b.txs = {t};
       tracker2.process_block(b);
     }
@@ -459,7 +460,7 @@ int main() {
       WBlock b;
       b.height = 5;
       WTx t;
-      t.outputs = {{50'000'000, R1, mksalt(2)}, {50'000'000, R1, mksalt(3)}, {50'000'000, R1, mksalt(4)}};
+      t.outputs = {{50'000'000, R1, mksalt(2), 0}, {50'000'000, R1, mksalt(3), 1}, {50'000'000, R1, mksalt(4), 2}};
       b.txs = {t};
       t4.process_block(b);
     }

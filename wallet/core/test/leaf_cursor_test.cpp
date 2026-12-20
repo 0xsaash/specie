@@ -175,9 +175,10 @@ int main() {
   {
     const std::vector<RangeRecord> solo{{"phoneA", 0, {0, 65536}}};
 
-    const auto g = carve_range(solo, "phoneA", "phoneB", 0, 10, 32768);
-    CHECK_MSG(g.grantee.device_id == "phoneB" && g.grantee.range.lo == 32768 && g.grantee.range.hi == 65536,
-              "grantee receives the TOP slice");
+    const auto g = carve_range(solo, "phoneA", "phoneB", 0, 10, SWEEP_LEAF_BEGIN - 32768);
+    CHECK_MSG(g.grantee.device_id == "phoneB" && g.grantee.range.lo == 32768 &&
+                  g.grantee.range.hi == DISASTER_LEAF_BEGIN,
+              "grantee receives the normal slice and sweep tail, with no disaster leaves");
     CHECK_MSG(g.granter_effective_after.range.lo == 0 && g.granter_effective_after.range.hi == 32768,
               "granter keeps the bottom, including its cursor (its EFFECTIVE interval; the record is not rewritten)");
     CHECK_MSG(!(g.grantee.range.lo < g.granter_effective_after.range.hi &&
@@ -186,7 +187,8 @@ int main() {
     const std::vector<RangeRecord> after{solo[0], g.grantee};
     CHECK_MSG(effective_range(after, "phoneA", 0).lo == 0 && effective_range(after, "phoneA", 0).hi == 32768,
               "the granter's EFFECTIVE interval is its record minus the nested grant");
-    CHECK_MSG(effective_range(after, "phoneB", 0).lo == 32768 && effective_range(after, "phoneB", 0).hi == 65536,
+    CHECK_MSG(effective_range(after, "phoneB", 0).lo == 32768 &&
+                  effective_range(after, "phoneB", 0).hi == DISASTER_LEAF_BEGIN,
               "the grantee's effective interval is its record");
     CHECK_MSG(!ranges_conflict(after[0], after[1]), "a record NESTED in another is a grant, not a conflict");
     CHECK_MSG(ranges_conflict(RangeRecord{"phoneA", 0, {0, 100}}, RangeRecord{"phoneC", 0, {50, 150}}),
@@ -199,17 +201,17 @@ int main() {
               "one device with two DISJOINT records is two grants (partitioned granters), not a conflict");
     const std::vector<RangeRecord> twice{{"phoneB", 0, {0, 65536}},
                                          {"phoneC", 0, {32768, 65536}},
-                                         {"phoneA", 0, {60000, 65536}},
+                                         {"phoneA", 0, {40000, 65536}},
                                          {"phoneA", 0, {30000, 32768}}};
     CHECK_MSG(effective_range(twice, "phoneA", 0).lo == 30000 && effective_range(twice, "phoneA", 0).hi == 32768,
               "a device holding two grants signs in the LOWEST one (deterministic across replica orders)");
-    CHECK_MSG(effective_range(twice, "phoneB", 0).hi == 30000 && effective_range(twice, "phoneC", 0).hi == 60000,
+    CHECK_MSG(effective_range(twice, "phoneB", 0).hi == 30000 && effective_range(twice, "phoneC", 0).hi == 40000,
               "each granter's effective interval excludes the slice it granted");
     CHECK_MSG(signing_range(twice, "phoneA", 0, 0).lo == 30000, "cursor 0: signs in the lowest grant");
     CHECK_MSG(signing_range(twice, "phoneA", 0, 31000).lo == 30000, "cursor inside the lowest grant: stays there");
-    CHECK_MSG(signing_range(twice, "phoneA", 0, 32768).lo == 60000,
+    CHECK_MSG(signing_range(twice, "phoneA", 0, 32768).lo == 40000,
               "cursor past the lowest grant: the higher grant, not EXHAUSTED");
-    CHECK_MSG(signing_range(twice, "phoneA", 0, 60005).lo == 60000, "cursor inside the higher grant: stays there");
+    CHECK_MSG(signing_range(twice, "phoneA", 0, 40005).lo == 40000, "cursor inside the higher grant: stays there");
     bool exhausted = false;
     try {
       signing_range(twice, "phoneA", 0, 65536);
@@ -225,20 +227,20 @@ int main() {
     }
     CHECK_MSG(none, "no record at all: NoLeafRange (un-enrolled), not exhausted");
     const auto ivs = effective_ranges(twice, "phoneA", 0);
-    CHECK_MSG(ivs.size() == 2 && ivs[0].lo == 30000 && ivs[1].lo == 60000,
+    CHECK_MSG(ivs.size() == 2 && ivs[0].lo == 30000 && ivs[1].lo == 40000,
               "effective_ranges lists every grant, lowest first");
-    CHECK_MSG(carve_range(twice, "phoneA", "phoneD", 0, 60005, 100).grantee.range.lo == 65436,
+    CHECK_MSG(carve_range(twice, "phoneA", "phoneD", 0, 40005, 100).grantee.range.lo == SWEEP_LEAF_BEGIN - 100,
               "a granter with several grants carves from the one it currently signs in (the cursor's)");
     CHECK_MSG(!ranges_conflict(RangeRecord{"phoneA", 0, {0, 100}}, RangeRecord{"phoneC", 1, {0, 100}}),
               "different branches never conflict");
     const std::vector<RangeRecord> chain{{"phoneA", 0, {0, 65536}},
                                          {"phoneB", 0, {32768, 65536}},
-                                         {"phoneC", 0, {60000, 65536}}};
+                                         {"phoneC", 0, {40000, 65536}}};
     CHECK_MSG(effective_range(chain, "phoneA", 0).hi == 32768 && effective_range(chain, "phoneB", 0).lo == 32768 &&
-                  effective_range(chain, "phoneB", 0).hi == 60000 && effective_range(chain, "phoneC", 0).lo == 60000,
-              "a grant chain: A keeps [0,32768), B keeps [32768,60000), C holds [60000,65536)");
+                  effective_range(chain, "phoneB", 0).hi == 40000 && effective_range(chain, "phoneC", 0).lo == 40000,
+              "a grant chain: A keeps [0,32768), B keeps [32768,40000), C holds [40000,65536)");
     const auto g4 = carve_range(chain, "phoneB", "phoneD", 0, 33000, 1000);
-    CHECK_MSG(g4.grantee.range.lo == 59000 && g4.grantee.range.hi == 60000,
+    CHECK_MSG(g4.grantee.range.lo == 39000 && g4.grantee.range.hi == 40000,
               "B carves from the top of its EFFECTIVE interval, below C's grant");
     const std::vector<RangeRecord> equal{{"phoneA", 0, {0, 100}}, {"phoneB", 0, {0, 100}}};
     CHECK_MSG(effective_range(equal, "phoneA", 0).hi == 100,
@@ -257,6 +259,11 @@ int main() {
             return false;
           }
         };
+    const std::vector<RangeRecord> old_tail{{"phoneB", 0, {64512, 65536}}};
+    CHECK_MSG(signing_range(old_tail, "phoneB", 0, 0).lo == 64512 && refuses(old_tail, "phoneB", "peer", 0, 0, 1),
+              "an existing recovery-band grant stays at its recorded indices and has no normal leaves to grant");
+    CHECK_MSG(refuses(solo, "phoneA", "phoneB", 0, SWEEP_LEAF_BEGIN, 1),
+              "a cursor already in the sweep band cannot delegate fresh normal leaves");
     CHECK_MSG(refuses(solo, "phoneA", "phoneA", 0, 10, 100), "self-assignment is REFUSED");
     CHECK_MSG(refuses(solo, "phoneZ", "phoneB", 0, 10, 100),
               "a device with no range cannot grant authority it does not hold");
@@ -267,9 +274,10 @@ int main() {
     CHECK_MSG(refuses(solo, "phoneA", "phoneB", 0, 10, 0), "a zero-leaf grant is REFUSED");
     CHECK_MSG(refuses(solo, "phoneA", "phoneB", 1, 10, 100),
               "granting on a branch the granter holds no range for is REFUSED");
-    CHECK_MSG(refuses(solo, "phoneA", "phoneB", 0, 32768, 32768),
+    CHECK_MSG(refuses(solo, "phoneA", "phoneB", 0, SWEEP_LEAF_BEGIN - 32768, 32768),
               "split == cursor is REFUSED (that leaf is the next to be consumed)");
-    CHECK_MSG(!refuses(solo, "phoneA", "phoneB", 0, 32767, 32768), "split one above the cursor is allowed");
+    CHECK_MSG(!refuses(solo, "phoneA", "phoneB", 0, SWEEP_LEAF_BEGIN - 32769, 32768),
+              "split one above the cursor is allowed");
 
     const std::vector<RangeRecord> both{{"phoneA", 0, {0, 32768}}, {"phoneB", 0, {32768, 65536}}};
     CHECK_MSG(refuses(both, "phoneA", "phoneB", 0, 10, 1000),
@@ -282,13 +290,13 @@ int main() {
 
   std::printf("\n== tier2_restore_leaf_fence: safety stride and reserve clamping ==\n");
   {
-    const uint64_t normal_cap = LEAF_CAPACITY - LEAF_RESERVE_R;
-    const uint64_t reserve_cap = LEAF_CAPACITY - TIER2_RESTORE_MIN_SWEEP_LEAVES;
+    const uint64_t normal_cap = SWEEP_LEAF_BEGIN;
+    const uint64_t reserve_cap = DISASTER_LEAF_BEGIN - TIER2_RESTORE_MIN_SWEEP_LEAVES;
     CHECK_MSG(tier2_restore_leaf_fence(0) == TIER2_RESTORE_LEAF_STRIDE,
               "zero on-chain spends jumps to +1024 (clears expired unconfirmed leaves)");
     CHECK_MSG(tier2_restore_leaf_fence(3) == 3 + TIER2_RESTORE_LEAF_STRIDE, "observed chain floor 3 jumps to 1027");
     CHECK_MSG(tier2_restore_leaf_fence(normal_cap - 100) == normal_cap,
-              "stride clamps at LEAF_CAPACITY - LEAF_RESERVE_R (preserves full sweep reserve)");
+              "stride clamps at SWEEP_LEAF_BEGIN (preserves full sweep reserve)");
     CHECK_MSG(tier2_restore_leaf_fence(normal_cap) == normal_cap + TIER2_RESTORE_RESERVE_STRIDE,
               "inside sweep reserve uses smaller +64 reserve stride");
     CHECK_MSG(tier2_restore_leaf_fence(reserve_cap - 10) == reserve_cap,

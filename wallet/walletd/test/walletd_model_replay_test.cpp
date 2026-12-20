@@ -1,14 +1,9 @@
 // Copyright (c) 2026 The Specie developers
 // Distributed under the MIT software license.
-// Replays traces from the vault state model through the real wallet entry points.
-// Traces come from wallet/model/vault_state_model.py. Each step (boot, lock/unlock, send, vaultimport,
-// enroldevice, vaultsetlocation, copy-the-replica bring-up, forbidden fresh install, time) runs on the
-// bbox_harness Device and its outcome class is compared with the model's.
-// The model is exhaustive within its bound but abstract; hand-written scenarios are concrete but few.
-// A disagreement is either a model bug or a wallet bug.
-// Mapping: a model leaf unit is UNIT_LEAVES real leaves (the top unit runs to LEAF_CAPACITY); a model
-// time unit is W/W_model blocks, so k units are fresh iff k <= W_model; the copy bring-up ritual
-// (sync, recovery scan, a post-restore coin, cool-down) is one time unit.
+// Replays traces from the single-signer vault state model through the real wallet entry points.
+// Traces come from wallet/model/vault_state_model.py. Each step (install, passive copy, lock/unlock,
+// cold boot, send, vaultimport, rewrite conflict, vaultsetlocation, time) runs on the bbox_harness
+// Device and its outcome class is compared with the model's.
 #include "bbox_harness.hpp"
 #include <fstream>
 #include <map>
@@ -24,6 +19,7 @@ const std::map<std::string, std::string> DEVICE_IDS{{"A", "devA"}, {"B", "devB"}
 
 struct Install {
   std::unique_ptr<Device> dev;
+  sfs::path installation_dir;
   bool restored = false;
   std::vector<WBlock> funding;
   std::set<std::string> paid_with;
@@ -47,29 +43,11 @@ std::string classify_pay(const std::string& why) {
     return "REFUSED_FROZEN";
   if (why.find("fresh") != std::string::npos || why.find("stale") != std::string::npos)
     return "REFUSED_STALE";
-  if (why.find("leaf range") != std::string::npos)
+  if (why.find("leaf range") != std::string::npos || why.find("NO_SIGNING_RANGE") != std::string::npos)
     return "REFUSED_NO_RANGE";
   if (why.find("exhausted") != std::string::npos)
     return "REFUSED_EXHAUSTED";
   return "OTHER(" + why.substr(0, 80) + ")";
-}
-std::string classify_enrol(const std::string& e) {
-  if (e.empty())
-    return "OK";
-  if (e.find("FROZEN") != std::string::npos)
-    return "REFUSED_FROZEN";
-  if (e.find("already holds") != std::string::npos)
-    return "REFUSED_HOLDS";
-  if (e.find("no enrolled leaf range") != std::string::npos ||
-      e.find("effective interval is empty") != std::string::npos)
-    return "REFUSED_NO_RANGE";
-  if (e.find("whole range") != std::string::npos)
-    return "REFUSED_WHOLE";
-  if (e.find("cursor") != std::string::npos || e.find("exhausted") != std::string::npos)
-    return "REFUSED_CURSOR";
-  if (e.find("overlap") != std::string::npos)
-    return "REFUSED_OVERLAP";
-  return "OTHER(" + e.substr(0, 80) + ")";
 }
 }
 
@@ -106,7 +84,7 @@ int main(int argc, char** argv) {
       b.height = height;
       for (uint8_t i = 0; i < 12; ++i) {
         WTx t;
-        t.outputs = {{50'000'000, *R, mksalt(uint8_t(tag0 + i))}};
+        t.outputs = {{50'000'000, *R, mksalt(uint8_t(tag0 + i)), uint32_t(tag0 + i)}};
         b.txs.push_back(t);
       }
       ins.dev->tracker.watch_owner(*R);
@@ -143,20 +121,26 @@ int main(int argc, char** argv) {
         if (installs.count(d)) {
           got = "EXISTS";
         } else {
-          Install& ins = installs[d];
-          ins.dev = std::make_unique<Device>();
-          ins.dev->setup(d, base / d, seed, chain, rpc, DEVICE_IDS.at(d));
-          if (!ins.dev->unlock()) {
-            got = "OTHER(unlock failed)";
+          auto dev = std::make_unique<Device>();
+          dev->setup(d, base / d, seed, chain, rpc, "");
+          dev->ctx.installation_dir = base / "installation";
+          std::string err;
+          if (!specie::walletd::wallet_unlock(dev->ctx, PASS, err)) {
+            got = err.find("DEVICE_TRANSFER_REQUIRED") != std::string::npos ? "REFUSED_INSTALL"
+                                                                            : ("OTHER(" + err.substr(0, 80) + ")");
           } else {
+            Install& ins = installs[d];
+            ins.dev = std::move(dev);
+            ins.installation_dir = base / "installation";
             bind_dev(ins);
             fund_at(ins, 5, uint8_t(0x10 * (installs.size())));
-            got = installs.size() == 1 ? "CREATED" : "FORBIDDEN_INSTALL";
+            got = "CREATED";
           }
         }
       } else if (kind == "copy") {
         const std::string d = a[1].get_str(), s = a[2].get_str();
-        const sfs::path src = base / s / "vault.bin";
+        const sfs::path src =
+            installs.count(s) ? sfs::path(installs.at(s).dev->ctx.vault_path) : base / s / "vault.bin";
         if (installs.count(d))
           got = "EXISTS";
         else if (!sfs::exists(src))
@@ -165,7 +149,9 @@ int main(int argc, char** argv) {
           Install& ins = installs[d];
           ins.dev = std::make_unique<Device>();
           ins.restored = true;
-          ins.dev->setup(d, base / d, seed, chain, rpc, DEVICE_IDS.at(d));
+          ins.installation_dir = base / ("inst_" + d);
+          ins.dev->setup(d, base / d, seed, chain, rpc, "");
+          ins.dev->ctx.installation_dir = ins.installation_dir;
           sfs::copy_file(src, base / d / "vault.bin", sfs::copy_options::overwrite_existing);
           if (!ins.dev->unlock())
             got = "OTHER(unlock failed)";
@@ -208,7 +194,8 @@ int main(int argc, char** argv) {
               if (!st["iv"].isNull()) {
                 const int64_t lo_u = st["iv"][0].getInt<int64_t>(), hi_u = st["iv"][1].getInt<int64_t>();
                 const int64_t real_lo = lo_u * int64_t(UNIT_LEAVES);
-                const int64_t real_hi = hi_u >= int64_t(K_MODEL) ? int64_t(LEAF_CAPACITY) : hi_u * int64_t(UNIT_LEAVES);
+                const int64_t real_hi =
+                    hi_u >= int64_t(K_MODEL) ? int64_t(SWEEP_LEAF_BEGIN) : hi_u * int64_t(UNIT_LEAVES);
                 if (signed_leaf < real_lo || signed_leaf >= real_hi)
                   got = "OTHER(signed leaf " + std::to_string(signed_leaf) + " outside the model's interval [" +
                         std::to_string(real_lo) + "," + std::to_string(real_hi) + "))";
@@ -226,8 +213,11 @@ int main(int argc, char** argv) {
       } else if (kind == "boot") {
         const std::string d = a[1].get_str();
         Install& ins = installs.at(d);
+        if (ins.dev)
+          ins.dev->lock();
         ins.dev = std::make_unique<Device>();
-        ins.dev->reopen(d, base / d, chain, rpc, DEVICE_IDS.at(d));
+        ins.dev->reopen(d, base / d, chain, rpc, "");
+        ins.dev->ctx.installation_dir = ins.installation_dir;
         specie::walletd::load_recovered(ins.dev->ctx);
         specie::walletd::load_vault_synced(ins.dev->ctx);
         if (!ins.dev->unlock())
@@ -239,7 +229,9 @@ int main(int argc, char** argv) {
         }
       } else if (kind == "import") {
         Install& ins = installs.at(a[1].get_str());
-        const sfs::path src = base / a[2].get_str() / "vault.bin";
+        const std::string s = a[2].get_str();
+        const sfs::path src =
+            installs.count(s) ? sfs::path(installs.at(s).dev->ctx.vault_path) : base / s / "vault.bin";
         std::vector<uint8_t> blob;
         if (!sfs::exists(src) || !specie::wallet::read_file(src.string(), blob) || blob.empty())
           got = "NO_BLOB";
@@ -263,8 +255,8 @@ int main(int argc, char** argv) {
         VaultContent rw;
         rw.writer = VaultWriter{"test-writer", 1};
         for (const auto& r : ins.dev->ctx.ranges)
-          if (r.device_id == ins.dev->ctx.device_id && !(r.range.lo == 0 && r.range.hi == LEAF_CAPACITY))
-            rw.ranges.push_back(RangeRecord{r.device_id, r.change, LeafRange{0, LEAF_CAPACITY}});
+          if (r.device_id == ins.dev->ctx.device_id && r.range.lo == 0 && r.range.hi == LEAF_CAPACITY)
+            rw.ranges.push_back(RangeRecord{r.device_id, r.change, LeafRange{0, LEAF_CAPACITY / 2}});
         if (rw.ranges.empty())
           got = "NO_RECORD";
         else {
@@ -276,8 +268,9 @@ int main(int argc, char** argv) {
                            : (r["range_conflicts"].getInt<int64_t>() > 0 ? "CONFLICT" : "NOTHING");
         }
       } else if (kind == "setloc") {
-        Install& ins = installs.at(a[1].get_str());
-        const sfs::path dir = base / a[2].get_str();
+        const std::string d = a[1].get_str();
+        Install& ins = installs.at(d);
+        const sfs::path dir = base / (d + "_bak");
         sfs::create_directories(dir);
         UniValue p(UniValue::VARR);
         p.push_back(dir.string());
@@ -286,16 +279,6 @@ int main(int argc, char** argv) {
         (void)rpc.call(ins.dev->ctx, "vaultsetlocation", std::move(p), e);
         if (!e.empty())
           got = "OTHER(" + e.substr(0, 60) + ")";
-      } else if (kind == "enrol") {
-        Install& ins = installs.at(a[1].get_str());
-        const int64_t leaves = st["real_leaves"].isNull() ? int64_t(UNIT_LEAVES) * a[3].getInt<int64_t>()
-                                                          : st["real_leaves"].getInt<int64_t>();
-        UniValue p(UniValue::VARR);
-        p.push_back(DEVICE_IDS.at(a[2].get_str()));
-        p.push_back(leaves);
-        std::string e;
-        (void)rpc.call(ins.dev->ctx, "enroldevice", std::move(p), e);
-        got = classify_enrol(e);
       } else {
         got = "OTHER(unknown action)";
       }

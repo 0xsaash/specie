@@ -9,11 +9,16 @@
 #ifndef SPECIE_WALLETD_WALLET_SERVER_HPP
 #define SPECIE_WALLETD_WALLET_SERVER_HPP
 
+#include "specie/wallet/binding.h"
 #include <string>
+#include <string_view>
 
 namespace specie::walletd {
 
 struct WalletContext;
+
+inline constexpr std::string_view delegated_user = "wallet-delegate";
+std::optional<wallet::DelegatedLimits> parse_delegated_limits(std::string_view value);
 
 struct WalletServerOptions {
   std::string datadir;
@@ -21,11 +26,13 @@ struct WalletServerOptions {
   std::string bind{"127.0.0.1"};
   int port{0};
   int rpc_threads{0};
+  bool observer_cookie{false};
+  std::optional<wallet::DelegatedLimits> delegated_limits;
 };
 
 // Starts the RPC server bound to ctx; returns false on failure.
 bool StartWalletRpcServer(WalletContext& ctx, const WalletServerOptions& opts);
-// Stops the RPC server and removes the cookie file.
+// Stops the RPC server and removes the credentials issued for this run.
 void StopWalletRpcServer();
 
 }

@@ -170,7 +170,7 @@ int main() {
     WBlock b;
     b.height = 5;
     WTx t;
-    t.outputs = {{50'000'000, R, mksalt(tag)}};
+    t.outputs = {{50'000'000, R, mksalt(tag), tag}};
     b.txs = {t};
     tracker.process_block(b);
     Hash c{};
