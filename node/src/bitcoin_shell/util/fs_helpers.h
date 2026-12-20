@@ -42,7 +42,8 @@ bool FileCommit(FILE* file);
  * Sync directory contents. This is required on some environments to ensure that
  * newly created files are committed to disk.
  */
-void DirectoryCommit(const fs::path& dirname);
+// SPECIE: Report I/O failures. Directory sync is best effort where unsupported.
+bool DirectoryCommit(const fs::path& dirname);
 
 bool TruncateFile(FILE* file, uint64_t length);
 

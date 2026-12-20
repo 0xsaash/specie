@@ -43,6 +43,8 @@ MODIFIED_FILES = {
     "kernel/chainparams.cpp",
     "interfaces/init.h",
     "policy/feerate.h",
+    "util/fs_helpers.cpp",
+    "util/fs_helpers.h",
 }
 # Every file in MODIFIED_FILES must contain this marker.
 # MODIFIED_FILES is the declared set of intentional Bitcoin-shell patches.

@@ -106,11 +106,12 @@ bool FlatFileSeq::Flush(const FlatFilePos& pos, bool finalize) const
         }
         return false;
     }
-    DirectoryCommit(m_dir);
+    const bool directory_committed = DirectoryCommit(m_dir);
+    if (!directory_committed) LogError("%s: failed to commit the directory for file %d\n", __func__, pos.nFile);
 
     if (fclose(file) != 0) {
         LogError("Failed to close file %d after flush", pos.nFile);
         return false;
     }
-    return true;
+    return directory_committed;
 }

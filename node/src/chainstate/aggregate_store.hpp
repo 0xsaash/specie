@@ -13,7 +13,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -43,7 +45,11 @@ public:
 
 private:
   std::filesystem::path PathFor(const uint256& ancestor) const;
+  bool PublishedLocked(const uint256& ancestor) const;
   std::filesystem::path m_dir;
+  mutable std::mutex m_mutex;
+  mutable bool m_directory_confirmed{false};
+  std::set<uint256> m_unpublished;
 };
 
 }
