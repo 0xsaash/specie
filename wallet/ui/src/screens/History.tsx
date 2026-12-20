@@ -1,14 +1,14 @@
+// Activity (Transaction history) screen: one row per payment with a clear status pill,
+// plain explanation, 3-decimal amount with network-aware ticker (6-decimal hover tooltip),
+// and safe byte-identical Resend when eligible.
+
 import { useState } from "react";
-import { coins, shortHash } from "../app/format";
+import { coins, coinsExact, shortHash, ticker } from "../app/format";
 import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
 import { ErrText, Panel } from "../components/ui";
 import type { HistoryEntry } from "../rpc/types";
 
-// Transaction history screen: one row per payment with a status pill and a plain explanation.
-// The pill shows the wallet daemon's payment state; the line beneath says what it means on chain.
-// The only action offered is Resend, a byte-identical rebroadcast of the stored signed transaction.
-// Re-signing a one-time key would disclose it, so there is no fee bump and no cancel.
 /** Short status label for a history row, including depth for confirming and maturing states. */
 export function statusPill(e: HistoryEntry): string {
   switch (e.status) {
@@ -50,10 +50,11 @@ export function statusExplain(e: HistoryEntry): string {
   }
 }
 
-export function History() {
+export function History({ network }: { network?: string }) {
   const h = useAsync(() => wallet.gethistory(), []);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string>("");
+  const unit = ticker(network);
 
   const exportReceipt = async (txid: string) => {
     try {
@@ -70,11 +71,24 @@ export function History() {
   };
 
   const resend = async (txid: string) => {
-    setBusy(txid); setNote("");
+    setBusy(txid);
+    setNote("");
     try {
       const r = await wallet.rebroadcast(txid);
       const st = r[0]?.status;
-      setNote(st === "resent" ? "Resent to the node." : st === "confirmed" ? "Already confirmed." : st === "expired" ? "This payment has expired; the node refused it." : st === "abandoned" ? `Rejected by the node: ${r[0]?.error ?? "structural error"}.` : st === "pending" ? "The node already holds it." : `Resend failed: ${r[0]?.error ?? "unknown error"}.`);
+      setNote(
+        st === "resent"
+          ? "Resent to the node."
+          : st === "confirmed"
+            ? "Already confirmed."
+            : st === "expired"
+              ? "This payment has expired; the node refused it."
+              : st === "abandoned"
+                ? `Rejected by the node: ${r[0]?.error ?? "structural error"}.`
+                : st === "pending"
+                  ? "The node already holds it."
+                  : `Resend failed: ${r[0]?.error ?? "unknown error"}.`
+      );
       await h.reload();
     } catch (e) {
       setNote((e as Error).message);
@@ -85,44 +99,64 @@ export function History() {
 
   return (
     <div className="stagger">
-      <Panel title="Transaction history">
+      <Panel title="Transactions">
         <ErrText msg={h.err} />
-        {note && <div className="k" style={{ marginBottom: 10 }}>{note}</div>}
+        {note && <div className="notice" style={{ marginBottom: 14 }}>{note}</div>}
         <div className="list">
+          {h.data && h.data.length === 0 && (
+            <div className="muted" style={{ padding: "12px 0" }}>No transactions yet.</div>
+          )}
           {h.data?.map((e, i) => {
-            const canResend = e.direction === "out" && e.resendable === true && (e.status === "dropped" || (e.status === "pending" && e.in_mempool === undefined));
+            const canResend =
+              e.direction === "out" &&
+              e.resendable === true &&
+              (e.status === "dropped" || (e.status === "pending" && e.in_mempool === undefined));
             const explain = statusExplain(e);
+            const title = e.direction === "in" && e.counterparty === "coinbase"
+              ? "Mining reward"
+              : e.kind === "bridge"
+                ? "Bridged out"
+                : e.direction === "in"
+                  ? `From ${shortHash(e.counterparty, 6)}`
+                  : `To ${shortHash(e.counterparty, 6)}`;
             return (
               <div className="item" key={`${e.direction}-${e.txid}-${i}`}>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
                   <span className={`pill ${e.direction}`} title={explain}>{statusPill(e)}</span>
                   <div>
-                    <div className="v">
+                    <div className="v" title={`${coinsExact(e.amount_units)} ${unit}`}>
                       <span className={e.direction === "in" ? "pos" : "neg"}>
                         {e.direction === "in" ? "+" : "−"}
-                        {coins(e.amount_units)}
-                      </span>{" "}
-                      <span className="faint">spec</span>
-                      {e.kind === "bridge" && <span className="faint"> · bridge-out</span>}
+                        {coins(e.amount_units)} {unit}
+                      </span>
+                      <span className="faint" style={{ fontWeight: 400, marginLeft: 8 }}>{title}</span>
                     </div>
-                    <div className="k" style={{ marginTop: 5 }}>
-                      {e.height > 0 ? `blk ${e.height.toLocaleString()}` : e.direction === "in" ? "received" : "sent"} · {shortHash(e.counterparty, 6)}
-                    </div>
-                    {explain && <div className="k faint" style={{ marginTop: 3 }}>{explain}</div>}
+                    {explain && <div className="k" style={{ marginTop: 4 }}>{explain}</div>}
                   </div>
                 </div>
-                <div style={{ textAlign: "right" }}>
-                  <div className="hash" style={{ fontSize: 11 }}>{shortHash(e.txid)}</div>
-                  {canResend && (
-                    <button className="btn primary" style={{ padding: "6px 10px", marginTop: 7 }} disabled={busy === e.txid} onClick={() => resend(e.txid)}>
-                      {busy === e.txid ? "Resending…" : "Resend"}
-                    </button>
-                  )}
-                  {e.direction === "out" && (
-                    <button className="btn ghost" style={{ padding: "6px 10px", marginTop: 7, marginLeft: 6 }} onClick={() => exportReceipt(e.txid)}>
-                      Export receipt
-                    </button>
-                  )}
+                <div style={{ textAlign: "right", flex: "none" }}>
+                  <div className="hash" style={{ fontSize: 11 }} title={e.txid}>{shortHash(e.txid, 6)}</div>
+                  <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", marginTop: 8 }}>
+                    {canResend && (
+                      <button
+                        className="btn primary"
+                        style={{ padding: "5px 11px", fontSize: 12.5 }}
+                        disabled={busy === e.txid}
+                        onClick={() => resend(e.txid)}
+                      >
+                        {busy === e.txid ? "Resending…" : "Resend"}
+                      </button>
+                    )}
+                    {e.direction === "out" && (
+                      <button
+                        className="btn ghost"
+                        style={{ padding: "5px 11px", fontSize: 12.5 }}
+                        onClick={() => exportReceipt(e.txid)}
+                      >
+                        Receipt
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

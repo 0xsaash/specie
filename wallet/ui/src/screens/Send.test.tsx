@@ -64,8 +64,8 @@ describe("Send — invoice salt", () => {
     await screen.findByText(/Confirm/);
     fireEvent.click(screen.getByRole("button", { name: /Confirm/ }));
     expect(await screen.findByText(/pending until a block includes it/)).toBeTruthy();
-    expect(screen.getByText(/spec broadcast/)).toBeTruthy();
-    expect(screen.queryByText(/spec sent/)).toBeNull();
+    expect(screen.getByText(/SPC broadcast/)).toBeTruthy();
+    expect(screen.queryByText(/SPC sent/)).toBeNull();
   });
 
   it("confirm re-plans on the SAME path as review: no explicit fee, the reviewed txidPreview pins it", async () => {

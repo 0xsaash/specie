@@ -106,7 +106,7 @@ describe("Bridge review step — shows + pins the mint_commitment", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: /Confirm/ }));
 
-    expect(await screen.findByText(/spec locked/)).toBeTruthy();
+    expect(await screen.findByText(/SPC locked/)).toBeTruthy();
     expect(spy.mock.calls[1][4]).toMatchObject({ expectedMintCommitment: MC });
   });
 

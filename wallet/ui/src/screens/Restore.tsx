@@ -1,9 +1,16 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { passphraseHint, passphraseOk } from "../app/passphrase";
 import { wallet } from "../app/wallet";
-import type { ImportMnemonicResult, RescanResult } from "../rpc/types";
+import type { ImportMnemonicResult, RescanResult, VaultImport } from "../rpc/types";
 import { IconLock } from "../components/icons";
 import { Copy, ErrText, Spinner, Stat } from "../components/ui";
+
+function fileBytesToHex(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim();
+  if (text.length >= 2 && text.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(text)) return text;
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 // Restore-from-backup screen: imports a BIP39 recovery phrase, sets a new passphrase, then runs
 // a seed-only recovery scan to rediscover the wallet's coins — or prepares a locked receiving
@@ -24,6 +31,25 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   const [overwriteAck, setOverwriteAck] = useState(false);
   const [needsSoleDevice, setNeedsSoleDevice] = useState(false);
   const [soleDeviceAck, setSoleDeviceAck] = useState(false);
+  const [vaultImp, setVaultImp] = useState<VaultImport>();
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultErr, setVaultErr] = useState<string>();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const importBackupFile = async (file: File) => {
+    setVaultBusy(true);
+    setVaultErr(undefined);
+    setVaultImp(undefined);
+    try {
+      const hex = fileBytesToHex(await file.arrayBuffer());
+      setVaultImp(await wallet.vaultimport(hex));
+    } catch (e) {
+      setVaultErr((e as Error).message);
+    } finally {
+      setVaultBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
   const words = phrase.trim().split(/\s+/).filter(Boolean);
   const wordsOk = words.length === 12 || words.length === 24;
@@ -87,22 +113,22 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       <div className="center"><div className="card stagger">
         {brand}
         <div className="lock-badge"><IconLock /></div>
-        <h1 className="unlock-title">Handoff receiver prepared</h1>
+        <h1 className="unlock-title">Ready to move from your old device</h1>
         <p className="unlock-sub">
-          This installation is locked until the active source retires. On your active wallet, open{" "}
-          <b>Settings → Move wallet (Planned handoff)</b> and paste the destination ID and receiver request below.
+          This device stays locked until you confirm the move on your old computer. On your old wallet, open{" "}
+          <b>Settings → Move wallet</b> and paste these two codes:
         </p>
         <div style={{ marginTop: 14, textAlign: "left" }}>
           <Stat k="Network · account" v={`${handoffPrep.network ?? "—"} · ${handoffPrep.account ?? 0}`} />
-          <div className="k" style={{ marginTop: 10 }}>Destination ID</div>
+          <div className="k" style={{ marginTop: 10 }}>New device ID</div>
           <div className="hash" style={{ margin: "4px 0 8px", wordBreak: "break-all" }}>{handoffPrep.destination_id}</div>
           {handoffPrep.destination_id && <Copy text={handoffPrep.destination_id} />}
-          <div className="k" style={{ marginTop: 12 }}>Receiver request (hex)</div>
+          <div className="k" style={{ marginTop: 12 }}>Pairing code</div>
           <div className="hash" style={{ margin: "4px 0 8px", wordBreak: "break-all" }}>{handoffPrep.receiver_request}</div>
           {handoffPrep.receiver_request && <Copy text={handoffPrep.receiver_request} />}
         </div>
         <button className="btn primary btn-full" style={{ marginTop: 20 }} onClick={onCancel}>
-          Back to unlock (activate after source retires)
+          Done — go to unlock screen
         </button>
       </div></div>
     );
@@ -132,7 +158,7 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         <h1 className="unlock-title">{scanErr ? "Recovery scan pending" : "Wallet restored"}</h1>
         {scanErr ? (
           <p className="unlock-sub">
-            Your phrase was imported. The scan stopped ({scanErr}). Retry from <b>Settings → Recovery scan</b>.
+            Your phrase was imported. The scan stopped ({scanErr}). Retry from <b>Settings → Backup → Refresh balance</b>.
           </p>
         ) : found ? (
           <>
@@ -145,26 +171,64 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
                 (plus maturing coinbase still settling.)
               </p>
             )}
-            <div className="notice" style={{ marginTop: 14, textAlign: "left", fontSize: 13, lineHeight: 1.45 }}>
-              <b>Recovered-wallet safety.</b> A seed-only restore cannot tell whether an earlier copy signed an
-              unpublished transaction, so pre-restore coins stay under a <b>cool-down</b> before their first spend —
-              they'll show as <span className="mono">settling</span> on the Coins screen.
+            <div className="notice" style={{ marginTop: 14, textAlign: "left", fontSize: 13, lineHeight: 1.5 }}>
+              <b>Restored-wallet safety.</b> Existing coins stay in a short cool-down before their first spend so
+              this device doesn't clash with any unconfirmed payment from your old device.
               {scan!.quarantined_coins ? (
-                <> {scan!.quarantined_coins} coin{scan!.quarantined_coins === 1 ? "" : "s"} with a spend
-                already broadcast to the network {scan!.quarantined_coins === 1 ? "is" : "are"} held until
-                that spend confirms or expires.</>
-              ) : null}{" "}
-              You can import a passive backup vault in Settings for exact-replay records and conflict detection
-              (passive import never authorizes a second signer).
+                <> {scan!.quarantined_coins} coin{scan!.quarantined_coins === 1 ? "" : "s"} with a pending
+                payment {scan!.quarantined_coins === 1 ? "is" : "are"} held until it confirms or expires.</>
+              ) : null}
             </div>
           </>
         ) : (
           <p className="unlock-sub">
             No coins found for this phrase yet. If you expected funds, make sure the node is fully
-            synced, then run <b>Settings → Recovery scan</b> again.
+            synced, then run <b>Settings → Backup → Refresh balance</b> again.
           </p>
         )}
-        <button className="btn primary btn-full" style={{ marginTop: 20 }} onClick={onDone}>
+
+        <div className="panel" style={{ marginTop: 16, textAlign: "left", padding: "14px 16px" }}>
+          <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 4 }}>
+            Import backup file <span className="k" style={{ fontWeight: 400 }}>(optional)</span>
+          </div>
+          <p className="k" style={{ margin: "0 0 10px", lineHeight: 1.5 }}>
+            If you saved a backup file (<span className="mono">vault-*.bin</span>) in a cloud folder, select it
+            now to restore your signing history and check for conflicts.
+          </p>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".bin,.txt"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void importBackupFile(f);
+            }}
+          />
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={vaultBusy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {vaultBusy ? <><Spinner /> Importing…</> : "Choose backup file…"}
+          </button>
+          {vaultImp && vaultImp.conflicts.length === 0 && (
+            <div className="pos" style={{ marginTop: 8, fontSize: 13 }}>
+              ✓ Backup imported ({vaultImp.added} added · {vaultImp.bindings} total records)
+            </div>
+          )}
+          {vaultImp && vaultImp.conflicts.length > 0 && (
+            <div className="notice danger" style={{ marginTop: 10, fontSize: 13 }}>
+              <b className="neg">⚠ Key conflict detected</b> — {vaultImp.conflicts.length} key
+              {vaultImp.conflicts.length === 1 ? "" : "s"} signed conflicting payments. Affected coins have been
+              frozen for safety.
+            </div>
+          )}
+          <ErrText msg={vaultErr} />
+        </div>
+
+        <button className="btn primary btn-full" style={{ marginTop: 18 }} onClick={onDone}>
           Open wallet
         </button>
       </div></div>
@@ -177,31 +241,31 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         {brand}
 
         <div className="lock-badge"><IconLock /></div>
-        <h1 className="unlock-title">{intent === "handoff" ? "Prepare handoff receiver" : "Restore from backup"}</h1>
-        <div className="row" style={{ gap: 8, justifyContent: "center", marginBottom: 12 }}>
+        <h1 className="unlock-title">
+          {intent === "handoff" ? "Move from another device" : "Restore wallet"}
+        </h1>
+        <div className="seg-tabs" style={{ justifyContent: "center", marginBottom: 14 }}>
           <button
             type="button"
-            className={intent === "restore" ? "btn primary" : "btn ghost"}
+            className={`seg-tab${intent === "restore" ? " active" : ""}`}
+            aria-pressed={intent === "restore"}
             onClick={() => { setIntent("restore"); setErr(undefined); }}
           >
-            Standard restore
+            Restore lost device
           </button>
           <button
             type="button"
-            className={intent === "handoff" ? "btn primary" : "btn ghost"}
+            className={`seg-tab${intent === "handoff" ? " active" : ""}`}
+            aria-pressed={intent === "handoff"}
             onClick={() => { setIntent("handoff"); setNeedsOverwrite(false); setNeedsSoleDevice(false); setErr(undefined); }}
           >
-            Prepare handoff receiver
+            Move from another device
           </button>
         </div>
         <p className="unlock-sub">
           {intent === "handoff"
-            ? "Seal the recovery phrase on this new device in a locked receiver state, then finish moving signing authority from your active wallet."
-            : "Enter your 12- or 24-word recovery phrase and set a new passphrase."}
-        </p>
-        <p className="k faint" style={{ marginTop: 6 }}>
-          The passphrase you set here protects this device only. A phrase that was created in another wallet with an
-          extra BIP39 passphrase will not restore here — this wallet always derives without one.
+            ? "Use this if you still have your old device and want to switch safely to this one. This device stays locked until you confirm the move on your old device."
+            : "Use this if your old device is lost or wiped. Enter your 12- or 24-word recovery phrase and set a passphrase to lock this device."}
         </p>
 
         <textarea
@@ -241,12 +305,10 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         )}
 
         {needsSoleDevice && intent === "restore" && (
-          <div className="notice" style={{ marginTop: 14, textAlign: "left", fontSize: 13, lineHeight: 1.45, borderColor: "var(--gold)" }}>
-            <b style={{ color: "var(--gold)" }}>Is this your only device with this phrase?</b> This device will
-            claim the whole signing key. If the <b>same phrase is still active on another device</b>, do <b>not</b>{" "}
-            continue here — two signers would reuse one-time keys and lose your funds. Switch to{" "}
-            <b>Prepare handoff receiver</b> above to move signing authority safely, or confirm only if no other
-            device holds this phrase.
+          <div className="notice warning" style={{ marginTop: 14, textAlign: "left", fontSize: 13, lineHeight: 1.45 }}>
+            <b>Is this your only device with this phrase?</b> Specie only allows one active device per wallet.
+            If this phrase is still active on another computer, do <b>not</b> continue here — switch to{" "}
+            <b>Move from another device</b> above so you don't risk losing funds.
             <label className="optin" style={{ marginTop: 10 }}>
               <input type="checkbox" checked={soleDeviceAck} onChange={(e) => setSoleDeviceAck(e.target.checked)} />
               <span>This is the only device with this recovery phrase.</span>
@@ -256,7 +318,7 @@ export function Restore({ onDone, onCancel }: { onDone: () => void; onCancel: ()
 
         <button className="btn primary btn-full" style={{ marginTop: 16 }} onClick={restore} disabled={busy || !valid}>
           {busy ? <><Spinner /> {intent === "handoff" ? "Preparing…" : "Restoring…"}</>
-                : intent === "handoff" ? "Prepare handoff receiver"
+                : intent === "handoff" ? "Generate pairing codes"
                 : needsOverwrite ? "Replace wallet & restore"
                 : needsSoleDevice ? "Confirm & restore"
                 : "Restore wallet"}

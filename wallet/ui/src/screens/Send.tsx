@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import type { View } from "../app/nav";
-import { coins, coinsPlain, shortHash, toUnits } from "../app/format";
+import { coins, coinsExact, coinsPlain, shortHash, ticker, toUnits } from "../app/format";
 import { errorCode, selectionSummary } from "../app/coinControlSend";
 import { selection, useSelection } from "../app/selection";
 import { wallet } from "../app/wallet";
@@ -14,7 +14,8 @@ import { ErrText, Field, Panel, Signing, Spinner } from "../components/ui";
 
 type Phase = "compose" | "review" | "done";
 
-export function Send({ onNav }: { onNav: (v: View) => void }) {
+export function Send({ onNav, network }: { onNav: (v: View) => void; network?: string }) {
+  const unit = ticker(network);
   const sel = useSelection();
   const [phase, setPhase] = useState<Phase>("compose");
   const [to, setTo] = useState("");
@@ -53,7 +54,7 @@ export function Send({ onNav }: { onNav: (v: View) => void }) {
 
   const review = async () => {
     if (!Number.isFinite(amountUnits) || amountUnits <= 0) {
-      setErr("Enter a valid amount — digits with up to 6 decimals, no thousands separators.");
+      setErr("Enter a valid amount (e.g. 1.5 or 0.021).");
       return;
     }
     setBusy(true);
@@ -77,8 +78,6 @@ export function Send({ onNav }: { onNav: (v: View) => void }) {
         coins: coinIds,
         allowRecoveryRisk: !!preview.recovery_warning && ackRisk,
         salt: invoiceSalt,
-        // Pins the exact reviewed tx; the daemon refuses with TX_PREVIEW_MISMATCH if state moved.
-        // Confirm must not pass an explicit fee: that takes a different planning path than review.
         expectedTxid: preview.txidPreview,
       }));
       selection.clear();
@@ -108,26 +107,26 @@ export function Send({ onNav }: { onNav: (v: View) => void }) {
   if (phase === "done" && result) {
     return (
       <div className="stagger">
-        <Panel title="Broadcast">
-          <div className="amt" style={{ fontSize: 30, marginBottom: 14 }}>
-            {coins(amountUnits)} <span className="coinunit">spec broadcast</span>
+        <Panel title="Payment submitted">
+          <div className="amt" style={{ fontSize: 30, marginBottom: 12 }} title={`${coinsExact(amountUnits)} ${unit}`}>
+            {coins(amountUnits)} <span className="coinunit">{unit} broadcast</span>
           </div>
-          <p className="k" style={{ marginBottom: 12 }}>
+          <p className="k" style={{ marginBottom: 14, lineHeight: 1.55 }}>
             Signed and handed to the node. It is pending until a block includes it and final about an hour after
-            that; History shows its state. If it is not mined within its validity window (about two weeks) it
-            expires and the coins return to your balance — nothing is lost, and nothing can be re-signed.
+            that; Activity shows its status. If it is not mined within its validity window (about two weeks) it
+            expires and the coins return to your balance.
           </p>
           <div className="preview-line">
-            <span className="kind">txid</span>
-            <span className="hash">{result.txid}</span>
+            <span className="kind">Transaction ID</span>
+            <span className="hash">{shortHash(result.txid, 12)}</span>
           </div>
           <div className="preview-line">
-            <span className="kind">status</span>
+            <span className="kind">Status</span>
             <span className="v">{result.status}</span>
           </div>
           <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
             <button className="btn primary" onClick={() => onNav("history")}>
-              View in history
+              View activity
             </button>
             <button className="btn ghost" onClick={reset}>
               New payment
@@ -139,100 +138,104 @@ export function Send({ onNav }: { onNav: (v: View) => void }) {
   }
 
   if (phase === "review" && preview) {
+    const feeNum = Number(preview.fee);
+    const changeNum = Number(preview.change);
     return (
       <div className="stagger">
         <Panel title="Review transaction">
-          <div className="k" style={{ marginBottom: 8 }}>
-            Inputs · {preview.inputs.length}
+          <div className="amt" style={{ fontSize: 30, marginBottom: 6 }} title={`${coinsExact(amountUnits)} ${unit}`}>
+            {coins(amountUnits)} <span className="coinunit">{unit}</span>
           </div>
-          {preview.inputs.map((i) => (
-            <div className="preview-line" key={i.coinId}>
-              <span className="hash">{shortHash(i.coinId, 10)}</span>
-              <span className="v">{coins(Number(i.value))}</span>
-            </div>
-          ))}
+          <div className="hash" style={{ marginBottom: 16 }}>To {shortHash(to.trim(), 12)}</div>
 
-          <div className="k" style={{ margin: "18px 0 8px" }}>
-            Outputs · {preview.outputs.length}
+          <div className="preview-tot">
+            <span className="k">Fee ceiling</span>
+            <span className="v">{coinsExact(feeNum)} {unit}</span>
           </div>
-          {preview.outputs.map((o, i) => (
-            <div className="preview-line" key={i}>
-              <span>
-                <span className="kind">{o.kind}</span>{" "}
-                <span className="hash">{shortHash(o.address, 8)}</span>
+          <div className="preview-tot">
+            <span className="k">Change returning to you</span>
+            <span className="v" title={`${coinsExact(changeNum)} ${unit}`}>{coins(changeNum)} {unit}</span>
+          </div>
+          {preview.expiry_window_blocks != null && (
+            <div className="preview-tot">
+              <span className="k">Valid for inclusion</span>
+              <span className="v">
+                {preview.expiry_window_blocks.toLocaleString()} blocks
+                {preview.expiry_height != null && (
+                  <span className="faint"> · until about block {preview.expiry_height.toLocaleString()}</span>
+                )}
               </span>
-              <span className="v">{coins(Number(o.amount))}</span>
             </div>
-          ))}
+          )}
 
-          <div style={{ marginTop: 16 }}>
-            <div className="preview-tot">
-              <span className="k">Selected total</span>
-              <span className="v">{coins(Number(preview.selectedTotal))} spec</span>
-            </div>
-            <div className="preview-tot">
-              <span className="k">Fee · {preview.vsize.toLocaleString()} vbytes</span>
-              <span className="v">{coins(Number(preview.fee))} spec</span>
-            </div>
-            <div className="preview-tot">
-              <span className="k">Change</span>
-              <span className="v">{coins(Number(preview.change))} spec</span>
-            </div>
-            {preview.expiry_window_blocks != null && (
-              <div className="preview-tot">
-                <span className="k">Valid for inclusion</span>
-                <span className="v">
-                  {preview.expiry_window_blocks.toLocaleString()} blocks
-                  {preview.expiry_height != null && <span className="faint"> · until about block {preview.expiry_height.toLocaleString()}</span>}
-                </span>
-              </div>
-            )}
-          </div>
-          <div className="k faint" style={{ marginTop: 8 }}>
+          <p className="k" style={{ marginTop: 10, lineHeight: 1.5 }}>
             The signature covers exactly what is shown: recipient, amount, fee ceiling, change and the validity window.
-            If the payment is not mined inside the window it expires and the coins return to your balance.
-          </div>
+            If not mined within the window it expires and your coins return automatically.
+          </p>
 
           {preview.invoice_commitment && (
-            <div className="preview-line"><span className="k">Pays invoice</span><span className="v mono" style={{ fontSize: 12 }}>{preview.invoice_commitment}</span></div>
+            <div className="preview-line" style={{ marginTop: 10 }}>
+              <span className="k">Pays invoice</span>
+              <span className="hash">{preview.invoice_commitment}</span>
+            </div>
           )}
           {invoiceDropped && (
-            <div className="notice" style={{ marginTop: 10 }}>
-              The address or amount changed after the invoice was decoded, so this payment will NOT match the invoice&apos;s commitment. Decode it again to pay the invoice exactly.
+            <div className="notice warning" style={{ marginTop: 10 }}>
+              The address or amount changed after the invoice was decoded, so this payment will NOT match the
+              invoice&apos;s commitment. Decode it again to pay the invoice exactly.
             </div>
           )}
           {preview.warnings.length > 0 && (
             <div style={{ marginTop: 12 }}>
               {preview.warnings.map((w) => (
-                <span className="warn" key={w}>
-                  ⚠ {w}
-                </span>
+                <span className="warn" key={w}>⚠ {w}</span>
               ))}
             </div>
           )}
 
           {preview.recovery_warning && (
-            <div
-              className="recovery-warn"
-              style={{ marginTop: 14, padding: 12, border: "1px solid #c0392b", borderRadius: 8, background: "rgba(192,57,43,0.08)" }}
-            >
+            <div className="notice danger" style={{ marginTop: 14 }}>
               <strong>⚠ Restored-wallet risk</strong>
-              <p style={{ margin: "6px 0 10px", fontSize: 13, lineHeight: 1.4 }}>{preview.recovery_warning}</p>
-              <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+              <p style={{ margin: "6px 0 10px", fontSize: 13 }}>{preview.recovery_warning}</p>
+              <label className="optin" style={{ marginTop: 0 }}>
                 <input type="checkbox" checked={ackRisk} onChange={(e) => setAckRisk(e.target.checked)} />
-                I am certain I never spent these coins on another device.
+                <span>I am certain I never spent these coins on another device.</span>
               </label>
             </div>
           )}
 
-          <details className="raw" style={{ marginTop: 16 }}>
-            <summary>Inspect raw bytes</summary>
-            <div className="rawhex">{preview.rawHex}</div>
+          <details className="raw">
+            <summary>Transaction details ({preview.inputs.length} input{preview.inputs.length === 1 ? "" : "s"}, {preview.vsize.toLocaleString()} vB)</summary>
+            <div style={{ marginTop: 10 }}>
+              <div className="preview-tot">
+                <span className="k">Selected inputs total</span>
+                <span className="v">{coinsExact(Number(preview.selectedTotal))} {unit}</span>
+              </div>
+              {preview.inputs.map((i) => (
+                <div className="preview-line" key={i.coinId}>
+                  <span className="hash">{shortHash(i.coinId, 10)}</span>
+                  <span className="v">{coinsExact(Number(i.value))} {unit}</span>
+                </div>
+              ))}
+              {preview.outputs.map((o, i) => (
+                <div className="preview-line" key={i}>
+                  <span>
+                    <span className="kind">{o.kind}</span>{" "}
+                    <span className="hash">{shortHash(o.address, 8)}</span>
+                  </span>
+                  <span className="v">{coinsExact(Number(o.amount))} {unit}</span>
+                </div>
+              ))}
+              {preview.rawHex && <div className="rawhex" style={{ marginTop: 10 }}>{preview.rawHex}</div>}
+            </div>
           </details>
 
           <ErrText msg={err} />
           {busy ? (
-            <Signing label="Signing transaction…" sub="The wallet is signing with the next unused leaf of your XMSS address and broadcasting to the node." />
+            <Signing
+              label="Signing payment…"
+              sub="Signing with the next unused one-time key and handing to your node."
+            />
           ) : (
             <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
               <button className="btn primary" onClick={confirm} disabled={!!preview.recovery_warning && !ackRisk}>
@@ -250,56 +253,54 @@ export function Send({ onNav }: { onNav: (v: View) => void }) {
 
   return (
     <div className="stagger">
-      <Panel title="Pay from invoice / URI">
-        <div className="row" style={{ alignItems: "flex-end", gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <Field label="Paste specie: URI (or scan QR)">
-              <input value={uri} onChange={(e) => setUri(e.target.value)} placeholder="specie:rspc1…?amount=&salt=" />
-            </Field>
-          </div>
-          <button className="btn ghost" style={{ marginBottom: 18 }} onClick={pasteUri} disabled={!uri}>
-            Decode
-          </button>
-        </div>
-      </Panel>
-
-      <Panel title="Send">
+      <Panel title="Send payment">
         <Field label="Recipient address">
-          <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="rspc1…" />
+          <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="rspc1…" spellCheck={false} />
         </Field>
-        <Field label="Amount (coins)">
+        <Field label={`Amount (${unit})`}>
           <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.0" />
         </Field>
 
-        {summary ? (
+        {summary && (
           <div className="notice" style={{ marginBottom: 16 }}>
-            <div className="row" style={{ marginBottom: 6 }}>
-              <span className="k">Coin control · {summary.count} selected</span>
+            <div className="row" style={{ marginBottom: 4 }}>
+              <span className="k">Custom coin selection · {summary.count} coin{summary.count === 1 ? "" : "s"}</span>
               <button className="linkbtn" style={{ fontSize: 13 }} onClick={() => selection.clear()}>
-                use auto-select
+                Reset to automatic
               </button>
             </div>
-            <div className="mono" style={{ fontSize: 13 }}>
-              total {coins(summary.total)} · fee {coins(summary.fee)} ·{" "}
+            <div className="v" style={{ fontSize: 13 }}>
+              Total {coins(summary.total)} {unit} · fee ~{coinsExact(summary.fee)} {unit} ·{" "}
               {summary.covers ? (
-                <span className="pos">covers ✓ · change {coins(Math.max(0, summary.change))}</span>
+                <span className="pos">covers ✓ · change {coins(Math.max(0, summary.change))} {unit}</span>
               ) : (
-                <span className="neg">short {coins(Math.max(0, summary.amount + summary.fee - summary.total))} ✗</span>
+                <span className="neg">short {coins(Math.max(0, summary.amount + summary.fee - summary.total))} {unit}</span>
               )}
-              {summary.dustChange && <span className="neg"> · dust change (&lt; floor) — add inputs or lower the amount; the build will be rejected</span>}
+              {summary.dustChange && <span className="neg"> · change below minimum floor</span>}
             </div>
           </div>
-        ) : (
-          <p className="notice" style={{ marginBottom: 16 }}>
-            Auto-select — the wallet picks coins for you. To spend specific coins, tick them on the
-            Coins screen.
-          </p>
         )}
 
-        <button className="btn primary" onClick={review} disabled={busy || !to || !amount}>
-          {busy ? <><Spinner /> Building…</> : "Review"}
-        </button>
+        <div className="row" style={{ justifyContent: "flex-start", gap: 12 }}>
+          <button className="btn primary" onClick={review} disabled={busy || !to || !amount}>
+            {busy ? <><Spinner /> Building…</> : "Review"}
+          </button>
+        </div>
         <ErrText msg={err} />
+
+        <details className="raw" style={{ marginTop: 18 }}>
+          <summary>Pay from a payment link (specie: URI)</summary>
+          <div className="row" style={{ alignItems: "flex-end", gap: 10, marginTop: 10 }}>
+            <div style={{ flex: 1 }}>
+              <Field label="Paste specie: link">
+                <input value={uri} onChange={(e) => setUri(e.target.value)} placeholder="specie:rspc1…?amount=&salt=" />
+              </Field>
+            </div>
+            <button className="btn ghost" style={{ marginBottom: 16 }} onClick={pasteUri} disabled={!uri}>
+              Decode
+            </button>
+          </div>
+        </details>
       </Panel>
     </div>
   );

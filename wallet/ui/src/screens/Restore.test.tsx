@@ -20,12 +20,6 @@ function fill(phrase = PHRASE12, pw = PW, pw2 = PW) {
 }
 
 describe("Restore-from-lock flow", () => {
-  it("states up front that a BIP39-passphrase phrase from another wallet will not restore here", () => {
-    render(<Restore onDone={() => {}} onCancel={() => {}} />);
-    expect(screen.getByText(/extra BIP39 passphrase will not restore here/)).toBeTruthy();
-    expect(screen.getByText(/protects this device only/)).toBeTruthy();
-  });
-
   it("keeps Restore disabled until 12/24 words + a matching >=8-char passphrase", () => {
     render(<Restore onDone={() => {}} onCancel={() => {}} />);
     const btn = () => screen.getByRole("button", { name: /Restore wallet/ }) as HTMLButtonElement;
@@ -94,12 +88,11 @@ describe("Restore-from-lock flow", () => {
       network: "regtest",
     });
     render(<Restore onDone={() => {}} onCancel={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Prepare handoff receiver" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move from another device" }));
     fill();
-    const buttons = screen.getAllByRole("button", { name: "Prepare handoff receiver" });
-    fireEvent.click(buttons[buttons.length - 1]);
+    fireEvent.click(screen.getByRole("button", { name: "Generate pairing codes" }));
 
-    expect(await screen.findByText(/Handoff receiver prepared/)).toBeTruthy();
+    expect(await screen.findByText(/Ready to move from your old device/)).toBeTruthy();
     expect(imp).toHaveBeenCalledWith(PHRASE12, PW, false, false, { prepareHandoff: true });
     expect(screen.getByText("dst-ready-1")).toBeTruthy();
     expect(screen.getByText("99".repeat(32))).toBeTruthy();

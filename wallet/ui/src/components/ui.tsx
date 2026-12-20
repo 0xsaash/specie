@@ -30,17 +30,17 @@ export function DevBadge({ label }: { label: string }) {
   );
 }
 
-export function Qr({ value, size = 168 }: { value: string; size?: number }) {
+export function Qr({ value, size = 176 }: { value: string; size?: number }) {
   return (
     <div className="qr">
-      <QRCodeSVG value={value} size={size} bgColor="#f4ecdd" fgColor="#0b0a08" level="M" />
+      <QRCodeSVG value={value} size={size} bgColor="#ffffff" fgColor="#111827" level="M" />
     </div>
   );
 }
 
 export function Stat({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div className="row" style={{ padding: "7px 0" }}>
+    <div className="row" style={{ padding: "8px 0" }}>
       <span className="k">{k}</span>
       <span className="v">{v}</span>
     </div>
@@ -95,18 +95,18 @@ export function Copy({ text, secret = false, clearAfterMs = 45_000 }: { text: st
     timer.current = window.setTimeout(() => {
       setCopied(false);
       clearSecret();
-    }, secret ? clearAfterMs : 1200);
+    }, secret ? clearAfterMs : 1500);
   }
   return (
-    <button className="btn ghost" style={{ padding: "8px 12px" }} onClick={onCopy}>
-      {copied ? (secret ? "Copied — auto-clears" : "Copied") : "Copy"}
+    <button className="btn ghost" style={{ padding: "7px 13px", fontSize: 13 }} onClick={onCopy}>
+      {copied ? (secret ? "Copied — auto-clears" : "Copied ✓") : "Copy"}
     </button>
   );
 }
 
 export function ErrText({ msg }: { msg?: string }) {
   if (!msg) return null;
-  return <div className="err">⚠ {msg}</div>;
+  return <div className="err" role="alert">⚠ {msg}</div>;
 }
 
 /** Spinning ring that inherits the surrounding text color. */
@@ -118,7 +118,7 @@ export function Spinner({ size = 16 }: { size?: number }) {
 export function Signing({ label, sub }: { label: string; sub?: string }) {
   return (
     <div className="signing">
-      <Spinner size={34} />
+      <Spinner size={32} />
       <div className="signing-label">{label}</div>
       {sub && <div className="signing-sub">{sub}</div>}
     </div>

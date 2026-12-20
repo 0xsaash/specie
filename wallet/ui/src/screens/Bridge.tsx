@@ -1,12 +1,9 @@
-// Bridge-out screen: permanently locks coins in an unspendable output bound to a destination chain.
-// The value is minted on that chain against a mint commitment. Supply is unchanged on this chain.
-// Flow: compose, then review (a non-broadcasting dry run showing the mint commitment, fee and change),
-// then confirm, which pins the reviewed commitment so the wallet daemon refuses if it changed.
-// Fields start empty: the lock is irreversible, so the destination is entered deliberately.
+// Bridge screen: permanently locks coins on Specie for minting on a registered spend layer.
+// Flow: compose -> dry-run review pinning mint_commitment -> irreversible confirm.
 
 import { useState } from "react";
 import type { View } from "../app/nav";
-import { coins, shortHash, toUnits } from "../app/format";
+import { coins, coinsExact, shortHash, ticker, toUnits } from "../app/format";
 import { wallet } from "../app/wallet";
 import type { BridgePreview, BridgeResult } from "../rpc/types";
 import { ErrText, Field, Panel, Signing } from "../components/ui";
@@ -15,8 +12,7 @@ type Phase = "compose" | "review" | "done";
 
 const isHex96 = (s: string) => /^[0-9a-fA-F]{96}$/.test(s.trim());
 const KB_P = 0x7f000001;
-// A Word is 12 little-endian u32 limbs, each below the KoalaBear prime. The node rejects others,
-// and signing precedes broadcast, so a non-canonical Word would burn a one-time key leaf.
+
 export const isCanonicalWordHex = (s: string) => {
   const h = s.trim();
   if (!/^[0-9a-fA-F]{96}$/.test(h)) return false;
@@ -27,13 +23,13 @@ export const isCanonicalWordHex = (s: string) => {
   }
   return true;
 };
+
 const U32_MAX = 0xffffffff;
-// Chain id is a uint32 input encoded into the chain_id Word; mint selector is a canonical
-// KoalaBear field element (< KB_P) encoded as u32 in the signed commitment.
 const inU32 = (s: string) => /^\d+$/.test(s.trim()) && Number(s.trim()) <= U32_MAX;
 const inFieldPrime = (s: string) => /^\d+$/.test(s.trim()) && Number(s.trim()) < KB_P;
 
-export function Bridge({ onNav }: { onNav: (v: View) => void }) {
+export function Bridge({ onNav, network }: { onNav: (v: View) => void; network?: string }) {
+  const unit = ticker(network);
   const [phase, setPhase] = useState<Phase>("compose");
   const [amount, setAmount] = useState("");
   const [chainId, setChainId] = useState("");
@@ -55,8 +51,13 @@ export function Bridge({ onNav }: { onNav: (v: View) => void }) {
     setBusy(true);
     setErr(undefined);
     try {
-      const p = (await wallet.bridgelock(amountUnits, Number(chainId.trim()), Number(mintSelector.trim()),
-        dest.trim().toLowerCase(), { preview: true })) as BridgePreview;
+      const p = (await wallet.bridgelock(
+        amountUnits,
+        Number(chainId.trim()),
+        Number(mintSelector.trim()),
+        dest.trim().toLowerCase(),
+        { preview: true }
+      )) as BridgePreview;
       setPreview(p);
       setAck(false);
       setPhase("review");
@@ -72,8 +73,13 @@ export function Bridge({ onNav }: { onNav: (v: View) => void }) {
     setBusy(true);
     setErr(undefined);
     try {
-      const r = (await wallet.bridgelock(amountUnits, Number(chainId.trim()), Number(mintSelector.trim()),
-        dest.trim().toLowerCase(), { expectedMintCommitment: preview.mint_commitment })) as BridgeResult;
+      const r = (await wallet.bridgelock(
+        amountUnits,
+        Number(chainId.trim()),
+        Number(mintSelector.trim()),
+        dest.trim().toLowerCase(),
+        { expectedMintCommitment: preview.mint_commitment }
+      )) as BridgeResult;
       setResult(r);
       setPhase("done");
     } catch (e) {
@@ -96,33 +102,32 @@ export function Bridge({ onNav }: { onNav: (v: View) => void }) {
   if (phase === "done" && result) {
     return (
       <div className="stagger">
-        <Panel title="Bridged out">
-          <div className="amt" style={{ fontSize: 30, marginBottom: 14 }}>
-            {coins(amountUnits)} <span className="coinunit">spec locked</span>
+        <Panel title="Locked for spend layer">
+          <div className="amt" style={{ fontSize: 30, marginBottom: 12 }} title={`${coinsExact(amountUnits)} ${unit}`}>
+            {coins(amountUnits)} <span className="coinunit">{unit} locked</span>
+          </div>
+          <p className="k" style={{ marginBottom: 14, lineHeight: 1.55 }}>
+            {coins(result.locked_units)} {unit} is locked in the destination layer&apos;s segregated reserve pool.
+            Present the mint commitment below on the destination layer once confirmed.
+          </p>
+          <div className="preview-line">
+            <span className="kind">Transaction ID</span>
+            <span className="hash">{shortHash(result.txid, 12)}</span>
           </div>
           <div className="preview-line">
-            <span className="kind">txid</span>
-            <span className="hash">{result.txid}</span>
-          </div>
-          <div className="preview-line">
-            <span className="kind">mint commitment</span>
+            <span className="kind">Mint commitment</span>
             <span className="hash">{result.mint_commitment}</span>
           </div>
           <div className="preview-line">
-            <span className="kind">status</span>
+            <span className="kind">Status</span>
             <span className="v">{result.status}</span>
           </div>
-          <p className="notice" style={{ marginTop: 16 }}>
-            {coins(result.locked_units)} spec is now locked and bound to the destination chain (a signed
-            wire field — there is no burn coin). Its value is minted on the destination chain by the bridge
-            operator against the mint commitment above.
-          </p>
           <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
             <button className="btn primary" onClick={() => onNav("history")}>
-              View in history
+              View activity
             </button>
             <button className="btn ghost" onClick={reset}>
-              New bridge-out
+              New bridge lock
             </button>
           </div>
         </Panel>
@@ -133,66 +138,60 @@ export function Bridge({ onNav }: { onNav: (v: View) => void }) {
   if (phase === "review" && preview) {
     return (
       <div className="stagger">
-        <Panel title="Review bridge-out — this is irreversible">
-          <div className="amt" style={{ fontSize: 28, marginBottom: 6 }}>
-            {coins(preview.locked_units)} <span className="coinunit">spec leaves this chain</span>
+        <Panel title="Review bridge lock — irreversible">
+          <div className="amt" style={{ fontSize: 28, marginBottom: 8 }} title={`${coinsExact(preview.locked_units)} ${unit}`}>
+            {coins(preview.locked_units)} <span className="coinunit">{unit} locked</span>
           </div>
-          <p className="notice" style={{ marginBottom: 16 }}>
-            These coins are locked <b>against the mint commitment below</b> and minted on the destination
-            chain. There is no way to unlock them on Specie. Check the destination carefully.
+          <p className="notice warning" style={{ marginBottom: 16 }}>
+            These coins move into the destination spend layer&apos;s reserve pool and cannot be unlocked directly
+            on Specie without a valid burn proof from that layer. Double-check the destination carefully.
           </p>
 
-          <div className="preview-line">
-            <span className="kind">destination chain / mint selector</span>
+          <div className="preview-tot">
+            <span className="k">Amount locked</span>
+            <span className="v">{coins(preview.locked_units)} {unit}</span>
+          </div>
+          <div className="preview-tot">
+            <span className="k">Fee ceiling</span>
+            <span className="v">{coinsExact(preview.fee_units)} {unit}</span>
+          </div>
+          <div className="preview-tot">
+            <span className="k">Change returning to you</span>
+            <span className="v">{coins(preview.change_units)} {unit}</span>
+          </div>
+
+          <div className="preview-line" style={{ marginTop: 10 }}>
+            <span className="kind">Destination layer / selector</span>
             <span className="v">{chainId.trim()} / {mintSelector.trim()}</span>
           </div>
           <div className="preview-line">
-            <span className="kind">destination address</span>
+            <span className="kind">Destination recipient</span>
             <span className="hash">{shortHash(dest.trim().toLowerCase(), 10)}</span>
           </div>
           <div className="preview-line">
-            <span className="kind">mint commitment</span>
+            <span className="kind">Mint commitment</span>
             <span className="hash">{preview.mint_commitment}</span>
           </div>
 
-          <div style={{ marginTop: 16 }}>
-            <div className="preview-tot">
-              <span className="k">Amount locked</span>
-              <span className="v">{coins(preview.locked_units)} spec</span>
-            </div>
-            <div className="preview-tot">
-              <span className="k">Fee</span>
-              <span className="v">{coins(preview.fee_units)} spec</span>
-            </div>
-            <div className="preview-tot">
-              <span className="k">Change (returns to you)</span>
-              <span className="v">{coins(preview.change_units)} spec</span>
-            </div>
-            <div className="preview-tot">
-              <span className="k">Inputs</span>
-              <span className="v">{preview.inputs}</span>
-            </div>
-          </div>
-
           {preview.recovery_warning && (
-            <div className="recovery-warn" style={{ marginTop: 14, padding: 12, border: "1px solid #c0392b", borderRadius: 8, background: "rgba(192,57,43,0.08)" }}>
+            <div className="notice danger" style={{ marginTop: 14 }}>
               <strong>⚠ Restored-wallet risk</strong>
-              <p style={{ margin: "6px 0 0", fontSize: 13, lineHeight: 1.4 }}>{preview.recovery_warning}</p>
+              <p style={{ margin: "6px 0 0", fontSize: 13 }}>{preview.recovery_warning}</p>
             </div>
           )}
 
-          <label className="row" style={{ gap: 10, alignItems: "center", margin: "16px 0 4px", cursor: "pointer" }}>
-            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} style={{ width: "auto" }} />
-            <span className="k">I understand this permanently locks the coins on Specie (irreversible; the value moves to the destination chain)</span>
+          <label className="optin" style={{ margin: "16px 0 6px" }}>
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+            <span>I understand this lock is irreversible on Specie and moves value into the destination spend layer.</span>
           </label>
 
           <ErrText msg={err} />
           {busy ? (
-            <Signing label="Signing bridge-out…" sub="Signing the lock with the next unused leaf of your XMSS address and broadcasting to the node." />
+            <Signing label="Signing bridge lock…" sub="Signing with the next unused one-time key and handing to your node." />
           ) : (
-            <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+            <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
               <button className="btn primary" onClick={confirm} disabled={!ack}>
-                Confirm &amp; lock — permanent
+                Confirm &amp; lock
               </button>
               <button className="btn ghost" onClick={() => { setAck(false); setErr(undefined); setPhase("compose"); }}>
                 Back
@@ -206,24 +205,23 @@ export function Bridge({ onNav }: { onNav: (v: View) => void }) {
 
   return (
     <div className="stagger">
-      <Panel title="Bridge out (lock-and-mint · tx v2)">
-        <p className="notice" style={{ marginBottom: 16 }}>
-          Permanently <b>locks</b> the coins in an unspendable on-chain UTXO, bound to a destination chain
-          via a <span className="mono">mint_commitment</span> where the value is minted. The coins aren't
-          destroyed (supply is unchanged) — they just can never be spent on Specie again. Irreversible.
+      <Panel title="Move to a spend layer">
+        <p className="k" style={{ marginBottom: 16, lineHeight: 1.55 }}>
+          Lock {unit} into a registered spend layer&apos;s segregated reserve pool so you can mint and spend
+          privately on that layer. Locking is irreversible until redeemed back with a burn proof.
         </p>
 
-        <Field label="Amount (coins)">
+        <Field label={`Amount (${unit})`}>
           <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.0" />
         </Field>
-        <div className="row" style={{ gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <Field label="Destination chain id">
+        <div className="grid2">
+          <div>
+            <Field label="Destination layer ID">
               <input value={chainId} onChange={(e) => setChainId(e.target.value)} inputMode="numeric" placeholder="1" />
             </Field>
             {chainId.trim() && !inU32(chainId) && <span className="warn">⚠ chain id must be 0–4294967295</span>}
           </div>
-          <div style={{ flex: 1 }}>
+          <div>
             <Field label="Mint selector">
               <input value={mintSelector} onChange={(e) => setMintSelector(e.target.value)} inputMode="numeric" placeholder="7" />
             </Field>
@@ -232,7 +230,7 @@ export function Bridge({ onNav }: { onNav: (v: View) => void }) {
             )}
           </div>
         </div>
-        <Field label="Destination address (48-byte hex)">
+        <Field label="Destination recipient (96-character hex)">
           <input value={dest} onChange={(e) => setDest(e.target.value)} spellCheck={false} placeholder="96 hex chars" />
         </Field>
         {dest && !isHex96(dest) && <span className="warn">⚠ destination must be 96 hex chars</span>}

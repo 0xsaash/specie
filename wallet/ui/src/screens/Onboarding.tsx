@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { passphraseHint, passphraseOk } from "../app/passphrase";
-import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
 import type { MnemonicResult } from "../rpc/types";
 import { IconKey } from "../components/icons";
@@ -17,7 +16,8 @@ export function Onboarding({ onDone, real = false, resume = false }: { onDone: (
 }
 
 function DevOnboarding({ onDone }: { onDone: () => void }) {
-  const [step, setStep] = useState<"seed" | "keygen">("seed");
+  const [step, setStep] = useState<"seed" | "keygen" | "restore">("seed");
+  if (step === "restore") return <Restore onDone={onDone} onCancel={() => setStep("seed")} />;
   return (
     <div className="center">
       <div className="card stagger">
@@ -26,7 +26,9 @@ function DevOnboarding({ onDone }: { onDone: () => void }) {
             Spe<b>cie</b>
           </span>
         </div>
-        {step === "seed" ? <Seed onNext={() => setStep("keygen")} /> : <Keygen onDone={onDone} />}
+        {step === "seed"
+          ? <Seed onNext={() => setStep("keygen")} onRestore={() => setStep("restore")} />
+          : <Keygen onDone={onDone} />}
         {!wallet.backendIsReal && (
           <div className="unlock-foot" style={{ justifyContent: "center" }}>
             <DevBadge label={wallet.backendLabel} />
@@ -46,7 +48,7 @@ function pickChallenge(wordCount: number, n: number): number[] {
 }
 
 function RealOnboarding({ onDone, resume }: { onDone: () => void; resume: boolean }) {
-  const [step, setStep] = useState<"choose" | "create" | "resumepw" | "show" | "verify" | "vaultsetup" | "learn">(
+  const [step, setStep] = useState<"choose" | "create" | "resumepw" | "show" | "verify" | "learn">(
     resume ? "resumepw" : "choose");
   const [resumeErr, setResumeErr] = useState<string>();
   const [resumePw, setResumePw] = useState("");
@@ -92,12 +94,12 @@ function RealOnboarding({ onDone, resume }: { onDone: () => void; resume: boolea
         {brand}
         <div className="medallion"><IconKey /></div>
         <h1 className="unlock-title">Welcome</h1>
-        <p className="unlock-sub">Create a new post-quantum wallet, or restore one from its recovery phrase.</p>
+        <p className="unlock-sub">Create a new Specie wallet, or restore one from its recovery phrase.</p>
         <button className="btn primary btn-full" style={{ marginTop: 20 }} onClick={() => setStep("create")}>
           Create a new wallet
         </button>
         <button className="btn ghost btn-full" style={{ marginTop: 12 }} onClick={() => setRestoring(true)}>
-          Restore from backup
+          Restore wallet
         </button>
       </div></div>
     );
@@ -186,7 +188,6 @@ function RealOnboarding({ onDone, resume }: { onDone: () => void; resume: boolea
     );
   }
 
-  if (step === "vaultsetup") return <VaultSetup brand={brand} onNext={() => setStep("learn")} />;
   if (step === "learn") return <LearnCard brand={brand} onDone={onDone} />;
 
   const norm = (s: string) => s.trim().toLowerCase();
@@ -227,7 +228,7 @@ function RealOnboarding({ onDone, resume }: { onDone: () => void; resume: boolea
           setConfirmErr(undefined);
           try { await wallet.markbackupdone(); }
           catch (e) { setConfirmErr((e as Error).message); return; }
-          setPhrase(undefined); setStep("vaultsetup");
+          setPhrase(undefined); setStep("learn");
         }}
         disabled={!allMatch}
       >
@@ -241,82 +242,22 @@ function RealOnboarding({ onDone, resume }: { onDone: () => void; resume: boolea
   );
 }
 
-function VaultSetup({ brand, onNext }: { brand: JSX.Element; onNext: () => void }) {
-  const loc = useAsync(() => wallet.vaultlocation(), []);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string>();
-  const [ack, setAck] = useState(false);
-  const d = loc.data;
-  const onCloud = !!d?.candidates.some((c) => c.current);
-  const pick = async (dir: string) => {
-    setBusy(true);
-    setErr(undefined);
-    try {
-      await wallet.vaultsetlocation(dir);
-      await loc.reload();
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="center"><div className="card stagger">
-      {brand}
-      <h1 className="unlock-title">Set up your vault</h1>
-      <p className="unlock-sub">
-        Your recovery phrase restores your money. The vault restores your wallet's <i>memory</i> — which keys
-        already signed. You want both. Put it in a backed-up place so a lost device doesn't force a slow restore.
-      </p>
-      <div className="k" style={{ marginTop: 16 }}>Vault saves to</div>
-      <div className="hash" style={{ margin: "6px 0 14px" }}>{d?.dir ?? "…"}</div>
-      {d?.candidates.map((c) => (
-        <button
-          key={c.dir}
-          className={"btn " + (c.current ? "primary" : "ghost") + " btn-full"}
-          style={{ marginTop: 8 }}
-          disabled={busy}
-          onClick={() => pick(c.dir)}
-        >
-          {c.current ? "✓ " : ""}
-          {c.label}
-        </button>
-      ))}
-      {d && d.candidates.length === 0 && (
-        <div className="muted" style={{ marginTop: 8 }}>No cloud folders detected — the vault stays on this device.</div>
-      )}
-      <ErrText msg={err ?? loc.err} />
-      {!onCloud && (
-        <label className="row" style={{ gap: 10, alignItems: "flex-start", marginTop: 18 }}>
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} style={{ marginTop: 3 }} />
-          <span className="unlock-sub" style={{ margin: 0, textAlign: "left" }}>
-            I understand restores without the vault are slow and risky.
-          </span>
-        </label>
-      )}
-      <button className="btn primary btn-full" style={{ marginTop: 18 }} onClick={onNext} disabled={!onCloud && !ack}>
-        Continue
-      </button>
-    </div></div>
-  );
-}
-
 function LearnCard({ brand, onDone }: { brand: JSX.Element; onDone: () => void }) {
   return (
     <div className="center"><div className="card stagger">
       {brand}
       <h1 className="unlock-title">How Specie is different</h1>
       <ul className="learn-list">
-        <li><b>Signing is the point of no return.</b> Everything before the confirm step is freely editable; after it there is no undo and no fee bump. A payment that is not mined within its two-week window expires and the coins return to you — that is the only way back.</li>
-        <li><b>Change takes ~an hour to unlock.</b> After a payment, your change must confirm on-chain before it can be spent again. Your balance shows <i>Available now</i> separately from what's still <i>unlocking</i>.</li>
-        <li><b>The vault file is your wallet's memory.</b> Your recovery phrase restores your money; the vault restores which keys already signed. Keep both — a restore without the vault is slow and risky.</li>
+        <li><b>Signing is the point of no return.</b> Once you confirm a payment, it cannot be cancelled or sped up. If it is not mined within two weeks, it expires and the coins return to you.</li>
+        <li><b>Change unlocks after confirmation.</b> After sending, your remaining change needs confirmations before it can be spent again. Your balance shows <i>Available</i> separately from <i>Pending</i>.</li>
+        <li><b>One active device per wallet.</b> Keep your recovery phrase offline, and use <b>Settings → Move wallet</b> whenever you switch to a new computer.</li>
       </ul>
       <button className="btn primary btn-full" style={{ marginTop: 20 }} onClick={onDone}>Open wallet</button>
     </div></div>
   );
 }
 
-function Seed({ onNext }: { onNext: () => void }) {
+function Seed({ onNext, onRestore }: { onNext: () => void; onRestore: () => void }) {
   const [m, setM] = useState<MnemonicResult>();
   const [err, setErr] = useState<string>();
   useEffect(() => {
@@ -345,6 +286,9 @@ function Seed({ onNext }: { onNext: () => void }) {
       <button className="btn primary btn-full" style={{ marginTop: 22 }} disabled={!m} onClick={onNext}>
         I've written it down
       </button>
+      <button className="btn ghost btn-full" style={{ marginTop: 10 }} onClick={onRestore}>
+        Restore from recovery phrase
+      </button>
     </>
   );
 }
@@ -358,8 +302,7 @@ function Keygen({ onDone }: { onDone: () => void }) {
       <div className="step-label">Step 2 of 2</div>
       <h1 className="unlock-title">Your wallet is ready</h1>
       <p className="unlock-sub">
-        A post-quantum XMSS address — a tree of one-time signatures. Your address is reusable (65,536
-        payments), and the wallet tracks which leaf it has signed so a key is never reused.
+        Your receiving address is ready to use, and your wallet automatically keeps track of your signing history.
       </p>
       <button className="btn primary btn-full" style={{ marginTop: 22 }} onClick={onDone}>
         Open wallet

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { biometric } from "../app/biometric";
+import { networkLabel } from "../app/format";
 import { getRetiredHandoffPackage, setRetiredHandoffPackage } from "../app/handoffSession";
 import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
@@ -59,15 +60,15 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
       const parsed = JSON.parse(handoffJson.trim()) as Partial<RetiredHandoffPackage>;
       if (!parsed || typeof parsed !== "object" || !parsed.source_id || !parsed.destination_id ||
           !parsed.transfer_id || !parsed.blob_hex || !parsed.authority_hex) {
-        throw new Error("Paste the complete JSON object returned by retirehandoff.");
+        throw new Error("Paste the complete transfer package produced by your old device.");
       }
       const r = await wallet.activatehandoff(pw, parsed as RetiredHandoffPackage);
       setHandoffJson("");
       setMode("unlock");
       setActivateNotice(
         r.status === "already_active"
-          ? "Handoff already active on this receiver — enter your passphrase to unlock."
-          : "Handoff activated — enter your passphrase to unlock the moved signer.",
+          ? "Device move already complete — enter your passphrase to unlock."
+          : "Device move complete — enter your passphrase to unlock your wallet.",
       );
     } catch (e) {
       setErr((e as Error).message);
@@ -99,15 +100,14 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
         <div className="card stagger">
           <div className="unlock-brand"><span className="mark">Spe<b>cie</b></span></div>
           <div className="lock-badge"><IconLock /></div>
-          <h1 className="unlock-title">Activate planned handoff</h1>
+          <h1 className="unlock-title">Finish device move</h1>
           <p className="unlock-sub">
-            Paste the retirement package JSON produced by the retired source signer and enter this receiver's
-            passphrase.
+            Paste the transfer package from your old device and enter the passphrase you set on this device.
           </p>
           <textarea
             value={handoffJson}
             onChange={(e) => setHandoffJson(e.target.value)}
-            placeholder='{"source_id":"...","destination_id":"...","transfer_id":"...","blob_hex":"...","authority_hex":"..."}'
+            placeholder='Paste transfer package JSON from your old device'
             spellCheck={false}
             rows={5}
             className="input-lg"
@@ -119,7 +119,7 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
             value={pw}
             onChange={(e) => setPw(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && pw && handoffJson.trim() && !busy) activateHandoff(); }}
-            placeholder="Receiver passphrase"
+            placeholder="Passphrase for this device"
             autoComplete="current-password"
             className="input-lg"
             style={{ marginTop: 12 }}
@@ -130,11 +130,14 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
             onClick={activateHandoff}
             disabled={busy || !pw || !handoffJson.trim()}
           >
-            {busy ? <><Spinner /> Activating…</> : "Activate handoff"}
+            {busy ? <><Spinner /> Activating…</> : "Complete move"}
           </button>
           <ErrText msg={err} />
-          <div className="unlock-foot" style={{ justifyContent: "center" }}>
+          <div className="unlock-foot" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <button className="linkbtn" onClick={() => switchMode("unlock")}>Back</button>
+            <button className="linkbtn" onClick={() => switchMode("redeliver")}>
+              Re-export package from old device
+            </button>
           </div>
         </div>
       </div>
@@ -147,15 +150,15 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
         <div className="card stagger">
           <div className="unlock-brand"><span className="mark">Spe<b>cie</b></span></div>
           <div className="lock-badge"><IconLock /></div>
-          <h1 className="unlock-title">Redeliver activation package</h1>
+          <h1 className="unlock-title">Re-export transfer package</h1>
           <p className="unlock-sub">
-            Re-authenticate a retired source installation to retrieve the pinned activation package for the original
-            destination and transfer ID.
+            Lost the transfer package after deactivating this device? Re-enter the original move details and
+            passphrase to export it again.
           </p>
           <input
             value={redeliverDest}
             onChange={(e) => setRedeliverDest(e.target.value)}
-            placeholder="Destination ID"
+            placeholder="New device ID"
             spellCheck={false}
             className="input-lg"
             autoFocus
@@ -163,7 +166,7 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
           <input
             value={redeliverReq}
             onChange={(e) => setRedeliverReq(e.target.value)}
-            placeholder="Receiver request (hex)"
+            placeholder="Pairing code"
             spellCheck={false}
             className="input-lg"
             style={{ marginTop: 10, fontFamily: "var(--mono, monospace)" }}
@@ -171,7 +174,7 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
           <input
             value={redeliverTid}
             onChange={(e) => setRedeliverTid(e.target.value)}
-            placeholder="Transfer ID (hex)"
+            placeholder="Transfer ID"
             spellCheck={false}
             className="input-lg"
             style={{ marginTop: 10, fontFamily: "var(--mono, monospace)" }}
@@ -184,7 +187,7 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
               if (e.key === "Enter" && pw && redeliverDest.trim() && redeliverReq.trim() && redeliverTid.trim() && !busy)
                 redeliverHandoff();
             }}
-            placeholder="Source passphrase"
+            placeholder="Passphrase for this device"
             autoComplete="current-password"
             className="input-lg"
             style={{ marginTop: 10 }}
@@ -195,7 +198,7 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
             onClick={redeliverHandoff}
             disabled={busy || !pw || !redeliverDest.trim() || !redeliverReq.trim() || !redeliverTid.trim()}
           >
-            {busy ? <><Spinner /> Retrieving…</> : "Retrieve activation package"}
+            {busy ? <><Spinner /> Exporting…</> : "Export transfer package"}
           </button>
           <ErrText msg={err} />
           <div className="unlock-foot" style={{ justifyContent: "center" }}>
@@ -286,13 +289,13 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
         )}
 
         {retiredPkg && (
-          <div className="notice" style={{ marginTop: 12, textAlign: "left", fontSize: 13, borderColor: "var(--gold)" }}>
-            <b>Source retired — activation package ready.</b> Copy this JSON and paste it into <b>Activate handoff</b>{" "}
-            on the prepared receiving device before dismissing.
-            <div className="hash" style={{ margin: "8px 0", wordBreak: "break-all", whiteSpace: "pre-wrap", fontSize: 11 }}>
+          <div className="notice warning" style={{ marginTop: 12, textAlign: "left", fontSize: 13 }}>
+            <b>This device is now deactivated — transfer package ready.</b> Copy this package and paste it into{" "}
+            <b>Finish device move</b> on your new device before dismissing.
+            <div className="rawhex" style={{ margin: "8px 0", whiteSpace: "pre-wrap", fontSize: 11 }}>
               {JSON.stringify(retiredPkg, null, 2)}
             </div>
-            <div className="row" style={{ gap: 10 }}>
+            <div className="row" style={{ justifyContent: "flex-start", gap: 10 }}>
               <Copy text={JSON.stringify(retiredPkg, null, 2)} />
               <button className="btn ghost" onClick={() => { setRetiredHandoffPackage(null); setRetiredPkg(null); }}>
                 Dismiss
@@ -308,32 +311,31 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
         )}
 
         {needsDeviceTransfer && (
-          <div className="notice" style={{ marginTop: 12, textAlign: "left", fontSize: 13, lineHeight: 1.45, borderColor: "var(--gold)" }}>
-            <b>Copied wallet directory refused.</b> Specie allows one active signer per recovery phrase and refuses to
-            unlock a copied data directory. To move an active wallet safely, run <b>Planned handoff</b> from the
-            original device (prepare a fresh receiver under <b>Restore from backup</b>). If the original device is
-            gone, use <b>Restore from backup</b> as your sole device or evacuate with disaster recovery.
+          <div className="notice warning" style={{ marginTop: 12, textAlign: "left", fontSize: 13, lineHeight: 1.45 }}>
+            <b>Copied wallet folder refused.</b> Specie only allows one active device per wallet and will not
+            unlock a copied folder. To switch computers safely, use <b>Settings → Move wallet</b> on the original
+            device (and choose <b>Restore → Move from another device</b> here). If the old device is gone, use{" "}
+            <b>Restore wallet</b> instead.
           </div>
         )}
 
         {needsHandoffActivation && (
-          <div className="notice" style={{ marginTop: 12, textAlign: "left", fontSize: 13, lineHeight: 1.45, borderColor: "var(--gold)" }}>
-            <b>Prepared receiver awaiting activation.</b> Retire the original source signer in its Settings and paste
-            the retirement package into{" "}
+          <div className="notice warning" style={{ marginTop: 12, textAlign: "left", fontSize: 13, lineHeight: 1.45 }}>
+            <b>Waiting for transfer from your old device.</b> Finish deactivating your old wallet in{" "}
+            <b>Settings → Move wallet</b>, then paste the transfer package into{" "}
             <button className="linkbtn" onClick={() => switchMode("activate")}>
-              Activate handoff
+              Finish device move
             </button>.
           </div>
         )}
 
         {sourceRetired && (
-          <div className="notice" style={{ marginTop: 12, textAlign: "left", fontSize: 13, lineHeight: 1.45, borderColor: "var(--gold)" }}>
-            <b>This source signer has been retired.</b> Unlocking is permanently disabled here. If delivery to the
-            prepared receiver was interrupted, use{" "}
+          <div className="notice warning" style={{ marginTop: 12, textAlign: "left", fontSize: 13, lineHeight: 1.45 }}>
+            <b>This device has been deactivated.</b> Sending is permanently turned off here because your wallet
+            was moved to a new device. If you need the transfer package again, click{" "}
             <button className="linkbtn" onClick={() => switchMode("redeliver")}>
-              Redeliver package
-            </button>{" "}
-            to retrieve the pinned activation package.
+              Re-export transfer package
+            </button>.
           </div>
         )}
 
@@ -341,17 +343,14 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
 
         <div className="unlock-foot">
           <span className="unlock-net">
-            <span className="dot" /> {info.data?.network ?? "regtest"} · tip {(info.data?.tip ?? 0).toLocaleString()}
+            <span className="dot" /> {networkLabel(info.data?.network)} · #{(info.data?.tip ?? 0).toLocaleString()}
           </span>
           <span className="row" style={{ gap: 12, flexWrap: "wrap", justifyContent: "flex-end" }}>
             <button className="linkbtn" onClick={() => switchMode("activate")}>
-              Activate handoff
-            </button>
-            <button className="linkbtn" onClick={() => switchMode("redeliver")}>
-              Redeliver package
+              Finish device move
             </button>
             <button className="linkbtn" onClick={() => switchMode("restore")}>
-              Restore from backup
+              Restore wallet
             </button>
           </span>
         </div>

@@ -1,6 +1,7 @@
-// Wallet sidebar: brand mark, navigation buttons for each view, and a footer.
-// The footer holds an optional lock button and a pill showing the connected network.
+// Wallet sidebar: brand mark, everyday navigation, and network/lock footer.
+// Collapses to an icon rail on narrow desktop windows.
 
+import { networkLabel } from "../app/format";
 import { NAV, type View } from "../app/nav";
 import {
   IconBalance,
@@ -38,6 +39,9 @@ export function Sidebar({
   lockable?: boolean;
   onLock?: () => void;
 }) {
+  const netName = networkLabel(network);
+  const isTest = netName !== "Mainnet";
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -46,13 +50,20 @@ export function Sidebar({
         </span>
       </div>
 
-      <nav className="nav">
+      <nav className="nav" aria-label="Wallet">
         {NAV.map((n) => {
           const Icon = ICONS[n.id];
+          const active = view === n.id || (n.id === "settings" && (view === "utxos" || view === "consolidate"));
           return (
-            <button key={n.id} className={view === n.id ? "active" : ""} onClick={() => setView(n.id)}>
+            <button
+              key={n.id}
+              className={active ? "active" : ""}
+              aria-current={active ? "page" : undefined}
+              title={n.label}
+              onClick={() => setView(n.id)}
+            >
               <Icon />
-              {n.label}
+              <span className="nav-label">{n.label}</span>
             </button>
           );
         })}
@@ -60,12 +71,14 @@ export function Sidebar({
 
       <div className="sidefoot">
         {lockable && onLock && (
-          <button className="lockbtn" onClick={onLock}>
-            <IconLock width={14} /> Lock wallet
+          <button className="lockbtn" onClick={onLock} title="Lock wallet">
+            <IconLock width={15} />
+            <span className="lock-label">Lock wallet</span>
           </button>
         )}
-        <span className="netpill">
-          <span className="dot" /> {network}
+        <span className={`netpill${isTest ? " test" : ""}`} title={`Connected network: ${netName}`}>
+          <span className="dot" />
+          <span className="netpill-text">{netName}</span>
         </span>
       </div>
     </aside>

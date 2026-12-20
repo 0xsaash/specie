@@ -12,11 +12,12 @@ it("retries a pending recovery and switches back to routine rescans after comple
     .mockResolvedValue({ ...info, recovery_scan_pending: false });
   const rescan = vi.spyOn(wallet, "rescan");
   render(<Settings />);
-  const button = screen.getByRole("button", { name: "Rescan wallet" }) as HTMLButtonElement;
-  await waitFor(() => expect(button.disabled).toBe(false));
-  fireEvent.click(button);
+  const pendingButton = await screen.findByRole("button", { name: "Finish recovery check" }) as HTMLButtonElement;
+  await waitFor(() => expect(pendingButton.disabled).toBe(false));
+  fireEvent.click(pendingButton);
   await waitFor(() => expect(rescan).toHaveBeenNthCalledWith(1, true));
-  await waitFor(() => expect(button.disabled).toBe(false));
-  fireEvent.click(button);
+  const refreshButton = await screen.findByRole("button", { name: "Refresh balance" }) as HTMLButtonElement;
+  await waitFor(() => expect(refreshButton.disabled).toBe(false));
+  fireEvent.click(refreshButton);
   await waitFor(() => expect(rescan).toHaveBeenNthCalledWith(2, false));
 });
