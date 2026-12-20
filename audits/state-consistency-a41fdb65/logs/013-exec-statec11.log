@@ -1,0 +1,39 @@
+I ran one batch: the first four unticked items at the shallowest level with open items. They are the depth-2 children of "Disconnect exactly inverts connect". One sub-property-auditor took them, and I ticked all four after its readback descriptions matched my dispatch.
+
+**What the auditor covered** (no deferrals or skips). Its run log is `runs/sub-properties/disconnect-inverse-coinstate-bridge-history-ring.md`.
+- **A, coin state revert from recorded placement:** holds for the durable engine that every production `CoinState` uses.
+  - The revert record is looked up by the block's height and hash.
+  - Before anything changes, `validate_placed_undo` replays the record forward and requires it to reproduce the stored allocator journal and current allocator state exactly.
+  - The allocator is restored from its own journal, and the result is checked against the parent's state root before the checkpoint.
+  - "Fails without mutation" holds only before the revert starts. A fault partway through poisons the engine, and the checkpoint is reopened.
+  - The in-memory engine (`MemImpl`) rebuilds the allocator instead of restoring it, so its revert is not exact. No production path uses it.
+- **B, bridge registry and nullifier tree rewind:** holds, but not by the mechanism the item describes.
+  - On disconnect, production restores a whole-state snapshot keyed by block hash and checks it against the parent's bridge root. If there is no snapshot or the check fails, it rebuilds from the chain instead.
+  - The "reverse op order" rollback (`RevertTo`) is only used to unwind within a block and on scratch copies, and it is exact.
+- **C, history truncate:** holds, but history does not truncate inside disconnect. After a reorg, a background worker cuts the archive back to the fork point and re-appends the new branch. So history briefly lags the tip, but every root or receipt it serves is tied to a named tip.
+- **D, coinbase ring rewind:** holds because the node keeps no ring state to rewind. Each use rebuilds the ring from the block's parent ancestry, and the coins a block matured are removed by A's revert.
+
+**Issues filed:** none. The auditor cited three existing plausible issues that cover the gaps it hit:
+- `db-write-fail-after-coin-checkpoint-reopens-coin-state-ahead-of-tip-served-before-halt`
+- `trailing-replica-revert-not-checked-against-parent-header-root`
+- `commit-sink-unwired-admission-and-bridge-root-verifiers-default-permissive`
+
+There were no unanchored findings and no "Missing from targets" entries.
+
+**Out-of-batch observations** (not filed):
+- The registry and nullifier undo journals are never trimmed, so memory grows without bound. That belongs to the node-liveness audit.
+- If disconnect falls back to a rebuild, `RebuildBridgeTo` writes `bridge.dat` for the parent before the disconnect commits. Startup reconciliation catches it and fails closed, but it is worth a look in the durable-ordering items.
+- `SnapshotFor` updates existing entries in place, so retention order can drift from chain order and force extra rebuilds. This only costs performance.
+- The prover daemon's older stateful prove path keeps a ring it cannot rewind. The node does not use that path.
+
+**Proposed list additions** (recorded in the run log only, as you instructed):
+- **Rewording:** C to "follows the active tip by fork-truncate-and-reappend", and D to "ring derived, not rewound".
+- **New sub-leaf under B:** snapshot restore verified against the parent bridge root, with the rebuild fallback.
+- **Three new failure modes:**
+  - The generation-skip restore becomes a silent no-op if a mutation path fails to bump the generation.
+  - Snapshot decoding doesn't check that every registered chain has registration words.
+  - The rebuild fallback writes `bridge.dat` before the disconnect commits.
+- **Several new code locations:** in `node_context.cpp`, the history service and drive code, `BlockDB::JournalKey`, and allocator helpers.
+
+As instructed, I stopped after this one batch. Next in order are the remaining children of the same parent: undo data availability, then the revert-verified-against-parent check. After that come the reorg and durable-write-ordering children. Once execution finishes, run `/audit-validate state-consistency`.
+exit 0

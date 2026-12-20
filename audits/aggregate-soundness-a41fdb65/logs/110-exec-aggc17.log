@@ -1,0 +1,43 @@
+The auditor showed that three of the four items hold, ticked them, and deferred the fourth again. It filed one Info-severity issue. As you instructed, I dispatched only this batch and stopped.
+
+**Batch:** the first four unticked items at the shallowest depth with unticked items, in `security-properties.md`. One `sub-property-auditor` took all four; its labels in the run log matched the dispatch.
+
+**Ticked:**
+- **B, Capacity-class selection binding (l.59):** holds.
+  - The class selectors are constrained to booleans that sum to 1, so exactly one class is chosen.
+  - The single block-proof slot is always verified, under a mux of the three baked class keys.
+  - The proof's preprocessed commitment is pinned to the chosen class's constant by the same selector.
+  - There are no filler slots, and the class sample proofs are only used at build time to derive keys.
+
+  Its two children (l.60 Class capacity admission, l.61 Class trace-layout binding) were argued as part of B and also hold. They stay unticked because they had no labels of their own.
+- **C, Public-input weld completeness (l.62):** holds, with one gap filed.
+  - Every public input of every component proof the fold verifies is accounted for.
+  - 54 block-proof public inputs are never read by the fold. Each one is either computed inside the block circuit or tied to another input in the same proof.
+  - Nothing in code records that set of unread inputs, and the generic weld check never runs on the production fold circuit.
+- **D, Dummy/sample proof containment (l.63):** holds.
+  - On the base branch, every read of the predecessor's public inputs is replaced by a constant or a genesis pin. The one exception is the known unpinned `initial_root`, which was not filed again.
+  - The identity bridge aggregate can only be used when the block has a nonzero bridge digest, which rules it out.
+  - Inactive release slots are gated off.
+  - The class, work and ring sample proofs never become inputs to the fold circuit.
+
+**Deferred, not ticked:**
+- **A, Upstream advisory coverage (l.50).** The auditor re-checked the six recorded advisory dispositions against the code and each one holds. It still can't show that the list covers every published advisory: the pristine upstream bases and `ADVISORIES.md` are absent, and there is no network. This is the second time it has been deferred for that reason. It can only close once those files are placed under `targets/`, which `missing.md` already records.
+
+**Skipped:** none.
+
+**Issue filed:** `issues/plausible/production-fold-outside-pi-weld-completeness-gate.md` (Info, under C). Two further problems are in that issue:
+- The weld check counts a copy to any wire as a weld, even one whose result is thrown away.
+- `formal/docs/raw-witness-inventory.md` says the fold uses emission and the input/output sums, which it does not.
+
+**Out-of-batch notes, not filed:**
+- A class sample proof is a real Mainnet height-1 block proof. That makes it a ready-made way to exploit the known unpinned `initial_root` at the base step. The auditor recorded it as a variant of `genesis-state-root-not-pinned-in-fold-circuit.md`.
+- Documentation drift: the companion doc still describes "filler proofs for unused classes", and `FoldCore.class_sample_proofs` is never read in production.
+
+**Missing from targets:** nothing new.
+
+**Proposed list additions:** recorded in the run log only and not applied, as instructed. They cover three new sub-properties under B and C, three failure modes, seven code locations and one spec table.
+
+Everything was settled by reading the code only; the run log names the test or fault injection that would confirm each item. The run log is `runs/sub-properties/depth4-advisory-classsel-weld-dummy-A-B-C-D.md`.
+
+Next steps: re-run `/audit-execute aggregate-soundness` for the next batch, and later `/audit-validate aggregate-soundness`.
+exit 0

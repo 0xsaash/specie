@@ -1,0 +1,40 @@
+I ran one batch: the first four unticked depth-1 items in `security-properties.md`, sent to a single sub-property-auditor. All four came back audited, no new issues were filed, and I ticked exactly those four. Everything was judged by reading the code; nothing was built or run, because the container has no toolchain.
+
+**Ticked (the readback descriptions match the dispatch):**
+- **A, Undo data availability:** holds.
+  - The coin-state revert record is keyed by height and block hash and is never pruned.
+  - The bridge rewind snapshot is keyed by the child block's hash. When it is missing (more than 64 deep, or after a restart), the node rebuilds from genesis, checks the result and halts on any mismatch.
+  - Committed block bodies are never pruned.
+- **B, Revert verified against the parent commitment:** holds for the two stores the disconnect actually reverts. Coin state is compared with the parent's `stateRoot` and the bridge with the parent's `bridgeRoot`, both before the checkpoint and tip move. The auditor read "every reverted store" as excluding history and the coinbase ring, since neither is reverted at disconnect; that reading is recorded in the run log.
+- **C, Reorg choreography:** holds for every path that returns a status. The fork point is the last common ancestor, the node disconnects exactly down to it and reconnects one block at a time, and each step is a single synced write of the index entry and tip pointer.
+- **D, Failed reorg recovery:** holds for every path that returns a status. The old tip goes back into the candidate set before any disconnect. An invalid block, a mismatched body or an uncovered block each leave the node on a committed, valid prefix, and a fatal error halts it on a consistent tip.
+
+**Deferred / skipped:** none.
+
+**Issues filed under `issues/plausible/`:** none. The gaps the auditor found are variants of issues already filed:
+- `exception-escaping-connect-disconnect-swallowed-without-fatal-latch.md`
+- `db-write-fail-after-coin-checkpoint-reopens-coin-state-ahead-of-tip-served-before-halt.md`
+- `trailing-replica-revert-not-checked-against-parent-header-root.md`
+- `commit-sink-unwired-admission-and-bridge-root-verifiers-default-permissive.md`
+- `coin-state-deep-self-check-memoized-for-process-lifetime-before-condemn.md`
+
+**Out-of-batch findings (not filed):**
+- **Startup and disconnect check bridge state differently.** Startup checks that every registered bridge chain has its registration words; the disconnect restore does not. A missing entry would only halt the node, so this is not silent divergence. It could become an Info finding.
+- **`CSM-STATE-MACHINE.md` §6a item 3 has the crash window backwards.** It describes the disconnect writes in the reverse order; the code writes the coin-state checkpoint before the tip.
+- **A code comment contradicts the journal store.** `node_durable_blocks.hpp:8-9` describes a "reorg-depth window" for journals, but `block_db.hpp` never prunes them.
+- **Bodies read back for the bridge check and rebuild are not re-hashed against `payloadRoot`.** Disk corruption ends in a halt, not divergence.
+- **`UpdateForReorg` skips tx-location cleanup when it can't read a body.** The stale entry is harmless because lookups check the active chain.
+- **`ActivateBestChain` returns early on network expiry without sending notifications.** Expiry is fatal anyway.
+
+**Not checked, worth adding to the next dispatch of "Off-root reorg effects reconciled":** the auditor did not confirm that the four bare `ActivateBestChain(nullptr)` calls at `node_context.cpp:4563, 4603, 4719, 4942` are followed by `UpdateForReorg`.
+
+**Proposed list additions (in the run log only, not applied, as instructed):**
+- two sub-properties: registration-word completeness on disconnect restore, and the durable and in-memory tips agreeing at every step
+- two matching failure modes
+- five code locations in `chainstate_manager.cpp`, `bridge_state.cpp`, `recovery.cpp` and `node_context.cpp`
+- two `CSM-STATE-MACHINE.md` statements (the §5 invariant 11 mid-reorg clause and §6a item 3)
+
+Nothing was added to `missing.md`, and I made no commits.
+
+The run log is `audits/state-consistency/runs/sub-properties/disconnect-undo-revert-check-reorg-choreography-failed-reorg.md`. The next batch at this depth starts at "Deep reorg rebuild fidelity". When auditing is done, run `/audit-validate state-consistency`.
+exit 0

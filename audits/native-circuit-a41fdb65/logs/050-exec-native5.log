@@ -1,0 +1,43 @@
+I audited one batch of four parent items from `security-properties.md`, as you instructed, and stopped there. All four were covered and ticked. I filed one new issue, at Info severity. Everything was settled by reading the code: nothing could be built or run in this container, so the issue's test plan is unconfirmed.
+
+**What was covered (the auditor's run log echoed each label and description, and each matched what I dispatched):**
+- **A. Arithmetic and encoding agreement** (line 158): holds.
+  - Every decoder on the node and prover sides rejects values `>= p` instead of reducing them, and they apply the same size caps.
+  - The node's `permute24` aborts on a non-canonical input rather than reducing it, and every untrusted input is checked before it gets there.
+  - The Poseidon2 constants and structure are the same across the C++ node, the Rust prover and the fold circuit.
+- **B. Reject-reason agreement** (line 170): holds for which blocks are accepted and which rejected.
+  - The C++ and Rust reject lists match, and checking in a different order never turns a reject into an accept.
+  - There are two caveats, both recorded without filing. First, a block whose header roots don't match its body is marked invalid when submitted, but is only dropped or parked on the other paths; `CSM-STATE-MACHINE.md` §1 documents that as intended. Second, a caught panic in the Rust release verifier halts the node instead of rejecting the block. The auditor found no panic that block content can reach today.
+- **C. Native entry points apply one rule set** (line 175): holds.
+  - Submit, pending verify, reconstruct, admission and local mint all work out a block's effects from its own parent and height, and all end in the same connect step.
+  - Effects supplied by a caller are never trusted.
+- **D. Mirror and reference faithfulness** (line 183): one gap, filed as an issue (below).
+  - The Rust release screen that the node actually consults matches the C++ node.
+  - The Lean accept test vectors, however, are generated from an old gate, `accept_release_stateless`, that the production node never calls.
+  - The known pending rebake of the fold verifying keys and verifier profile was not reported again.
+
+**Deferred:** every child of all four parents is still unticked. The auditor touched some in passing and wrote a focused re-dispatch hint for each in the run log. Nothing was skipped.
+
+**Issue filed in `issues/plausible/`:**
+- `lean-release-accept-evidence-targets-legacy-single-release-gate.md` (Info)
+
+There were no unanchored findings.
+
+**Found outside the batch (no issues filed):**
+- The payload-size limit (`MAX_PAYLOAD_BYTES`) is only checked when a block is submitted, not at connect or local mint. Peer blocks all come in through submit, so the node and circuit still agree.
+- `formal/docs/nativechecks-inventory.md` cites a reject code, `Reject::RegParamsChainId`, that exists in neither the C++ nor the Rust reject list.
+
+**Proposed list additions:** these are in the run log only; I applied none, per your instructions.
+- One new item for `security-properties.md`: panics in node-linked Rust verifiers must be unreachable from block-supplied bytes.
+- Three failure modes, including a parity test that compares two wrappers of the same Rust function.
+- Several new code locations, among them `screen.rs`, `vk.rs`, `decode_proof_canonical` and the `formal/kat` generator.
+- The `CSM-STATE-MACHINE.md` §1 drop-versus-condemn rule for `spec-statements.md`.
+
+**Added to `missing.md`:** a working cargo, cmake and Lean toolchain. It would be needed to run `lean_accept_export`, `release_native_fold_parity` and `gen_acceptkat.py --check` and confirm the gap behind the issue.
+
+**Decision for you:** read literally, B's child "Verdict-kind agreement" (a violation must never cause a retry on one side) is broken by the documented policy of parking or dropping mismatched blocks. The auditor treated the property as accept versus reject only and did not file. If you also mean reject versus park or halt, that caveat should become an issue.
+
+Next, run `/audit-validate native-circuit`. If a finding is confirmed at Critical or High, run `/audit-variant-sweep native-circuit <issue-file>` on it. You may also want `/audit-find-blindspots` to turn the proposed additions above into list items.
+
+Run log: `audits/native-circuit/runs/sub-properties/arith-reject-entrypoints-mirror-parents.md`
+exit 0

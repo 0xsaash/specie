@@ -1,0 +1,38 @@
+I ran one batch as instructed. B, C and D were audited and are now ticked. A was deferred again and stays unticked. No issues were filed. Nothing was built or run: this container has no compilers or cargo.
+
+**Batch** (`security-properties.md`, first four unticked items at the shallowest open depth, lines 50 and 65–67):
+
+| Label | Item | Result |
+|---|---|---|
+| A | Upstream advisory coverage | **Deferred (3rd time)** — unticked |
+| B | Block AIR public-input interface | **Audited, holds** — ticked |
+| C | Wrapper translation faithfulness | **Audited, holds** — ticked |
+| D | Aggregate public-input equalities | **Audited, holds** — ticked |
+
+The auditor's descriptions matched the dispatch for every label. I ticked only those three lines, not their parents or children.
+
+- **B:** The block AIR has 166 public inputs, and their offsets match the spec table one for one. The wrapper exposes exactly those 166, which are also the values its transcript absorbs and its constraint check uses, followed by 8 preprocessed-commitment values. Every offset the fold reads is correct, and every encoding the fold relies on is enforced, either in the AIR or in the fold.
+- **C:** The class wrapper's constraints come from the same block-plus-signature AIR, with the same parameters, that the production prover uses. The settings that differ (a fixed operation list and height 0) only change preprocessed columns, which are pinned. The in-circuit evaluation, row selectors, constraint folding and quotient recombination match the native verifier. The signature constraints are part of the same constraint set.
+- **D:** Each of the seven equalities is tied to an authoritative value: the predecessor aggregate's public inputs, a circuit constant, the canonical fold height, or the header data. None is checked only between two values the prover supplies. The one value without such a tie is the base-step `initial_root`, which is already filed and was not re-filed.
+- **A (deferred):** The six advisory dispositions recorded in `prover/validity/vendor/PATCHES.md` agree with the code. The claim that *every* published advisory is covered can't be shown, because `targets/upstream/` is still missing, no advisory lists or later changelogs are in the tree, and there is no network. The auditor asks that A not be batched with unrelated items again until those artifacts exist; it shared no context with B–D.
+
+**Issues filed in `issues/plausible/`:** none. The total there is still 20.
+
+**Out-of-batch findings (not filed):**
+- The production fold reads three block public-input offsets as hand-written arithmetic and never checks that the block proof has 166 + 8 public inputs. Two sibling readers in `pi_view.rs` do check their counts. The offsets are correct today. The auditor treated this as a variant of the known issue `production-fold-outside-pi-weld-completeness-gate`.
+- Out of scope (liveness only): the fold builds block public inputs from default slots rather than the recorded slots. If the two ever differ, honest blocks would fail to prove.
+- The fold verifying keys, verifier profile and fixtures still predate the 23/59/62 recursion-profile raise. Recorded once, as known.
+
+**Proposed list additions:** these are recorded only in the run log, as instructed, and were not applied:
+- `security-properties.md`: three sub-leaves — wrapper AIR-instance identity, independence of the constraint set from process state at bake time, and the ring leaf round trip.
+- `failure-modes.md`: two failure modes — constraints that depend on bake-time process state, and hand-coded public-input offsets with no count check.
+- `code-locations.md`: three locations — the XMSS constraint switches in `block_wots24.rs`, the class padding in `prove.rs::parse_block_body`, and the count checks in `pi_view.rs`.
+
+**Missing from targets:** I added one entry to `missing.md`: the telosnetwork/plonky3 advisory list, plus the Plonky3 changelog after cf7bd91 and the plonky2 changelog after 0.2.2. The toolchain request repeated an existing entry, so I skipped it.
+
+**Questions I would have asked:**
+- Should A move to `dropped.md` until the upstream artifacts are supplied? Dispatching it again without them will only defer it again.
+- D was read assuming a single block proof per block. If proofs are ever split across several segment proofs, D needs re-arguing.
+
+The run log is `audits/aggregate-soundness/runs/sub-properties/depth3-advisory-blockpi-wrapper-equalities-A-B-C-D.md`. Next steps are `/audit-execute aggregate-soundness` for the next batch, and `/audit-validate aggregate-soundness` once the plausible issues should be triaged.
+exit 0

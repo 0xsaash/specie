@@ -1,0 +1,38 @@
+I audited one batch of four items, as the operator asked, then stopped. One sub-property-auditor took the four unticked children of "Lean model and premise inventory" (`security-properties.md` lines 187–190). It reported all four as audited, and each readback description matched the dispatch, so I ticked exactly those four. Nothing was deferred or skipped. Every verdict comes from reading the code: there is no Lean, cargo or cmake in this container, so nothing was built or run.
+
+**What the auditor found:**
+- **A (Completeness premises cover the node's domain):** the argument holds for fork id, parent base fee, pinned constants and formulas, and ring depth (any depth, so mainnet's 7 and regtest's 3). Two places where the corollary covers less than the node accepts were already filed: the 2^24−2 height cap and the body-size limit checked only at submit.
+- **B (Model bindings and residual hypotheses discharged):** gap, filed at Info. The Lean model of aggregate acceptance leaves out three checks production makes: the network id, `root(F_1)` and the public-input count. Every block-level soundness theorem takes the network/fork binding (`DomainAgrees`) as an assumption. `ForkSchedule.lean` already derives that binding, but no theorem uses it. The completeness-side residual gates are fully discharged. The collision assumptions all reduce to Poseidon2 or Blake3 collisions, which are out of scope.
+- **C (Decoder correspondence scope):** gap confirmed, but it has the same root cause as the existing `formal-body-decoder-correspondence-targets-legacy-net-release-decoder`, so it was not filed again.
+  - The proof covers only the emission and coinbase prefix of the body.
+  - The correspondence runs one way only (Rust accepts ⇒ Lean agrees).
+  - It targets the legacy Rust decoder, not `deserialize_producer_body_batch_v2` or the C++ parser.
+- **D (Extracted gate coverage):** gap, filed at Info. Coverage is checked in one direction only: every gate Lean assumes is in the AIR, but nothing lists the AIR gates Lean leaves out.
+  - Five block-circuit regions are missing from `ModPremises`: fork domain, almost all of base-fee-next, ramp, bridge release and chained spend.
+  - As a result the completeness corollary would yield `ModPremises` for network id 7, which the real circuit rejects. A Lean `example` at `Q.netId = 7` would confirm this.
+  - The fold is not extracted at all; it is modelled by hand.
+
+**New issues in `issues/plausible/`** (both from the sub-property-auditor):
+- `lean-aggregate-acceptance-omits-network-f1-pi-count-bindings-block-network-assumed.md` (Info)
+- `lean-modpremises-strict-subset-of-block-air-no-uncovered-gate-inventory.md` (Info)
+
+**Findings outside the batch (not filed):**
+- The stale fold verifying keys from before the 23/59/62 raise, recorded once as known.
+- Regtest builds with `SPECIE_FEE_TEST_NODE` use a base-fee target of 2048, which the circuit can't prove. This is set at compile time and only on a network with no real value.
+- Some Lean docstrings in `formal/` still say residual gates block completeness, which is no longer true.
+
+**Open questions I would have asked you:**
+- The model needs a genesis body that decodes and whose payload root equals the pinned `7e59e860…`. The auditor did not confirm such a body exists under the production grammar.
+- B passes only if "collision hypotheses discharged" means "no assumption beyond the hash functions". Read strictly, B fails on the collision assumptions too.
+
+**Other bookkeeping:**
+- **Proposed list additions:** recorded only in the run log, not applied, per your instructions. They are:
+  - a sub-property: fold constraints are covered by the Lean model;
+  - failure modes: a gate-coverage check that runs in one direction only, and a premise derivation that exists but no theorem uses;
+  - code locations: `formal/Specie/Block/ForkSchedule.lean`, `GenesisComplete.lean:modPremises_from_genesis` and a related `ClassCom…` file.
+- **`missing.md`:** I added one entry: a Lean/lake and cargo toolchain, needed to check the corollary at network id 7 and to run `inner_air_crosscheck` and `fingerprint_depth_invariance`.
+
+The next batch is the remaining unticked leaves at the same depth, starting with "Keys track vendored proof-system changes" (line 193). After that, run `/audit-validate native-circuit`.
+
+Run log: `audits/native-circuit/runs/sub-properties/lean-completeness-bindings-decoder-gates-children.md`
+exit 0

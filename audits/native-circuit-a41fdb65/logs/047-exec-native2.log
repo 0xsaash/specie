@@ -1,0 +1,31 @@
+I ran one batch, as the operator asked, and stopped. The auditor argued four parent properties and found that all four hold, so it filed no issues. Nothing was built or run: this was static reading only, because the container has no compilers or cargo.
+
+**What was audited (all four readbacks matched the dispatch, and I ticked lines 73, 80, 85 and 91 of `security-properties.md`):**
+- **A. State-tree update agreement (P1–P9):** the circuit can't apply a different set of operations from the node. The same cells that drive its state-tree update also build its `executionRoot` leaves, and the node recomputes `executionRoot` and checks it against the header. Slot range and slot-usage checks (P1–P3), tree hashing and padding rows agree.
+- **B. Coinbase and emission agreement:** the count, salt, amount ranges, emission eras and total equation agree. The total equation is exact even above A_max: the circuit's signed carry has enough range, since at most about 545 is needed. The circuit leaves out one native floor on the release fee. That gives the same result on every valid release, and a compile-time assert guards it.
+- **C. Coinbase ring and maturity agreement:** the ring slot, pop and replace, leaf encoding, matured-coin order and count, and the empty-pop rule for early heights (`h ≤ 2^d_ring`) agree.
+- **D. Execution-root and `bridgeOpDigest` agreement:** leaf layout, ordering, absence of padding, coinbase exclusion and the bridge subset agree. Both roots are welded to the header in the production fold.
+
+Only the parents were ticked; their children still need their own dispatches. The auditor deferred and skipped nothing, and reported no new missing-from-targets entries.
+
+**Out-of-batch notes (not filed):**
+- **Bridge-free fold variant:** it leaves the bridge-op digest unconsumed and pins `bridgeRoot` to zero. It is safe only as long as it is never the pinned verifying key; today only the bridge variant is pinned (`gen_fold_vk.rs:86`, `fold_core.rs:307`).
+- **Dead code:** the native release skip at `height ≤ AGG_LAG` inside the `executionRoot` computation never runs at connect, because an earlier screening check rejects those releases first.
+- **Known rebake:** recorded once and not refiled. The checked-in fold verifying keys, verifier profile and fixtures predate the 23/59/62 recursion-profile raise.
+
+**Open risks, with the tests that would settle them:**
+- Run the execution, tree and ring known-answer vectors through both the node and the circuit.
+- Prove a coinbase of `(A_MAX, 0)` and one totalling `2·A_MAX`.
+- Prove the widest carry case: 512 transactions and 32 releases with low limbs near 65535.
+- Prove regtest blocks at h = 7, 8 and 9 to check the empty-pop boundary (N = 8).
+
+**Proposed list additions** are recorded in the run log only, not applied, as the operator instructed:
+- A new child under A: which operation kinds change the state tree.
+- Two failure-mode patterns: a fold variant that leaves a public input unconsumed gets pinned; a native clamp is missing in-circuit and agrees only because of current constants.
+- Three code locations: the inline ring update and the zero `bridgeRoot` pin in `canonicity.rs`, and the release-height check in `block_prescreen.hpp`.
+- Spec statement P8 (reorganization), which belongs to the state-consistency audit.
+
+The run log is `audits/native-circuit/runs/sub-properties/state-coinbase-ring-execroot-parents.md`.
+
+Next, re-run `/audit-execute native-circuit` for the next batch. Once findings exist, run `/audit-validate native-circuit`. `/audit-find-blindspots` would surface the proposed additions above for confirmation.
+exit 0

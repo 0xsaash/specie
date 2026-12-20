@@ -1,0 +1,38 @@
+I ran one batch with one item, as the operator asked. That item was the last unticked one in `security-properties.md`, so every sub-property in that file is now ticked.
+
+**Batch:** A, "Partial or mixed datadirs detected" (`security-properties.md:88`), sent to one sub-property auditor.
+- **Audited (A):** the label and description in its report matched what I sent, so I ticked line 88 and nothing else.
+- **Deferred or skipped:** none.
+
+**What it found:** startup does reconcile or refuse a mixed datadir for every store except the coin state. The property's wording still doesn't hold, because most stores carry no network tag. A store from another network is caught only indirectly: the block-index rebuild checks the genesis hash, and the other stores record block hashes. The auditor worked from the code only; nothing was built or run.
+- **blockdb:** a copy from another network is refused by the genesis-hash check. The floor, anchor conflicts, SPV headers and failed marks live in the same database, so they travel with it.
+- **bridge.dat:** tied to the tip's block hash and rebuilt from the chain on any mismatch.
+- **history:** always rebuilt from the header ancestry.
+- **frontierstate:** a checkpoint from another branch or network fails the hash check and is rebuilt.
+- **producerstate:** checked by root only, but a bad pointer stalls the replica. That's a liveness problem, not divergence.
+- **Missing stores:** never mistaken for fresh ones. A fresh start needs both an empty index and the genesis coin-state root.
+
+**New issue filed under `issues/plausible/`:**
+- `coin-state-store-bound-to-tip-only-by-root-restored-backup-adopted-in-sync-with-stale-allocator.md` (Info).
+  - The coin state records no height or block hash, only a root.
+  - Suppose an operator restores `coinstate/` from a backup taken at an earlier height whose root equals the current tip's root. A root can repeat because a key holder can re-create a spent commitment at its old slot (`ledger.hpp:644-656`).
+  - Startup then accepts the backup as in sync. The allocator state (high-water mark and free/hole sets), which the root doesn't cover, silently differs from a replay.
+  - It is Info because it needs a deliberately built repeat of the root plus a restore taken at exactly that height.
+
+**Already filed, so not filed again:** the gap for `blocks/` restored or copied from another node, and the gap where aggregate coverage is counted by presence only. The run log lists the existing issues it relied on.
+
+**Out-of-batch findings (not filed):**
+- When a blockdb from another network is refused, the message calls the index "unreadable/corrupt" and tells the operator to delete and resync. That's misleading guidance but doesn't cause divergence.
+- It confirms that the construction in the existing issue `coin-state-recovery-classifies-behind-by-root-before-consulting-marker` can actually happen, since the ledger allows re-creating a spent commitment.
+
+**A call I'd have asked the operator about:** deleting `aggregates/` on its own leaves the node on a tip that a replay with no recorded aggregates would stall below. The auditor treated this as intended, because the RESTART-RECOVERY spec calls aggregates auxiliary, and didn't file it. Someone should confirm that reading.
+
+**Proposed list additions:** recorded in the run log only, not applied, per the operator's note:
+- a coin-state block-identity child under this property;
+- a "root-recurrence adoption" failure mode;
+- code locations for `indexed_ledger.hpp` `place_at`/`rebuild_from` and `args.cpp` `GetDataDirNet`.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged. The known fold verifying-key mismatch didn't come up.
+
+The run log is at `audits/state-consistency/runs/sub-properties/partial-mixed-datadirs-detected.md`. I stopped after this batch as instructed. The next step is `/audit-validate state-consistency`.
+exit 0

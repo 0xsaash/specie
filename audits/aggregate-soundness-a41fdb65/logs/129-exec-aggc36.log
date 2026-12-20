@@ -1,0 +1,29 @@
+I ran one batch on `aggregate-soundness`, as the operator asked. One sub-property-auditor took the first four unticked items at the shallowest open depth, the children of "Check-use identity across copies". All four came back audited, nothing was deferred or skipped, and the readback labels matched what I sent. I ticked exactly those four lines in `security-properties.md`: 151, 152, 153 and 156. This was static reading only; there are no compilers here, so no test or fault injection was run.
+
+**Results**
+- **A (Authoritative anchoring of equalities):** the argument holds. Every equality set, in-circuit and native, includes a constant, a verified predecessor public input, the canonical height, a header value the node checks itself, or bridge state checked against `bridgeRoot`. The one exception is the base-step `initial_root`, which `genesis-state-root-not-pinned-in-fold-circuit` already covers.
+- **B (Chain-view identity):** the argument holds. Verification inputs come only from block-index fields that are set once and never change. Every coverage or adoption decision checks the branch at decision time under `cs_main`. Serving and the producer choosing aggregates by store presence alone are already filed.
+- **C (Concurrent-access consistency):** this holds for the aggregate workers and for the order in which verifier state is published, with one new gap below. Its two grandchildren were argued as part of C and stay unticked.
+- **D (Stored-record authentication):** the argument holds for every read that affects acceptance. The aggregate-store readers that skip verification (fold input, producer coverage count, serving) are already filed.
+
+**New issue:** `issues/plausible/release-admission-commits-snapshot-height-verdict-on-stale-tip.md` (Info)
+- `ReleaseAdmission::ProcessJob` only checks whether the tip moved when a proof was rejected. When a proof verifies, it keeps a verdict whose signing domain was worked out at the old tip's height.
+- `RevalidateAgainstTip` keeps pool entries across tip changes the same way.
+- It does no harm today because every network's fork schedule has a single entry. The re-verification at connect and the fold would still catch a bad batch, so no false aggregate is accepted.
+- It may duplicate a bridge-release finding. Audit isolation stopped the auditor from checking, so the validator should cross-check `audits/bridge-release/issues/`.
+
+**Other gaps the auditor found but did not file** (outside the batch):
+- `SetAggregateVerifier` swaps the verifier pointer outside the lock. It is only called at init, so this is fragile but not exploitable.
+- `BodyStore::TestOverwriteBody` is compiled into production builds without a test guard. Nothing in production calls it.
+- The debug variable `SPECIE_FOLD_DUMP3` makes production `ProverClient::Verify` write its verify inputs to disk.
+- A valid peer aggregate is dropped when the held producer aggregate fails re-verification. This affects liveness only.
+
+**Other records:**
+- **Known and pending:** the mismatch between the fold VKs, `verifier-profile.json` and fixtures and the 23/59/62 raise is recorded once, as known.
+- **`missing.md`:** two entries appended. One is the toolchain and TSan build needed for the confirming tests; the other is the bridge-release issue list for the duplicate check.
+- **Proposed list additions:** these are recorded in the run log only, as instructed, and were not applied. They are three sub-properties, three failure modes and five code locations.
+
+Run log: `runs/sub-properties/depth4-checkuse-anchoring-chainview-concurrency-storedrecord-A-B-C-D.md`
+
+The next batch at this depth would be lines 157, 159, 160 and 161: verdict input coverage, coverage same-branch predicate, persisted aggregate re-verification and no unverified fallback.
+exit 0

@@ -1,0 +1,34 @@
+I audited one batch: the first four unticked depth-1 items in `security-properties.md`. All four closed and no issues were filed. As with earlier runs, the auditor worked only by reading code: nothing was built or run, because this container has no compilers or cargo.
+
+**Covered (readback labels matched the dispatch, so I ticked lines 71, 72, 74 and 75 and nothing else):**
+- **A, output floor and amount-range agreement:**
+  - The circuit's floor gate (`block_tx24.rs:3698-3710`) hits the same outputs the node floors: every output of a transaction with two or more outputs, plus the change output of a v2 lock. Coinbase and matured coins are exempt on both sides.
+  - Amounts are capped at A_MAX on both sides.
+  - The circuit has no explicit "commitment is not empty" constraint. The two sides still agree, because every inserted leaf is a Poseidon2 hash output.
+- **B, parent-root independence:**
+  - In the circuit, every membership and emptiness check runs against the block's entering root, which the fold binds to the parent's state root.
+  - The node checks its live state equals the parent root before connecting, and its slot checks are keyed by slot number.
+  - Both sides use one base fee per block. Spending a coin created earlier in the same block is rejected on both sides.
+- **C, slot range (P1):** the circuit builds each slot from 30 bits, each constrained to 0 or 1, so every slot is below 2^30, which equals CAPACITY. Those bits must equal the slot recorded in the execution leaf, which the node checks through `executionRoot`. The node also rejects slots at or above 2^30 when decoding and when applying the block.
+- **D, input slots (P2):** in the circuit, a delete needs the commitment present in both the running tree and the parent tree, and an insert needs the slot empty in both. Together these rule out consuming any slot twice. The node gets the same verdicts by tracking consumed and created slots by slot number.
+
+**Deferred or skipped:** none.
+
+**Issues created under `issues/plausible/`:** none. The folder still holds the 7 earlier issues.
+
+**Out-of-batch observations (written in the run log, not filed as issues):**
+- **Fragile proof-building code for the v2 floor.** In `block_tx24.rs:1993-2008`, a variable named `prev_out_c` actually holds the current segment's flag. That accident is the only reason a v2 lock's change output can be proven at all. If someone "fixed" it to read the previous segment, valid v2 locks with change other than exactly 21,000 could no longer be proven. The test `consensus_parity_floor.rs` would catch that change. Separately, the function `floor_outputs()` is computed and never used.
+- **Loosely written lock-minimum check.** In `block_tx24.rs:3720-3721`, the lock selector multiplies only one term of the `g_lock` constraint. It is still sound because the helper cells are 16-bit, but it is worth checking when the lock-amount item is audited.
+- The auditor did not run into the known stale fold verifying keys in this batch.
+
+**Proposed list additions, recorded in the run log only as instructed:** a sub-property on how the circuit picks out transactions with two or more outputs, a failure mode where the proof-building code fills a constraint's helper cells under a narrower condition than the constraint itself, and code locations for `build_from_witnesses()` at 1993-2024, `floor_outputs()` and `consensus_parity_floor.rs`.
+
+**Missing from targets:** nothing new.
+
+**Tests that would confirm the results once a toolchain exists:**
+- A v1 single-output block with amount 0, and a v2 lock with change of FLOOR+1, should both prove.
+- A forged second delete of an already-deleted slot (via `forge_unchecked_placement`) should fail the circuit.
+- A forged slot that differs from the path bits (via `forge_leaf_slots`) should fail the circuit.
+
+The run log is `audits/native-circuit/runs/sub-properties/output-floor-parentroot-p1-p2-children.md`. The next batch at this depth starts with P3, P5, the state-root computation, and segment and padding neutrality (lines 76-79).
+exit 0

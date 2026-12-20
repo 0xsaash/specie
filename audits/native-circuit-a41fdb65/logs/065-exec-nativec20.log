@@ -1,0 +1,31 @@
+I ran one batch, as the operator asked. All four items (A–D) were argued on both the node side and the circuit side, and none of the four arguments found a gap that breaks node–circuit agreement. Everything was settled by reading the code; nothing was built or run here.
+
+**Ticked in `security-properties.md`.** The auditor's readback labels and descriptions matched the dispatch, so I ticked exactly these four, and none of their children:
+- **A — Release agreement (line 100):** closes. A's grandchildren were argued as part of A but stay unticked, because they never got labels of their own. Three things are left open:
+  - Whether the node's release verifier and the circuit's agree for any verifying key a registrant might choose. The auditor treated this as proof-system behaviour and left it out of scope.
+  - How releases are split into batches, and the proof bytes, are not bound in the circuit. The spec says this is by design.
+  - The circuit drops the `max(F_FEE, …)` term from the release fee. That is only safe because of a compile-time assertion in `block_tx24.rs` (lines 293-302).
+- **B — Bridge tree insertion agreement (line 113):** closes for both verdicts and roots, with one Info issue filed (below).
+- **C — Bridge root composition agreement (line 114):** closes. Node and circuit build `bridgeRoot` the same way, and blocks with no bridge operations leave the roots unchanged on both sides.
+- **D — Capacity load agreement (line 116):** closes. The node's load test is equivalent to the fold's and counts the same segments, including matured coins and releases. The Rust and Lean copies match.
+
+Nothing was deferred or skipped.
+
+**Issue filed in `issues/plausible/`:**
+- `native-registry-full-registration-classified-local-fault-not-reject.md` (Info). When the registry tree is full, the node treats a new registration as a local fault rather than rejecting the block, while a full nullifier tree is a block reject. It can't happen with today's parameters.
+
+**Other findings:**
+- **Out of batch, not filed:** on regtest with no release verifier, the node skips release-proof verification entirely. This only affects the dev network.
+- **Known rebake:** the checked-in `release-common.bin` predates the 23/59/62 raise. The auditor recorded this once and spent no further effort on it.
+- **No unanchored findings,** and nothing missing from targets, so `missing.md` was not changed.
+
+**Proposed list additions.** These are recorded in the run log only; none were applied, per the operator's instructions:
+- A sub-property on the release-fee `F_FEE` assertion.
+- Two failure modes:
+  - The two bridge trees classify a full tree differently.
+  - Removing a parameter assertion that an in-circuit simplification depends on.
+- Code locations: the `gadgets.rs` bridge welds, `bridge_block_uniform_circuit`, `BridgeState::Decode`, and the const assertion.
+- The spec's batch-partition statement (tex line 946).
+
+The full run log is `runs/sub-properties/release-bridgetree-bridgeroot-capload-children.md`. The next batch at this depth is Class set and selection, Class bounds support circuit arithmetic, External verifier bindings, and Step-linkage bindings. After that, run `/audit-validate native-circuit`.
+exit 0

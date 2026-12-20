@@ -1,0 +1,46 @@
+I ran one batch: the four children of "Native entry points apply one rule set" (`security-properties.md:176-179`). The sub-property-auditor marked all four as audited. Three hold outright; the fourth holds except for one rule, which it filed at Info. Its readback descriptions matched the dispatch, so I ticked exactly those four items and left the parent and siblings alone. This was static reading only; nothing was built or run.
+
+**Items audited:**
+- **A (Single-snapshot verdicts):** holds.
+  - The native verdict reads everything by block hash or through the block's parent, never the live tip.
+  - Before connect, the live coin state is checked against the parent's `stateRoot`.
+  - The live bridge state is not checked before apply. A drifted bridge state can only halt the node, because acceptance needs the post-state bridge root to equal the header's `bridgeRoot`.
+  - `AssembleWitnessBundle` refuses (`BundleStale`) unless its coin-state copy matches the parent's `stateRoot`. The bridge witness is checked the same way against the parent's `bridgeRoot`.
+- **B (Admission verdict is computed, not defaulted):** holds.
+  - `SetAdmissionVerifier` is always wired at startup, and `ConnectTip` asserts it is there, so the default-MATCH fallbacks are never reached.
+  - Admission uses the same derivation as connect.
+  - A MATCH verdict only lets the block through to connect, which re-derives everything.
+  - The cached MATCH verdicts are never cleared. That is safe because each verdict depends only on data fixed by the block hash.
+- **C (Validated copy is the consumed copy):** holds.
+  - Parsing, signature checks, post-state, effects (`DeriveCheckedEffects`) and `bridgeOpDigest` all come from one byte vector. Effects supplied by the caller are discarded.
+  - The body sent to the fold is re-serialised from the struct the node validated, and the fold re-checks it against `payloadRoot`.
+- **D (Consensus rules live at block connect):** holds except for `rule:bodysize`.
+  - Every other check in `SubmitBlock`, the mempool, release admission and the block template has a counterpart at connect.
+  - `MAX_PAYLOAD` is checked only in `SubmitBlock`, and it measures the relayed encoding rather than the producer body the spec defines.
+
+**Deferred / skipped:** none.
+
+**Issue filed:** `issues/plausible/rule-bodysize-enforced-only-at-submit-gate-not-at-connect.md` (Info).
+- It is not reachable today: every network block enters through `SubmitBlock`, and the capacity classes keep bodies at a few MB against the 33.5 MB limit.
+- To confirm it, use a test-seams build with a smaller limit. Stage an oversize pending payload, expect `COMMITTED`, then expect a fatal halt when the body is re-read from disk.
+
+**Out-of-batch findings (not filed):**
+- **Configuration-independence leaf:** on regtest, when the release verifier is absent or reports unavailable, connect skips `VerifyBatch`. That also skips the cfg-word and chain-id checks the release mempool always applies. The regtest connect verdict therefore depends on whether the node was built with the fold library. Regtest is not value-bearing. This is relevant to the next unticked sibling, "Configuration independence", which has not been audited yet.
+- A block whose roots don't match its parent is rejected in `SubmitBlock` but only dropped at admission and set aside at connect. This is documented behaviour and an earlier run already recorded it.
+
+**Proposed list additions:** per your instructions, these were recorded in the run log only and not applied.
+- Failure modes:
+  - a check made only at the entry gate and not at connect;
+  - witness gathering that updates its parent-state copy before fixing the block identity;
+  - no bridge-state check against the parent's `bridgeRoot` before apply.
+- Code locations: `mempool.cpp`, `release_admission.cpp`, `BodyStore::ReadBody`, `RequiredBaseFee` and the empty `prev_agg` guard in `producer_driver.cpp`.
+- Sub-property: an optional child under D, "every check made in `SubmitBlock` is also made at connect or reconstruct".
+
+**Questions I would have asked:**
+- The auditor counted `SubmitBlock` as "relay" in D's wording. If `SubmitBlock` counts as part of connect, the filed issue shrinks to the relayed-versus-producer size measurement mismatch.
+- For B, it read "agrees with the connect verdict" as "a non-MATCH admission verdict means connect would also refuse the block". MATCH is deliberately weaker than connect.
+
+Nothing new for `missing.md`. The pending fold-key rebake (23/59/62) was noted once as known and not worked on.
+
+The run log is `runs/sub-properties/entrypoints-snapshot-admission-copy-connect-children.md`. Next steps are `/audit-validate native-circuit`, and `/audit-find-blindspots` if you want the proposed additions brought into the lists.
+exit 0

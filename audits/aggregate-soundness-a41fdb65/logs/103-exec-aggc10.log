@@ -1,0 +1,39 @@
+I ran one batch, as the operator scoped it. One sub-property-auditor took the first four unticked items at the shallowest open depth: the children of "Inner block STARK verification soundness", lines 25–28 of `security-properties.md`. All four were reported as audited, the labels matched what I sent, and I ticked exactly those four. Nothing was built or run; every conclusion comes from reading the code.
+
+**Items audited (ticked):**
+- **A (Inner Fiat-Shamir transcript completeness and order):** holds. The native verifier and the wrap circuit take in the proof's values in the same order, and each value goes in before the challenge that tests it. The in-circuit challenger matches the native one.
+- **B (Inner proof shape validation):** holds.
+  - The native verifier checks the length of every list the prover supplies before using it.
+  - In the circuit, every count is fixed when the circuit is built. The fold accepts only the baked wrapper keys, so a proof of a different shape is rejected rather than misread.
+  - No production path runs the native verifier on untrusted proofs.
+- **C (Preprocessed-commitment pinning):** holds.
+  - The native verifier recomputes the commitment from the block AIR and compares.
+  - In the circuit, the commitment is exposed as a public input and the fold requires it to equal the chosen class's baked constant (`canonicity.rs` 836–846).
+- **D (Trace-degree bounds):** holds on every production path. The native verifier caps `degree_bits` at 28 and rejects 0 indirectly, through a shape error. In the circuit, `degree_bits` is a constant pinned by the wrapper key. One gap was filed (below).
+
+**Deferred:** none. **Skipped:** none.
+
+**Issue filed in `issues/plausible/`:**
+- `wrap-builder-emits-vacuous-fri-for-zero-round-inner-proof.md` (Info). Given a proof with `degree_bits = 0`, the wrap-circuit builder produces a circuit with no real low-degree test: its only FRI constraint is `final_poly = 0`, so the opened values are unconstrained. The native verifier rejects the same input. Today the only thing keeping such a wrap out of aggregates is the fold accepting only the baked class keys. The suggested fix is to check the expected proof shape in the builder against per-class constants.
+
+**Out-of-batch observations (not filed):**
+- The native cap of 28 is above the usable range. Values 21–28 cause a panic, which is caught. This only affects liveness, and only on the prover's own self-checks.
+- When class samples are loaded from the disk cache, a bad first bundle can make later wraps fail (liveness only). On that path the native recompute behind C's baked constant is also skipped, which belongs to the bake-input integrity item.
+- The test-only `build_cyclic_ivc_canonicity_direct` verifies wraps under unpinned keys. It is only reached from `testkit.rs`, which belongs to the production-build gating item.
+- The auditor corrected an earlier run log: `degree_bits = 0` is rejected natively, just without an explicit check.
+- The stale verifying keys and fixtures (pending rebake) were recorded once as known.
+
+**Proposed list additions:** these are in the run log only and were not applied, per the operator note:
+- **`failure-modes.md`:** the circuit builder accepts degenerate shapes the native verifier rejects; a native mirror helper (`native_fri_query`) drops one of the reference verifier's conditions.
+- **`security-properties.md`:** in-circuit shape checks that hold without relying on the key pin.
+- **`code-locations.md`:** the `native.rs` helpers and `sample_cache.rs`.
+- **`spec-statements.md`:** PLONKY3-MODIFICATIONS.md #4.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+**What I would have asked:** whether any of these proposed additions should be applied in a later run.
+
+There are no unanchored findings. Next, run `/audit-validate aggregate-soundness`; there are no Critical or High confirmations yet to run a variant sweep on.
+
+The run log is at `runs/sub-properties/inner-stark-children-transcript-shape-preproc-degree-A-B-C-D.md`.
+exit 0

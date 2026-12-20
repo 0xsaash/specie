@@ -1,0 +1,27 @@
+I ran the one batch the operator asked for, and the auditor reported all four items as audited. It found no live disagreement between the node and the circuit and filed one Info-level issue. Nothing was compiled or run, because the container has no toolchain, so every conclusion comes from reading the code.
+
+The four labels in the run log match the dispatch, so I ticked exactly those four lines in `security-properties.md` (166, 171, 172, 173). Their children stay unticked and will need their own dispatches.
+
+**What the auditor concluded**
+- **A, Hash injectivity and domain separation:** holds, but only because of a rule nobody has written down. The two-to-one hash `h2` (the first 12 lanes of the width-24 Poseidon2 permutation, with no feed-forward) is easy to invert when both inputs are free. Binding therefore depends on every place the circuit accepts a prover-supplied preimage fixing one half: a domain tag, zero padding, a fixed seed, or another hash output. Every such place the auditor found does this, but nothing documents or checks the rule. That is the Info issue.
+- **B, Reject-code inventory agreement:** holds. The C++ and Rust enums have identical names and order (31 per-transaction codes, 14 block codes), and a test pins both. For the circuit side, the auditor relied on `docs/reject-reasons.md`, the already-ticked rule sub-properties and three spot checks, rather than re-deriving every code.
+- **C, Diagnostic precedence does not change verdicts:** holds. No early return accepts a block, and where a block could hit both a reject and a local fault, the reject checks run first.
+- **D, Verdict-kind agreement:** holds on all four verify paths (aggregate, release, history receipt, daemon). Proof shape comes from pinned data, never from the proof itself, untrusted lengths are capped before decoding, and panics are caught and turned into rejects. The remaining divergences were already filed, so it cited them instead of filing again: `daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs`, `mainnet-genesis-pinned-natively-but-absent-from-fold-network-table` and `native-registry-full-registration-classified-local-fault-not-reject`.
+
+Nothing was deferred or skipped.
+
+**Issue filed:** `issues/plausible/h2-truncated-permutation-binding-rests-on-undocumented-structured-half-invariant.md` (Info). The auditor treated the standard Poseidon hardness assumption as covered by the "cannot break Poseidon2" exclusion. If that exclusion is meant more narrowly, this becomes a real finding rather than a fragility note, so validation should settle it.
+
+**Out-of-batch notes (documentation only, not filed):**
+- `docs/reject-reasons.md` says `ReleaseAtRampHeight` is enforced only in the circuit, but the node enforces it too.
+- A comment in `exec_root.hpp` says `validate_block` emits `ExecRootMismatch`, which it doesn't.
+- The transaction digest keeps only the low 32 bits of `fee_max` and `expiry`. This is harmless because decoding caps both at 2^32−1.
+
+**Proposed list additions (recorded in the run log only, not applied, as instructed):** two property sub-leaves, four failure modes, several code locations and two spec statements. The auditor reported nothing missing from the targets, so `missing.md` is unchanged.
+
+The auditor also read D's "never a retry" as not covering the documented policy of parking blocks whose body doesn't match their header roots, since that policy never accepts a bad block.
+
+Run log: `runs/sub-properties/hashsep-rejectcode-precedence-verdictkind-children.md`.
+
+As instructed, I stopped after this one batch. Still unticked are the grandchildren of A and D and the remaining depth-2 items, starting with Single-snapshot verdicts. When the audit is ready for it, the next step is `/audit-validate native-circuit`.
+exit 0

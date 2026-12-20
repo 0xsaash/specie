@@ -1,0 +1,42 @@
+I ran one batch as instructed: the first four unticked sub-properties at the shallowest depth (A–D), all sent to one sub-property-auditor. It audited all four, found that each claim holds, and filed one Info-level issue. Everything was settled by reading the code; nothing was built or run.
+
+**Ticked in `security-properties.md`** (lines 141, 143, 144, 145). The auditor's labels A–D in its run log match the descriptions I sent. The child "Component public-input weld completeness" (line 146) was argued as part of D but had no label, so it stays unticked.
+
+- **A, Proof-system ceilings cover node limits:** holds.
+  - Every trace height depends only on the capacity class or the component, never on what is in the block:
+    - block proof: 2^15, 2^16 or 2^17 rows
+    - bridge block: 2^11
+    - ring: 4 or 8 rows
+    - work: 8 rows
+    - wrappers: at most 2^19
+  - All evaluation domains stay within KoalaBear's 2^24 limit, and the smallest trace (4 rows) is above the minimum.
+  - The node's class bound equals the fold's padding capacity.
+  - The aggregate's worst-case size after the 23/59/62 raise is about 497 KB, under the 524,288-byte cap. That figure is scaled from the 415 KB test vector, not measured.
+- **B, Every native rule has an enforcement channel:** holds for the node. Every block the node activates goes through full native connect, and aggregate coverage is an extra gate on top. The operation-shape rejects it spot-checked are enforced by AIR gates.
+- **C, Witness determinism:** holds. The operation-kind columns are chosen by the prover, but they are bound through the execution root, the ring leaf and the signatures. The one known case where that freedom escaped is the matured-position issue already filed, so nothing new was filed.
+- **D, Public-input completeness:** holds. Every value the node reads from an aggregate is bound in the circuit. The gap is in the evidence, filed as the issue below.
+
+Nothing was deferred or skipped.
+
+**Issue filed:**
+- `issues/plausible/production-fold-compositions-outside-graph-pi-weld-gate.md` (Info). The automated public-input weld check only runs on test-kit compositions:
+  - The production classed fold has only a substring check, which leaves out several welds.
+  - Seven groups of block-proof public inputs go unused with no recorded waiver. Each is still bound inside the block AIR today.
+  - The stage-2 and compressed bridge circuits have no weld check at all.
+
+**Out-of-batch observations (not filed):**
+- The known pending rebake, noted once: `conformance/regtest/fold_vk.json` still shows 57/54/21.
+- `op_sequence_shape_soundness.rs:121` calls the 2-output lock case a witness-generation abort. The AIR gate does exist (`block_tx24.rs:3689`), but there is no negative test for it.
+- `fold-prover-interface.md:339` says the inner block circuit has 2^18 rows; the code gives 2^17 at the top class.
+- `REJECT-REASON-CHANNELS.md` labels operation-shape rejects "VK shape" when AIR gates enforce them.
+
+**Proposed list additions:** recorded only in the run log, not applied, as the operator instructed.
+- Security properties: a bake-time check that the aggregate fits `MAX_AGG_SIZE`, and a property that every operation-kind assignment the AIR admits corresponds to some node-valid body.
+- Failure modes: proof size outgrowing a decode cap after a recursion-profile change; a determinacy scan that assumes fixed op-kind columns; documentation calling witness-governed constraints "VK shape".
+- Code locations: the weld gate in `testkit.rs`, the `pipeline.rs` bridge circuits, the wrapper row cap in `fold_core.rs`, `MAX_AGG_SIZE` in `encoding.rs:17`, the vendored recursion profile in `circuit_data.rs`, and others.
+- Spec statements: the verifier-profile table in `fold-prover-interface.md` §8 and the aggregate-size row at `PROOF-HANDLING-SPEC.md:303`.
+
+**Missing from targets:** nothing new. Confirming the size estimate and the weld gap needs the cargo/Lean toolchain already listed in `missing.md`.
+
+The run log is `runs/sub-properties/ceilings-enforcement-witness-pi-children.md`. Next, `/audit-execute native-circuit` will continue with the remaining children, and `/audit-validate native-circuit` will triage the new issue.
+exit 0

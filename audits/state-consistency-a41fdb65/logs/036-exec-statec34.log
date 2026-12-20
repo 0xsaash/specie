@@ -1,0 +1,39 @@
+The auditor covered the one item in this batch and filed one new Info-level issue. I ticked that item and nothing else, then stopped as the operator instructed.
+
+**Batch:** only one unticked item remains at the shallowest depth, so the batch was just that item. It sits under "Fail-closed detection runs in the default configuration before use" (`security-properties.md:195`):
+- **A:** "Detection precedes reliance": checks must finish before the checked state feeds tip selection, a later block, a persisted record or a served answer.
+
+**Covered:** A was audited. The readback label and description matched my dispatch, so I ticked line 195. Nothing was deferred or skipped. The auditor found the ordering correct:
+- **Startup:** startup holds the main chain lock throughout and checks every reloaded store before activation and before P2P and RPC start (`init.cpp:591`, `:609`).
+- **Follower and history:** both are reconciled before startup returns, and history readers are blocked until the rebuild from headers succeeds.
+- **Connect:** the root comparisons all happen before the writes that depend on them.
+- **Known gaps, not re-filed:**
+  - The coin-state repair checkpoint is written before the post-repair deep check.
+  - `bridge.dat` is persisted before the tip flip on the disconnect rebuild path.
+  - The trailing replicas write a checkpoint before checking their root after a revert.
+
+**Issue filed in `issues/plausible/`:**
+- `startup-aggregate-reverify-failure-not-acted-on-bad-copy-stays-served-and-blocks-replacement.md` (Info)
+  - **What happens:** at startup (`node_context.cpp:782-800`), a stored aggregate that fails re-verification is only logged. The bad copy is still served by `GETAGGTIP`, `getaggregatebytes` and `/light/aggregate`, and still counted by `CoverageHeight`.
+  - **Why it sticks:** a valid copy from a peer is then rejected as already held.
+  - **Bounds:** consensus is not affected, because the coverage gate re-verifies. A torn file after a crash is enough to trigger it, because `AggregateStore::Read` checks only the file size.
+  - **Known mismatch:** if the 23/59/62 verifying-key mismatch is real, every stored aggregate would fail re-verification after an upgrade and this issue would fire. The auditor recorded that once as known and did not pursue it.
+
+**Out-of-batch findings (in the run log, not filed):**
+- The follower's `Reconcile` works out its position from root equality alone: a 16-block probe, and it adopts a block hash by root when the stored hash is missing. A malformed `frontier_height` file is read as height 0. This bears on the still-unticked "Position identified by block identity" and "Trailing state instances reopen" items.
+- The follower's trailing `CoinState` gets no consistency check when it is reopened.
+- `make_entry` sets the have-data flag and the body position in RAM before the state-root comparison. This looks harmless.
+
+**Proposed list additions (recorded in the run log only, not applied):**
+- **Sub-properties under A:**
+  - A1: startup checks every store before anything uses it.
+  - A2: root comparisons happen before the writes that depend on them.
+  - A3: when a check finds a stored record bad, every reader of that store stops using it.
+- **Failure mode:** a check finds a stored record bad but only logs it.
+- **Code locations:** the aggregate-serving functions and `AggregateStore::Read`.
+- **Spec statements:** the aggregate row in RESTART-RECOVERY and the "MUST NOT begin serving" rules in NODE-ORCHESTRATION §2.
+
+The auditor reported no unanchored findings and nothing missing from targets. Nothing was built or run; everything was settled by reading the code.
+
+The run log is `runs/sub-properties/detection-precedes-reliance.md`. Twenty-three items are still unticked, all at deeper levels. Next steps are another `/audit-execute state-consistency` run for them, `/audit-validate state-consistency` on the plausible issues, and `/audit-find-blindspots` to bring in the proposed additions.
+exit 0

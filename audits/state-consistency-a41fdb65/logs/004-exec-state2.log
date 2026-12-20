@@ -1,0 +1,40 @@
+I ran this one batch: one sub-property-auditor on the first four unticked top-level sub-properties. Its readback for all four labels matched the dispatch, so I ticked those four in `security-properties.md` and nothing else. Their children stay unticked and need their own dispatches. As with the rest of this audit, everything was settled by reading the code and specs; nothing was built or run.
+
+**Covered, each judged as a parent over its whole subtree:**
+- **A, Durable write ordering across stores:** the argument holds for the consensus stores. On connect, writes go body, then journal, then pending-connect marker, then coin-state checkpoint, then one synced batch holding the index row, the tip and the marker erase. Bridge, history, aggregates and transaction locations are written after the tip and re-checked at startup.
+- **B, Startup recovery:** the argument holds for the coin-state one-step roll, the body-store torn tail, the index rebuild, bridge reconcile or rebuild, the finality floor and startup re-activation.
+- **C, Storage fault handling:** the argument holds for every fault that is returned rather than thrown. The engine poisons itself, every result maps to an outcome explicitly, and faults lead to a fatal halt, never an invalid verdict. Faults thrown as exceptions are covered by the earlier issue `exception-escaping-connect-disconnect-swallowed-without-fatal-latch.md` and were not re-filed.
+- **D, Block index validity flags:** the argument holds for the flag ladder, connect polarity, atomic failed-mark writes, the order of reconsider writes, and the floor and genesis bounds on invalidation.
+
+**Deferred (both children, left unticked):**
+- "Shutdown quiescence and ordering" under A: the shutdown sequence was not traced. The auditor suggests a narrow re-dispatch on `specied` shutdown order against the producer, history worker, frontier follower, release-admission and validation-signal threads.
+- The serving side of "Fatal latch and halt discipline" under C: RPC and light-client serving don't check the fatal latch. After a commit fails post-checkpoint, the coin state may sit one block ahead of the in-memory tip until shutdown. Fold this into the shutdown re-dispatch.
+
+Nothing was skipped.
+
+**New issues in `issues/plausible/`** (five; two Low, two Info, one Medium):
+- `operator-invalidation-of-unconnected-side-branch-block-lost-on-restart.md` (**Medium**): an `invalidateblock` on a side-branch block whose parent was never connected writes a failed mark that restart can't reach. After a restart, the node can adopt that branch again.
+- `receipt-time-root-check-condemns-on-unauthenticated-ancestor-bodies.md` (Low): on block arrival, ancestor bodies are not re-checked against their headers, so a wrong ancestor body (for example from a mixed `blocks/` directory) permanently marks an honest block failed.
+- `btc-spv-header-reload-swallows-iterator-errors.md` (Low): reloading the Bitcoin SPV headers at startup ignores read errors and skips malformed records, so the node can restart with a silently truncated header view.
+- `coin-state-recovery-classifies-behind-by-root-before-consulting-marker.md` (Info): recovery decides "behind" from root equality before checking the pending-connect marker. The worst case is a refused startup, and the precondition (re-creating a spent commitment) is not confirmed.
+- `genesis-bootstrap-ignores-coin-state-checkpoint-failure.md` (Info): the genesis checkpoint's result is not checked. The outcome is still fail-closed, but the operator gets no error at the point of failure.
+
+**Out-of-batch findings (in the run log, not filed):**
+- `WriteAnchorConflicts` silently truncates the list to 256 entries.
+- Bitcoin SPV headers are re-admitted at restart against the current wall clock.
+- In `net_processing.cpp`, the checks for `BLOCK_VALID_TRANSACTIONS` and `BLOCK_VALID_CHAIN` only pass at scripts level in Specie, so they mean something different from upstream Bitcoin.
+
+**Proposed list additions** (recorded in the run log only, not applied, as you instructed):
+- `security-properties.md`: two items, "failed-mark reachability" and "marker precedence in recovery".
+- `failure-modes.md`: three items — a durable record that can't be reached at reload, sibling derivation paths that check their inputs differently, and a startup scan with no signal that it read incompletely.
+- `code-locations.md`: `block_manager_adapter.hpp`, `ReadBtcSpvHeaders`, and the arrival-time derivation branch of `SubmitBlock`.
+- `spec-statements.md`: CSM §1c and NODE-ORCHESTRATION §3.
+
+Nothing new was missing from `targets/`, so `missing.md` is unchanged.
+
+**Questions the auditor raised, recorded for you in the run log:**
+1. The leaf "Fail-closed outcomes preserve recovery evidence" says the pending-connect marker is kept when recovery refuses, but the code and its test clear a wrong-height marker before refusing. Which one governs?
+2. The invalidation issue is rated Medium on the assumption that operators invalidate hostile branches before they are adopted. If `invalidateblock` is only expected on blocks already connected, Low fits better.
+
+The run log is `audits/state-consistency/runs/sub-properties/durable-ordering-recovery-storage-faults-validity-flags.md`. Next steps: `/audit-validate state-consistency` on the six plausible issues, `/audit-find-blindspots` for the out-of-batch findings, and the next `/audit-execute` batch, starting with "Active tip and best-header selection".
+exit 0

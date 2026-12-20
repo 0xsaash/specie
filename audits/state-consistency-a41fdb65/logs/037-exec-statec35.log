@@ -1,0 +1,39 @@
+I ran one batch: the first four unticked items at the shallowest open depth of `security-properties.md`. These are the children of "Startup recovery → Per-store reconciliation at startup", given to one `sub-property-auditor` with labels A–D. Each label came back matching its description, so I ticked those four items in `security-properties.md` (lines 75–78). No other items were ticked and no other batch was sent.
+
+**Audited**
+- **A (Bridge state reconcile or rebuild):** holds. At startup the saved bridge file (`bridge.dat`) must match the committed tip's height, hash and bridge root, and its registration data must be complete. Otherwise the node rebuilds bridge state from the chain, checks the root, and refuses to start if that fails. No new problem.
+- **B (History archive recovery):** holds, and more strongly than the item claims. The stored archive is checked node by node at every level against the archive rebuilt from the headers. Receipts are served only from the rebuilt copy, and only after a successful run sets the ready flag. No new problem.
+- **C (Trailing state instances reopen):** the reconcile-or-rebuild part holds for both the frontier follower and the fold producer's trailing state. One new Info-level problem was filed: the follower's own serving check says it is ready before its first reconcile. Nothing wrong is served today, but only because the RPC server, its only consumer, starts after startup finishes.
+- **D (RAM-only state reconstructed):** holds. The candidate set and best header are rebuilt from the reloaded block index. The side-band sets, mempool and bridge snapshot cache start empty. The gaps that remain are already filed.
+
+**Deferred / skipped:** none.
+
+**New issue file in `issues/plausible/`:**
+- `frontier-state-canserve-true-before-first-reconcile-serving-gate-rests-on-init-ordering.md` (Info, item C)
+
+**Already filed, not duplicated:**
+- `bridge-dat-persisted-at-parent-before-disconnect-tip-flip-on-rebuild-path`
+- `history-receipt-root-check-is-self-referential-…`
+- `history-store-rewrite-generation-completeness-…`
+- `producer-trailing-replica-ignores-failedopen-…`
+- `trailing-replica-revert-not-checked-against-parent-header-root`
+- `interior-blocks-not-reoffered-when-tip-retreats-below-skipped-leaf`
+- `adopted-aggregate-above-tip-or-on-side-branch-loses-coverage-on-restart`
+
+**Out-of-batch notes (liveness only; not filed):**
+- If the frontier store fails to open, the follower stays unavailable and never rebuilds, although `RESTART-RECOVERY.md` says it rebuilds.
+- `FrontierFollower::Rebuild` and `BuildProducerEnv` ignore errors when deleting the old store, but both still fail closed.
+- `LoadBound` treats a `bridge.dat` it cannot open as absent. That is safe, because absent leads to a checked rebuild.
+
+There were no unanchored findings and nothing missing from the targets (`missing.md` is unchanged).
+
+**Proposed list additions:** as the run notes required, these are recorded only in `runs/sub-properties/startup-reconcile-bridge-history-trailing-ramonly.md` and not applied.
+- **`security-properties.md`:** a new child of item C, "each store's serving flag starts closed until its first successful reconcile".
+- **`failure-modes.md`:** "readiness flag starts open", and "a store adopts its position by matching root while ignoring the recorded block hash".
+- **`code-locations.md`:** `node/src/node/node_durable_blocks.hpp`, `getfrontierinfo` and `getmembershipproof` in `node/src/rpc/node_rpc.cpp`, and `RegParamsChainId` in `node/src/tx/transaction.cpp`.
+- **`spec-statements.md`:** the bridge, frontier and history rows of `RESTART-RECOVERY.md`, and its closing paragraph on RAM state.
+
+Nothing was built or run; there are no build tools in this container. The auditor named a test or crash point that would confirm each conclusion; they are in the run log.
+
+Next: further `/audit-execute state-consistency` runs for the remaining unticked items, then `/audit-validate state-consistency`.
+exit 0

@@ -1,0 +1,35 @@
+I ran one batch on the `state-consistency` audit and stopped, as the operator notes asked. The auditor covered all four items and found one new gap, filed at Low. Nothing was built or run here; every conclusion comes from reading the code, and the run log names the test or fault injection that would confirm or rule out each risk.
+
+**Batch:** the first four unticked items at the shallowest level with unticked items, all children of "Reorganization correctness" (`security-properties.md` lines 47–50). One sub-property-auditor took them as labels A–D. Its readback labels matched my dispatch, so I ticked exactly those four lines and nothing else.
+
+**Covered (all four ticked):**
+- **A, Deep reorg rebuild fidelity:** holds. `RebuildBridgeTo` replays the target's own ancestry using the same code as a normal connect, at each block's own height. It checks the bridge root at every block that changes bridge state and at the target, and saves the result tied to the target. A history rebuild that fails partway marks itself degraded and redoes the rebuild on the next run.
+- **B, Reorg across invalid or uncovered blocks:** holds when a step fails by returning an error status. Any candidate branch with a failed, missing-body, uncovered, parked or stalled ancestor is dropped. A block found invalid during a reorg is marked failed with its descendants, and the mark is on disk before a new branch is chosen. A restart re-applies failed marks and rolls back a failed tip. The remaining crash and exception windows are already covered by issues from earlier runs.
+- **C, Off-root reorg effects reconciled:** holds for the mempool, registration words, aggregate cursor, frontier follower and failed-payload guard. Every production entry point that can move the tip runs the reorg-effects step, and a tip change is detected by comparing block pointers rather than heights. The exception is the transaction-location index (filed below).
+- **D, Finality floor bounds reorgs:** holds. Every path that disconnects blocks reads the current floor under the main chain lock, and a refused reorg returns before anything is disconnected. Raises to the floor only go up, are written to disk before memory, and cannot interleave with a reorg. At startup the floor is set before the first reorg can run.
+
+**Deferred or skipped:** none.
+
+**Issue filed in `issues/plausible/`:**
+- `tx-location-index-first-write-wins-never-rebuilt-hides-confirmed-tx.md` (Low, under C). The index is written only after a block is committed, write failures are only logged, and nothing rebuilds it on restart. `BlockDB::WriteTxLocations` also skips any key that already exists. So either a crash right after a commit, or a leftover record from an abandoned branch, makes `getrawtransaction` report a confirmed transaction as missing, permanently and with no warning.
+
+**Out-of-batch observations (the auditor did not file these):**
+- **Spec wording:** `CSM-STATE-MACHINE` invariant 9 says a fork "at or below" the floor is refused, but the consensus spec and the code refuse only forks below it. This is a doc fix, not a code bug.
+- **Mint path:** it doesn't clear the failed-payload guard after a successful connect. This has no effect.
+- **`RemoveForBlock`:** it uses the final tip's signing domain for every reconnected block. Transactions still get removed through their spent inputs.
+- **`SPECIE_SET_FLOOR`:** it raises the floor without Bitcoin evidence, but only in the regtest-only `node_run_main` binary.
+
+**Open question for the operator (I couldn't ask during the run):** `ValidateReorg` allows reorgs below the finality floor while the tip is still under a configured weak-subjectivity checkpoint. The auditor treated this as intended, because the checkpoint protects that height and the test `finality_floor_below_tip_allows_forward_progress` covers it. If the checkpoint is also supposed to limit reorgs before the tip reaches it, that is a gap.
+
+**Proposed list additions:** these are recorded only in the run log, not applied, as the notes required. They are:
+- one new sub-property leaf under C for the transaction-location index;
+- two failure modes: an insert-if-absent write to an index whose contents depend on the branch, and a step run after commit that nothing replays on restart;
+- several code locations, including `WriteTxLocations` and `PersistTxLocations`;
+- the transaction-location rows in `RESTART-RECOVERY.md` and `DURABLE-WRITE-ORDERING.md`.
+
+Nothing new was added to `missing.md`.
+
+**Next:** 104 items remain unticked in `security-properties.md`, the next being "Single linearization point" and "Per-store write protocols". Once you're done batching, run `/audit-validate state-consistency`.
+
+The run log is at `audits/state-consistency/runs/sub-properties/reorg-rebuild-invalid-offroot-finality.md`.
+exit 0

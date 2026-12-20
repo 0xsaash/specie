@@ -1,0 +1,27 @@
+I ran one batch as instructed and stopped. The auditor audited both items and I ticked both; nothing was deferred or skipped. Everything was settled by reading the code; nothing was compiled or run.
+
+**Batch:** only two unticked items were left at the shallowest unticked depth, both children of "Bitcoin SPV view consistency across restart". They were dispatched together to one sub-property-auditor as A and B. Its readback labels matched the dispatch, and I ticked only those two lines in `security-properties.md`.
+
+- **A (Deterministic Bitcoin best-chain selection): audited, holds except for the tie rule.**
+  - **What holds:** the node always follows the most-work Bitcoin chain, including through a reorg to a shorter but heavier branch. The depth used to raise the floor or latch a conflict is read at the moment of the decision, inside the same lock as the other checks and the record write.
+  - **The gap:** when two Bitcoin chains have equal work, the node keeps whichever header arrived first. So the choice depends on arrival order and feed source while running, and on storage key order after a restart.
+  - **Not re-filed:** this is the same root cause as the existing issue `spv-header-reload-order-changes-equal-work-tip-across-restart`, so the auditor cited it.
+  - **Practical impact is small:** a floor raise or latch could only come out differently if an equal-work tie lasted 6 or more Bitcoin blocks.
+- **B (Bitcoin reorganization effects on anchoring state): audited, holds for the floor and latches, with gaps in what gets recorded.**
+  - **What holds:** a Bitcoin reorg never lowers the floor and never drops a latched conflict.
+  - **No pending anchors:** the node keeps none of its own. Re-evaluation relies on the sidecar resubmitting, and each resubmission re-reads depth from the current Bitcoin view.
+  - **Two new issues** (both Info), listed below.
+
+**New issues in `issues/plausible/`:**
+- `floor-backing-never-reestablished-after-bitcoin-reorg-moves-anchor.md` (Info): if a Bitcoin reorg moves the floor's anchor into a different Bitcoin block, resubmitting it is answered "already final". The floor's backing record is never updated, so the floor keeps reporting "unbacked" until a later anchor raises it.
+- `anchor-conflict-latch-records-no-bitcoin-block-cannot-be-reevaluated-after-bitcoin-reorg.md` (Info): a latched conflict does not record which Bitcoin block or confirmation threshold it was decided on. After a Bitcoin reorg removes the conflicting anchor, nothing can re-check the latch, so the runbook's claim that the alert means a 6-deep anchor cannot be verified.
+
+**Out-of-batch observations** (the auditor did not file these):
+- When the Bitcoin tip is too low, `UpdateFloorBackingLocked` returns early and leaves the "floor unbacked" flag at its old value. The flag shown by `getfinalityinfo` and the warnings can then be stale and can differ across a restart. This affects status reporting only.
+- A latch recorded above the floor is never re-checked after a Specie reorg makes the anchored block active at that height. That belongs to a different item, since it is a Specie reorg, not a Bitcoin one.
+- Outside this audit's scope: the sidecar keeps resubmitting an anchor whose Bitcoin block was reorged out until its retry cap evicts it.
+
+**Not applied:** the auditor proposed list additions: 2 sub-properties, 2 failure modes, 3 code locations and 3 spec statements. As the operator instructed, they are recorded only in `runs/sub-properties/spv-best-chain-selection-bitcoin-reorg-effects.md` and were not added to the lists. The auditor reported no new "Missing from targets" entries, so `missing.md` is unchanged.
+
+**What's left:** 9 unticked items remain in `security-properties.md`, all one level deeper. Rerun `/audit-execute state-consistency` for the next batch. When the audit is complete, run `/audit-validate state-consistency`.
+exit 0

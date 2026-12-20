@@ -1,0 +1,51 @@
+I ran one batch: the first four unticked depth-1 sub-properties. Three were audited and ticked; the fourth, vendored fork integrity, was deferred and stays unticked. One new issue was filed, at Info severity. Nothing was built or run; every verdict comes from reading the code.
+
+**Batch** (one sub-property-auditor; run log `runs/sub-properties/depth1-A-B-C-D.md`). The auditor's readback labels matched the dispatch:
+
+| Label | Item | Outcome |
+|---|---|---|
+| A | Vendored proof-system fork integrity | **Deferred**, not ticked |
+| B | Cyclic IVC fold soundness | Audited, ticked: the argument holds for the production fold |
+| C | Block statement binding | Audited, ticked: the argument holds |
+| D | Header-field binding | Audited, ticked: the argument holds |
+
+No items were skipped.
+
+- **B:**
+  - The predecessor proof is verified under the fold's own verifier data, and every consumer checks that data against the pinned key.
+  - Height is `cond*h_prev+1` with `cond` forced to 0 or 1, so the genesis base case is reachable only at height 1.
+  - At the base step, every carried value is pinned except R_genesis, which is already filed as `genesis-state-root-not-pinned-in-fold-circuit` and was not re-filed.
+- **C:** one block-wrapper proof is verified under a baked class key, and its height and network are tied to the fold height and the genesis-pinned network. Every block public input the fold reads is taken from the offset the block AIR exports it at.
+- **D:** all 99 header limbs feed both the PoW digest and the in-circuit BLAKE3 preimage. Every root, the base fee, the parent id, nBits and both version fields are tied to an authoritative value.
+- **A, why deferred:** the in-tree records match the code, but three things can't be settled without the upstream bases and an advisory list, which aren't in the container:
+  - whether the tree differs from its upstream bases only by the recorded patches;
+  - the Telos forks' own changes relative to Polygon;
+  - whether every advisory published after the bases is covered.
+
+  The auditor suggests re-dispatching A's two children once those sources are under `targets/`.
+
+**Issue filed (in `issues/plausible/`):**
+- `plonky2-recursion-core-edits-recorded-as-type-instances.md` (Info). Two vendor notes contradict each other about edits to the plonky2 recursion core:
+  - `VENDOR-README.md` says the import carried "cyclic-recursion fixes".
+  - `PATCHES.md` calls the same files "type-parameter instances".
+
+  The files contain neither type instances nor change markers. These edits decide which public inputs count as the fold's verifier data, and they are unrecorded and unreviewed. There is no current attack: today's code matches the order those public inputs are registered.
+
+**Out-of-batch findings (noted, not filed):**
+- **PoW nBits check:** the in-circuit decode of a header's difficulty target (nBits) checks only the sign bit and an exponent of 1 to 32. MAX_TARGET is enforced only by the node's own header checks. A client holding only the proof therefore doesn't get that guarantee from the aggregate. This belongs to the per-block PoW item, which is still unticked.
+- **Public-input weld gate:** the gate (`finish_composition`) doesn't run on the production fold. The block public inputs the fold never reads are constrained inside the block AIR today, but nothing would catch a future regression.
+- **Known stale keys:** the fold verifying keys and verifier profile still predate the 23/59/62 parameter raise, as you noted (rebake pending). Recorded once in the run log, not filed.
+
+**Missing from targets:** I added one entry to `missing.md`: Polygon Plonky3 and plonky2 at the points where the Telos forks branched. The upstream bases and the advisory list were already listed there.
+
+**Proposed list additions (in the run log only; none applied, per your instructions):**
+- Two sub-properties: a review of the Telos forks' own changes, and an account of where every block-wrapper public input goes.
+- Two failure modes: vendor edits hidden inside an import note, and the header-limb decomposition being duplicated in two places.
+- About 15 code-location sub-items across `canonicity.rs`, `gadgets.rs`, `vk.rs`, the plonky2 fork's cyclic-recursion code, and the validity crate's `header.rs` and `block_wots24.rs`.
+
+**Next:**
+- The next batch is the next four unticked depth-1 items, starting with Chain continuity.
+- A's two children need the missing upstream sources first.
+- Run `/audit-validate aggregate-soundness` on the four plausible issues.
+- Consider `/audit-find-blindspots`, since this run's proposed additions weren't applied.
+exit 0

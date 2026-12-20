@@ -1,0 +1,26 @@
+I ran one batch as instructed and then stopped. One `sub-property-auditor` took the first four unticked items at the shallowest depth that still has any: the children of "Coinbase ring and maturity agreement" at `security-properties.md:86-89`. All four readback labels matched the dispatch, so I ticked exactly those four lines and nothing else.
+
+**Audited and ticked (all four arguments hold):**
+- **A (Ring slot and pop/replace agreement):** The node uses `slot_of = h mod N`, overwrites that slot, and compares the result with the header `ringRoot`. The circuit (`canonicity.rs:851-887`) takes the slot from the low `ring_depth` bits of the height, which can only be decomposed one way. The ring root entering a block comes from the previous proof, or from the pinned empty ring at the first block. The new root is tied to the header `ringRoot`.
+- **B (Ring-leaf encoding agreement):** The leaf is `h2(c0|0, c1|0)` in the native C++, the Rust mirror and the circuit. A one-coin slot differs from `[c0, 0]` only because commitments are hash outputs and so never zero. Neither side checks this explicitly, and both behave the same way.
+- **C (Matured-coin insertion agreement):** The popped leaf forces the matured count and order. The inserted value is the same one the leaf is checked against, and the slots are tied to the body through `executionRoot`. One gap remains: matured inserts can be placed after the transactions in the block. That gap is already filed as `block-air-matured-insert-position-unconstrained-exec-root-off-p5.md`, and the auditor did not file it again.
+- **D (Maturity boundary agreement):** Both sides pop nothing for `h ≤ 2^d`. At `h = N` the node depends on the genesis body always being empty. A coinbase from height h is first spendable at h+N+1 on both sides.
+
+**Deferred / skipped:** none. The auditor notes that all four arguments assume the next sibling, "Ring-depth agreement" (line 90, still unticked), holds. If ring depth differed between node and verifying key on some network, A and D would fail there.
+
+**Issues created in `issues/plausible/`:** none.
+
+**Out-of-batch observations (the auditor did not file these):**
+- **Possible abort instead of reject:** the native ring code calls `abort()` if a slot gets more than two coinbase commitments. Body parsing allows up to 32 coinbase outputs, and the two-output limit is only checked on the block itself. This is a liveness concern, outside this audit's scope, and the auditor did not trace whether the ordering can actually occur.
+- **Silent skip:** both native ring builders skip an ancestor coinbase output whose commitment fails to compute, instead of failing. Body parsing makes this unreachable today, but ring correctness quietly depends on it.
+- **Known stale keys:** the mismatch between the checked-in fold verifying keys and the 23/59/62 recursion-profile raise was recorded once, and no effort was spent on it.
+
+**Proposed list additions (recorded in the run log only; not applied, as the operator instructed):**
+- One new sub-property: "Ring-state reconstruction agreement" (the node's ring rebuilt from ancestor bodies equals the circuit's chained ring root).
+- Two failure modes: ancestor-window divergence, and a ring slot taken from a non-canonical decomposition of the height.
+- Five code locations, including `GetBlockBody`'s empty-body fallback at height 0 and `canonicity.rs:851-887`.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+Nothing was compiled or run in this container. For each item, the run log names the regtest test or fault injection that would confirm or rule out the argument. The run log is at `audits/native-circuit/runs/sub-properties/ring-slot-leaf-matured-boundary-children.md`. The next batch at this depth starts with "Ring-depth agreement" (line 90). Run `/audit-validate native-circuit` once execution finishes.
+exit 0

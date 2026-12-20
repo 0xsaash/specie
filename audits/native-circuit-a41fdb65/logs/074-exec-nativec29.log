@@ -1,0 +1,33 @@
+I audited one batch of four items, as the operator instructed, and ticked all four. No issues were filed. Everything was settled by reading the code: nothing could be built or run in this container.
+
+**Batch:** the first four unticked items at the shallowest level of `security-properties.md` (depth 1). All four are children of "Arithmetic and encoding agreement". One sub-property-auditor covered them, and each readback label matched what I sent.
+
+**Items audited and ticked:**
+- **A (Field and Word canonicality agreement):** the argument holds. In production, every in-circuit bit split of 31 bits or more rejects the alias x + p. That covers the fold's own checks, the vendored `assert_canonical_bits` called from `wrap.rs` and the plonky2 FRI verifier, and the block AIR's word, bridge and message-lane checks. The native and fold decoders reject limbs ≥ p. The native helpers that reduce mod p only ever see values already below p. The grandchild "Canonical bit-decomposition gadgets" was argued as part of A but is not ticked.
+- **B (Limb decomposition agreement):** the argument holds. Every 16-bit split the circuit uses for arithmetic or hashing is range-checked on the rows that consume it, and matches how the native side splits the value. The one weakness found, in the height limbs, is the existing issue `block-air-sec-fee-era-reduces-height-mod-p-relies-on-fold-canonical-limbs`; the auditor did not re-file it.
+- **C (Integer-width agreement):** the argument holds. The native 128-bit fee, conservation and coinbase arithmetic (C++ and Rust) agrees with the circuit's limb equations. Every term stays below p, and every signed carry fits its range for any block the node accepts. ASERT's 512-bit arithmetic has no circuit counterpart because `nBits` is enforced natively only. For base fee and proof-of-work widths, the auditor relied on two earlier runs (`basefee-children` and `header-version-height-linkage-pow-children`) rather than re-arguing them.
+- **D (Hash-primitive agreement):** the argument holds. A script compared the width-24 Poseidon2 constants in C++ and Rust and found them identical and all below p. The native and circuit permutations, the two-to-one hash and the Word folds have the same structure. The in-circuit BLAKE3 reproduces the node's `PowHash` over the same 348-byte input. The recursion layer's width-16 Poseidon2 matches the native `permute16`. The grandchildren "Outer BLAKE3" and "Recursion-field Poseidon2" were argued as part of D but are not ticked.
+
+Nothing was deferred or skipped.
+
+**Out-of-batch findings (not filed):**
+- `abi.rs:494-516`, the prover's fold entry, reads header root limbs with a constructor that silently reduces mod p in release builds. It only receives headers the node has already accepted, and the circuit cannot prove a non-canonical limb, so verdicts are unaffected.
+- `canonicity.rs:133-379` contains three transition builders that nothing calls. They rebuild the height by field addition only and should be deleted or gated.
+
+**Proposed list additions:** these stay in the run log only, per the operator's instruction, and were not applied.
+- Failure modes:
+  - Carry ranges sized from today's count limits, so raising a limit would make valid blocks unprovable.
+  - Canonicity checks duplicated in standalone circuits with no production caller, which can drift from the production copy.
+  - Limb-wise outputs that must be range-checked on the row where their equation is enforced (they are today).
+- Code locations:
+  - The vendored width-16 Poseidon2 gate and `apply_mat4.rs`.
+  - `are_noncanonical_indices_ok` and `inverse_or_zero`.
+  - `compact.rs`.
+  - The dead `canonicity.rs` builders.
+
+No new entries for `missing.md`. The pending verifying-key rebake was not touched. Without a toolchain, the known-answer tests and fault injections named in the run log are still needed to confirm these static arguments.
+
+**Next batch:** the next four items at the same depth, in order, are "Hash injectivity and domain separation" (line 166), then "Reject-code inventory agreement", "Diagnostic precedence does not change verdicts" and "Verdict-kind agreement" (lines 171–173).
+
+The run log is at `runs/sub-properties/canonicity-limb-intwidth-hashprim-children.md`.
+exit 0

@@ -1,0 +1,28 @@
+I ran one batch: the four unticked children of "Base-fee update agreement" (`security-properties.md` lines 48–51). The auditor found no native/circuit disagreement in any of them and filed no issues. This was static reading only; nothing was built or run.
+
+**Covered and ticked.** The auditor reported all four as audited under their own labels, and each description matched what I sent:
+- **A (Load metric agreement):** holds. The node and the circuit compute the congestion load L(h) the same way over the same counts, both leave out matured coins, and the capacity load L_cap never reaches the fee calculation.
+- **B (Update-formula agreement):** holds. The three native copies (the consensus kernel, the node-side `base_fee.h` and the Rust `state_machine.rs`) agree. The circuit's comparison, its `max(1, …)` step, the floor and the clamp match them.
+- **C (Base-step and carry-forward agreement):** holds. The node gets the genesis starting values (2, 0, 0) because genesis never has a stored body, not from an explicit height check. The fold carries the parent's fee, payload and load at the correct offset in every lane, and the carried values are range-checked so they can't wrap. If the parent's body is missing when a block arrives, the node postpones the base-fee check but always runs it when the block is connected.
+- **D (Single base fee per block):** holds. On both sides the header `baseFee` is checked first, and that same value is used for every transaction's realized fee and burn.
+
+The arguments for A and C rely on the `executionRoot` and ring-root ties holding. Those belong to sibling items and were not re-audited here.
+
+**Deferred or skipped:** none.
+
+**Issues filed under `issues/plausible/`:** none. The four files already there come from earlier runs.
+
+**Out-of-batch observations (not filed, both judged harmless):**
+- Template release packing calls `BurnedFeeAt(0, height)` on a body that contains only releases.
+- The test-only `SPECIE_FEE_TEST_NODE` build uses a byte target of 2048, so that node asks for base fees no proof can produce. An earlier run already noted this.
+
+The auditor also logged a hint: `ledger_abi.cpp` checks only some fee constants against `consensus_constants.h` at compile time. Constants such as `TARGET_PAYLOAD`, `BASE_FEE_MAX` and the change denominator are not checked, though all values are equal today.
+
+**Proposed list additions (recorded in the run log only, not applied, as instructed):**
+- `failure-modes.md`: one mode for the implicit genesis base step, and one for the partial constant checks between the two native kernels.
+- `code-locations.md`: `BlockManager::Initialize()` in `block_manager.cpp`, the direct-lane fee carry in `canonicity.rs` (lines 587–605), and the load gadget in `block_tx24.rs` (lines 3633–3664).
+
+**Tests that would confirm the verdicts** (listed in the run log): compare the C++ `base_fee_next` against the circuit's `check_trace` at the boundary values and the tie case; give genesis stored block data to show where the starting values come from; and change the header `baseFee` by +1 to check that both the node and `fold_prove` reject it.
+
+Nothing new went into `missing.md`. The run log is `runs/sub-properties/basefee-children.md`. As instructed, I stopped after this one batch; 143 items remain unticked. Next steps are another `/audit-execute native-circuit` run, then `/audit-validate native-circuit`. Since nothing was filed this run, there is nothing for `/audit-variant-sweep`, and `/audit-find-blindspots` could pick up the proposed additions.
+exit 0

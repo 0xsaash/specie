@@ -1,0 +1,42 @@
+I ran the one batch the operator asked for: one sub-property auditor on the first four unticked children in `security-properties.md`. It audited all four, with nothing deferred or skipped. Its readback labels matched my dispatch, so I ticked exactly those four lines (193, 194, 196, 197) and nothing else. Nothing was built or run here, so every verdict below comes from reading the code.
+
+**Items audited**
+- **A (Keys track vendored proof-system changes):** gap, filed as Info. The plonky2 verifying-key format doesn't include the gate constraint formulas; the vendored code still carries the upstream TODO saying so. So an edit to how a gate is evaluated can leave the key byte-identical, which passes the documented "VK-neutral" test. The `ci/circuit.sh finish` step then re-records the edited source automatically. Edits that do change the key are caught: the node and daemon refuse to run. The known pending rebake (source 23/59/62 vs pins 57/54) is recorded once and not pursued.
+- **B (Loaded or cached keys equal designated keys):** holds. The embedded key is digest-checked at configure time and at startup. The key the daemon serves is digest-checked on every connect and reconnect. Production cache hits are compared with the pin for their ring depth. `release-common.bin` is rebuilt at startup and compared with its pin. Any unpinned (rules version, ring depth) pair fails closed.
+- **C (Verified-model preconditions hold at production call sites):** holds. Every Verus `requires` and CBMC assumption on a function production code calls is satisfied before the call. One limit, not filed: the CBMC proof assumes at most 32 inputs per block, while real blocks reach 512. The auditor reasons the proved identities still hold at that size, but that hasn't been checked.
+- **D (Differential harness coverage):** gap, filed as Info.
+  - Neither harness evaluates the real block AIR. The "AIR" side is a hand-written model of the base-fee constraints plus a native helper.
+  - The Rust-side executionRoot is computed inside the test shim, not by production code.
+  - Four of the five `validate_block` fault cases are checked on the C++ side only, and the one Rust cross-check is given different inputs.
+  - `diff_consensus` replays scripted operations rather than blocks, and only at ring depth 3.
+  - None of these gaps are documented.
+
+**New issues in `issues/plausible/`** (30 before this run, 32 now):
+- `fold-vk-digest-does-not-commit-to-gate-constraint-semantics-so-vk-neutral-is-not-circuit-neutral.md`
+- `differential-harnesses-never-reach-the-block-air-and-cross-check-rust-predicates-on-different-inputs.md`
+
+**Out-of-batch findings** (noted by the auditor, not filed):
+- The JSON metadata next to each pinned fold key (FRI and query fields) is never checked against the key bytes; only the digest is used.
+- The daemon's dev-FRI cache isn't tied to any pin. This affects regtest only, and the node side fails closed.
+- The vendored modification logs are missing VK-impact notes on several entries (Plonky3 #6–#10, plonky2 #11–#13). The Plonky3 log's header claims no change touches a baked key, which #7, #8 and #10 contradict. This is folded into the A issue.
+
+**Proposed list additions** (left in the run log only, as the operator instructed):
+- **Sub-properties:**
+  - designated keys commit to constraint semantics (under 193)
+  - at least one full-block differential evaluates the real AIR (under 197)
+- **Failure modes:**
+  - a key format that omits gate formulas, so a gate change leaves the key unchanged
+  - a differential whose Rust side is computed in the test shim
+  - Rust cross-checks fed different inputs from the C++ case
+- **Code locations:**
+  - plonky2 `circuit_digest` and the key serializers
+  - `refresh_verifier_profile.py`
+  - `full_block_diff/rust_shim/src/lib.rs`
+- **Spec statements:**
+  - the VK-neutrality rule in `PLONKY2-MODIFICATIONS.md:13-16`
+  - the stale header in `PLONKY3-MODIFICATIONS.md:8-9`
+
+**Missing from targets:** I added one entry to `missing.md`: a cargo toolchain, needed to confirm A (change one gate coefficient and check the key digest is unchanged) and to run the D fault injections. The upstream plonky2 source the auditor wanted was already listed there.
+
+The run log is `runs/sub-properties/keys-vendored-cached-verified-preconds-differential-children.md`. Per the operator's notes I stopped after this batch. The next unticked items at this depth start at line 198 ("Agreement evidence is current and gating"). When the audit is complete, run `/audit-validate native-circuit`.
+exit 0

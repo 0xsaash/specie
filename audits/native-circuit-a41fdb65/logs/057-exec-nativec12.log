@@ -1,0 +1,31 @@
+The batch is done. All four items were audited and ticked, and the auditor filed one Info issue. Everything was settled by reading the code; nothing was built or run, because this container has no toolchain.
+
+**Batch:** the first four unticked children of "Transaction validity agreement" in `security-properties.md`, sent to one sub-property-auditor. The labels the auditor reported back matched the ones I assigned, so I ticked exactly these four and no child or parent items:
+
+- **A, Transaction authorization agreement:** the argument holds. The node's signing digest and XMSS check (`node/src/tx/transaction.cpp`, `node/src/ledger/xmss_verify.cpp`, `node/consensus/xmss_w24.hpp`, `wots.hpp`) accept the same signatures as the circuit does. That covers the block AIR's digest, the batched WOTS check, the inline XMSS check and the links that tie owner and message between them. This includes the signature-AIR comparison an earlier run had left unfinished.
+- **B, Expiry agreement:** the argument holds. Both sides check `1 <= expiry <= A_MAX` and `h <= expiry` at the authenticated height.
+- **C, Fee agreement:** the argument holds. The realized fee and vsize, the security-fee era table with its floor division, and the fee ceiling `FEE+SEC <= fee_max` are all computed exactly in-circuit and match the node.
+- **D, Exact conservation agreement:** the argument holds. The two-limb equation with a carry in [-64, 63] is exact over the integers: values stay below 2^23, so nothing wraps. Every transaction the node accepts needs a carry only in [-36, 32]. Lock amounts and registration fees sit on the same side of the equation as they do natively.
+
+Nothing was deferred or skipped.
+
+**Issue filed** (Info): `issues/plausible/block-air-sec-fee-era-reduces-height-mod-p-relies-on-fold-canonical-limbs.md`.
+- The block AIR uses the height two ways: as a field element to pick the era (security-fee rate and emission) and the fork table, and as 16-bit limbs for expiry. The AIR alone only range-checks the limbs.
+- Production is safe, for two reasons: the classed fold binds the limbs to the height's canonical form (`c_bind_height_limbs`), and the history gate keeps the height below 2^24.
+- Two paths bind the height more loosely: the direct fold lane (`canonicity.rs:579-586`) and `bind_expiry_height`. The auditor found them called only from `testkit.rs` and `tests/`.
+
+**Out-of-batch findings:**
+- Emission reads the same era selection, so it has the same height dependence. That belongs to the unticked "Emission schedule agreement" item.
+- The `FSUMB` bit columns are never constrained to be 0 or 1, so the 16-bit range check on `FSUM` does nothing. It has no impact because the `FDB` range check keeps the fee ceiling exact; this is recorded in the run log only.
+- The auditor did not trace whether the fold binds the realized-fee digest public input to anything. Item C does not depend on that.
+- The auditor did not confirm that the node's cmake build never enables the `test-seams` feature, which pulls in `test-fixtures` hooks that can forge values. This is worth a targeted check.
+
+**Proposed list additions**, recorded in the run log only and not applied, as you instructed:
+- **Sub-properties:** the block's signature batches and its active deletes form the same ordered (owner, message) sequence; the height limbs used by in-circuit schedules are the canonical form of a height below p.
+- **Failure modes:** a height used both as a field element and as 16-bit limbs in one AIR with only limb range checks; bit-decomposition columns used as range checks without constraining the bits to 0 or 1.
+- **Code locations:** `multi_wots_batch24::eval_embedded`; `block_wots24::eval_xmss_inline` and `eval_layout`; `c_bind_height_limbs` and `c_canonical_msg_word` in `gadgets.rs`; `canonicity.rs:579-586`; `PrescreenBody` in `block_prescreen.hpp`; the era, fee-ceiling, conservation and convolution ranges in `block_tx24.rs`.
+
+The auditor reported nothing missing from `targets/`, so `missing.md` is unchanged. The run log is `runs/sub-properties/txauth-expiry-fee-conservation.md`.
+
+The next batch at this depth starts with "Output floor and amount-range agreement" and "Parent-root independence agreement". After the remaining batches, run `/audit-validate native-circuit`.
+exit 0

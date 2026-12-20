@@ -1,0 +1,37 @@
+I ran one batch: the first four unticked depth-3 leaves in `security-properties.md`, sent together to one sub-property-auditor. It audited all four and found no new bugs. I ticked those four items and nothing else; 13 unticked items remain.
+
+**What it covered (A–D):**
+- **A, Cross-layer height-domain agreement (l.56):** holds. The fold limits heights to 1 through 2^24−2 and encodes them canonically. The block AIR's two height limbs are tied to the fold's height bits. Every wider layer (fork domain, salt cast, native integer types, the HIST_MAX constants) reads the same number for any height in that range.
+- **B, Class capacity admission (l.60):** holds. The node, the producer/daemon and the prover all compute the same capacity load, including matured coinbase inserts. A block that doesn't fit its class is rejected (`BlockClassInvalid` in the node, `CapacityClassExceeded` in the prover). Inside the circuit, dropping a real operation or a matured insert breaks a root check, so the block can't be proven rather than being silently truncated.
+- **C, Class trace-layout binding (l.61):** holds. The whole row layout (segment schedule, signature groups, signature auth rows) lives in fixed columns that the fold pins per class, alongside the class key.
+- **D, Genesis constant correctness (l.89):** holds for every value that is actually pinned. The auditor recomputed R_genesis, Q_genesis (ring depths 7 and 3), the sentinel registry and nullifier roots, bridgeRoot_genesis and root(F_1) in Python from the spec formulas. All match the conformance vectors, the spec, the C++ genesis bytes and the fixtures. The genesis base fee is 2 everywhere. id_genesis was not recomputed: it was only checked as a byte-reversed copy of the C++ pinned hashes, which the node asserts at startup.
+
+**Deferred or skipped:** nothing.
+
+**Issues filed:** none; `issues/plausible/` still holds 33 files.
+
+**Out-of-batch findings:** none new. The auditor did find concrete evidence for two existing issues, which whoever validates them should use:
+- `genesis-state-root-not-pinned-in-fold-circuit.md`: the shipped mainnet and regtest fixture aggregates (`conformance/{mainnet,regtest}/aggregate_kats/aggregate.bin`) are expected to verify, yet their initial state root is not R_genesis.
+- `fold-genesis-table-not-filtered-by-ring-depth.md`: the mainnet fixture is expected to verify under the depth-7 key while claiming the regtest genesis, which runs at ring depth 3.
+
+These fixtures predate the pending recursion-profile rebake; the auditor noted that once as known.
+
+**Observations it did not file:**
+- The node has no explicit height cap, so blocks slightly above HIST_MAX_HEIGHT could activate, against the spec. That is about 319 years away, and no aggregate covers those blocks.
+- The testnet and mainnet genesis headers fail their own proof of work; an earlier run already recorded this.
+- The block-1 base fee comes out as 2 on both native paths only because of clamping.
+
+**Missing from targets:** I added one line to `missing.md`: a BLAKE3 implementation or cargo toolchain, so id_genesis can be checked independently of the startup assert.
+
+**Proposed list additions:** these stay in the run log only, as the operator asked; none were applied.
+- A sub-property for a native height cap on activation.
+- Per-network genesis test vectors.
+- Two failure modes:
+  - fixtures built with the production key that record an invariant violation as the expected result;
+  - nothing in the circuit forcing the smallest class that fits.
+- Several code locations and spec statements.
+
+Run log: `runs/sub-properties/depth3-heightdomain-classadmit-classlayout-genesisconst-A-B-C-D.md`.
+
+If I'd had someone to ask, it would have been whether to dispatch these four together. They don't share one mechanism, which the normal batching rules expect, but the operator note fixed the batch, so I followed it. Next steps are another `/audit-execute aggregate-soundness` run for the remaining 13 items, then `/audit-validate aggregate-soundness`.
+exit 0

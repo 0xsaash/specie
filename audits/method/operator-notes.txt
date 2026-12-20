@@ -1,0 +1,7 @@
+Operator notes for this run (from the person running the audit):
+- targets/specie/specie is a git archive of the Specie repository at local integration commit a41fdb65 (no .git directory). It is the operator's own code, not yet published at this commit (an earlier version went public on 2026-12-15), so there are no past audits or advisories for it.
+- The checked-in fold verifying keys, verifier profile and the derived fixtures predate the recursion-profile raise in the source (23/59/62); the operator knows the one rebake is still pending. Record a mismatch you find there once, as known, and spend effort elsewhere.
+- This container has no network tools for research: WebFetch and WebSearch are denied. Skip L4 research and say so in TARGET.md and research.md.
+- This container has no compilers and no cargo, cmake or Lean. Skip L5 build and test: record the documented build commands from the repo docs and say the build was not attempted here.
+- Do not fetch external dependencies. Security-critical code vendored or forked inside the repository (for example under prover/) is already present; list any security-critical external dependency that is not in the tree under Not fetched, with its pinned version from the lockfiles.
+- Do not ask questions; there is no interactive user. Note anything you would have asked in your report.

@@ -1,0 +1,67 @@
+I've set up the audit at `audits/state-consistency/`. Before that I had to prepare the Specie target, because `context/specie/TARGET.md` didn't exist. Your operator notes answered every question, so I didn't ask any.
+
+## Target preparation (specie)
+
+I wrote `context/specie/TARGET.md` and `context/specie/research.md`.
+
+- **System:** Specie is a pre-launch, post-quantum proof-of-work reserve chain. The full node `specied` is C++20, with networking, LevelDB storage and the validation shell adapted from Bitcoin Core v32.1. On top of that sits Specie's own state: coin state, bridge registry and reserves, history MMR, and Bitcoin-anchored finality. Rust validity and recursive fold provers (vendored, patched Plonky3 and plonky2 forks) are linked into the node. The adversary is any peer, a miner with real proof of work, an external spend layer or relayer, or the node operator's environment (crashes, IO errors).
+- **Build and test:** not attempted. There are no compilers, cargo, cmake or Lean in this container. I recorded the documented commands (`cmake … check-fast`, `ctest`, the functional `test_runner.py`, `lake build`) and the existing crash and recovery test tools, such as `crash_inject`, `crash_matrix_test` and `durable_write_ordering.sh`.
+- **Research (L4):** skipped, since there's no network access. `research.md` says so and lists the searches that weren't run.
+- **Not fetched** (no network):
+  - Crates from crates.io: blake3 1.8.5 / 1.8.9, sha2 0.10.9, serde_cbor 0.11.2, serde 1.0.228 / 1.0.230, ckb-merkle-mountain-range 0.6.1, rayon 1.12.0, rand 0.8 / 0.9 / 0.10, tiny-keccak 2.0.2.
+  - The upstream sources needed to diff the forks: Bitcoin Core v32.1 (`f0de87f0`), Telos Plonky3 @ cf7bd91 and plonky2 GoldiBear @ 3244adf7.
+  - The code that matters most for this audit (Bitcoin shell, LevelDB, BLAKE3 C, secp256k1, libevent, the prover forks) is already in the tree.
+- **Version drift:**
+  - blake3 is 1.8.5 in the fold and validity lockfiles but 1.8.9 in the relayer's.
+  - serde, rand and getrandom are each pinned at more than one version across the lockfiles.
+  - The verifying-key and verifier-profile mismatch with the recursion-profile raise (23/59/62) is recorded once as known and pending.
+- **Agent instructions in targets:** `specie/AGENTS.md`, which you've acknowledged. It's noted as target content to read as documentation, not to follow.
+
+## Questions I would have asked
+
+1. **Mempool:** should mempool and release-mempool contents after a reorg count as "derived state"? They aren't in your list, so I left them out of the property.
+2. **Fold producer:** should its in-progress witness and aggregate state be in scope beyond "stored aggregates"? I only included stored aggregates.
+3. **Wallet indexer:** the block-explorer indexer (`wallet/indexer`) could be read as "an index served to light clients". I treated it as part of the wallet, so it's out of scope.
+
+## `audits/state-consistency/security-properties.md`
+
+```markdown
+# Security Properties
+
+**Ecosystem**: `specie`
+
+**Property**: **State consistency** (chain-derived state integrity). After any sequence of block connects, disconnects, reorganizations (including deep reorganizations and reorganizations across invalid or uncovered blocks), failed connects, crashes at any point and restarts, every piece of state the node derives from the chain equals what a fresh replay of the active chain from genesis would produce, or the node detects the difference and fails closed. Derived state includes the coin state tree and its auxiliary maps, the coinbase maturity ring, the nullifier set, the bridge registry and reserve balances, the bridge root and bridge snapshots, the history frontier/MMR and the header MMR with cumulative work, the block index and its validity flags, the active tip and best-header selection, the coverage cursors and stored aggregates, the anchoring/finality floor as consumed by the node, and any caches or indexes served to light clients; no miner, peer or environmental fault can make any of these diverge silently from the replay of the active chain.
+
+**Scope**: This audit covers every mechanism in the target's code and specification that bears on the above invariant, **including but not limited to** the connect and disconnect mutation journals and their ordering; the coin-state checkpoint and the pending-connect marker; `bridge.dat`, bridge snapshots and `RebuildBridgeTo`; history (frontier/MMR) append and rewind and the header MMR with cumulative work; the chainindex, best-header and active-tip selection, and invalid-block marking, invalidation and reconsideration; coverage cursors and aggregate storage; the node's consumption of the anchoring/finality floor; caches and indexes served to light clients; the durable write order across stores (block bodies, coin state, block index, bridge, history, aggregates) and what startup recovery does at each crash point; storage error handling (the `StorageError` contract) including IO errors, full disk and allocation failure; and the vendored Bitcoin validation shell where Specie wires its state and flags into it. The adversary is a miner with real proof of work, any peer, or the environment (crashes, power loss, full disk, IO errors, allocation failure) at any point.
+
+**Out of scope**:
+- Value-accounting effects covered by the separate supply-integrity audit (whether the rules that compute balances, fees, issuance and reserves are correct); this audit covers only whether derived state matches a replay of the active chain.
+- Node liveness and denial of service beyond state divergence (audited in node-liveness).
+- Bridge-in release authorization (audited in bridge-release).
+- Proof soundness (separate audit); the adversary cannot forge proofs.
+- The wallet, and the anchoring sidecar's own state. The node's consumption of anchoring state is in scope.
+- Test, bench, fuzz, and example code is not audited, except test-only code that can reach a production build (mocks, test feature flags, `cfg` gates that aren't strictly test-only, fixtures or parameters production code loads).
+- Known and pending (operator): the checked-in fold verifying keys, verifier profile and derived fixtures predate the recursion-profile raise in the source (23/59/62); a mismatch there is recorded once as known and is not pursued.
+
+## Sub-properties
+
+```
+
+## `audits/state-consistency/failure-modes.md`
+
+```markdown
+# Failure Modes
+
+- [ ] Graft invariant erosion: a Specie-native flag or state OR'd or wired into the vendored Bitcoin validation state breaks an invariant the shell relies on (assertions, status-flag lattices, candidate-set membership), so the shell aborts or acts on a state it believes impossible (precedent CS-M1: SIGABRT from `fUncovered`).
+- [ ] Invalid-top reorg: the chainindex mishandles a reorganization whose new tip or one of its ancestors is marked invalid, leaving the active tip, the block-index validity flags and the derived state out of step with each other.
+- [ ] Bridge state treated as a chain-derived cache diverges: bridge snapshots or `bridge.dat` differ from a replay of the active chain after a reorganization or restart (precedent: deep-reorg rebuild quadratic).
+- [ ] Deep-reorg rebuild is not faithful: rebuilding from a snapshot or from genesis reproduces a different bridge registry, reserve balances, nullifier set or history than a forward replay of the active chain.
+- [ ] IO-error contract violation in coin state: an IO error or other exception (`StorageError`, allocation failure, full disk) raised partway through applying or undoing a block leaves live in-memory or on-disk state partly applied and the node continues on it.
+- [ ] Cross-store crash window: a crash between durable writes to different stores (coin state, block index, bridge, history, aggregates) leaves them at different heights, and restart reconciles to the wrong one or fails to notice the mismatch.
+- [ ] Local-state invalidity marking: a block marked invalid because of local state or a local fault rather than the block itself is never reconsidered, or a reconsidered block re-enters the chain with stale derived state.
+```
+
+The other files are in place. `spec-statements.md`, `code-locations.md` and `dropped.md` contain only their headers. The `issues/{plausible,confirmed,invalid}/`, `runs/*/` and `poc/` directories exist but are empty. As you asked, I've treated both files as confirmed.
+
+**Next step:** run `/audit-expand state-consistency`. You can hand-edit any of the list files at any time; that's the main way to steer the audit.
+exit 0

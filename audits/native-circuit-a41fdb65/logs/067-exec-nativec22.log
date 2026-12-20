@@ -1,0 +1,35 @@
+I ran one batch: the first four unticked depth-2 children of "Aggregate public-input binding agreement" in `security-properties.md`. A single sub-property-auditor took them as labels A–D. It audited all four and reported that each claim holds. The run log's labels and descriptions match what I dispatched, so I ticked exactly those four items (lines 122–125) and nothing else. It deferred nothing, skipped nothing, and filed no new issues; `issues/plausible/` still holds the same 12 files. Everything was settled by reading the code, since nothing can be compiled or run here. The run log names, for each item, the test or fault injection that would confirm it.
+
+**What the auditor reported per item:**
+- **A (Header-to-transition binding inside the aggregate):** holds. The roots, base fee, height and parent ID that the circuit proves are all tied to the same header bytes that produce the block ID. Those bytes match the node's `CBlockHeader::Serialize` byte for byte. One risk for future edits: the execution root is wired in from a variable named `op_digest`. The value is correct, but the name could lead a later refactor to "fix" it wrongly.
+- **B (Coverage-window agreement):** holds. The aggregate's height equals the covered block's height and the verifier checks it against the node's value. Blocks at height 6 or below are exempt. Every copy of the `AGG_LAG` constant is 6.
+- **C (Proof-byte independence):** holds. Aggregates are stored by block ID, never by their bytes. Bytes are compared in only two places (`node_context.cpp:4554, 4594`), and both fail safe. Any two valid aggregates for the same block work equally well as input to the next fold step.
+- **D (Aggregate wire acceptance agreement):** holds. Every production verify path ends in the same decoder, which checks size, magic, version and canonical encoding. The regtest-only mock verifier cannot be enabled on other networks. D still depends on the existing issue `daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs` (the auditor did not file it again). Under it, an empty aggregate is rejected as invalid in-process but treated as "verifier unavailable" through the daemon, and the daemon ignores `rulesVersion`.
+
+**Out-of-batch findings:** nothing new. The existing mainnet-genesis-table issue still applies. The auditor also noted three node-liveness problems but did not file them, since liveness is outside this property:
+- After a restart, a stored and verified aggregate for a block not yet on the active chain sits unused until a peer re-sends it. The fallback search only looks at ancestors, and restore only walks the active chain.
+- If the store already holds an aggregate for a block that fails verification, a valid one relayed later is dropped without being checked. Only local code or an unreadable file can create that state.
+- `CommitAggregate` can overwrite a verified relayed aggregate with unverified bytes from the local producer. This bears directly on the next unticked sibling, "Only verified aggregates count as coverage", which should be audited next.
+
+**Proposed list additions:** these are recorded in the run log only; I applied none, as the operator instructed.
+- `security-properties.md`: two new children:
+  - "Carried public-input determinism", under C.
+  - "In-circuit header serialization is canonical and equals the native encoding", under A.
+- `failure-modes.md`: four patterns:
+  - Coverage is checked in several places with different meanings of "same branch".
+  - A held aggregate that fails verification blocks a valid relayed one.
+  - A locally produced aggregate overwrites a verified one.
+  - The misleadingly named `op_digest` wiring.
+- `code-locations.md`: six entries:
+  - `canonicity.rs` lines 890–960.
+  - `c_canonical_msg_word` / `c_assert_lt_p_band`.
+  - `Header::pow_words` and the native `PowWords`.
+  - `OnSameBranch` and the startup aggregate restore.
+  - `LatestAggregateTip` and `NodeProducerEnv::Commit`.
+  - plonky2's `validate_shape.rs` and `read_proof_with_public_inputs`.
+- `spec-statements.md`: the `def:powdigest` limb order and canonical-root requirement.
+
+**Other notes:** The stale fold verifying keys (they predate the 23/59/62 raise) were recorded once as known and not examined further. The auditor found nothing new missing from the targets, so `missing.md` is unchanged.
+
+The run log is at `audits/native-circuit/runs/sub-properties/header-binding-coverage-window-proofbytes-wire-children.md`. Once the remaining items are done, run `/audit-validate native-circuit` to triage the 12 plausible issues.
+exit 0

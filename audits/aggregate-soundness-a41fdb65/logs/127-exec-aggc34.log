@@ -1,0 +1,42 @@
+I ran one batch: the first four unticked depth-3 items under "External aggregate verifier binding". They went to one `sub-property-auditor`, and it reported all four as audited. The labels it echoed back matched what I sent, so I ticked exactly those four items (`security-properties.md` lines 142–145). It deferred and skipped nothing.
+
+As the operator notes require, there was no build here. Every verdict comes from reading the code, and each new issue names the test that would confirm it.
+
+**What the auditor found, per item**
+- **A, release screen and release verifier: two gaps, both filed.**
+  - The one real C-ABI entry, `specie_accept_batch_release_stateless`, runs the full check set. Connect, admission and the RPC dry run all reach it through one wrapper, so they all get the same verdict.
+  - The "daemon pre-check" named in the item does not exist. `OP_SCREEN_RELEASE` has no handler, and `specie_screen_release_stateless`, which the trust record cites, is not in the code.
+  - At startup the node checks the pin against a common data set it builds from the circuit. The screen actually verifies under a different copy, the `release-common.bin` embedded in the library. The two are only shown equal by a configure-time check on the source tree.
+- **B, light-serving verification: a gap that was already filed.**
+  - `/light/aggregate`, `getaggregatebytes` and P2P `GETAGGTIP` serve whatever bytes are in the store, not bytes that were verified. That is the existing issue `aggregate-serving-selects-by-store-presence-not-verification.md`, so it was not filed again.
+  - `gethistoryproof` holds: it re-verifies before serving, or marks the reply `agg_available=false`.
+- **C, verifier verdict mapping: holds.** The auditor listed every producer and consumer of a return code, and only `rc == 0` ever leads to acceptance. The one exception, skipping the release check when the verifier is unavailable, is limited to regtest.
+- **D, native expected-value fidelity: the comparison path holds, but the "no shadowing copy" clause fails.** Each value that gets compared has exactly one definition, and the comparison uses it. However, `specied` links two different global definitions each of `CBlockIndex` and `CBlockHeader`, and two strong `CBlockHeader::GetHash` definitions sit in its libraries. `bitcoin_shell/validationinterface.cpp` is compiled against the Bitcoin layouts but is handed Specie objects. Today's values come out right only because the shared fields happen to sit at the same offsets.
+
+**Issues filed in `issues/plausible/`** (all Info, from `sub-property-auditor`):
+- `release-screen-startup-pin-hashes-a-different-common-than-the-screen-uses.md` (A)
+- `release-screen-documented-daemon-and-relay-entry-points-do-not-exist.md` (A)
+- `specied-links-two-cblockindex-and-cblockheader-definitions.md` (D)
+
+**Findings outside the batch** (logged, not filed; most are about liveness, which belongs to another audit):
+- `vk::verify_and_apply_wrap_release` applies releases at a fixed height and has no production caller.
+- A panic caught inside `verify_supplied_wrap` comes back as a proof rejection, so the submitter is penalised for a local fault.
+- `getmembershipproof` reads follower state and the block hash without a common lock. During a reorg it can mislabel a proof; the client then rejects it.
+- `AggproofVerdict` erases aggregates on rc 1, so a node-side sizing bug would erase good ones.
+- The native compact-target decode accepts exponents 33 and 34. That can't be reached under the mainnet or testnet proof-of-work limit.
+
+**Proposed list additions** are recorded only in the run log, as instructed: 3 sub-properties, 3 failure modes, 7 code locations and 2 spec statements. None were applied.
+
+**`missing.md`:** I added one entry for the Rust toolchain and C++ build needed to run the three confirming tests: embedded-common equality, an ODR/`nm` check, and an op-8 socket test against the daemon.
+
+**What I would have asked:**
+- Was a daemon release pre-check ever intended? If not, the second issue is only a documentation fix.
+- Do production nodes link a prebuilt fold library (`SPECIE_FOLD_PREBUILT`)? That decides whether the first issue can happen in practice.
+
+**Where things stand:**
+- 13 unticked depth-3 items and 17 deeper ones remain. The next batch starts at "Proof-only consumer sufficiency" (line 146).
+- No findings were left unanchored, so `/audit-find-blindspots` isn't needed for this batch.
+- Next, run `/audit-validate aggregate-soundness`.
+
+Run log: `runs/sub-properties/depth3-releasescreen-lightserve-verdictmap-expectedvalue-A-B-C-D.md`
+exit 0

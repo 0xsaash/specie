@@ -1,0 +1,36 @@
+I audited one item this run, **"Vendored proof-system fork integrity"**, and ticked it. It found that the claim does not hold. It was the only unticked item left at the shallowest level with open items (depth 2), so the batch had just this one item, label A. The other 117 items in the property list are still unticked.
+
+**How the item came out (A).** The auditor reported it as audited, with a readback that matches the dispatch. The tick means the item was audited, not that the property holds.
+- **"Changed only by documented, reviewed edits": fails.** `VENDOR-README.md` says the plonky2 recursion code came in with "cyclic-recursion fixes". `PATCHES.md` says the edits there are only type changes, and no record lists or reviews those fixes. An earlier run already filed this (`plonky2-recursion-core-edits-recorded-as-type-instances.md`), so it was not filed again.
+- **"Includes every later upstream soundness fix": not settled.** The pristine upstream bases and an advisory list are still not in the container. The six advisory decisions the repo records do match the code. The lookup advisory is confirmed not to apply: the pinned fold keys have no lookup tables.
+- **What does hold:** every Plonky3 and plonky2 crate is built from the vendored copy in the tree. Each recorded patch the auditor checked is in place. `p3-uni-stark` was compared file by file with the in-tree Plonky3 copy, and every difference is recorded.
+- **The two children don't add up to the parent.** Neither one covers upstream fixes released without an advisory, a mechanism that catches later unrecorded edits, or the Telos forks' own changes from Polygon.
+
+If you want a tick to mean "shown to hold", untick line 48 of `security-properties.md`. The run log keeps the evidence either way.
+
+**New issue in `issues/plausible/`:** `vendored-proof-system-forks-have-no-content-pin.md` (Info).
+- Nothing pins the contents of the vendored proof-system trees with a hash manifest, although other vendored code has one.
+- Two files describe them as pinned (`PROVENANCE.md`, `ci/prover-gate.sh`). They are actually unpinned local path dependencies.
+- An edit to the native verifier code changes no pinned key or test vector, so no check would notice it.
+- The records have drifted further:
+  - A `specie-prover` dependency the records claim doesn't exist.
+  - The note that the Goldilocks/BabyBear code is unmodified is contradicted by two recorded changes.
+  - An edit to a FRI test is recorded nowhere.
+
+**Findings outside the batch (not filed):**
+- The pinned fold keys decode to 21 challenges and 54 queries, while the source says 23/59. This is your known pending rebake, recorded once.
+- The plonky2 fork accepts non-canonical encodings of field elements when it reads proof bytes, so different byte strings can decode to the same proof. The verifier uses the reduced values, so there is no soundness effect. It belongs with the wire-format canonicity item.
+
+**List additions (proposed in the run log, not applied as you instructed):**
+- three sub-properties: coverage of upstream fixes released without an advisory, a mechanism that enforces the fork records, and review of the Telos forks' changes from Polygon;
+- two failure modes;
+- four code locations.
+
+**Missing from targets:** the auditor still needed the pristine Telos Plonky3 @ cf7bd91 and plonky2_goldibear @ 3244adf7, the Polygon history from where the Telos forks branched, a dated advisory list, and a cargo toolchain. All of these are already in `missing.md`, so I added nothing.
+
+There were no deferrals, skips or unanchored findings.
+
+**Next steps:** run `/audit-validate aggregate-soundness`. Placing the upstream bases and an advisory list under `targets/specie/deps/` is what would let the two children of this item ("Documented-divergence completeness" and "Upstream advisory coverage") be argued in full.
+
+The run log is `runs/sub-properties/depth2-vendored-fork-integrity-A.md`.
+exit 0

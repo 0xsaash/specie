@@ -1,0 +1,39 @@
+I ran one batch as the operator instructed. A sub-property-auditor audited the first four unticked items at the shallowest depth of `security-properties.md`. It reported all four as audited under their own labels, and the labels and descriptions matched the dispatch, so I ticked exactly those four (lines 101–103 and 134). The auditor deferred and skipped nothing. All conclusions come from reading the code; nothing was built or run.
+
+**Results per item:**
+- **A (Operator marks durable and restart-reproducible): does not fully hold.**
+  - Invalidation writes the failed row and its `F` mark in one synced batch before the candidate set or tip changes. A crash after that restarts to the tip the mark implies.
+  - New gap: reconsideration writes each cleared block separately, in hash order. A crash partway through can leave a half-done reconsideration that matches neither the state before the call nor after it.
+  - Two existing issues were re-checked and cited, not re-filed: a lost invalidation of a side-branch block whose parent has no index row (Medium), and sibling subtrees that stay failed in memory only (Low).
+- **B (Reconsider scope exact): holds**, apart from already-filed issues (the sibling-subtree one, and the shell's stale best-header copy).
+- **C (Operator marks bounded by the floor): holds for invalidation, false as worded for reconsideration.**
+  - Every invalidation path goes through `ChainstateManager::InvalidateBlock`, which refuses genesis and anything at or below the floor.
+  - `ReconsiderBlock` has no floor check, and the spec doesn't require one. Activation still refuses any branch forking below the floor, so the main property isn't affected. The auditor filed nothing and proposed rewording the item instead.
+- **D (Replay under recorded acceptance conditions): does not hold.**
+  - A restart can't add headers, because only accepted headers are stored.
+  - New gap: the Bitcoin checkpoint the headers were accepted under is never recorded. If `-btcanchorcheckpoint` or the release default changes, stored headers are silently skipped or dropped on reload. That can raise a false "FINALITY FLOOR UNBACKED" warning and shortens the Bitcoin chain later floor raises are judged against. The floor and conflict latches themselves stay the same.
+  - Dropping headers when the clock moves back is already covered by `spv-header-reload-order-changes-equal-work-tip-across-restart`.
+
+**New issues in `issues/plausible/` (both Info):**
+- `reconsider-persists-per-block-clears-separately-crash-leaves-partial-reconsider.md` (A)
+- `spv-persisted-headers-not-bound-to-checkpoint-silently-dropped-when-checkpoint-changes.md` (D)
+
+**Out-of-batch observations (none filed, all low impact):**
+- The best-invalid tracker is cleared on reconsider but not recomputed until restart; it only drives warnings.
+- The coverage latch outlives invalidate/reconsider within a session; the spec allows this.
+- With `-btcanchorcheckpoint=none`, a Bitcoin-anchored floor is always reported as "backed".
+- `reconsiderblock` on a hash that was never indexed still clears that hash's reject-cache entry.
+
+**Proposed list additions:** recorded in the run log only, not applied, per the operator notes. They are:
+- Two new sub-properties: an operator event is atomic across all its entries, and the SPV store is bound to its trust root.
+- A rewording of item C.
+- Two failure modes covering the two new gaps.
+- Three code locations.
+- One spec statement.
+
+Nothing new was reported missing from the targets.
+
+**Decision for you:** when an invalidation leaves two equal-work branches that were both connected before, the running node keeps the one it saw first. After a restart it picks by hash order instead. The spec allows first-seen ties, but the property forbids depending on arrival order that isn't recorded. Neither this run nor an earlier one filed it; whether the spec or the property wins is your call.
+
+The run log is `runs/sub-properties/operator-marks-durable-scope-floor-spv-replay-conditions.md`. Eleven unticked items remain in `security-properties.md`. Following the operator's one-batch instruction I'm stopping here. When the audit is complete, the next step is `/audit-validate state-consistency`.
+exit 0

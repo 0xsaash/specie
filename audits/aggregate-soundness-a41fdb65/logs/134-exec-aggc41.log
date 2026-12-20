@@ -1,0 +1,48 @@
+I ran the one batch: the first four unticked items at the shallowest depth still open. One sub-property-auditor reported all four as audited, each verdict was "holds", and it filed no new issues. This was static reading only, since nothing can be built in this container.
+
+**Ticked in `security-properties.md`:** I checked that the auditor's labels and descriptions match what I dispatched before ticking.
+- **A (Network and signing-domain binding, l.92):** holds.
+  - The fold sets the network from the pinned genesis table, and the block AIR takes the fork id from the built-in schedule row for that network and height.
+  - Both values go into every transaction digest, and the verifier re-checks the network against the genesis table.
+  - Mainnet has no genesis pin yet, so it fails closed.
+- **B (Aggregate VK pin integrity, l.113):** holds on networks that carry value, apart from the known pending rebake (23/59/62).
+  - The build fails if the compiled-in key differs from `conformance/*/fold_vk.bin`.
+  - The node refuses to start if the key doesn't hash to the pinned digest.
+  - CI checks the verifier profile against the same files.
+  - The node checks the prover daemon's key every time the verify socket connects.
+
+  Two weak spots were recorded but not filed:
+  - The startup hash check only runs with `-aggproof` or `-prove`, while the history-receipt verifier is always installed. This only matters on regtest.
+  - The check that the profile matches the conformance files runs in CI only.
+- **C (Final digest, cap and PI-count check, l.114):** holds for every path that accepts aggregates: the in-process verifier, the history-receipt verifier and the daemon verify socket. Each one decodes the key from pinned bytes, matches the digest and cap against the pin, and verifies under the pinned key, which also fixes the public-input count. The prover-side `FoldProver::verify` gap is already filed and was not re-filed.
+- **D (Release-envelope pinning, l.115):** holds.
+  - Common data and FRI parameters come only from the embedded `release-common.bin`.
+  - A supplied key reduces to a canonically encoded cap and digest at the frozen cap height.
+  - Its commitment must equal the registered one the node supplies.
+  - The envelope version must be 1.
+
+  The two gaps that remain were already filed: the startup pin hashes a different copy of the common data than the screen uses, and the FRI mode defaults to dev.
+
+**Deferred / skipped:** none. **New issue files under `issues/plausible/`:** none. **Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+**Out-of-batch observations (not filed):**
+- The daemon's verify operation ignores `rules_version`, while the in-process verifier rejects anything but 1. Both still reject such aggregates because the circuit pins the ruleset; only the reject code differs.
+- The C++ `fork_schedule_of` and `SigningNetworkId` fall back to regtest for unknown inputs. Neither can be reached today.
+- Setting the `SPECIE_FOLD_DUMP3` environment variable makes `ProverClient::Verify` write its inputs to files. It has no effect on soundness.
+
+**Proposed list additions:** these are recorded in the run log only, not applied, as the operator instructed.
+- Sub-properties:
+  - The startup key check should cover every component that uses the embedded key.
+  - The native signing network id should be checked against the pinned genesis network.
+- Failure modes:
+  - The daemon and in-process verifiers diverge on an unknown ruleset.
+  - Public-input layout offsets are checked with `≥` instead of `==`.
+- Code locations:
+  - `node/src/node/init.cpp` l.424-441 and l.497-512
+  - `cmake/GeneratedHeaders.cmake` l.51-77
+  - the vendored plonky2 `read_verifier_only_circuit_data`
+
+Nine items are still unticked at this depth. The next batch is Absent-pin behaviour, Runtime FRI mode fixation, Static configuration designation and Memoized verifier-state keying. After execution finishes, run `/audit-validate aggregate-soundness`.
+
+The run log is `runs/sub-properties/depth3-netdomain-vkpin-digestcap-releaseenv-A-B-C-D.md`.
+exit 0

@@ -1,0 +1,29 @@
+I ran one batch as the operator instructed and stopped there. It covered the first four unticked items at the shallowest depth of `security-properties.md`, all children of "Durable write ordering across stores". One auditor took the batch and audited all four. Every readback label matched its dispatch description, so I ticked exactly those four items (lines 52, 53, 61, 65). I ticked none of their own children. There was no compiler or build tool, so every verdict comes from reading the code. The run log lists the crash point or test that would confirm each one.
+
+**What the auditor found:**
+- **A, Single linearization point: holds.** On connect, the index row, the tip pointer and the removal of the pending marker go out in one synced batch (`BlockDB::CommitConnect`, block_db.cpp:215-227). Disconnect moves the tip in one synced batch too. No other store is used to decide which chain is active; each is brought into line with the tip at startup.
+- **B, Per-store write protocols: holds.** The auditor argued all seven children as part of this item and found nothing new. The gaps it hit were already filed: the genesis checkpoint failure being ignored, the lost invalidation of a side-branch block, and recovery judging the coin state by its root before checking the marker.
+- **C, Durability discipline across all writes: holds, with one gap.** If writing Bitcoin SPV headers to disk fails, the node only logs it and keeps the headers in memory. Resubmitting them is then rejected as a duplicate, so the write is never retried.
+- **D, Shutdown quiescence and ordering: partly holds, with one gap.** Every thread is joined before any store closes. But `Shutdown()` stops the block producer before it stops the P2P stack, so a block connected from a peer in that window restarts the producer. The node's destructor also stops the history worker before the producer. Nothing diverges for good, because startup brings everything the producer writes back to the tip.
+
+**New issues in `issues/plausible/` (both Info):**
+- `shutdown-producer-stop-undone-by-p2p-connect-before-peer-stack-stops.md`
+- `spv-header-persist-failure-only-logged-ram-chain-ahead-of-durable-record.md`
+
+**Out-of-batch observations (not filed):**
+- `RelayAgg`/`RelayTx` call the relay hook outside their lock, which risks touching the P2P stack after it is freed during shutdown. This is a crash risk only.
+- `ProducerThreadLoop` does not catch exceptions that aren't `std::exception`, so one would terminate the process.
+- The `node_run_main` test harness exits with `_Exit` and skips shutdown entirely.
+
+**Proposed list additions:** these are recorded in the run log only, as the operator instructed, and not applied:
+- **Security properties:** a stopped background writer must stay stopped, and writers must stop in dependency order.
+- **Failure modes:** a stop that a later lazy start undoes; a failed persist never retried because the in-memory copy rejects the resubmission; a discarded directory-fsync result.
+- **Code locations:** the shutdown functions and `DirectoryCommit`.
+- **Spec statements:** three shutdown and fatal-error contracts.
+
+**Open question for the operator:** should C's rule that "sync errors are not treated as success" also cover directory fsyncs? `DirectoryCommit` throws away directory-fsync errors. The auditor counted this as a weakness rather than a bug, because every reader of those files tolerates a lost rename. If the rule does cover directory fsyncs, it deserves its own Info issue.
+
+Nothing new for `missing.md`, and no items were deferred or skipped. The next batch is the next unticked items at the same depth, starting with "Per-store reconciliation at startup". When execution finishes, run `/audit-validate state-consistency`.
+
+Run log: `audits/state-consistency/runs/sub-properties/durable-write-linearization-store-protocols-discipline-shutdown.md`
+exit 0

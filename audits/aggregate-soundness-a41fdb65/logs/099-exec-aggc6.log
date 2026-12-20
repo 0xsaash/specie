@@ -1,0 +1,37 @@
+I ran the one batch: the first four unticked depth-1 items in `security-properties.md`, sent to one sub-property-auditor. It audited three of the four (B, C, D) and deferred A. It filed one new issue, at Info severity. I then stopped as instructed.
+
+**Ticked (each readback label matched the dispatch):**
+- **B — In-circuit integer arithmetic exactness:** holds. Every integer relation in the fold, wrap and bridge-stage circuits is range-checked so it can't wrap:
+  - cumulative-work limbs, with the final carry asserted zero;
+  - the inlined work AIR, whose column sums stay well below the field size;
+  - height, kept below 2^24;
+  - 31-bit decompositions, checked canonical;
+  - Blake3 additions;
+  - the hash ≤ target comparison, and selectors that are boolean and one-hot.
+- **C — Verifying-key and parameter pinning:** holds. In-process aggregate and history-receipt verification use the compiled-in key, which checks its own digest. The node checks the prover daemon's key bytes against the pin on every connect and reconnect. Release verification uses frozen common data plus only the verifier part of the supplied key, which must match the registered commitment. The FRI mode is set once and forced to production on value-bearing networks. The stale verifying keys and verifier profile (23/59/62, rebake pending) are recorded once as known.
+- **D — Production build excludes test and mock verification:** gap filed. Runtime selection is safe: mocks install only on regtest, and `-aggproof=0`, dev FRI mode and builds without the fold library are refused on value-bearing networks. The gap is at build time: the node loads `libspecie_fold` from `prover/fold/target/release`. A `cargo test --release` (which CI runs) turns on `test-seams` and writes to that same path, so a test-seams library can end up in a production node. The mock aggregate verifier is also compiled into every `specied` and kept out only by a runtime chain-type check; the auditor recorded that without filing.
+
+**Deferred (left unticked):**
+- **A — Vendored proof-system fork integrity:** deferred for the third time. The unmodified upstream sources (Telos Plonky3 @ cf7bd91, plonky2_goldibear @ 3244adf7, the Polygon branch points) and an advisory list are still not in the container. Checks inside the tree found nothing beyond the Info issue already filed. The auditor suggests that once those sources are under `targets/specie/deps/`, the two children are dispatched separately: first a `diff -r` per vendored crate, then each advisory checked against both the native verifier and the wrap/fold replay.
+
+**Skipped:** none.
+
+**Issue filed in `issues/plausible/`:**
+- `fold-cdylib-shared-target-dir-admits-test-seams-build.md` (Info). It depends on two cargo behaviours that couldn't be run here; the issue includes a five-step reproduction to confirm them.
+
+**Out-of-batch observations (recorded in the run log, not filed):**
+- The daemon ignores the request's `rules_version`, so for an unpinned ruleset the daemon rejects where the in-process verifier returns "unavailable". It can't become an accept, because the circuit pins `rulesVersion` to 1.
+- The native history-anchor check in `verify_aggregate_impl` exists only under the `history` feature. It is redundant today because the anchor is also pinned in-circuit.
+- `PreflightVkDigest` compares a digest the daemon reports about itself. It is only a preflight; `CheckVerifyVk` is the check that binds.
+- The release record reads `fold_default_features` from the `Cargo.toml` text and hard-codes `SPECIE_FOLD_PROD=1`, so it doesn't reflect the artifact actually built.
+- **Scope question for you:** should B also cover the amount and fee sums inside the block and bridge-block AIRs (`block_tx24.rs`, `bridge_block24.rs`)? The auditor left them to supply-integrity and bridge-release; if they belong here, they need their own dispatch.
+
+**Missing from targets:** I added one entry to `missing.md`: a cargo toolchain (`nightly-2026-10-08`) to confirm the cargo behaviour the issue depends on. It's something the environment needs, not a missing target dependency. The upstream bases for A were already listed there.
+
+**Proposed list additions:** these are in the run log only, not applied, as instructed:
+- two sub-properties: which build of the fold library and daemon is actually linked, and exactness of AIRs inlined into the circuit;
+- three failure modes: the shared cdylib target directory, the daemon ignoring a request field, and a constraint emitter that drops terms;
+- several code locations: `cmake/Rust.cmake`, the CI scripts, and `work_inline_lab.rs`.
+
+The run log is `audits/aggregate-soundness/runs/sub-properties/depth1-forks-intarith-vkpin-prodbuild-A-B-C-D.md`. Running `/audit-execute aggregate-soundness` again picks up A and the deeper children. After that, run `/audit-validate aggregate-soundness`.
+exit 0

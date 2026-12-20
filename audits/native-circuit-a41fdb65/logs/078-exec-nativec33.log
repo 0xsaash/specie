@@ -1,0 +1,29 @@
+I ran the one batch you scoped: the first four unticked items at depth 1 of `security-properties.md`, sent to one sub-property-auditor. It reported all four as audited, and its labels matched the dispatch, so I ticked lines 180, 184, 185 and 191 and nothing else. Their children (lines 181–182 and 186–190) are still unticked. Nothing was built or run here, so every result comes from reading the code. The run log is `runs/sub-properties/verdict-config-mirrors-lean-conformance-children.md`.
+
+**What the auditor found for each item**
+- **A, Verdict independence from local configuration and host:** holds on mainnet and testnet. On those networks the node won't start with any flag that would change a block's verdict, and the checkpoint gate is 0 on every network. Native hashing does not depend on the CPU. Two risks remain, neither filed:
+  - The linked verifier library is built for one CPU profile, and the `-prove` daemon picks its profile per machine. Only tests support the claim that different profiles give the same verdict.
+  - On regtest without `-prove` or `-aggproof`, release proofs are not checked when a block is connected. Regtest carries no value, so the auditor treated this as out of scope.
+- **B, Rust native mirrors:** the values match. The Rust `state_machine`, the C++ `ledger.hpp` and the block circuit agree on emission, the security-fee table, the release fee and amount range, capacity load and class, base fee and vsize. One weakness was filed (Info).
+- **C, Lean model and premise inventory:** production performs 20 of the 21 Lean premises at least as strictly. The 21st, block size, is checked only at submit, which an earlier issue already covers. The evidence offered for the part of the fold the Lean extractor can't see targets a retired flat-fee release design (Info).
+- **D, Conformance vectors and generated constants:** three gaps filed, one Low and two Info. The class set {128, 256, 512} and the release-fee formula agree everywhere.
+
+**New issues in `issues/plausible/`**
+- `conformance-release-envelope-dims-stale-legacy-84-215-vs-source-57.md` (Low): the normative export and the C++ header generated from it say 84 public inputs and trace width 215. The source and the spec say 57 and 936. The only test that reads these values compares the JSON with a header built from that same JSON. These are not the known 23/59/62 recursion-profile values, but they may still turn out to belong to the pending rebake. Validation should check that.
+- `bridge-mint-kats-min-release-amount-uses-flat-fee-21002.md` (Info): this test vector's minimum release amount still uses the old flat fee. Node and circuit both reject 21002 units; the real minimum is 21016.
+- `release-vk-size-cap-hand-copies-without-cross-implementation-tie.md` (Info): the verifying-key size cap is copied by hand into the C++ node and the Rust prover, and nothing checks the two copies match.
+- `state-machine-rs-declares-test-only-but-feeds-air-and-node-release-screen.md` (Info): the Rust module says it is test-only, but the block circuit and the node's release screen use it.
+- `fold-weld-evidence-for-extractor-gap-targets-legacy-flat-fee-release-composition.md` (Info): the Lean extractor gap described under C above.
+
+Where an existing issue already covered a defect, the auditor cited it instead of filing again (five of them).
+
+**Outside this batch:** the regtest release-verification gap above. Also, `testkit` is a public, non-test module in the production fold crate, and production `prove.rs` uses some of its helpers; the auditor did not follow this up. It found no unanchored findings and deferred or skipped nothing. `missing.md` needs no new entries. The only gap is tooling: running `ci/conformance.sh` and `ci/constants_equivalence.sh`, and comparing verdicts across CPU profiles, needs a toolchain this container doesn't have.
+
+**Proposed list additions, recorded in the run log and not applied:** one sub-property (the verifier build chosen for the CPU must not change the verdict), four failure modes, about nine code locations and two spec statements.
+
+**Notes for later batches**
+- Two of C's children, 187 (premises cover everything the node accepts) and 188 (model bindings beyond network id), were not fully argued. They need their own batches.
+- A's children (181–182) were covered in substance. They should be ticked only after a focused batch settles the CPU-profile question.
+
+I stopped after this one batch, as instructed. Next steps are `/audit-validate native-circuit`, then `/audit-variant-sweep` on any issue that validation confirms at Critical or High.
+exit 0

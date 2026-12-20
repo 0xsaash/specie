@@ -1,0 +1,46 @@
+I ran the one batch the operator asked for, and the auditor covered all four items. It filed two new issues, both Info. This was a static read only; nothing was built or run.
+
+**Batch:** the first four unticked items at the shallowest level with unticked items, `security-properties.md` lines 97–100, under "Block index validity flags and invalidity marking".
+
+**Audited and ticked** (readback labels and descriptions matched the dispatch; only these four boxes were ticked):
+- **A, Disposition polarity:** holds for connect, block selection, coverage and missing bodies. New gap: the weak-subjectivity checkpoint gate marks a block failed when it can't compute the root, as if the root were wrong. Startup treats the same condition as a local fault and refuses to start. It can't occur with today's parameters. Two other gaps here are already filed issues:
+  - The receipt path condemns a block using ancestor bodies it never checks against their headers.
+  - The deep coin-state check result is cached for the whole process.
+- **B, Single verdict authority:** the deep check at connect is tied to the parent's committed roots, apart from that caching issue. The single-authority part does not hold. Three places decide what happens when a block's roots don't match what its parent implies, and they disagree:
+  - receipt marks the block failed;
+  - selection only drops it from the candidates;
+  - connect sets it aside to retry.
+
+  So whether a truly invalid block gets marked failed depends on the order its body and its parent's body arrive.
+- **C, Body binding before condemnation:** holds for the block's own body on every path that condemns a block or feeds state. The only gap is the existing receipt-path issue about ancestor bodies.
+- **D, Invalidate and reconsider (parent item only):** its own claim holds at runtime. The known gaps sit in its three children and are covered by issues already filed: sibling subtrees left failed only in memory, invalidations of never-connected side-branch blocks lost on restart, and a stale best header in the shim. The children stay unticked and need their own batch.
+
+**Deferred or skipped:** none.
+
+**New issues in `issues/plausible/`:**
+- `parent-relative-root-failure-condemned-at-receipt-but-only-dropped-out-of-order.md` (Info, B)
+- `weak-subjectivity-gate-maps-uncomputable-root-to-invalid.md` (Info, A)
+
+**Noticed outside the batch (not filed):**
+- The coverage latch is never cleared when a block is disconnected or invalidated. A reconsidered block can pass the coverage gate in that session but not after a restart. This may be intended.
+- `chainstate/vendor/vendored_chainstate.cpp` is built into production but never called. It is a dormant second copy of the candidate-selection logic.
+- The regtest-only `NodeContext::DisconnectTip` invalidates a block without re-running tip selection afterwards.
+- The shim's `IsBlockMutated` always returns false. This is harmless here because `SubmitBlock` checks the body, but the shell's own reject caches were not reviewed.
+- Hint for whoever audits D's children: `ReconsiderBlock` has no finality-floor check.
+- The known fold verifying-key mismatch touches release verification here. Recorded once, not pursued.
+
+**Proposed list additions:** recorded in the run log only, not applied, as instructed:
+- **Security properties:** condemnation does not depend on arrival order; a gate that can't compute its inputs treats that as a local fault.
+- **Failure modes:** condemnation that only runs if the parent's body arrived first; a yes/no gate that lumps "mismatch" and "cannot compute" together; a dormant vendored copy of a decision routine.
+- **Code locations:**
+  - the checkpoint-gate lambda (`node_context.cpp` 760–766)
+  - `PrescreenBody`
+  - `vendored_chainstate.cpp`
+  - `RegParamsChainId`
+  - `RootAtCount`
+- **Spec statements:** CSM §8 (one authority per verdict), CSM §1c (the "still only dropped" definition) and the CSM §4 weak-subjectivity row.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+Per the operator's scope, I stopped after this batch. The next batch at this level is D's three children plus "Header acceptance does not condemn" (line 104). The run log is `runs/sub-properties/validity-marking-disposition-authority-binding-invalidate.md`. When the remaining items are done, run `/audit-validate state-consistency`.
+exit 0

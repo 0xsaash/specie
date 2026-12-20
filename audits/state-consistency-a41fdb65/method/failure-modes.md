@@ -1,0 +1,343 @@
+# Failure Modes
+
+- [ ] Per-block transition divergence: applying a block to a derived store yields a value different from a replay of that block onto the parent state.
+  - [ ] Transition inputs taken from a source other than the block's own bound body and parent entry.
+    - [ ] Derived effects trusted instead of re-derived: a cached or caller-supplied effects batch, placed block or transition is applied instead of one re-derived from the body bound to the header, or a cache miss defaults to an empty block rather than reconstructing from the durable body.
+    - [ ] Header-derived bindings taken from the wrong parent: height, parent stateRoot/ringRoot, baseFee, difficulty or ancestry-derived ring contents are computed from the active tip, a cached entry or peer data rather than the block's own parent entry.
+    - [ ] Ancestor data used for derivation not bound to its header: ring, baseFee or bridge replay reads ancestor bodies whose content hash is valid but which are not re-checked against the ancestor's payloadRoot, so a wrong but well-formed record feeds the derivation.
+    - [ ] Height-scheduled rules evaluated at the wrong height: signing domain, release ramp (AGG_LAG), fee/emission schedule, coinbase salt and execution digest use the tip, tip+1 or a truncated height instead of the block's own height during connect, replay, rebuild, reorg or mempool reconciliation.
+    - [ ] Body malleability under a fixed payloadRoot: non-item body bytes (counts, length prefixes, section framing, witness bytes) vary while the payloadRoot and block hash stay fixed, so two nodes holding different bodies for one hash derive different state or one condemns the hash.
+  - [ ] Transition mechanics differ from the replay of the block.
+    - [ ] Canonical operation order not followed: the coin-state apply, the execution-root fold, the bridge-op digest and the placement validator each use a different order (matured inserts, per-transaction deletes then inserts then bridge op, trailing releases), so off-root allocator state or roots differ between implementations or between validate and apply.
+    - [ ] Validation and application run against different states: a gate validates against the pre-block (parent) state while the applicator uses the running state (or the reverse), so same-block registrations, locks, consumed or created slots are visible to one and not the other.
+    - [ ] Silent no-op mutation: removing an absent leaf, re-inserting an occupied key, or inserting at a key that aliases another (depth-truncated path keys, index encodings that truncate high bits) leaves the root unchanged or overwrites a coin instead of rejecting.
+    - [ ] Canonicity enforced only by debug assertion or not at all: a non-canonical commitment, root limb or Word is accepted into a store, hashes differently from its canonical form, or decodes from a persisted record without a range check.
+    - [ ] Memoized or cached derived values go stale: a root cache, generation counter, LRU node cache, encoded snapshot blob or persisted-root cache is not invalidated by some mutation path, so later reads or snapshots return a value from a different state.
+  - [ ] Root comparison missing, late or against a non-authoritative value: a store's post-block root is compared after its effects are committed, compared against a cached or self-computed value rather than the header field, or skipped on some path (header root unreadable, no verifier wired, projection path).
+  - [ ] Root equality used as proof of full-state equality: a check that the root matches is treated as proving equality of off-root state (allocator high-water, free and hole sets, pending frees, registration words, IMT next indices, nullifier key index), which the root does not commit.
+- [ ] Coin state tree and allocator divergence across code paths: off-root allocator state (high-water mark, free set, hole set, pending frees, commitment-to-index map) diverges between forward connect, exact revert, recovery roll-forward, rebuild and alternative engines.
+  - [ ] Revert restores allocator by re-derivation instead of exact journal replay, losing free-set history or ordering that later placement validation or producer policy depends on.
+  - [ ] Deferred frees promoted at the wrong boundary (mid-block, before a reject unwinds, or not at all), so a slot spent in a block becomes reusable in the same block or is never reusable.
+  - [ ] Persisted auxiliary blob or key set omits part of the allocator state (holes, pending), or is staged in RAM before the batch that commits it, so a reload reconstructs a different allocator.
+  - [ ] Reads of staged state bypass the overlay: iterators or lookups read committed storage while staged puts and deletes are pending, so in-block decisions see the pre-block state.
+  - [ ] Alternative engine semantics differ from the durable engine (in-memory or scratch engine with weaker revert, always-Ok consistency check, reopen that restores nothing), so state computed on one does not match the other.
+- [ ] Coinbase maturity ring divergence: the ring popped and pushed per block, or its matured section, differs from a replay.
+  - [ ] Ring not durable and re-derived from the last N bodies: re-derivation reads bodies from the wrong branch, an unbound or missing ancestor body, or treats genesis/early heights incorrectly.
+  - [ ] Ring has no rewind primitive: disconnect does not restore popped and overwritten slot entries, or restores them from a source not tied to the exact disconnected block.
+  - [ ] Slot arithmetic or capacity mismatch: height-mod-slots, popped-list empty threshold (h <= 2^d), ring depth parameter or lane count differs between ring implementations or networks.
+  - [ ] Two ring implementations (connect path vs witness/fold path) produce different roots or matured sets for the same ancestry.
+  - [ ] Matured-count and matured-slot binding not enforced against the parent ring at connect, so a body's matured section disagrees with what the ring pops.
+- [ ] Bridge registry, nullifier set and reserves diverge from a sequential replay.
+  - [ ] Same-block visibility broken: a registration or lock earlier in the block is not visible to a later lock or release (or a later op sees a state that includes ops after it), in native connect, template assembly, projection or witness building.
+  - [ ] Whole-block mark/revert incomplete: the in-block rollback misses a mutation kind (registration words, nullifier key index, cached roots, high-water/next index, snapshots taken during the connect), so a failed connect leaves bridge residue.
+  - [ ] IMT next-index (i_next / high-water) or predecessor pointers not restored exactly on revert or disconnect, so later insertions land at different indices and roots diverge.
+  - [ ] Registration words (vk commitment, burn contract) not committed by bridgeRoot drift: restored from a stale snapshot, lost on revert, kept for a chain no longer registered, or missing for one that is, without any root check noticing.
+  - [ ] Derived bridge indexes (nullifier key hash index, cached encoded state) not rebuilt after revert, decode or restore, so duplicate detection disagrees with the tree.
+  - [ ] Bridge apply with no bridge state installed, or with release verification optional, silently accepts or skips bridge ops so the node's bridge state differs from nodes that apply them.
+- [ ] History frontier, archive and header MMR diverge from a recomputation along the active ancestry.
+  - [ ] Append count off by one or leaf appended for the wrong id (genesis leaf handling, append at count not height+1, double append on retry after a failed persist).
+  - [ ] Frontier has no truncate: rewind is emulated by rebuild or a saved copy, and the rebuild source or saved copy belongs to a different count or branch.
+  - [ ] Extension assumed without re-checking the prefix: an incremental drive checks only the last leaf (or nothing) against the target ancestry and appends onto an archive whose earlier leaves belong to an abandoned branch.
+  - [ ] Peak occupancy derived from entry values instead of the count bits, or carry beyond the last peak not rejected, so a zero-valued node corrupts the frontier.
+  - [ ] In-memory archive partially mutated when persistence fails (appended or truncated in RAM, store unchanged), and later drives continue from the RAM state.
+  - [ ] Cumulative work arithmetic: 256-bit addition wraps, work for a zero/invalid target is zero, decoded vs pre-encoding target confusion, or byte-order conversion of cumulative work to aggregate inputs is wrong.
+  - [ ] Compact-target or work decoders disagree across implementations: the node's C++ decoder (`SetCompact` with negative/overflow flags, `GetBlockProof`) and the Rust decoder used by the fold (`target_from_nbits`, `work_from_target`, `add_work`) differ on edge encodings (sign bit with zero mantissa, exponent above 32, exponent of 3 or less truncation, zero target) or on 256-bit wrap, so the cumulative work the node supplies as an aggregate statement, or uses for fork choice, differs from what the fold computed for the same headers.
+    - [ ] Decoder accepts a superset and delegates rejection to a separate downstream check (target limit, range check), so a caller that uses the decoder without that check (header-batch work, SPV chain work, retarget, fold precheck) accepts or weighs an encoding the spec excludes.
+    - [ ] Wrap-versus-reject disagreement on cumulative work: one implementation wraps 256-bit work sums while another (circuit, verifier) forbids overflow, so the same header chain yields different cumulative work or is attestable in one and not the other.
+- [ ] Failed or rejected connect leaves partial state: a connect that fails at any step leaves some store, in RAM or on disk, not at the parent state.
+  - [ ] Coin state applied in RAM survives a later durable-write failure (journal, marker, checkpoint, index commit) until an explicit reopen, and something reads or checkpoints it before the reopen happens.
+  - [ ] Exception mid-apply without local rollback: the apply relies on engine poisoning, but the exception class (allocation failure, filesystem error, codec exception, non-storage runtime error) does not poison, so the half-applied engine stays usable.
+  - [ ] RAII unwind guard covers only some stores: bridge is reverted on every exit but coin state, history, ring, pending payload cache or in-RAM index fields are not, or the guard's committed flag is set before the commit is durable.
+  - [ ] In-memory index fields (body position, HAVE_DATA, validity level, chain tx count) are updated before the commit outcome is known and are not rolled back on failure.
+  - [ ] Revert after a root mismatch itself fails or is partial, and the result is classified as an ordinary mismatch rather than an engine fault.
+  - [ ] Per-block snapshot taken before connect is not removed on failure (or removed on success), so a later disconnect or restore uses a snapshot for a block that never committed.
+  - [ ] Pending payload consumed by a failed connect, so the retry reconstructs from a different source or finds nothing.
+  - [ ] Unwind order wrong: stores mutated for a block are unwound in non-reverse order or not at all after a later store fails, leaving one store ahead of the others.
+- [ ] Disconnect does not exactly invert connect.
+  - [ ] Undo record bound to the wrong block: the revert journal, snapshot or placed record is keyed or looked up by height alone, by a hash from another branch, or by a key that collides across branches, so a different block's undo is applied.
+  - [ ] Reverted state not checked against the parent's committed root (or checked only for some stores), so an inexact revert is checkpointed and the tip pointer moved.
+  - [ ] Per-store disconnects not coordinated: coin state, bridge, history, ring and trailing replicas are rewound by different mechanisms at different times, and a failure in one leaves the others already rewound or not.
+  - [ ] Bridge restore from a retained snapshot is accepted without verification against the parent's bridgeRoot when no verifier is wired, or a rebuild fallback is skipped.
+  - [ ] Undo data unavailable within the reorg range: journals, bodies, batch witnesses or snapshots are pruned, rotated out, beyond a fixed retention depth, or lost across restart while reorg depth is bounded only by the finality floor.
+  - [ ] Disconnect-through-corruption: an undo record or body that fails to decode is treated as absent or as a verdict instead of halting.
+  - [ ] Genesis or first-block edge: disconnecting at or near genesis, or a block whose parent has no body, takes a special path that does not restore the empty state exactly.
+- [ ] Reorganization choreography breaks state consistency.
+  - [ ] Multi-block reorg fails midway (disconnect or connect fails, coverage aborts, body mismatch) and the node is left on a prefix of the new branch or a partly unwound old branch whose derived state, candidates or off-root effects were not reconciled to that tip.
+  - [ ] Fork point computed incorrectly (stale skip pointers, wrong common ancestor, off-by-one), so the disconnect stops above or below the true fork.
+  - [ ] Old branch or old tip not re-admitted as a candidate after a failed switch, or re-admitted through a path that bypasses eligibility.
+  - [ ] Invalid-top reorg: the chainindex mishandles a reorganization whose new tip or one of its ancestors is marked invalid, leaving the active tip, the block-index validity flags and the derived state out of step with each other.
+  - [ ] Activation entry point that skips node-level reorg effects: some caller (peer thread, shim fallback, startup, coverage retry, background producer) runs chain activation directly and the off-root effects for the tip change never run.
+  - [ ] Tip-change detection compares heights or only the final tip, so a reorg to an equal-height branch or a tip that moved and moved back is not reconciled.
+  - [ ] Off-root effects computed from a stale disconnected/connected block list (tip moved more than once between captures, or effects for blocks later disconnected again).
+  - [ ] Off-root reorg effects not reconciled to the adopted branch.
+    - [ ] Transaction-location index keeps a stale or first-inclusion record that names a block no longer on the active chain, and a reader trusts it without an active-chain check.
+    - [ ] Mempool not reconciled: disconnected transactions not re-admitted, transactions mined on the new branch not removed, inputs spent or unspent by the reorg not swept, or phases run in the wrong order.
+    - [ ] Release mempool and staged releases not revalidated against the new tip's bridge state (registration, reg words, anchor, reserve, nullifiers, fee era).
+    - [ ] Registration words restored for the wrong branch after reorg.
+    - [ ] Aggregate cursor or active/acquiring aggregate pointers still name a block on the abandoned branch.
+    - [ ] Trailing followers (membership frontier, fold producer replica) not reverted to the fork and re-advanced.
+    - [ ] Failed-payload mining guard, RAM body cache or other session caches keep entries for the abandoned branch.
+    - [ ] Peer-layer copies (shim best header, tx-download state) diverge from the live chain after a reorg.
+    - [ ] Unregistered reorg effect: some piece of off-root local state affected by a branch change has no registered reorg effect at all, so no mechanism reverses it.
+- [ ] Deep-reorg or restart rebuild is not faithful: rebuilding from a snapshot or from genesis reproduces a different bridge registry, reserve balances, nullifier set or history than a forward replay of the active chain.
+  - [ ] Rebuild replays bodies not on the target's ancestry, unbound bodies, or bodies whose rules depend on height evaluated at the wrong height.
+  - [ ] Rebuild checks the result only at bridge-touching blocks or only at the target, so an intermediate divergence that later converges in the root (but not in off-root data such as registration words or next indices) is missed.
+  - [ ] Snapshots primed during rebuild are bound to the wrong blocks or heights, or primed for a range that later restores use without verification.
+  - [ ] Rebuild result persisted with a binding to a block other than the one it was rebuilt to, or not persisted with the failure only logged.
+  - [ ] Two rebuild paths for the same store (for example two ring derivations, bridge rebuild vs witness replay) diverge.
+- [ ] Durable write ordering broken across stores.
+  - [ ] Durability primitives misused or not trustworthy.
+    - [ ] Missing sync: a write the recovery argument depends on is unsynced (default non-sync batch, unsynced node batches before a synced marker, unsynced garbage collection, unsynced index), so after power loss a later synced record exists without the earlier one.
+    - [ ] Directory or rename durability ignored: temp-then-rename writers ignore directory-commit failure, skip the directory fsync, treat an fdatasync error as success, or rename before the temp file is committed.
+    - [ ] Generation flip or garbage collection unsafe: a history (or other generational) store garbage-collects a generation still referenced, or publishes a pointer before the generation's nodes and marker are durable.
+    - [ ] Lying or reordering storage (fsync that does not persist, torn sector) produces a state that is in-sync by root comparison but internally torn, and no deep check runs on that path.
+  - [ ] Cross-store write order or record pairing wrong.
+    - [ ] Cross-store crash window: a crash between durable writes to different stores (coin state, block index, bridge, history, aggregates) leaves them at different heights, and restart reconciles to the wrong one or fails to notice the mismatch.
+    - [ ] Paired durable records written in separate writes: records that must change together (failed index entry and failed-set mark, cleared entry and mark removal, checkpoint and tip, aggregate and cursor, floor and its backing metadata) are written non-atomically, so a crash between them leaves them contradictory and reload picks the wrong one.
+    - [ ] Record made durable before the event that justifies it: validity status, index entry, bridge snapshot, aggregate cursor, floor or history marker lands before the commit it describes, so a crash leaves it describing a block that never committed.
+    - [ ] Linearization point not unique: some store other than the committed tip pointer is treated as defining the active chain at startup, or the tip pointer is written without the index entry in the same batch.
+    - [ ] Body-before-commit violated: an index entry or HAVE_DATA flag referencing a body position becomes durable before the body is fsynced, or a body position is reused after rotation.
+    - [ ] Pending-connect marker and journal not durable before the coin-state checkpoint moves ahead of the tip, or the marker is cleared before the repair it guards is durable.
+    - [ ] Marker identifies the surplus block ambiguously (height only, no parent or hash link checked), so recovery reverts a journal for a different block at that height.
+  - [ ] Log-only write failure on a record later relied upon: a write whose failure is only logged (checkpoint-raised floor, bridge file after commit, rebuild persist, anchor conflicts, SPV headers, tx-location index, follower checkpoint, producer pointer, aggregate directory commit) leaves the durable record behind RAM, and restart silently uses the older record.
+  - [ ] Auxiliary record treated as authoritative after a crash: tx locations, aggregates, follower checkpoint or producer pointer left ahead of or behind the tip is trusted at restart instead of being re-checked.
+  - [ ] Shutdown order lets a background writer (producer pointer, history worker, aggregate store, release admission) persist after its peer stores have closed or after the final chain flush, leaving stores at different heights.
+- [ ] Startup recovery accepts or produces a state that is not replay-equivalent.
+  - [ ] Coin-state recovery roll resolves to the wrong position or is not repeatable.
+    - [ ] Recovery reconciles to a guessed position: a coin-state root outside in-sync, one-ahead and one-behind is accepted, or a state is rolled more than one step, instead of failing closed.
+    - [ ] Root-based position inference is ambiguous: when a block does not change a store's root (empty block, no bridge ops), equal roots at parent and child make in-sync, ahead and behind indistinguishable, and recovery picks the wrong case or skips a needed journal replay of off-root state.
+    - [ ] Recovery verifies only the coin-state root and not other stores at the same point, or verifies a store against a different tip than the one adopted.
+    - [ ] Recovery not idempotent: a crash during recovery (after a roll but before the marker clear, during a rebuild, during a generation rewrite) leaves a state the next run misclassifies.
+    - [ ] Recovery-path information discarded on failure: a marker or journal is cleared on the failure path, so a later run cannot diagnose or repair.
+  - [ ] Corrupt, missing or torn stores taken for valid or fresh ones at startup.
+    - [ ] Corrupt record read as absent: a malformed or undecodable record (tip, pending marker, floor, anchor conflicts, SPV headers, follower checkpoint, producer pointer, index row, failed mark) is reported as missing, and startup takes the fresh-store or default path instead of refusing.
+      - [ ] Read API conflates absence with corruption: a storage read returns the same value (false, nullopt, empty) for a missing key, an undecodable value and a read fault, so every caller of it necessarily treats corruption as absence.
+    - [ ] Missing store or directory silently treated as fresh: a store opened with create-if-missing, or a missing state file read as genesis, makes a lost component look like an empty genesis store instead of a fault.
+    - [ ] Fresh-datadir detection wrong: an iterator error, missing tip key or genesis-root coin state is misread as a fresh store and genesis is reinitialised over an existing chain (or the reverse).
+    - [ ] Torn-state check skipped on a path that needed it (in-sync after an unclean shutdown, fresh-store classification, operator flag absent) or a non-Ok verdict not refusing startup.
+  - [ ] Operator repair, backup restore or copied stores leave a mixed datadir.
+    - [ ] Operator-directed repair leaves a mixed datadir: fail-closed messages, runbooks or reset instructions name only a subset of the derived stores (or different subsets in different messages), so following them leaves stale stores from the old chain beside freshly reset ones, and startup either adopts the stale store, misreads the datadir as non-fresh, or reconciles the stale store against coincidentally matching heights or roots.
+    - [ ] Operator-directed repair deletes recorded external inputs: a reset or resync instruction removes the store holding the finality floor, anchor-conflict latches or SPV headers together with the derived stores, so following it silently lowers the floor or drops a latch the node had acted on.
+    - [ ] Stores lack a network or chain-identity binding: a store copied from another network or node, restored from an older backup or left from a previous chain is accepted at startup because nothing binds it to the network and to the chain identity recorded in the other stores.
+  - [ ] Block index and validity status reloaded unfaithfully.
+    - [ ] Block index rebuild drops rows silently: undecodable, mis-keyed or unreachable-from-genesis rows are skipped, losing failed marks, side branches or ancestors without refusing startup.
+    - [ ] Committed tip accepted without checking its own status or ancestry: a tip that is failed-marked, lacks a body, or whose ancestors lack the expected validity level is installed as active.
+    - [ ] Descendant failure re-derivation incomplete at restart: only the persisted fork root is failed and propagation misses descendants (rows with missing parents, rows reloaded by a fallback pass, failed marks whose index row is missing).
+    - [ ] Validity level raised or lost by recovery: a block earns scripts-level (connected once) status during reload that it did not durably earn, or loses it.
+    - [ ] Unconnected blocks' index state lost or misrepresented across restart: headers and received-but-unconnected bodies (side branches, body-first orphans) have their index rows, body positions or HAVE_DATA flags kept only in RAM or persisted inconsistently, so after restart side branches vanish, cumulative tx counts are recomputed differently, or a flag points at a body never made durable.
+    - [ ] Skip pointers or ancestor links not built for entries loaded at startup, so ancestor lookups used by fork computation, descendant tests and history ids return wrong blocks.
+  - [ ] Startup sequencing or reconstruction of non-durable state wrong.
+    - [ ] Startup ordering violated: a consumer (bridge state, producer, history worker, follower, mempool, P2P, RPC, commit sink) is constructed or driven before the stores it reads are reconciled.
+    - [ ] RAM-only state assumed to survive restart, or reconstructed from durable state without the eligibility checks the live path applies (candidate seeding without body, coverage or floor checks; coverage latched for the whole recovered chain).
+    - [ ] Startup activation not run, or run and its failure ignored, so a failed committed tip is never rolled back and candidates are never re-selected.
+    - [ ] Trailing state reconcile adopts the wrong position: a follower probing forward for a matching root, or trusting a lagging checkpoint, adopts a height or hash whose root matches by coincidence or from another branch.
+- [ ] StorageError contract violated: a local fault during a state mutation lets the node continue on partly applied state, or is turned into a consensus verdict.
+  - [ ] Local fault misclassified as a verdict, as success or as a consensus-relevant event.
+    - [ ] Exception class not covered by the mapping: allocation failure, filesystem errors, codec exceptions or generic runtime errors raised inside apply, revert, checkpoint, recovery or rebuild are caught by a generic handler and mapped to a non-poisoning status, or escape across a boundary that does not catch them.
+    - [ ] Fault mapped to a verdict: a read fault, oracle error or unavailable verifier is reported as not-live, unregistered, mismatch or invalid, so the block is rejected or condemned on a local fault.
+      - [ ] Result-code space overloaded: a local-fault sentinel shares a value or sign with a verdict code (an unavailable-verifier code equal to a reject code, positive fault codes at a C ABI), so a caller that does not special-case it condemns, rejects or counts coverage on a local fault.
+    - [ ] Fault mapped to success: a default or fall-through case (interface default methods, missing switch case, ignored return value, unchecked boolean) reports success for a write that did not happen.
+    - [ ] Verdict mapped to a fault: a block-intrinsic malformation (wrong-sized spans read from the block, undecodable bridge data) is classified as transient or local, so the block is parked and retried instead of rejected, and nodes diverge on whether it is ever failed-marked.
+    - [ ] Auxiliary-store fault leaks into consensus: a history, aggregate, follower or light-client store fault changes validity, fork choice or a coin/bridge state instead of only degrading service.
+  - [ ] Fault not contained once raised.
+    - [ ] IO-error contract violation in coin state: an IO error or other exception (`StorageError`, allocation failure, full disk) raised partway through applying or undoing a block leaves live in-memory or on-disk state partly applied and the node continues on it.
+    - [ ] Poisoning not sticky: a poisoned engine is cleared by reopen after a write fault whose durability is indeterminate, or a non-durable engine's reopen clears poison without restoring a checkpoint.
+    - [ ] Fatal latch not honoured: after a fatal condition some path (background thread, RPC, peer thread, serving, startup step) continues to mutate or serve, or a hook clears the latch.
+    - [ ] Halt without restoring durable state first: the node halts with RAM state ahead of disk and some component persists that RAM state during shutdown.
+  - [ ] Storage engine sticky background error (compaction failure, disk full) surfaces on a later unrelated write and is attributed to that write's block.
+  - [ ] Disk full or allocation failure in one store while others succeed leaves stores at different heights with no recovery case covering it.
+- [ ] Validity flags or invalidity marks diverge from facts about the block itself.
+  - [ ] Block condemned for a cause other than its own invalidity.
+    - [ ] Local-state invalidity marking: a block marked invalid because of local state or a local fault rather than the block itself is never reconsidered, or a reconsidered block re-enters the chain with stale derived state.
+    - [ ] Condemnation on a non-intrinsic cause: a block is marked failed because of local state (stale deep-check memo, torn or wrong local body, wrong ancestor record, missing registration metadata), availability (no coverage, missing body, unavailable verifier) or local time.
+    - [ ] Condemnation before body binding: a body or ancestor body not proven bound to the committed payloadRoot is used to condemn the header (including at receipt, where derivation reads ancestors through content-hash-only reads after a restart).
+    - [ ] Hash-level rejection caches populated from body or local faults: a pre-index reject cache, cached-invalid set or permanent reject cache stores a block hash for a cause that is not intrinsic to the header.
+    - [ ] Deep soundness check memoized past the point it was valid, so a later mismatch on an honest block is condemned against a stale clean result.
+    - [ ] Verdict decided in more than one place: two authorities for condemn-versus-park, connectability, coverage or admission verdict drift apart, so the same block is treated differently on different paths.
+    - [ ] Memoized positive verdict outlives its cause: an admission MATCH, verified-ancestor mark or coverage memo is kept across a body change, ancestor change, verifier change or reorg.
+  - [ ] Failed flags changed in RAM before the persistent mark is written, and a persistence failure leaves RAM and disk disagreeing.
+  - [ ] Descendants marked failed only in RAM, with restart re-derivation depending on a persisted ancestor mark that a later reconsider removed or never wrote.
+  - [ ] Validity flag lattice violated: reserved levels stamped, failed-child bit relied on but never written, scripts-level reused with a meaning the shell does not share, or a combination the shell asserts impossible becomes reachable.
+  - [ ] Best-invalid tracker or failed-chain bookkeeping not updated on invalidate/reconsider, so later selection or warnings act on a stale invalid set.
+- [ ] Invalidate and reconsider leave chain, flags and state out of step.
+  - [ ] Invalidate or reconsider not followed by activation on some caller path, leaving the tip on a stale selection.
+  - [ ] Invalidate disconnects to the wrong ancestor, stops early on a disconnect failure with flags already changed, or re-admits fork candidates without eligibility checks.
+  - [ ] Reconsider clears too little or too much: it misses failed ancestors, failed descendants, parked-body sets, admission memos or hash-level reject caches, or clears marks on blocks genuinely invalid for an unrelated reason.
+  - [ ] Crash during invalidate or reconsider leaves the durable tip inside a failed subtree or a cleared entry contradicted by a stale mark, and startup resolves it the wrong way.
+  - [ ] Reconsidered block re-enters with stale derived data (memoized admission verdicts, stale pending payloads, snapshots) rather than state derived freshly from its parent.
+  - [ ] Invalidation or reconsideration permitted at or below the finality floor, or of genesis.
+  - [ ] Operator mark acted on before it is durable: an invalidation or reconsideration disconnects, removes or re-adds candidates or moves the tip before its mark (or mark removal) is durable, so a crash restarts to a tip and candidate set the recorded marks do not imply.
+  - [ ] Operator marks indistinguishable from consensus verdicts in the durable record, so restart re-derivation, reconsideration or descendant propagation treats an operator invalidation as a block-intrinsic failure (or the reverse) and the reconstructed flags differ from those held before restart.
+- [ ] Active tip or best-header selection diverges from the fork-choice rule.
+  - [ ] Candidate admission bypass inserts an ineligible block (failed, body-less, uncovered, below the floor, future-time, non-MATCH) through a path without the normal admission checks, and selection or connect acts on it.
+  - [ ] Candidate removal strands an eligible heavier branch: a transient condition (non-MATCH verdict, coverage miss, missing ancestor body) removes blocks from the candidate set with no path that re-adds them.
+  - [ ] Tie-breaking depends on arrival order, memory address, container iteration order or restart, so nodes with the same tree (or one node across restart) settle on different equal-work tips.
+  - [ ] Best-header pointer not recomputed after invalidate, reconsider, restart or a failed connect, points at a failed block, or a cached copy in another layer diverges from it.
+  - [ ] Coverage gate evaluated inconsistently between selection, connect and connectable-prefix computation, or a latched-covered set lets a block bypass the gate on a branch where it was never covered.
+  - [ ] Equal-work stickiness misapplied: the tip switches to an equal-work candidate, or refuses a required switch when the current tip becomes ineligible.
+  - [ ] Future-time eligibility not applied at activation (or applied by persisting an invalid verdict), so a block's work counts before it is time-eligible.
+  - [ ] Engine-tracks-tip invariant not checked at a quiescent point: after activation the coin state, bridge state or history is at a block other than the active tip and no check notices.
+  - [ ] An eligibility-changing event (new aggregate, floor raise, coverage retry, body arrival, invalidate, reconsider) is not followed by re-activation.
+- [ ] Graft invariant erosion: a Specie-native flag or state OR'd or wired into the vendored Bitcoin validation state breaks an invariant the shell relies on (assertions, status-flag lattices, candidate-set membership), so the shell aborts or acts on a state it believes impossible (precedent CS-M1: SIGABRT from `fUncovered`).
+  - [ ] Type layout, field width or header encoding differs between the shell and Specie.
+    - [ ] Two definitions of one type under the same include guard with different layouts (ODR divergence), so code compiled against one layout reads fields of the other.
+      - [ ] Identity computed through the wrong layout: shell code hashes or keys a block or index entry through a type whose layout differs from Specie's (short vs full header, upstream vs Specie index entry), so events, caches or peer state are keyed by an id the chain does not use.
+    - [ ] Width or type mismatch between shell and Specie fields (32-bit vs 64-bit file positions, work types), truncating values passed across the boundary.
+    - [ ] Re-encoded header forms used by vendored sync (compressed headers, presync redownload) omit or default a field, so a header rebuilt from them hashes differently or carries a different root than the one first accepted.
+  - [ ] Shell semantics broken by Specie state: an assertion, flag or stubbed surface the shell relies on becomes reachable or carries a different meaning.
+    - [ ] Shell assertion reachable on a Specie state (candidate set empty, ASERT preconditions, index sweep invariants, chain-tx count consistency), aborting on a state the graft made possible.
+    - [ ] Shell code acts on a flag whose Specie meaning differs (scripts-level, HAVE_DATA, HAVE_UNDO, chain tx count), for example serving or activating off-chain blocks on the strength of it.
+    - [ ] Stubbed vendored predicates or surfaces return a permissive or empty constant (difficulty transition always allowed, empty mempool, null filter index), safe only while no live caller reaches them.
+    - [ ] Shell configuration object partially populated: the shell's parameter object is built by copying only some fields, so shell code that reads an unpopulated field (genesis hash, target limit, minimum chain work, assumed-valid block, checkpoints, deployment heights) acts on a Bitcoin default or zero value.
+  - [ ] Shell-side copies, signals or threads drift from the live node lifecycle.
+    - [ ] Asynchronous validation signals deliver block-index events after cs_main is released and the tip has moved, so subscribers update state against a stale event.
+    - [ ] Validation-signal events built from a re-read whose failure is ignored, so subscribers update off-root state from an empty or default block.
+    - [ ] Shim copies of live state (best header, chain view, global manager pointers) are refreshed only on some calls and diverge from the live manager.
+    - [ ] Raw pointers to live components bound once at startup (shim block manager, RPC node context, process-global manager pointers) are used before the component is reconciled or after it is torn down.
+    - [ ] Peer or shell threads invoke activation or state mutation outside the single lifecycle the node expects.
+- [ ] Bridge state treated as authority instead of a cache bound to (height, hash): bridge snapshots or `bridge.dat` differ from a replay of the active chain after a reorganization or restart (precedent: deep-reorg rebuild quadratic).
+  - [ ] Snapshot bound only by block hash (no height or parent binding), reused for the wrong block, or a generation counter lets a restore skip decoding when the live state only appears equal.
+  - [ ] Bridge file loaded without checking its binding against the block index, or binding checked but uncommitted data (registration words) not validated.
+  - [ ] Snapshot or bridge file from an abandoned branch used after a reorg or restart.
+  - [ ] Snapshot ring trimmed so a needed snapshot is gone while a stale one for the same hash remains.
+- [ ] Coverage cursors and aggregate storage diverge from verified, branch-current data.
+  - [ ] Coverage derived from unverified, off-branch or locally bounded data.
+    - [ ] Presence counted as coverage: a stored but unverified aggregate (producer write without verify, existence check, corrupt file) counts toward coverage, is adopted, or is served.
+    - [ ] Bounded walk makes coverage depend on local caps: an aggregate deeper than the walk limit reads as absent, so coverage regresses or differs between nodes and restarts.
+    - [ ] Mutable coverage pointer or scalar names an abandoned block, or a reorg's new coverage is computed arithmetically rather than re-derived from the store and the active branch.
+    - [ ] Same-branch test wrong: coverage accepted from a block that only shares a common ancestor, or rejected for an ancestor/descendant on the same branch.
+    - [ ] Gate base case or lag boundary off by one (N <= AGG_LAG exemption, N - AGG_LAG floor, none-vs-zero comparison).
+    - [ ] Gate outcomes memoized per block, so a coverage miss persists after the aggregate arrives, or coverage flipping to unavailable retreats or condemns.
+  - [ ] Aggregate store and cursor out of step or unverified.
+    - [ ] Cursor advanced before the aggregate is durable, or the aggregate written durably but the cursor/memo not updated, so store and cursor disagree after a crash.
+    - [ ] Aggregate keyed by the wrong identifier (folded height, a different header hash, a block from another branch), so it is found for a block it does not attest.
+    - [ ] Verification inputs taken from peer data or the aggregate itself instead of the node's own header view (cum_work, height, genesis root, header bytes).
+    - [ ] Restored cursor at startup trusted without re-verification, or re-verified against inputs from a different branch.
+  - [ ] Fold producer inputs or results bound to the wrong block, branch or call.
+    - [ ] Fold producer inputs mixed across branches or times: previous aggregate absent or from another branch, witness bundle extracted from a view not at the parent root, or block identity read twice across a reorg.
+    - [ ] In-flight fold result committed against the wrong block after a reorg, or discarded where it should be kept.
+    - [ ] Per-call fold context (thread-local parent triple, trace state, prover handle state) installed for one fold leaks into the next on an early-exit or panic path, so a later aggregate is built against a previous block's parent context.
+- [ ] Finality floor consumed inconsistently.
+  - [ ] Floor or anchor-conflict record not durable, or not restored faithfully across restart.
+    - [ ] Floor raised in RAM before (or without) the persisted record, or a raise path persists with failure only logged, so a restart comes back with a lower floor than the node acted on.
+    - [ ] Floor lowered across restart: a malformed or unreadable record treated as absent (zero), the maximum with the configured checkpoint not taken, or a legacy record format read differently.
+    - [ ] Anchor conflict latch not durable (RAM-only on persist failure, silently truncated at a cap, malformed list read as empty), or a conflict that causes a reorg or floor change.
+    - [ ] Persisted floor decision omits the parameters it was evaluated under: raise-time confirmation depth, SPV parameters or backing fields are not stored (or stored as placeholders on some path), so after restart the backing status is recomputed under defaults and differs from the status the node acted on.
+    - [ ] Deferred anchor outcome not durably recorded: an anchor held as awaiting successor depth or not yet validated lives only in RAM or depends on the supplier resubmitting it, so whether and when it raises the floor depends on unrecorded arrival and retry timing and differs across restart.
+  - [ ] Floor or checkpoint set against the wrong chain view.
+    - [ ] Floor raised to a block not on the node's active chain: verification and raise done without one lock across both (time-of-check to time-of-use), the active block at H re-read from a different tip, or the floor set above the tip.
+    - [ ] Settled-chain preconditions (no heavier header forking below H, successor depth and successor work) evaluated against a stale or different view than the one current at the raise.
+    - [ ] Weak-subjectivity checkpoint verified against a non-authoritative root: the checkpoint's root at the floor height is computed from a store-loaded or other-branch history archive or cache rather than the active header ancestry, or the checkpoint gate is installed for the wrong height.
+    - [ ] Anchor compared against the wrong Specie block at H: the anchored id is compared against a header-only, best-header-chain, cached or since-disconnected block rather than the natively validated block at H on the active chain at decision time, including when a deferred anchor is re-evaluated after a Specie reorganization.
+  - [ ] Floor not applied uniformly to every disconnect path.
+    - [ ] Floor boundary off by one: fork point equal to the floor treated inconsistently between the reorg check, invalidate, disconnect and the anchor state machine.
+    - [ ] Disconnect path that bypasses the floor check (direct tip disconnect, failed-tip rollback at startup, test or regtest helpers, rebuild paths).
+  - [ ] Bitcoin SPV evidence backing the floor is malleable or not reproducible across runs.
+    - [ ] Bitcoin SPV header view not Bitcoin-exact or not reproducible across restart, feed or arrival order.
+      - [ ] Bitcoin SPV chain state used for depth differs after restart (replay order changes an equal-work tip, persisted headers skipped), changing which floors are backed.
+      - [ ] Persisted SPV header log replayed under different acceptance conditions: headers are stored without a format version or the acceptance parameters (pow limit, retarget rule, checkpoint) and replayed against the current configuration and wall clock, so restart admits headers rejected live, drops headers accepted live, or stops at the first bad record.
+      - [ ] Anchor depth or SPV freshness taken from a caller-supplied value or a wall-clock comparison rather than the node's own persisted SPV chain, so the same anchor backs a floor on one run and not on another.
+      - [ ] Bitcoin header-chain rules incompletely or inexactly enforced: the retarget computation, minimum version, median-time-past, future-time bound or checkpoint work floor the spec requires is missing, or is not bit-exact with Bitcoin (off-by-one retarget period, timespan clamp, compact-decode flags), so headers Bitcoin rejects add depth or valid headers are refused and the node's SPV view diverges from the most-work valid chain.
+      - [ ] Context-dependent Bitcoin rules evaluated with incomplete ancestry near the trust root: median-time-past and retarget for headers just after the checkpoint are computed from fewer ancestors than Bitcoin uses, so acceptance there depends on the checkpoint chosen and differs between nodes or runs.
+      - [ ] SPV best-chain tie rule depends on arrival order or feed source: equal-work Bitcoin tips are resolved first-seen live but differently on replay or between feeds, so the depth behind a raise or latch differs.
+      - [ ] SPV persistence omits competing branches or the selected-tip decision: only active-chain headers (or headers re-sorted by height) are exported, so after a Bitcoin reorganization or restart the replayed view selects a different tip than the one decisions were made on.
+    - [ ] Anchor evidence interpreted ambiguously, order-dependently or without re-evaluation after a Bitcoin reorganization.
+      - [ ] SPV inclusion or header acceptance malleable: a Merkle branch fold ignores position bits beyond the branch length, accepts a 64-byte transaction as an internal node or duplicated-node trees, or compact-target decoding ignores negative and overflow flags, so a non-included or unburied anchor raises the floor or latches a conflict.
+      - [ ] Anchor extraction ambiguous: the (H, id) taken from a Bitcoin transaction depends on output order, first-match-only decoding, non-minimal pushes, trailing bytes, scriptSig or witness bytes, or another network's magic, so the sidecar and the node (or two nodes) extract different anchors from the same transaction, or a transaction's txid is computed over a serialization that differs from the one its Merkle branch commits to.
+      - [ ] Anchor outcome depends on evidence order: when one transaction, Bitcoin block or submission carries several anchors (matching, conflicting, different heights), first-match decoding, summary precedence, batch order or early return on the first failure makes the resulting floor and latches depend on output or arrival order, or leaves earlier anchors applied after a later one fails.
+      - [ ] Bitcoin reorganization effects on anchoring state mishandled: an anchor whose Bitcoin block is reorganized out or un-buried still raises a floor or latches a conflict, a pending anchor is not re-evaluated, or a raised floor or latched conflict lacks a durable record of the evidence it was decided on, so restart or rebuild against the new Bitcoin chain reaches a different floor or latch.
+    - [ ] Supplier- or operator-provided anchoring inputs handled outside the node's own validated path.
+      - [ ] Node trusts the supplier's configuration: the node does not independently check supplied headers and anchors against its own network magic, trust-root checkpoint, confirmation depth and target limit, so a supplier that fell back to defaults after failing to confirm its configuration with the node feeds evidence the node acts on.
+      - [ ] Operator-submitted anchoring inputs bypass the validated path: headers or anchors given through operator RPCs skip SPV acceptance, depth, settled-chain or active-chain checks, or are acted on before being durably recorded in the same log as supplier-fed inputs, so floors or latches they cause are not reproducible on restart.
+      - [ ] Alert acknowledgement alters more than the named alert: clearing an anchor alert removes the conflict record, clears a newer conflict at another height, or touches the floor or fork choice, or the acknowledgement is not durable so the alert's presence differs across restart.
+- [ ] Auxiliary or scratch state instances write through to or drift from live state.
+  - [ ] Scratch copies leak into or differ from live state.
+    - [ ] Projection or template assembly run on the live state with an apply-then-revert guard: the revert fails, an exception lands between apply and revert, or the restore is checked only by root equality while off-root state differs.
+    - [ ] Scratch copy shares mutable storage with the live instance (shallow copy, shared handle, shared cache), so scratch mutations reach live coin, bridge or history state.
+    - [ ] Scratch copy omits part of the state (registration words, nullifier index, allocator), so projection results differ from the real connect.
+    - [ ] Dry-run entry points (test-accept, template dry runs, trial projections) mutate a shared cache, memo or counter even though they leave the main state untouched.
+  - [ ] Trailing replicas drift from the active chain.
+    - [ ] Trailing replica revert or apply not checked against the header root at its height, or the check is skipped when the header root is unreadable.
+    - [ ] Trailing replica's durable position (checkpoint file, producer pointer) lags or leads its engine, or is unreadable and defaults to height 0, and reconcile adopts the wrong position.
+    - [ ] Trailing replica follows the chain through height-indexed reads that can change between calls during a reorg, so it applies a block from one branch onto a state from another.
+    - [ ] Serving from a replica that is stalled, unreconciled or degraded because one serve path checks health and another does not.
+  - [ ] More than one engine instance mutates the same durable store, or the same directory is opened by two components or two processes.
+- [ ] Commit-path serialization or snapshot consistency broken.
+  - [ ] State read outside the chain lock, or a multi-part answer assembled from separate lock acquisitions, so components of one result come from different tips (proof and block hash, floor and tip, registry and tip identity).
+  - [ ] Background workers (history, producer, release admission, follower) act on a tip snapshot after the tip moved and publish results keyed to the old tip as if current.
+  - [ ] Off-lock work holds raw block-index pointers or an ancestry that is mutated (flags, chain vector) while it runs.
+  - [ ] Re-entrancy under the recursive chain lock: a callback fired during connect, disconnect or notification re-enters activation or mutation and observes or changes intermediate state.
+  - [ ] Two mutexes protecting overlapping state (store mutex vs adapter mutex, wake mutex vs chain lock) leave a window where one component's RAM state and its store disagree.
+  - [ ] Read-side queries observe intermediate state: mempool liveness oracle, membership proofs, template placement or RPC readers query the engine between apply and checkpoint, during a revert, or during a multi-block reorg, and act on or serve that intermediate state.
+- [ ] Light-client served data not derived from the active chain or not authenticated against header-derived roots.
+  - [ ] Serving by explicit hash returns data for a block on an abandoned branch (aggregate, bridge membership, history receipt, header confirmations) without marking it as off-chain, or labels it as on the active chain.
+  - [ ] Receipt or proof built against a store-loaded root rather than an independently established header-derived root.
+  - [ ] Confirmation reported for a transaction or block whose block is not on the active chain, via a stale index record or cached body.
+  - [ ] Served body or block not re-bound to the header's payloadRoot (body read at a stored position that rotted or was substituted).
+  - [ ] Read failure forwarded as an empty or default object rather than an error.
+- [ ] Derived state depends on something other than the active chain and genesis.
+  - [ ] Genesis state mismatch: the bootstrapped genesis coin state, ring, registry/nullifier sentinels, history leaf or checkpoint differs from the spec's genesis definition for some network or depth parameter, or genesis is treated as having a body.
+  - [ ] Node-local configuration, build mode, wall-clock time or sync history changes derived state or tip selection.
+    - [ ] Node-local configuration changes derived state or tip selection: verifier presence or require-verify policy, coverage enforcement, serving or walk caps, cache sizes, pruning, checkstatedb, mock components, test-seam builds.
+    - [ ] Unwired dependency defaults to a permissive verdict: a missing admission verifier, bridge-root verifier, release verifier or coverage gate yields MATCH, pass or skip, so a node without it accepts or selects differently from one with it.
+    - [ ] Local wall-clock time leaks into persisted state or a durable verdict (future-time blocks marked failed, time-based expiry persisted).
+    - [ ] Initial-sync state changes which rules or gates apply: the initial-block-download latch or a best-known-header comparison exempts blocks from coverage or other checks, so a node that synced history derives or selects differently from one that followed the tip, and the latch is not re-derived consistently across restart.
+    - [ ] Restart replay of a persisted input log re-runs time- or configuration-dependent acceptance, so the state rebuilt after restart differs from the state held before it.
+    - [ ] Build mode or build configuration changes state behaviour.
+      - [ ] Build-mode dependence: invariants enforced only by assert make behaviour differ between builds (abort mid-mutation with assertions on, silent acceptance with them off).
+      - [ ] Release-profile Rust semantics: Rust code linked into the node is built with the release profile (integer-overflow checks and `debug_assert!` off) while its tests run with them on, so an overflow wraps or a `debug_assert!`-guarded invariant (frontier carry-out, count or index ranges, 256-bit work addition) is silently violated in the shipped node while the same input panics in tests.
+      - [ ] Shipped artifact built under a configuration other than the tested one: the profile, LTO, codegen flags, feature set, toolchain or `NDEBUG` setting differs between the build tests run against and the build nodes ship (a profile that applies only to a test artifact, a missing release profile section, a host toolchain override bypassing the pin), so configuration-dependent or undefined behaviour in state code differs between what was verified and what runs.
+  - [ ] Derived state depends on the path or order by which it was reached.
+    - [ ] Path dependence: forward connect, reorg, startup recovery and rebuild-from-snapshot or from-genesis reach different off-root state (allocator, registration words, next indices, history generation) for the same tip.
+    - [ ] Iteration order of unordered containers or map ordering affects encoded snapshots, candidate ordering, best-header choice or replay order.
+    - [ ] Producer-side ordering treated as a rule: templates emit a canonical order (bridge transactions last, registers before locks) that connect does not require, so projections and witnesses built on that assumption diverge from the state derived for blocks from other producers.
+  - [ ] Implementations or spec readings of one state rule disagree.
+    - [ ] Layers of one rule enforce different checks (native connect, witness builder, fold precheck, circuit, node header path).
+      - [ ] Rule enforced in only one layer: a transition constraint enforced only in-circuit (ring slot index from height), only in the fold's native precheck, or only at the node's tip check (registration pins) is absent from another implementation, so native connect and the aggregate accept different transitions.
+      - [ ] Native, witness-builder, fold and circuit implementations disagree on per-block operation counts, size ceilings or intra-block visibility (running roots vs parent roots), so the aggregate attests a different transition than the node derived or refuses blocks the node connected.
+      - [ ] Header-validity rules enforced only by the node's header path (target limit, prescribed difficulty schedule, canonical roots, version) and not by the fold's native precheck or circuit, so an aggregate can attest a header chain, identity or cumulative work the node would reject, and coverage or served aggregates built on it disagree with the node's chain.
+    - [ ] Spec and code disagree on a state rule or a spec-named check.
+      - [ ] Spec and code disagree on a state rule and the disagreement is left unresolved (one retained aggregate vs an aggregate store, pruning allowed vs forbidden, one engine instance vs several, allocator state outside the root), so implementations following each reading diverge.
+      - [ ] Spec-named check stubbed in code: an argument the spec relies on is discarded, a guard is hard-coded to none, or an error variant is never constructed, so the failure class the spec says is detected cannot occur.
+    - [ ] Agreement between implementations assumed rather than bound.
+      - [ ] Hardware- or build-variant implementations of a deterministic component (per-CPU prover profiles, SIMD feature builds) are assumed to compute identical results with nothing binding them.
+      - [ ] Cross-implementation agreement established only offline: equality between C++ and Rust (or native and circuit) computations is checked only by a test-vector generator or a differential reference that shares code or covers only generated cases, so edge inputs outside the vectors diverge undetected in the shipped node.
+      - [ ] Dead or unused duplicate helper with divergent semantics kept beside the live one (wrapping versus rejecting work, a different decoder or ring), so a later wiring, refactor or one-line patch silently switches a state computation to the divergent copy.
+- [ ] Persisted record encoding accepts non-canonical or ambiguous forms.
+  - [ ] Persisted record decoded without canonicity or range checks (roots, commitments, words, indices), so a corrupt or crafted record yields state different from what was written.
+  - [ ] Length or framing confusion: trailing bytes accepted, short records padded, a length prefix that disagrees with the payload, or sections split at the wrong boundary.
+  - [ ] Unversioned persisted format: a store without a format marker or version is read by a build with a different layout (journal tag ordinals, aux blob layout, snapshot format).
+  - [ ] Scan stops at the first bad record and treats the remainder as absent or as end of data rather than as corruption (body files, SPV headers, index scans, history levels).
+  - [ ] Integer width truncation in persisted or derived fields (file positions, heights in salts, slot indices, counts), so two distinct values encode identically.
+  - [ ] Content hash proves record self-integrity but not identity: a well-framed record at a rotted or substituted position is read as the block's body.
+  - [ ] Encoding drops a discriminating field (operation kind, section tag) and relies on position or context, so two distinct transitions encode identically or decode as each other.
+  - [ ] Asymmetric codec: the encoder (or a second codec in another language) accepts values, counts or sizes the decoder rejects, or the two disagree on ceilings, so a record one component writes another cannot read back.
+- [ ] Integer and boundary errors in state-bearing arithmetic.
+  - [ ] Height arithmetic underflow or overflow (tip minus lag, height minus ring size, fork height minus one, unsigned heights compared with signed floors).
+  - [ ] Off-by-one at boundaries: AGG_LAG ramp, ring size 2^d, HIST_MAX_HEIGHT and history capacity, snapshot depth, serve-walk limit, finality floor, capacity of state and IMTs.
+  - [ ] Capacity exhaustion handled differently across implementations (state slots, IMT entries, history leaves), so one rejects and another wraps, aborts or overwrites.
+  - [ ] Counter or epoch wrap (generation counters, store epochs, sequence ids) makes a stale cached value look current.
+  - [ ] Two rules keyed to the same height boundary disagree on applicability or inclusivity (one path charges or applies at h <= AGG_LAG while another sums or skips it), so derived values differ depending on which function a connect, replay or projection path calls.
+- [ ] Test, fault-injection or mock code reachable in a production build alters derived state.
+  - [ ] Test hooks compiled unconditionally into production classes (body overwrite, fail-next-write flags, raw marker writers, fatal-latch reset, chain mutators without floor checks) can be reached through some production path.
+  - [ ] Test-seam macro enabled by a build option used for shipped binaries, enabling seeding, snapshot replacement or exception injection on live state.
+    - [ ] Build-system feature unification or a prebuilt artifact enables a test or fault-injection feature in a shipped binary (dev-dependency self-reference, workspace-wide features, prebuilt library linked without a feature check).
+  - [ ] Environment-variable or regtest-gated hooks (floor setting, crash injection, mock verifier/producer) whose gate is a runtime chain-type check rather than compile-time exclusion.
+  - [ ] Environment variable or operator option selects an external component (prover binary, prover socket, prebuilt library) in any build, and the alternate path skips the version, VK-digest or feature check the default path applies.
+  - [ ] Superseded entry points kept reachable: a retired stateful path (legacy prove opcode, held cross-call aggregate) remains compiled and served, and its outputs are not bound to a block id.
+- [ ] Check binds one copy while another copy is used.
+  - [ ] Verified data re-read before use: an aggregate, body, snapshot blob, payload or journal is verified and then re-read, re-fetched or re-decoded from storage or a cache, and the copy actually used is not the one verified.
+  - [ ] Values checked for agreement with each other but not with the authoritative value: two derived stores or two caches are compared to each other (or to a self-computed root) rather than to the header commitment or the committed tip.
+  - [ ] Identity of the object checked by one key and used by another (height vs hash, header hash vs block-wire hash, attested-ancestor id vs folded block), so the check passes for a different object than the one consumed.
+- [ ] Invalid-input sentinel values enter derived state: a function encodes failure as an ordinary value and a caller sums, stores, keys, anchors or compares it as valid.
+  - [ ] Zero or default work returned for an invalid target is summed into cumulative work, header-batch work or SPV chain work instead of the header being rejected.
+  - [ ] All-zero or default identifier returned for a non-canonical or invalid header is used as a key, history leaf, anchor id or comparison operand, so distinct invalid headers collide or match a record carrying the same sentinel.
+  - [ ] Failed numeric parse read as zero (height, position, count from an external source or persisted record), so a garbage value becomes a valid height or index rather than a fault.
+  - [ ] Sentinel convention differs across implementations (None versus zero versus a negative code), so one implementation rejects where another carries the sentinel forward as a value.
+- [ ] Fail-closed detection absent, opt-in or late in the default configuration.
+  - [ ] Detection gated off by default: an integrity check that would catch a divergence (block-index invariant sweep, deep coin-state check, cross-store consistency check) runs by default only on test networks, only after a repair, only under an opt-in flag or an undocumented environment variable, so a default production node carries the divergence undetected.
+  - [ ] Detection after reliance: a deep check, reloaded-store authentication or root comparison runs asynchronously, after activation, after serving starts or after the checked state is checkpointed or persisted, so the divergent state has already fed tip selection, a later block, a persisted record or a served answer.
+  - [ ] Detection outcome only reported: a check that finds a divergence only logs, raises an alert, sets a status field or marks a component unhealthy while the node continues to connect, select or serve from the divergent state.
+  - [ ] Inherited invariant checks bypassed: an alternate construction or entry path (custom parameter construction, adapter accessors, shim wrappers) skips the vendored code's own assertions and consistency checks, so invariants the vendored code would enforce are never checked for the state actually built.
+  - [ ] Invariant check weakened by exemptions: Specie-specific exemptions grafted onto an invariant sweep (uncovered, reconstruct-failed, coverage-stalled, below-floor) are broad enough to exempt genuinely inconsistent flag or candidate states.
+  - [ ] Detection implemented as an abort partway through a multi-store mutation, and the restart path does not re-run the same check before using the half-written durable state.

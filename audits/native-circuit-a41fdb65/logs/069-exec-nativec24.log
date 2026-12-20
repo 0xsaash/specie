@@ -1,0 +1,37 @@
+I ran one batch: four sub-properties, all audited and ticked, with one new low-severity (Info) issue filed. Nothing was built or run, because this container has no toolchain, so every conclusion comes from reading the code.
+
+**Batch:** the first four unticked items at the shallowest level of `security-properties.md`. One sub-property auditor took them with labels A–D. All four readback labels matched the dispatch. I ticked those four lines (132, 133, 134 and 136) and nothing else.
+
+| Label | Item | Result |
+|---|---|---|
+| A | Network binding in proofs | Holds for testnet and regtest. Each fold step derives the network from the pinned genesis id and ties it to the previous aggregate and to the block proof. The bridge aggregate is tied the same way when the block has bridge operations. The node picks its key by its own ring depth. Mainnet fails only through the existing mainnet-genesis issue, not re-filed. |
+| B | Per-network parameter agreement | Holds for testnet and regtest; no new issue. MAX_TARGET is checked only in the node, but the circuit's nBits exponent range (1–32) covers every network's limit. Mainnet genesis is the existing issue; the stale checked-in keys are the known pending rebake. |
+| C | Domain-tag agreement | Every tag value and position checked agrees between node and circuit, but the C++ side isn't checked against the registry (issue below). |
+| D | Witness-bundle construction completeness | Holds; no issue. One open dependency on two-coinbase-output blocks, listed below. |
+
+Deferred: none. Skipped: none.
+
+**Issue filed:** `issues/plausible/cpp-domain-tags-hand-literal-outside-registry-lint.md` (Info, item C).
+- About ten C++ domain tags are hand-written copies, several of them duplicated.
+- The registry check script, `docs/spec/tools/check_domain_tags.py`, only reads the Rust sources, so drift in a C++ copy would be caught only by the known-answer test vectors.
+- To confirm: change one C++ tag in a scratch copy and run the script; it still passes.
+
+**Other findings outside this batch (not filed):**
+- **Regtest release checks:** regtest skips native release-proof checks when no verifier is installed (`node_context.cpp:477`, `bridge_state.cpp:693`). A regtest build without the fold library would then accept releases the fold rejects. This belongs under "Configuration independence".
+- **Unrecognised network type:** `NetworkFor` maps any unrecognised chain type to mainnet (`init.cpp:200-206`). An earlier network check at `init.cpp:700` makes this unreachable.
+- **Two coinbase outputs:** both coinbase segments are opened at the same slot, and the fold treats the second as an ordinary output insert. Whether the circuit accepts that is a question for the coinbase items. Running the two-coinbase-output test with a bundle the node produced would settle it.
+- **Pending rebake:** the known mismatch in the checked-in keys and profile was recorded once.
+
+**Proposed list additions (in the run log only, not applied, as instructed):**
+- **Sub-properties:** node-side tags generated from or checked against the registry; the bridge witness's starting state anchored to the parent's `bridgeRoot`; placeholder and padding slots empty in both the parent and the running state.
+- **Failure modes:** a registry check that reads only one implementation; the witness emitter reusing a slot that a block producer's chosen insert also uses.
+- **Code locations:**
+  - `node_producer_env.hpp`
+  - `block_transition.cpp` (`AppendBodyOps`, `SerializeEffects`)
+  - the ring and bridge witness getters in `node_context.cpp`
+  - `node/consensus/ring.hpp`
+  - `fold_core.rs:742-838`
+- **Spec statements:** placement rules P2, P3 and P4; the ring rule "For h ≤ 2^d the popped list is empty".
+
+Nothing new for `missing.md`. The full run log is `runs/sub-properties/network-binding-pernetwork-domaintag-witnessbundle-children.md`. As instructed, I stopped after this one batch. The next unticked item at this level is "Circuit limits cover native limits".
+exit 0

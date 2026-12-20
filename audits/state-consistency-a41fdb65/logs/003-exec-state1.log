@@ -1,0 +1,40 @@
+I ran one batch as instructed: one sub-property-auditor on the first four unticked top-level sub-properties. It argued all four to a conclusion, so I ticked those four lines in `security-properties.md` and nothing else. All of it was static reading; nothing was built or run.
+
+**Covered (readback labels matched the dispatch):**
+- **A (Per-block transition exactness):** holds for coin state, bridge, coinbase ring and history. Every root a header commits to is checked against the header before anything is written to disk. State that no root commits to either doesn't affect consensus (the coin-slot allocator) or is bound another way. Cached roots and snapshot counters are reset on every change.
+- **B (Atomicity of a failed or rejected connect):** holds when a failure comes back as a returned status. It does not hold when the failure is a thrown exception (see the issue below).
+- **C (Disconnect exactly inverts connect):** holds. Coin-state revert uses a journal keyed by block hash and is checked against the parent's state root before the checkpoint and tip move. The bridge is restored from a snapshot or rebuilt, then checked against the parent's bridge root. The same exception gap applies to the bridge restore step.
+- **D (Reorganization correctness):** holds for returned failures. The tip moves one committed block at a time, the fork point is correct, and the node refuses disconnects at or below the Bitcoin-anchored finality floor. The same exception gap applies, and here it also skips the post-reorg updates for steps already committed.
+
+**Deferred (all children; none of them is ticked):**
+- "Header MMR and cumulative work" and its child about spec-valid targets: only the C++ side was checked, and it correctly rejects zero, negative and overflowing targets. The Rust fold's target and work decoders were not read. A re-dispatch should cover just C++/Rust parity on compact-target and work decoding.
+- Under "Bridge registry, nullifier set and reserves": the ledger value gate is given only the registry from before the block. The auditor didn't read the vendored C implementation to see whether it recognises registrations made earlier in the same block. A re-dispatch should be scoped to `ledger_abi.cpp` and the vendored `validate_block`, compared against the bridge apply order.
+
+**Skipped:** none.
+
+**Issue filed in `issues/plausible/`:**
+- `exception-escaping-connect-disconnect-swallowed-without-fatal-latch.md` (Low). If something throws partway through a connect, disconnect or reorg, coin state, bridge state, the in-memory block index or the tip pointer can be left partly unwound. Realistically the trigger is running out of memory. The peer message loop catches the exception, logs it at debug level and carries on without halting. For a reorg, the mempool, transaction index, aggregate cursor and producer/frontier updates are then skipped for the steps already committed and never re-run in that session. The divergence is caught at the next connect or on restart. It is rated Low because no peer input that causes these throws was found. To confirm it, inject an allocation failure at one of the throw points the issue lists, then check whether the node keeps serving.
+
+**Out-of-batch observations (not filed):**
+- Each rejected peer block leaves its body on disk, which belongs to the node-liveness audit.
+- The local consistency self-check result is cached until the next reopen; this window is already documented.
+- The bridge undo journals grow without bound in memory.
+
+**Proposed list additions:** these are recorded only in the run log, as the operator asked, and I did not apply them:
+- **Sub-properties:**
+  - Exception safety of the commit path, as a child of B.
+  - Reorg updates must run even when activation exits by exception, as a child of D.
+- **Failure modes:**
+  - A caller loop swallows activation exceptions without halting.
+  - Snapshot decode replaces the live trees before rebuilding derived indexes.
+- **Code locations:** `ProcessMessages` exception handling, `EncodeDiskIndex`, `ComputeRingTransition`, `DeriveCheckedEffects`.
+- **Spec statements:** link the spec statement about restoring the next free tree index to A's child on state no header root commits to.
+
+**Missing from targets:** nothing new.
+
+**What the auditor would have asked:** whether an out-of-memory handler that aborts the process is intended (none is installed), and whether peer input can cause any of these throws besides out-of-memory. If it can, the issue's severity should go up. The known fold verifying-key mismatch (23/59/62) did not come up on this path.
+
+Run log: `runs/sub-properties/per-block-lifecycle-connect-failedconnect-disconnect-reorg.md`.
+
+**Next:** run `/audit-validate state-consistency` on the plausible issue. A later `/audit-execute` run should cover the next unticked top-level items (Durable write ordering and Startup recovery are next in the list) and the two narrow child re-dispatches above.
+exit 0

@@ -1,0 +1,7 @@
+diag matches claimed list: True []
+distinct: True nonzero: True
+rank M_I: 16
+Krylov rank (min poly deg lower bound): 16
+W=3 is a quadratic non-residue (x^8-3 irreducible since p = 1 mod 8): True
+DTH_ROOT == 3^((p-1)/8): True
+TWO_ADIC_EXTENSION_GENERATORS orders: 2^25 2^26 2^27 (expect 25 26 27)

@@ -1,0 +1,61 @@
+I've set up the `aggregate-soundness` audit at `audits/aggregate-soundness/`. It uses the `specie` ecosystem, and I took your Step 1 answers as given.
+
+**One discrepancy you need to fix.** Your notes say the original upstream sources (Plonky3 @ cf7bd91, plonky2 GoldiBear @ 3244adf7, current Plonky3 main and `ADVISORIES.md`) are under `targets/upstream/`. That directory doesn't exist, and I couldn't find a copy anywhere in the container. So I kept the "Not fetched" note in `context/specie/TARGET.md` instead of removing it, and added a line explaining why. I also recorded the gap in `audits/aggregate-soundness/missing.md`. Until those sources are placed under `targets/specie/` (for example `targets/specie/deps/`), the only evidence of how the vendored code differs from its base is the repo's own `PATCHES.md` and `*-MODIFICATIONS.md` files. The advisories are known only from how your notes describe them.
+
+**Scope decisions I made without asking (Step 1.5).** These are the edge questions I would have put to you:
+1. **Block AIR:** the ledger value rules and whether the native and circuit versions agree stay out of scope. What stays in: the AIR's public inputs and boundary constraints, how one block's output state chains into the next block's input, and every proof layer above that.
+2. **Release batches:** who is allowed to release what stays out of scope. Whether the proof checks that release batches go through are sound stays in.
+3. **Crashes and stalls:** a malformed proof that only crashes or stalls a verifier belongs to node-liveness. It's in scope only if it also gets the proof accepted.
+4. **Other verifiers:** history-receipt verification is in scope, along with the four untrusted-proof verifiers you named. So are mock verifiers (`mock_aggregate.hpp`, `mock_release.hpp`) if a production build could select them.
+
+Nothing was built or tested.
+
+## `security-properties.md`
+
+```markdown
+# Security Properties
+
+**Ecosystem**: `specie`
+
+**Property**: Aggregate soundness. A node accepts an aggregate (chain) proof, and the blocks it covers, only if every covered block is a valid state transition under the ledger rules from the previous aggregate's committed state, at its authenticated height, on the chain identified by the pinned genesis, and only if every header field the aggregate exposes (state, ring, execution, bridge and history roots, base fee, height, cumulative work, genesis root and genesis id) equals what was proven. No prover, however it constructs proof bytes, can get a false statement accepted with probability above the documented soundness target, and every verifier that accepts proofs from untrusted parties (node aggregate verification, the release screen, the prover-daemon client, light-serving) does so under pinned keys, pinned parameters and the full set of checks.
+
+**Scope**: This audit covers every mechanism in the target's code and specification that bears on the above invariants, including but not limited to: the inner uni-stark/FRI/PCS verification over KoalaBear in the Specie-patched Plonky3 (`prover/validity/vendor/plonky3`, `vendor/p3-uni-stark`); the wrap circuit that verifies the inner proof in plonky2_goldibear; the cyclic IVC fold and its in-circuit verification of the predecessor proof and cyclic verifier data; Fiat-Shamir transcripts and challengers, native and in-circuit, including what is observed before each challenge is drawn; FRI parameters (blowup, query count, proof-of-work grinding, extension degree, folding arity) and the claimed soundness budget in `docs/spec/verifier-profile.json` and `docs/security/soundness-calc.py`; PLONK permutation and lookup arguments and the number of challenges; Merkle/MMCS verification, row widths and mixed-height openings; verifier-key generation, the generated VK and profile pins compiled into the node, the genesis/network pin table, and what each verifier does when a pin is absent; the public-input layout of the block proof, wrap and fold and its binding to header fields, height, cumulative work and chain identity, and the node's comparison of those public inputs against the header chain; the aggregate, wrap and release-batch wire formats, their deserialization and canonical-encoding checks; every native and C-ABI verifier path that accepts untrusted proofs (`node/src/consensus/fold/`, `prover/fold/specie-fold/src` including `abi.rs`, `screen.rs`, `native.rs`, `server.rs`, the prover-daemon client, `node/src/rpc/light_serve.cpp`, history receipt verification); mock or test verifier implementations that could be selected in a production build; and the vendored forks' divergence from their upstream bases (Telos Plonky3 @ cf7bd91, plonky2 GoldiBear @ 3244adf7) and upstream soundness fixes released after those bases.
+
+**Adversary**: any prover or peer that sends arbitrary aggregate, wrap, release-batch, history-receipt or block-proof bytes, with compute bounded only by the documented soundness target; it may also mine with real proof of work.
+
+**Out of scope**:
+- The ledger value rules themselves and the agreement between their native and in-circuit (AIR) implementations; audited in supply-integrity, whose run logs under `audits/supply-integrity/runs/` are research input and whose issues are known. In scope remains everything that ties the block AIR's statement to the aggregate: its public inputs and boundary constraints, the chaining of one block's output state to the next block's input, and the proof-system layers above it.
+- Bridge-in release authorization (who may release what); audited in bridge-release. The soundness of the proof verification that release batches go through (release screen, release verifier) stays in scope.
+- Node liveness and denial of service; audited in node-liveness. A malformed proof that crashes or stalls a verifier is out of scope unless it also leads to acceptance.
+- The wallet and the Bitcoin anchoring sidecar.
+- Hardness assumptions: Poseidon2 over KoalaBear and over the Goldilocks-style field modelled as random permutations, collision resistance of the hashes, and the FRI proximity-gap conjectures as used upstream. Parameter choices and the soundness the target claims for them are in scope.
+- Issues already filed by the bridge-release, node-liveness and supply-integrity audits are known and are not re-filed.
+- Known and pending (operator): the checked-in fold verifying keys, `docs/spec/verifier-profile.json` and derived fixtures predate the recursion-profile raise in the source (23/59/62); one rebake is pending. Record a mismatch there once, as known.
+- Test, bench, fuzz, and example code is not audited, except test-only code that can reach a production build (mocks, test feature flags, `cfg` gates that aren't strictly test-only, fixtures or parameters production code loads), and except where a negative test is the only evidence that a check exists.
+
+## Sub-properties
+```
+
+## `failure-modes.md`
+
+Your seven examples are all here, at pattern level. I left out the PR and advisory numbers because the lists are meant to carry no source references.
+
+```markdown
+# Failure Modes
+
+- [ ] Fiat-Shamir challenge drawn before the values it must bind (commitments, claimed openings, public inputs, row widths, domain parameters) are observed by the transcript, in the native verifier, the wrap circuit, or the fold circuit.
+- [ ] Native verifier omits shape checks on prover-supplied lists (rounds, openings, commit-phase data, query proofs), so a zip or iterator over mismatched lengths silently skips checks.
+- [ ] Challenge entropy below the claimed soundness target: challenges drawn from the base field or too few repetitions (PLONK permutation/lookup challenges, extension degree, FRI query count, grinding bits) relative to the stated bits of security.
+- [ ] Public inputs not bound end to end: a header field, height, cumulative work, genesis root or id, or ring depth is not tied consistently between the block proof, the wrap, the fold and the node's comparison against the header chain.
+- [ ] Verifier key or parameters selectable by the prover: unpinned or prover-supplied VK, cyclic verifier data not checked against the pin, a missing genesis/network pin, or a verifier check that passes when nothing is pinned.
+- [ ] Vendored proof-system fork diverges from its upstream base without a marker, or misses an upstream soundness fix released after the base (for example mixed-height roll-in randomness, sponge-input length aliasing with row widths).
+- [ ] Aggregate, wrap or release-batch deserialization accepts a malformed proof or more than one encoding of the same proof (non-canonical field elements, trailing bytes, length prefixes, optional fields).
+```
+
+The other files are created as specified:
+- `spec-statements.md`, `code-locations.md` and `dropped.md` hold only their headers (`dropped.md` also has its one-line note).
+- `missing.md` records the missing upstream sources.
+- The `issues/`, `runs/` and `poc/` directories exist.
+
+You can run `/audit-expand aggregate-soundness` next. You can edit any of the list files by hand at any time; that's the main way to steer the audit. Placing the upstream sources first will let the fork-difference items be audited properly.
+exit 0

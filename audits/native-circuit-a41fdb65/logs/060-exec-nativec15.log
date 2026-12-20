@@ -1,0 +1,37 @@
+I ran one batch: the four children of "Coinbase and emission agreement" (`security-properties.md:81-84`). These were the first four unticked items at the shallowest open depth. One sub-property-auditor argued all four, and I ticked lines 81–84 after its run log echoed each label with the matching description. Nothing was compiled or run; every argument is from reading the code.
+
+**Covered (ticked):**
+- **A, Emission schedule agreement:** the argument closes. The node's `emission()` and the circuit's era one-hot give the same value at every height, including the halving boundaries and the zero era (era 26 on). This depends on the fold binding the height canonically and keeping it below 2^24. The height-mod-p problem is already filed as `block-air-sec-fee-era-reduces-height-mod-p-relies-on-fold-canonical-limbs.md`, so it was not filed again.
+- **B, Coinbase total equation agreement:** the argument closes.
+  - The circuit's limb equation is exact integer arithmetic. For every block the node accepts, the honest prover's carry falls in [-546, 1], well inside the allowed [-2048, 2047].
+  - Totals above A_max up to 2·A_max work with two outputs, and anything above that fails on both sides.
+  - The circuit drops the F_FEE minimum on the release fee. That minimum never applies to a release either side accepts.
+  - For per-transaction security-fee equality, the argument leans on the separately audited fee children rather than re-arguing them.
+- **C, Coinbase count and salt agreement:** the argument closes. Both sides allow one or two coinbase outputs, and both derive the salt the same way from height and output index. The node's `CoinbaseBadSalt` check can never fire.
+- **D, Coinbase public-input and presence-bit agreement:** the argument closes for the production classes, with one weakness filed.
+
+**Deferred / skipped:** none.
+
+**Issue filed:** one Info-severity issue: `issues/plausible/block-air-coinbase-presence-bit-has2-booleanity-only-via-segment1-row.md`.
+- The second-coinbase presence bit `has2` has no 0-or-1 constraint of its own. It is forced to 0 or 1 only on segment 1's first row, and the fold multiplies by its raw value.
+- In a one-segment class, a prover could set it with a made-up second commitment and plant a coin in the ring.
+- It is not exploitable today, because every production class has at least 1023 segments.
+
+**Out-of-batch observations (not filed):**
+- The 5-bit `KC` carry column is filled by the trace builder but appears in no constraint.
+- The node's relayed body has no `emission` field, although the spec's body grammar has one. The producer body's field is only checked against the coinbase sum. Both sides still enforce the prescribed total.
+- The known verifying-key and verifier-profile mismatch from the pending 23/59/62 rebake was recorded once.
+
+**Proposed list additions (recorded in the run log only, not applied, per your instructions):**
+- A sub-property that both presence bits (`has2` and `has2mat`) are constrained to 0 or 1 inside the block AIR, whatever the class shape.
+- Two failure modes:
+  - a presence bit that is constrained only on a row some class may not have;
+  - a witness column that is believed to be range-checked but appears in no constraint.
+- `code-locations.md` sub-items for the `block_tx24.rs` coinbase-equation, emission and salt sites.
+
+**Missing from targets:** none, so `missing.md` is unchanged.
+
+**Questions I would have asked:** none for this batch.
+
+The run log is `runs/sub-properties/coinbase-emission-children.md`. When the audit is finished, run `/audit-validate native-circuit`. The new Info issue is unlikely to need `/audit-variant-sweep` unless validation raises its severity.
+exit 0

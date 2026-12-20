@@ -1,0 +1,35 @@
+I ran one batch, the first four unticked items at the shallowest depth of `security-properties.md`, and stopped there as instructed. One sub-property-auditor took all four. It completed the positive argument for each and echoed every label with the matching description, so all four are now ticked:
+
+- **A, released-coin agreement (line 110):** closes. Both sides derive the same salt from the raw nullifier and build the same coin commitment. Both use the wire index as the destination slot and the same execution leaf, which binds the wire gross amount. In-circuit, the inserted coin is tied to the bridge circuit's derivation through the welded `bridgeOpDigest`.
+- **B, batch atomicity and partition (line 111):** closes for the release effects. The node requires batches to cover the release section exactly, contiguously, in wire order, one chain per batch. The bridge circuit enforces the matching one-batch-per-release, active-slot and ordering constraints. One gap remains: the circuit never binds the wire partition or the proof bytes. Earlier runs already recorded this as the body variation the spec allows, so it was not filed again.
+- **C, release verification outcome classification (line 112):** closes. Conditions fixed by the block and its parent map to block rejects. Local faults map to "verifier unavailable", which never condemns a block. The only exception (a full registry classed as a local fault) is already filed and cannot be reached.
+- **D, component public-input weld completeness (line 146):** the soundness half closes. Every public input of every component in every production fold composition is welded, re-exposed, welded under a bound gate, or bound inside its own circuit and not read by the node. The "explicitly waived" half fails because production compositions record no waivers. That gap is already filed as `production-fold-compositions-outside-graph-pi-weld-gate.md`.
+
+**Issues filed:** none. It cross-referenced three existing plausible issues instead:
+- `production-fold-compositions-outside-graph-pi-weld-gate.md`
+- `native-registry-full-registration-classified-local-fault-not-reject.md`
+- `release-vk-size-cap-hand-copies-without-cross-implementation-tie.md`
+
+**Deferred or skipped:** none. There were no unanchored findings and nothing missing from the targets, so `missing.md` is unchanged.
+
+**Outside the batch** (not filed):
+- On regtest, releases connect with no proof check when no verifier is installed. This is by design for a test network.
+- `VerifyReleaseBundle` checks against tip+1 height, but it is RPC/staging policy code and not on the connect path.
+
+**Decisions you would have been asked about:**
+- **Body-variant releases (B):** the aggregate attests a header whose payload commits release-witness bytes it never reads. A block with garbled committed release proofs gets rejected by the node, yet the aggregate can still prove it if its releases also verify under some other valid proof set. Earlier runs raised this and nobody has filed it. Someone needs to decide whether it counts as a native/circuit disagreement.
+- **Verifier panics (C):** panics caught inside the native verifier are classed as block rejects. That is only correct if the native verifier never panics on a proof the in-circuit verifier accepts. That claim is the still-unticked grandchild at line 105.
+- **Pending rebake:** the auditor met the known fold-key and verifier-profile rebake once and did not file it.
+
+**Proposed list additions:** recorded only in the run log, not applied, per the operator's instruction:
+- One sub-property: an inactive release-batch slot carries no releases.
+- Three failure modes: a release assigned to an inactive batch slot; a digest weld whose gate can be zero while releases exist; batch ordering enforced only between adjacent release segments.
+- Three code locations: in `bridge_block24.rs`, `wrap.rs` and `block_transition.cpp`.
+
+Nothing was built or run, since the container has no toolchain; the run log names the test that would confirm each conclusion. 34 items in `security-properties.md` are still unticked, plus the other three lists. Next steps:
+1. Run `/audit-execute native-circuit` again for the next batch.
+2. Run `/audit-validate native-circuit` once that is done.
+3. Run `/audit-find-blindspots` to consider the proposed additions.
+
+Run log: `audits/native-circuit/runs/sub-properties/released-coin-partition-outcome-weld-children.md`
+exit 0

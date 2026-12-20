@@ -1,0 +1,34 @@
+The auditor covered all four items in this batch, and it filed one Info-level issue. None of the four arguments found an attack.
+
+**Batch:** the first four unticked items at the shallowest level that still has any. They are the children of "Recursive (plonky2_goldibear) verification soundness". The auditor's labels and descriptions matched what I sent, so I ticked exactly those four lines in `security-properties.md` (35–38), and no parent or sibling.
+
+**Items audited:**
+- **A (Recursive Fiat-Shamir transcript completeness and order):** holds. The native and in-circuit verifiers absorb the same values in the same order: circuit digest, public-input hash, wires cap, the 23 β/γ pairs, the Z/partial-product cap, the 23 α, the quotient cap, ζ, all openings, then the FRI challenges, proof of work and query indices. Every hash and cap absorbs all 8 elements. One caveat: the circuit digest does not cover the common data. That is safe only because every Specie verifier takes common data from a pinned or freshly built source, never from the prover.
+- **B (PLONK permutation-argument soundness):** holds. There are 23 independent (β, γ) pairs, the running product starts and wraps correctly, and the partial-product chain covers all 64 wires in 7 products. The coset shifts stay distinct up to circuit size 2^24.
+- **C (Gate-constraint combination soundness):** holds for the combination itself and for every gate Specie or the GoldiBear fork added. The auditor decoded the gate sets from the checked-in fold verifying keys and `release-common.bin` (the release verifier's common data). For every added gate in them (Poseidon2-KoalaBear, ApplyMat4, AddMany, both subextension gates, PublicInput), the native and in-circuit evaluations agree. Gates inherited unchanged from upstream were only checked by structure and two spot reads. One gap was filed (below).
+- **D (Lookup-argument soundness or absence):** holds because there are no lookups. No production code creates a lookup table, the pinned keys decode to zero tables, and the sample cache rejects any common data that has lookups.
+
+**Deferred / skipped:** none.
+
+**Issue filed:** `issues/plausible/apply-mat4-gate-eval-coherence-untested.md` (Info). The production fold uses the ApplyMat4 gate inside the Poseidon2 gate's in-circuit evaluation. ApplyMat4's own test actually builds an `ArithmeticGate`, so ApplyMat4 is never tested directly. Native and in-circuit evaluation agree today by reading, but nothing would catch a later edit that weakens the in-circuit side. The test that would confirm it: run `test_eval_fns` for ApplyMat4 on the KoalaBear config at degree 8, plus a mutation check.
+
+**Out-of-batch observations (not filed):**
+- A comment in the Poseidon2-KoalaBear gate's test is out of date: it says the harness panics on that config, but the harness now handles it.
+- `Poseidon2KoalaBearGenerator::id()` returns `"PoseidonGenerator"`. This could collide when generators are serialized by id. That would affect proving and the durable cache, not soundness; the auditor did not check further.
+
+**Known (operator), recorded once:** the checked-in verifying keys and `release-common.bin` still decode to the pre-raise values (21 challenges, 54 query rounds). The evidence above does not depend on the raise.
+
+**Proposed list additions:** recorded in the run log only, as instructed; none were applied.
+- Two new security properties: every gate in a baked key has an evaluation-agreement test at the deployed degree in CI, and every verifier takes common data only from a pinned or built source.
+- Two new failure modes: a gate's test builds a different gate than the one it is named for, and a helper gate used inside another gate is tested only indirectly.
+- Several new code locations: the ApplyMat4, AddMany, PublicInput and selector gates, cosets, partial products, and the CI prover gate script.
+- One spec statement: the PLONKY2-MODIFICATIONS #10 rule that a gate whose native and in-circuit evaluations disagree still "compiles, proves and verifies".
+
+**Missing from targets:** pristine plonky2_goldibear @ 3244adf7 and upstream plonky2, which would allow a byte-level diff of the inherited gates. This is already in `missing.md`, so nothing new was added.
+
+**Suggested follow-up:** a line-by-line check at degree 8 of the remaining inherited gates (CosetInterpolation, Exponentiation, ReducingExtension, ArithmeticExtension, MulExtension). The keys for the per-class block wrappers and the bridge stages are not checked in, so their gate sets could not be decoded.
+
+As you instructed, I stopped after this one batch. Next is `/audit-execute aggregate-soundness` for the next batch, then `/audit-validate aggregate-soundness` once the remaining items are done.
+
+The run log is at `audits/aggregate-soundness/runs/sub-properties/recursive-verifier-children-transcript-perm-gates-lookup-A-B-C-D.md`.
+exit 0

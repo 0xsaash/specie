@@ -1,0 +1,39 @@
+I ran one batch: one sub-property auditor on the first four unticked depth-2 items in `security-properties.md`. It audited B, C and D, deferred A, and filed one Low issue. Nothing was built or run; every verdict comes from reading the code.
+
+**Audited and ticked** (the auditor's labels matched what I sent):
+- **B, Reject-rule correspondence (l.71): the argument does not close; issue filed.**
+  - **What holds:** every reject rule assigned to the circuit has its constraint or link in the production fold. The header-level native rules (proof of work, difficulty, median time, version fields) run before a header is indexed.
+  - **What fails:** `VerifyStoreAggImpl` in `node_context.cpp` accepts an aggregate for any block hash the peer names, as long as the header is in the index. It verifies, stores, marks verified and adopts the aggregate even when the node has already rejected that block natively (`BLOCK_FAILED_VALID`) or has no body for it yet. So rules the node checks only on the body, such as payloadRoot, are never checked at the point where the aggregate is accepted, and the aggregate is then served by hash.
+  - **Scope call:** the auditor read "acceptance path" as including P2P aggregate intake and serving. If B means block activation only, B closes, and the issue belongs under the payloadRoot non-binding item (l.78) instead.
+  - **Overlap:** it is separate from the existing `aggregate-serving-selects-by-store-presence-not-verification` issue, which is about bytes that were never verified. Here the bytes do verify. The validator should decide whether to merge the two.
+- **C, Padding inertness and real-prefix binding (l.72): the argument closes.**
+  - Real block segments can only form a prefix. Padded segments carry no operation and leave the state root unchanged.
+  - Padded signature, bridge and release slots contribute nothing.
+  - The real prefix is tied to the header through `executionRoot`, `ringRoot` and `bridgeRoot`.
+- **D, Header identifier derivation in-circuit (l.74): the argument closes.**
+  - All 98 header limbs go into the circuit in wire order, and the limbs are checked to be in canonical form.
+  - The outer BLAKE3 input (348 bytes) matches the spec and both native implementations (Rust and C++).
+  - The verifier compares `id_latest` with the identifier of the node's indexed header, and each predecessor's identifier is tied to the next header's `hashPrevBlock`.
+
+**Deferred, left unticked:**
+- **A, Upstream advisory coverage (l.50).** This is the sixth deferral, for the same reason as before: the upstream bases, advisory exports and changelogs are not in the container, and there is no network. The auditor found nothing that contradicts the six advisory dispositions recorded in `PATCHES.md`, but cannot show that list is complete. Re-dispatching it will keep failing until the operator puts those artifacts under `targets/specie/deps/`; it should then go out alone. Otherwise it is a candidate for `dropped.md`, which is the operator's call.
+
+**Skipped:** none.
+
+**Issue filed:** `issues/plausible/aggregate-acceptance-ignores-native-block-verdict.md` (Low).
+
+**Out-of-batch observations (not filed):**
+- `docs/reject-reasons.md` and `REJECT-REASON-CHANNELS.md` list `WeakConfig` and `UnknownVk`, which exist nowhere in the code. They also label `EnvelopeViolation` as node-only, but it is enforced in-circuit. The CI check only confirms that every live variant is named, so these stale rows pass.
+- The test-only fold builder `build_cyclic_ivc_canonicity_direct` does not tie `ringRoot` into the hashed header. That is harmless while it stays test-only.
+- `c_blake3_pow` is still exported although it is documented as not used in production. The auditor found no production caller.
+
+**Missing from targets:** both entries (the advisory artifacts for A, and a build toolchain to run the confirming tests) are already in `missing.md`, so I added nothing.
+
+**Proposed list additions:** recorded in the run log only, as instructed, not applied:
+- a sub-property "Aggregate acceptance respects the native verdict";
+- two failure modes;
+- several code locations (`VerifyStoreAggImpl`, `NoteAggregateAdopted`, the AGGPROOF handler in `net_processing.cpp`, and others);
+- spec definitions `def:powdigest`, `def:pow`, `def:word` and `rule:bodysize`.
+
+I stopped after this one batch, as instructed. The run log is `runs/sub-properties/depth2-advisory-rejectrule-padding-headerid-A-B-C-D.md`. Next steps are `/audit-validate aggregate-soundness` for the plausible issues, and `/audit-find-blindspots` for the stale reject-table rows.
+exit 0

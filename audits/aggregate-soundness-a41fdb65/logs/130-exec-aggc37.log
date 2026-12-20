@@ -1,0 +1,38 @@
+The auditor covered all four items and found no way to accept a false aggregate in them. It filed one new Info issue. Its labels A–D matched the dispatch, so I ticked exactly those four lines in `security-properties.md` (157, 159, 160, 161) and nothing else. Nothing could be built or run in this container, so every conclusion comes from reading the code.
+
+**Audited:**
+- **A (Verdict input coverage), l.157:** holds. The only cached positive verdict is keyed by the block's index entry. Every verifier input comes from that entry or from the pins. The cache entry is cleared whenever the stored bytes are overwritten or erased. Branch is checked on every read, not cached.
+- **B (Coverage same-branch predicate), l.159:** holds. One gate, `PassesCoverageGate`, serves connect, candidate admission and fork choice. It counts an aggregate only for the block itself, an ancestor or a descendant, and is re-run on every step. The exception is latched blocks, covered under D.
+- **C (Persisted aggregate re-verification), l.160:** mostly holds. The coverage cursor restored at startup is re-verified, and the gate re-verifies stored bytes before counting them. Two exceptions remain:
+  - The fold input is still the raw stored bytes. That is the existing issue `producer-stores-and-folds-on-unverified-aggregates`, cited rather than re-filed.
+  - The coverage latch restored at restart is never re-verified (the new issue under D).
+- **D (No unverified fallback), l.161:** holds apart from the latch:
+  - There is no IBD exemption and no fallback to native validation.
+  - The ramp is exactly the first 6 blocks (`AGG_LAG`).
+  - On value-bearing networks the node refuses to start with proof checking off, dev FRI, a mock verifier or a build with no fold verifier.
+
+**Issue filed:** `issues/plausible/coverage-latch-restored-at-restart-without-reverification.md` (Info).
+- At restart the node marks the whole recovered active chain as covered (the "latch"), and disconnecting a block never clears that mark.
+- So blocks that are disconnected and later reconnected pass the gate without any aggregate being verified under the current key, for example after the pending key rebake.
+- It is Info because only blocks that already passed an earlier run's gate can come back this way.
+- The issue describes a regtest test with a mock verifier that would confirm it.
+
+**Deferred or skipped:** none. **Unanchored findings:** none. **Missing from targets:** none, so `missing.md` is unchanged. The known key/verifier-profile mismatch (23/59/62) is recorded once in the run log as known.
+
+**Out-of-batch findings (none filed):**
+- **Liveness, outside this audit's scope:** if the node already holds a stored aggregate for a block and it fails re-verification, `VerifyStoreAggImpl` returns `AGG_ALREADY_HELD` without erasing it. A valid aggregate from a peer is then dropped, and coverage for that block stalls until the gate's cleanup pass reaches it.
+- **Bears on l.162:** after `InvalidateBlock` or a failed-tip rollback, the active coverage cursor can stay on an abandoned block. The gate is unaffected, but the pull target and `getaggproofstatus` can report coverage from that block.
+- **Bears on l.165:** `SetAggregateVerifier` clears verified flags but not cursors or latches. No production path changes the verifier after startup, so this is not reachable today.
+
+**Proposed list additions (recorded in the run log only, not applied, per your instructions):**
+- `security-properties.md`: a new property that the coverage latch is set only by a live gate pass in the current process under the current key. Also a rewording of l.159 to "on the gated block's branch", which is what the code and the consensus rule actually check.
+- `failure-modes.md`: a per-block coverage memo re-seeded at restart outlives the key that set it; changing the verifier clears verdicts but not the cursors or latches derived from them.
+- `code-locations.md`: `RecoverCoinState` and `chain_persistence_graft.cpp:133`.
+- `spec-statements.md`: PHS R9 and the CSM §1b latch row, as a pair to reconcile.
+
+**Decision needed:** the two node specs conflict. PHS R9 forbids memoizing gate outcomes per block, while CSM §1b requires restoring the latch at restart. You should decide which one governs, since the new issue's severity depends on it.
+
+**Next:** five items remain unticked at this level (l.162–166), then 17 below it. Run `/audit-execute aggregate-soundness` again for the next batch, and `/audit-validate aggregate-soundness` when you want the plausible issues triaged.
+
+Run log: `audits/aggregate-soundness/runs/sub-properties/depth4-verdictcov-samebranch-persisted-nofallback-A-B-C-D.md`
+exit 0

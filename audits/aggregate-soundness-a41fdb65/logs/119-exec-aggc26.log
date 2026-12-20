@@ -1,0 +1,37 @@
+The auditor argued three of the four items and found they hold, so I ticked them. The fourth (upstream advisory coverage) was deferred again. No issues were filed. Everything was settled by reading the code; nothing was compiled or run, because the container has no toolchain.
+
+**Batch** (the first four unticked items at the shallowest open depth, as you specified), run log at `runs/sub-properties/depth2-advisory-bridgedigest-bridgebound-bridgeseq-A-B-C-D.md`:
+
+- **A, Upstream advisory coverage (deferred, left unticked).** The claim covers every published advisory, and that list isn't in the container. The auditor didn't fill it in from memory. The only in-tree record is six advisory decisions in `prover/validity/vendor/PATCHES.md:48-57`; `prover/fold/vendor/PATCHES.md` records none. To close it, a rerun needs three things placed under `targets/upstream/` or `targets/specie/deps/`, with A dispatched on its own:
+  - GHSA and RustSec advisory exports for Plonky3, the Telos plonky3 fork, plonky2 and the Telos plonky2_goldibear fork;
+  - the unmodified fork bases (`plonky3-telos-cf7bd91`, `plonky2_goldibear-3244adf7`);
+  - upstream history after those bases.
+- **B, Bridge-op digest and bridgeRoot binding (ticked).** The digest is tied to the header, not just kept consistent with values the prover supplies:
+  - The fold forces the starting digest to 0 and the final digest to equal the verified block proof's bridge-op digest (`gadgets.rs:194-201`, `canonicity.rs:819-832`).
+  - The header's bridgeRoot is constrained to the bridgeRoot formula over the output roots and that digest (`canonicity.rs:1137-1141`).
+  - That formula is the same in the circuit, native Rust (`hash.rs:64-75`) and C++ (`registry_tree.hpp:240-245`).
+- **C, Per-block bridge operation bound consistency (ticked).** The limits of 32 bridge proofs and 4 release batches come from one source and are generated into the conformance JSON and the C++ header. The circuit, native Connect, the body codec, the producer, both bundle codecs and the release screen all apply them as inclusive bounds, with no off-by-one. Each bridge transaction maps to exactly one in-circuit segment, so no block the circuit accepts can exceed the native limit.
+- **D, Intra-block bridge sequencing consistency (ticked).** The native rule applies registers and locks in transaction order, then releases in body order. The circuit is held to the same order by the digest binding and by the block AIR's segment-position rules (`block_tx24.rs:3410-3413, 4080-4087`). Seven same-block cases come out identically on both sides.
+
+**Out-of-batch observations** (recorded in the run log, not filed):
+- Native `ApplyBlock` silently ignores releases at heights up to AGG_LAG instead of rejecting them. An earlier screen in Connect and the block AIR reject them anyway.
+- Native code aborts on a u64 balance overflow where the circuit rejects; this can't be reached given the supply bounds.
+- The template/SubmitBlock path calls `ApplyBlock` without a release verifier. That belongs to the bridge-release audit.
+- The circuit enforces the 32-op limit only through the fixed shape of the bridge-block circuit. The existing negative test exercises the producer's check, not the circuit.
+
+**Proposed list additions** (left in the run log; not applied, per your note):
+- Sub-properties: the canonical bridge-op order in the block AIR, and the 32-op limit being enforced in-circuit only by the bridge-block shape.
+- Failure modes: releases interleaved with locks or registers, and a digest leaf that omits a field the state transition uses.
+- Code locations: `block_tx24.rs` lines 3393-3413 and 4056-4088, `block_prescreen.hpp`, `bridge_release.hpp`, `bridge_op_ceiling.hpp`.
+- Spec statements: the bridge-position rule (spec lines 1426-1435) and two rows of the constants table (lines 2376-2377).
+
+**`missing.md`:** I added one entry: the `nightly-2026-10-08` toolchain, needed to run four negative tests that don't exist today:
+- a 33-op block that must fail to fold;
+- a lock before its register in the same block;
+- a lock placed after a release;
+- two releases with the same nullifier.
+
+The advisory artifacts were already listed there.
+
+As instructed, I stopped after this one batch. 21 plausible issues from earlier runs are still waiting. Next, run `/audit-validate aggregate-soundness`, or rerun `/audit-execute aggregate-soundness` for the next batch. That batch starts again with A unless the advisory material is supplied or A is moved to `dropped.md`.
+exit 0

@@ -1,0 +1,1378 @@
+# Code Locations
+
+## node
+
+### `node/consensus/` — consensus library
+
+- [ ] `node/consensus/state_engine.hpp`
+  - [ ] `StorageError` / `LdbIoError` / `LdbCorruptError` / `EnginePoisoned` lines 36-53 — the storage-fault class hierarchy of the `StorageError` contract: IO (transient, halt-and-retry), corruption (durable, reindex) and the poisoned/never-opened state with a `Cause` naming the original class.
+  - [ ] `deserialize()` lines 145-170 — decodes an on-disk node record and throws `LdbCorruptError` on empty/wrong-length records, height above `MAX_DEPTH`, leaf with non-zero height, internal at height 0, non-canonical hash, or child height not below the parent's.
+  - [ ] `MapBackendT` lines 174-216 — in-memory (non-durable) backend: `bcommit` applies staged puts/deletes and root/root-hash in place; `bopen` returns the last in-RAM meta; used by RAM/scratch engines.
+  - [ ] `LdbBackend::check_poison()` / `poison()` / `fault()` / `corrupt()` lines 231-260 — engine starts poisoned (`NotOpened`); any leveldb non-OK status or corrupt record poisons the handle with the cause class and throws, so every later entry point fails.
+  - [ ] `LdbBackend::begin_reopen()` lines 261-270 — clears poisoning on reopen only if a DB handle exists and no write fault occurred; a write fault makes the handle permanently unrecoverable (restart required).
+  - [ ] `LdbBackend::set_aux()` / `get_aux()` lines 272-280 — stages the auxiliary blob (allocator/maps state) to be written atomically with the next node-batch commit; `aux_loaded` is updated in RAM immediately, before commit.
+  - [ ] `LdbBackend::kv_put()` / `kv_del()` / `kv_get()` lines 282-306 — side key-value ops staged in an overlay and op list, read-through to leveldb with checksum verification; flushed only inside `bcommit`.
+  - [ ] `LdbBackend::kv_each_free()` / `kv_each_hole()` lines 311-351 — iterate the persisted free-index (`F`) and hole-range (`O`) sets, rejecting malformed keys/values as corruption and checking iterator status; these read committed DB only, not the staged overlay.
+  - [ ] `LdbBackend::open()` lines 391-417 — opens leveldb with `paranoid_checks`, no compression, optional fault-injection `Env`; a failed open leaves the engine `NotOpened`-poisoned and throws IO or corrupt by status class.
+  - [ ] `LdbBackend::bcommit()` lines 439-481 — writes staged node puts/deletes, `m/meta` (root id + root hash), `a/aux` and all kv ops in one synced `WriteBatch` (the coin-state checkpoint atomicity point); on write failure sets `write_fault` and poisons, treating durability as indeterminate (old-XOR-new).
+  - [ ] `LdbBackend::bopen()` lines 483-514 — discards pending kv/aux ops, reads `m/meta` (absent means no checkpoint) and `a/aux`, validating meta length; returns the committed root id and root hash.
+  - [ ] `LdbBackend::bkeys()` lines 516-532 — enumerates all committed node keys, rejecting malformed keys as corruption (used for reachability/torn-state audits).
+  - [ ] `Lru` lines 537-579 — read cache of committed node records; updated only on commit and cleared on reopen, so a stale cache could serve nodes not matching the backend.
+  - [ ] `Store` lines 581-661 — staging layer over a backend: `get` reads stage, then cache, then backend; `commit()` writes the stage and root hash and only then updates cache and committed root; `reopen()` clears stage/cache and reloads root from the backend; `guard()` enforces poisoning on every call.
+  - [ ] `PersistTree::g()` lines 682-695 — fetches a node and checks it is at or below tree depth and its self-id matches the fetch id, raising corruption (durable) or `SPECIE_ENSURE` (RAM) on dangling references.
+  - [ ] `PersistTree::insert()` / `tree_insert()` lines 730-808 — inserts/overwrites a canonical commitment leaf at its position key, splitting at the first differing bit and rehashing the path, recording the `OpDelta` of touched node ids.
+  - [ ] `PersistTree::remove()` / `tree_remove()` lines 738-876 — deletes a leaf (silently no-op if key absent), collapses the parent into the sibling and rehashes ancestors, recording deletes/puts in the `OpDelta`.
+  - [ ] `PersistTree::root()` / `contains()` / `key_present()` lines 810-898 — computes the depth-extended root of the staged tree and membership checks (by key and by key+value).
+  - [ ] `PersistTree::deep_audit()` / `audit_node()` lines 903-918 — recursively recomputes every internal hash and checks the computed root equals the persisted committed root hash (torn-state / corruption check).
+  - [ ] `PersistTree::commit()` / `get_persisted_root()` lines 919-924 — commits the staged tree with its recomputed root as the persisted root hash.
+  - [ ] `PersistTree::reopen()` lines 926-934 — reloads the committed checkpoint and returns false if there is no meta or the recomputed root differs from the pinned meta root hash.
+  - [ ] `PersistTree::reachable()` lines 936-953 — enumerates nodes reachable from the root, for comparison with all stored keys to detect orphaned/torn nodes.
+- [ ] `node/consensus/state_tree.hpp`
+  - [ ] `is_canonical()` / `pkey()` lines 32-43 — canonicity of commitment limbs and the depth-truncated path key; two commitments with the same depth-prefix map to the same leaf position, so insertion overwrites rather than adds.
+  - [ ] `RadixTree::tree_insert()` lines 120-166 — RAM incremental radix-tree insert (overwrite on equal key, split at first differing bit, rehash path); the reference algorithm the persistent engine mirrors.
+  - [ ] `RadixTree::tree_remove()` lines 168-200 — RAM removal collapsing the parent into the sibling; silently a no-op for absent keys, so a spend of a missing leaf does not change the root.
+  - [ ] `RadixTree::root_full()` / `self_check()` lines 202-225 — independent full-rebuild root from the occupied map used to cross-check the incremental root.
+  - [ ] `StateTree::insert()` / `remove()` / `root()` lines 229-255 — commitment-keyed coin state tree maintaining both `occ` and the radix arena; canonicity enforced only by `assert` and the full-rebuild check only under `STATE_TREE_SELFCHECK`.
+- [ ] `node/consensus/ledger.hpp`
+  - [ ] `validate_block()` lines 481-617 — block-level validation against a parent state tree; tracks in-block `consumed`/`created` slot sets and a `block_registered` set so a chain registered earlier in the same block is visible to a later bridge lock (sequential same-block visibility).
+  - [ ] `validate_block()` lines 545-556 — bridge-position rule: no v1 transaction may follow a v2/v3 bridge transaction, fixing the in-block order in which bridge ops reach state.
+  - [ ] `validate_bridge_lock()` lines 428-454 — a lock's chain must be in the parent registry or registered earlier in the block (`block_registered`), the state-visibility dependency for the registry.
+  - [ ] `validate_placement()` lines 621-675 — checks placement against the parent `LedgerState`: matured coinbases created first, then per-tx spends (slot must hold exactly the commitment and not be consumed/created earlier in the block) and creates (slot must be empty), then releases; matured count must equal the expected ring count.
+  - [ ] `apply_block()` lines 689-710 — reference RAM apply over `StateTree`/`CoinbaseRing`: pops the ring slot for the height, removes all inputs, inserts all outputs, inserts matured coins, then pushes this block's coinbases; note it applies spends before matured creates, an order different from `validate_placement`.
+  - [ ] `emission()` / `sec_fee_bps()` / `release_fee_bps()` lines 36-177 — height-indexed fee/emission schedules; derived state depends on these being evaluated at the block's own height on replay, rebuild and reorg.
+- [ ] `node/consensus/ring.hpp`
+  - [ ] `CoinbaseRing` lines 20-82 — the coinbase maturity ring: slot index is `height % slots`, a slot leaf is `h2(c0,c1)` with absent lanes zero, and the root is recomputed from all slots; the ring state a block's matured section is bound to.
+  - [ ] `CoinbaseRing::push()` / `pop()` lines 47-52 — `pop` moves out and clears the slot for the block's height (matured coinbases) and `push` overwrites it with the block's coinbases; there is no rewind primitive here, so disconnect must restore the popped entries from elsewhere.
+  - [ ] `CoinbaseRing::require_ring_depth()` lines 26-32 — aborts on a ring depth outside [1, 32], the per-network chain parameter that fixes slot arithmetic.
+  - [ ] `q_genesis()` / `q_genesis_at()` lines 85-91 — the empty-ring root used as the genesis ring commitment, per network depth.
+- [ ] `node/consensus/indexed_tree.hpp`
+  - [ ] `IndexedTree` lines 22-45 — index-keyed ledger sparse Merkle tree (depth 30) over `RadixTree<uint64_t>`: `insert_at` sets a slot (canonicity and index bound only by `assert`), `remove_at` clears it, `get` returns the slot or zero; the placement-based coin state tree of the ledger.
+- [ ] `node/consensus/indexed_merkle.hpp`
+  - [ ] `imt::word_lt()` / `is_inf()` lines 63-72 — key ordering (most-significant limb first) and zero-as-infinity convention shared by the nullifier and registry IMTs.
+  - [ ] `imt::root()` / `subtree_root()` / `path()` / `root_from_path()` lines 75-121 — full-rebuild root, sibling paths and path folding for the sorted indexed Merkle trees; used to recompute nullifier/registry roots from occupied leaves.
+- [ ] `node/consensus/indexed_ledger.hpp`
+  - [ ] `LedgerReject` lines 24-33 — stable reject ordinals for ledger/placement operations, mirrored by the node's result mapping.
+  - [ ] `AllocPrim` / `AllocJournal` lines 36-42 — the reversible allocator-mutation primitives (SetH, Free/Hole/Pending insert/erase) recorded per block for exact revert.
+  - [ ] `alloc_journal_encode()` / `alloc_prim_valid()` / `alloc_journal_decode()` lines 45-108 — persisted allocator-journal format (u32 count + 17-byte records); decode fails closed on length mismatch, unknown kind or out-of-range values.
+  - [ ] `LedgerAllocator::allocate()` lines 124-152 — deterministic slot choice (lowest of free-set vs lowest hole, else high-water mark) with journal emission; the producer policy whose state must match across nodes for template parity.
+  - [ ] `LedgerAllocator::free_at()` / `defer_free()` / `commit_frees()` lines 153-225 — spent slots are queued in `pending` and moved to `free` only at the block boundary, with hard errors on double-free.
+  - [ ] `LedgerAllocator::place_at()` lines 168-199 — records an explicit placement: extends `h` (recording a hole for skipped slots), or consumes a free slot, or splits the containing hole; `SPECIE_ENSURE` on pending or occupied slots.
+  - [ ] `LedgerAllocator::rebuild_from()` lines 201-217 — re-derives `h` and the hole set from the live index set and clears `free`/`pending`; free-set history is lost (holes replace it).
+  - [ ] `LedgerAllocator::unfree()` / `undo()` lines 226-277 — reverse replay of an allocator journal restoring `h`, free, holes and pending exactly, with `SPECIE_ENSURE` on any inconsistency (journal corruption or block committed outside the journal).
+  - [ ] `LedgerAllocator::holes_canonical()` / `effective_free()` lines 278-315 — consistency predicate (holes ordered, non-adjacent, below `h`, disjoint from free) and the free+pending view used for cross-engine comparison.
+  - [ ] `LedgerJournal` / `LedgerState` lines 319-365 — in-memory reference ledger (index tree, allocator, commitment→index multimap) with `create` (allocate+insert) and `spend` (smallest index of the value, deferred free).
+  - [ ] `ledger_rollback_uncommitted()` lines 385-404 — undoes a partially applied (uncommitted-frees) block in reverse; restores `h` and free entries from Fresh/Recycled events.
+  - [ ] `ledger_revert()` lines 407-432 — exact revert of a committed block: un-frees spent slots first, then reverses creates/spends checking the high-water invariant.
+  - [ ] `ledger_apply_block()` lines 435-477 — policy-based apply in canonical order (spends, matured coinbases, tx outputs, then commit frees), rolling back on any reject.
+  - [ ] `ledger_revert_placed()` lines 493-504 — reverts a placed block from its `PlacedJournal`, then rebuilds allocator state from the live map instead of replaying an allocator journal (so `free` is cleared, not restored).
+  - [ ] `placed_detail::spend_at()` / `create_at()` lines 506-548 — consensus placement checks and mutations: spend requires the slot to hold exactly the commitment and not be consumed/created in the block; create requires an empty slot not spent earlier in the block.
+  - [ ] `ledger_apply_block_placed()` lines 551-575 — consensus applicator for explicit placement: matured coinbases first, then each tx's inputs and outputs, then commit frees; any reject reverts the partial block.
+  - [ ] `ledger_assign_placement()` lines 577-620 — producer policy that turns a block into placements on copies of the map/allocator without mutating live state (resolves inputs before placing matured coinbases).
+- [ ] `node/consensus/indexed_engine.hpp`
+  - [ ] `idx_w8()` / `PersistIndexedState` constructor lines 21-36 — index→tree-key encoding in limb 0 only, with a depth ≤ 31 guard against aliasing index i and i+2^31.
+  - [ ] `PersistIndexedState::create()` / `spend()` lines 41-67 — reference persistent create/spend mirroring `LedgerState` over a `PersistTree`, with deferred free on spend.
+  - [ ] `PersistIndexedState::serialize_aux()` lines 70-98 — aux blob of high-water mark, free-set bitmap and commitment→index pairs (u32 indices); it carries no hole set or pending set.
+  - [ ] `PersistIndexedState::deserialize_aux()` lines 100-161 — parses and validates the aux blob (exact length, `h` ≤ capacity, free and map indices below `h`), clearing pending; returns false on any inconsistency.
+  - [ ] `PersistIndexedState::commit()` lines 164-168 — promotes deferred frees, stages the aux blob, then commits the tree so aux and tree land in one atomic batch.
+  - [ ] `PersistIndexedState::reopen()` lines 170-176 — reloads root and aux, returning false (reindex required) on missing meta, root/meta mismatch, aux parse failure or cheap-consistency failure.
+  - [ ] `PersistIndexedState::check_consistency()` / `check_consistency_full()` lines 178-215 — cheap check (free below `h`) and deep audit (tree hashes, map pair count equals live count, reachable leaf set equals map) for torn-state detection.
+- [ ] `node/consensus/indexed_engine_inc.hpp`
+  - [ ] `IncIndexedState` lines 26-37 — the production-shaped durable ledger engine over `PersistTree<LdbBackend>` with an in-RAM `LedgerAllocator`; auxiliary state is keyed (`K` map, `F` free, `O` holes, `H` high-water) in the same batch as tree nodes.
+  - [ ] `mapkey()` / `freekey()` / `holekey()` lines 40-60 — on-disk key layout for the commitment→index list, free slots and hole ranges (big-endian so byte order equals numeric order).
+  - [ ] `set_load()` / `set_store()` lines 75-100 — read/write of the sorted live-index list per commitment via the staged kv overlay; a non-multiple-of-8 blob poisons as corrupt.
+  - [ ] `stage_alloc()` / `stage_alloc_inverse()` lines 103-147 — mirror each allocator primitive (and its inverse, in reverse) into staged `F`/`O` kv ops; `SetH` and pending primitives are not mirrored (`H` is written only at commit).
+  - [ ] `alloc_apply()` lines 150-155 — runs one allocator mutation, stages its disk mirror and appends it to the block's allocator journal so RAM, disk and journal stay in lock-step.
+  - [ ] `create()` / `spend()` lines 158-207 — policy-based create (allocate + tree insert + map append) and spend (smallest index, tree remove, deferred free) with optional allocator journal output.
+  - [ ] `set_at()` / `clear_at()` lines 209-224 — low-level slot write/clear keeping the tree leaf and commitment→index list in step.
+  - [ ] `revert()` lines 227-261 — reverts a policy-based block's journal in reverse; exact allocator restoration only when an allocator journal is supplied, otherwise best-effort `h`/free fixes.
+  - [ ] `spend_at_placed()` lines 263-284 — consensus spend at an explicit slot: rejects out-of-range, already-consumed, created-in-block, or slot not holding the commitment (checked via the map list), then clears it and defers its free.
+  - [ ] `create_at_placed()` lines 286-308 — consensus create at an explicit slot: rejects zero/out-of-range, slot spent earlier in the block or already occupied in the tree, then sets the slot and `place_at`s the allocator.
+  - [ ] `apply_block_placed()` lines 311-337 — applies a placed block (matured coinbases, then each tx's inputs then outputs) requiring no leftover pending frees; any reject runs `revert_placed_unchecked` to restore the parent state, then `finish_block` commits frees; an exception mid-apply has no local rollback and relies on engine poisoning.
+  - [ ] `validate_placed_undo()` lines 340-399 — preflight for disconnect: checks allocator well-formedness before and after undo, that every Created slot is live and indexed and every Freed slot is empty, and that re-deriving the allocator journal from the placed journal reproduces the stored one exactly.
+  - [ ] `revert_placed_unchecked()` / `revert_placed()` lines 402-420 — undo of a stored placed block (tree/map in reverse, then inverse allocator staging and `undo`); the checked form `SPECIE_ENSURE`s the preflight (fail-stop).
+  - [ ] `finish_block()` lines 423-428 — moves deferred frees into the durable free-set and journals them at the block boundary.
+  - [ ] `commit()` lines 431-437 — finishes the block, stages `H`, then commits tree nodes, meta and all kv ops in one synced batch (the coin-state checkpoint).
+  - [ ] `reopen()` lines 439-454 — reloads root (failing on root/meta mismatch), `H`, free-set and holes from committed keys, clearing pending; returns the cheap-consistency verdict (false means reindex).
+  - [ ] `check_consistency()` lines 470-480 — cheap torn-state check: `H` present, free below `h`, holes canonical.
+  - [ ] `check_consistency_full()` lines 483-511 — deep audit: live count from allocator equals `K` entries and reachable leaves, no live leaf in a free/hole/pending slot, each leaf indexed in the map, and node hashes match the persisted root.
+  - [ ] `lookup()` lines 514-518 — smallest live index for a commitment (used by producers/projections).
+- [ ] `node/consensus/registry_tree.hpp`
+  - [ ] `RegistryTree` lines 19-47 — the bridge registry sorted IMT (depth 30): leaves keyed by chain_id with anchor_state, mono, balance and next-pointer, high-water `H`, and an in-RAM LIFO undo `journal`; sentinel leaf at index 0.
+  - [ ] `RegistryTree::leaf_hash()` / `aux_word()` / `mutable_word()` lines 56-73 — leaf commitment binds chain_id, anchor_state, mono and balance (packed in 16-bit limbs) and the next-pointer; the per-chain reserve balance is part of the committed registry root.
+  - [ ] `RegistryTree::root()` / `occupied()` lines 82-92 — full-rebuild registry root from all leaves (no incremental cache to go stale).
+  - [ ] `RegistryTree::low_leaf()` / `index_of()` / `contains()` / `balance()` lines 94-113 — linear-scan lookups that determine registration visibility and current reserve balance for later ops in a block.
+  - [ ] `RegistryTree::register_chain()` lines 118-150 — splices a new chain leaf after its low leaf, bumps `H`, and journals the low leaf's previous next-pointer for undo; duplicates/zero/full return `UINT64_MAX` without mutation.
+  - [ ] `RegistryTree::push_update()` / `credit()` / `debit()` lines 153-188 — journal the leaf pre-image then add/subtract the reserve balance (debit rejects underflow before journalling; credit overflow is a `SPECIE_ENSURE` abort).
+  - [ ] `RegistryTree::advance()` lines 189-205 — anchor-state/mono update compiled only under `SPECIE_TEST_SEAMS` (test builds); production consensus never advances the anchor.
+  - [ ] `RegistryTree::checkpoint()` / `revert_last()` / `revert_to()` lines 207-233 — LIFO undo of registrations (restore low leaf pointer, reset `H`) and updates (restore anchor/mono/balance) back to a checkpoint; the whole-block bridge mark/revert primitive.
+  - [ ] `bridge_root()` lines 237-245 — header bridge commitment `h2(h2(h2(registry_root, nullifier_root), DOM), bridge_op_digest)` compared at connect.
+- [ ] `node/consensus/nullifier_tree.hpp`
+  - [ ] `NullifierTree` lines 266-289 — bridge-in nullifier sorted IMT (depth 30) with sentinel leaf, high-water `H` and in-RAM insertion journal.
+  - [ ] `NullifierTree::nf_key()` / `leaf_hash()` / `root()` lines 297-309 — chain-bound nullifier key derivation and full-rebuild root.
+  - [ ] `NullifierTree::low_leaf()` / `contains_key()` lines 311-325 — non-membership and duplicate detection over the current (running) leaf set.
+  - [ ] `NullifierTree::insert()` lines 327-345 — splices a new nullifier leaf after its low leaf and journals the splice; duplicate or full returns `UINT64_MAX` without mutation.
+  - [ ] `NullifierTree::checkpoint()` / `revert_last()` / `revert_to()` lines 348-367 — exact LIFO undo of insertions (erase new leaf, restore low leaf next-pointer, reset `H`) to a checkpoint for reorg/failed-connect rollback.
+- [ ] `node/consensus/mmr.hpp`
+  - [ ] `work_from_target()` lines 104-121 — per-block work `floor(2^256/(target+1))` (zero for target 0) used to derive cumulative work for the header MMR.
+  - [ ] `add_work()` lines 123-129 — accumulates cumulative work as a big-endian 256-bit sum that silently wraps at 2^256.
+  - [ ] `u256d::divq()` / `sub()` / `ge()` lines 65-101 — 256-bit long division and comparison used by the work computation; correctness here determines cumulative-work equality across recomputations.
+  - [ ] cross-language note on `work_from_target()` / `add_work()` lines 103-129 — the C++ twins of Rust `mmr::work_from_target`/`add_work` (both compute `(~T/(T+1))+1` and wrap at 2^256), but nothing in `node/src` calls them; the only nearby code is the unused static `TargetBeFromBits()` in `node_context.cpp`, so the node's work that must agree with the fold's `work24` PI is `GetBitsProof()` in `chain.cpp`, not this header.
+- [ ] `node/consensus/history_w24.hpp`
+  - [ ] `hist_id_groups()` / `hist_leaf()` / `hist_node()` / `hist_bag_step()` lines 154-188 — domain-separated Poseidon2 leaf, node and bagging hashes of the history MMR over block ids.
+  - [ ] `HistFrontier` lines 190-197 — the history frontier: one peak per set bit of `count`, capped at `HIST_MAX_COUNT`; it has no truncate operation, so rewinding requires a rebuild from the archive or a saved copy.
+  - [ ] `HistFrontier::append()` lines 199-221 — appends one leaf by carry-merging peaks and increments `count`; returns false at capacity.
+  - [ ] `HistFrontier::root()` lines 222-234 — bags occupied peaks high-to-low into an accumulator seeded with `DOM_HIST_BAG` and the count, so the root binds the leaf count.
+  - [ ] `HistFrontier::covering_peak()` / `verify_leaf_at()` lines 236-273 — locates the peak covering position `h` and verifies a leaf's authentication path within it (light-client history membership).
+  - [ ] `DOM_HIST_LEAF` / `DOM_HIST_NODE` / `DOM_HIST_BAG` / `HIST_PEAKS` / `HIST_MAX_COUNT` / `HIST_MAX_HEIGHT` lines 15-20 — node-side history domain tags and capacity (24 peaks, count ≤ 2^24−1); must equal the Rust `history_w24.rs` constants and the in-circuit `c_hist_*` gadgets (which reuse the Rust tags and enforce height < 2^24 via `c_hist_height_gate_bits`), so a mismatch splits the history root the node serves from the one the aggregate commits to.
+  - [ ] `HistFrontier::append()` capacity handling (cross-language) lines 68-80 — the C++ append returns false when `count > HIST_MAX_HEIGHT`, matching Rust `Frontier::append` (`HistError::OutOfRange`, its later carry-out `debug_assert!` being redundant), while the circuit instead gates the new height below 2^24 (`c_hist_height_gate_bits`) and asserts a zero final carry in `c_hist_append`; the three must reject the same frontier states.
+- [ ] `node/consensus/exec_root.hpp`
+  - [ ] `op_word()` / `op_leaf()` lines 48-66 — per-op execution-stream leaf binding op type, tx index, slot index (zeroed for lock/register) and release gross; the canonical op order folded here is the placement order the header's executionRoot commits to.
+  - [ ] `execution_digest()` lines 79-88 — consensus executionRoot fold over ops in canonical order, skipping op-4 releases at `height <= AGG_LAG` (height-dependent rule applied by the block's own height).
+  - [ ] `execution_digest_postramp()` lines 70-75 — height-free variant for tests/post-ramp; must never be used at block connect.
+- [ ] `node/consensus/payload.hpp`
+  - [ ] `payload_root()` lines 111-132 — RFC-6962 Merkle hash over body leaves (coinbase, txs, releases), the header/body binding used before a body may feed state or be condemned.
+  - [ ] `release_leaf()` / `batch_witness_digest()` / `release_witness_digest()` lines 135-206 — release payload-leaf serialization and witness digests that bind release data to the payload root.
+- [ ] `node/consensus/bridge_release.hpp`
+  - [ ] `apply_releases()` lines 241-292 — applies a block's releases against the running registry/nullifier: defensive no-op at `height <= AGG_LAG`, aggregate per-chain balance check, then per-release nullifier insert and debit; any error reverts both trees to their entry checkpoints (atomic per call).
+  - [ ] `apply_releases()` lines 245-246 — ramp guard returns Ok with no mutation at ramp heights, so state depends on the block height applied during replay/rebuild.
+- [ ] `node/consensus/signing_domain.hpp`
+  - [ ] `fork_schedule_is_well_formed()` / schedules lines 317-350 — compile-time per-network fork schedules (all `{0,0}` today) with static well-formedness checks.
+  - [ ] `fork_id_at()` / `fork_id_at_in()` / `domain_limbs()` lines 353-397 — the fork id in force at a height (last entry at or below it); signatures must be checked at the block's inclusion height, not the tip, so historical validation, rebuild and reorg reach the same verdict.
+- [ ] `node/consensus/poseidon2_w24.hpp`
+  - [ ] `NDEBUG` guard / `SPECIE_ENSURE` lines 17-31 — refuses to compile consensus headers under `NDEBUG` (assertions are load-bearing for integrity/IO checks) and defines the always-on abort used by every journal, allocator and revert invariant check.
+
+### `node/src/ledger/`
+
+- [ ] `node/src/ledger/i_coin_state.hpp`
+  - [ ] `CoinStateStatus` lines 21-29 — result classes OK / MALFORMED / IO_ERROR / CORRUPT / REJECTED; REJECTED is a consensus verdict that must leave state consistent, the others are local faults that must never become block-invalid verdicts.
+  - [ ] `PlacedBlock` lines 43-49 — a block's matured coinbases and per-tx inputs/outputs with recorded slots in authoritative apply order (allocator holes depend on create order).
+  - [ ] `ICoinState::ApplyPlaced()` / `RevertPlaced()` / `ApplyPlacedRecordForward()` lines 57-74 — the apply/exact-revert/recovery-roll-forward contract; revert must fail with no mutation; base defaults return MALFORMED.
+  - [ ] `ICoinState::Checkpoint()` / `PersistedRoot()` / `Root()` / `Reopen()` lines 77-119 — durability contract: checkpoint makes RAM state crash-durable, persisted root is what restart recovers to, `Reopen` resets in place to the last checkpoint.
+  - [ ] `ICoinState::Consistency` / `CheckConsistency()` / `FailedOpen()` lines 122-141 — torn-state verdict enum and checks (cheap or deep) whose failure requires reindex; base default returns Ok.
+  - [ ] `ICoinState::Contains()` / `LiveSlots()` / `Prove()` / `ProveIndex()` / `PeekCreates()` lines 83-113 — read-side queries over current (possibly uncheckpointed) state used by mempool, templates and light-client membership proofs.
+  - [ ] `ICoinState::TestAllocatorSnapshot()` lines 144-153 — test hook exposing allocator state (h, free, holes, pending) that the root does not commit to.
+- [ ] `node/src/ledger/coin_state.hpp`
+  - [ ] `CoinState` lines 188-236 — the sole durable `ICoinState` implementation (PIMPL over the leveldb engine, or in-memory), one instance per state copy.
+  - [ ] `CoinState::TestFailNextApplyWithBadAlloc()` lines 227-230 — `SPECIE_TEST_SEAMS`-only seam injecting `std::bad_alloc` in the next `ApplyPlaced` (allocation-failure path).
+- [ ] `node/src/ledger/coin_state.cpp`
+  - [ ] `static_assert`s on `AllocPrim::Kind` lines 40-46 — pin the persisted allocator-journal tag ordinals so revert records written by one build decode identically in another.
+  - [ ] `PlacedJournalEq()` / `AllocJournalEq()` lines 64-81 — exact equality of placed and allocator journals used to verify a recovery roll-forward reproduces the stored record.
+  - [ ] `MapConsistency()` lines 128-151 — maps engine torn-state verdicts to `ICoinState::Consistency`, defaulting an unmapped value to `BadNodeHash` (fail closed).
+  - [ ] `IncImpl::prove()` lines 163-219 — builds a membership proof from the current staged tree for the commitment's smallest live index, refusing (marking `corrupt`) when the map index's leaf holds a different commitment.
+  - [ ] `IncImpl::prove_index()` lines 221-258 — authentication path for an arbitrary index (occupied or empty) over the current staged tree.
+  - [ ] `IncImpl::peek_creates()` lines 260-274 — simulates the next n allocations on a copy of the allocator without mutating live state (template/producer use).
+  - [ ] `IncImpl::apply_placed()` / `revert_placed()` / `validate_placed_undo()` lines 287-298 — delegate to `IncIndexedState` placed apply, checked revert and undo preflight; `uses_alloc_journal` is true.
+  - [ ] `IncImpl::forward_placed()` lines 299-314 — recovery roll-forward replaying a stored placed journal event-by-event (creates and spends interleaved in recorded order) and finishing the block, producing fresh journals for comparison.
+  - [ ] `IncImpl::poison_io()` lines 315-317 — poisons the durable backend with an IO cause after a non-storage exception.
+  - [ ] `MemImpl` lines 320-413 — in-memory engine for scratch/non-durable instances: revert uses `ledger_revert_placed` (allocator rebuilt from the map, not exactly restored), `validate_placed_undo` always true, `check()` always Ok, and `reopen()` only clears poison without restoring any checkpoint.
+  - [ ] `CoinState::Impl` lines 416-427 — per-instance state: engine, durability flag, cached `persisted_root`, `recovery_failed` flag, directory and env for reopen.
+  - [ ] `StorageFaultStatus()` lines 430-432 — maps `LdbCorruptError` to CORRUPT and every other `StorageError` (IO, poisoned) to IO_ERROR.
+  - [ ] `CoinState::OpenDurableInto()` lines 436-476 — opens and reopens the durable engine; an exception or a no-meta reopen on a non-genesis-root tree sets `recovery_failed` (fail closed), while no-meta on an empty tree is treated as fresh and deferred to the startup consistency check.
+  - [ ] `CoinState::ApplyPlaced()` lines 494-531 — converts a `PlacedBlock`, applies it, and on success returns the new root plus a combined placed/allocator revert record; REJECTED for consensus rejects, storage faults mapped by class, other exceptions (e.g. `bad_alloc`) poison the engine and return IO_ERROR.
+  - [ ] `CoinState::ApplyPlaced()` lines 509-514 — `SPECIE_TEST_SEAMS` injection of `std::bad_alloc` before apply.
+  - [ ] `CoinState::RevertPlaced()` lines 533-566 — splits and decodes the revert record (MALFORMED on parse failure), runs the undo preflight for durable engines (MALFORMED if inapplicable, CORRUPT on a non-storage exception without poisoning), then reverts; unexpected exceptions poison.
+  - [ ] `CoinState::ApplyPlacedRecordForward()` lines 568-599 — recovery roll-forward: decodes the record, rejects non-canonical commitments as CORRUPT, replays it, and requires the regenerated placed and allocator journals to equal the stored ones exactly (CORRUPT otherwise).
+  - [ ] `CoinState::Checkpoint()` lines 639-662 — commits the engine with crash-injection points `engine_commit_pre`/`engine_commit_post`; on success updates the cached `persisted_root`; a non-storage exception is reported IO_ERROR without poisoning the engine.
+  - [ ] `CoinState::PersistedRoot()` / `Root()` lines 621-627 — `PersistedRoot` returns the cached root of the last successful checkpoint (set at open and after `Checkpoint`), `Root` the current staged root.
+  - [ ] `CoinState::CheckConsistency()` / `FailedOpen()` lines 664-672 — a failed open/recovery reports `MissingHighWater`; otherwise the engine's cheap or deep check.
+  - [ ] `CoinState::Reopen()` lines 678-688 — durable: destroys and reopens the engine from disk (the reset-to-checkpoint path after a fault); non-durable: only clears poison and re-reads the current RAM root.
+- [ ] `node/src/ledger/ledger_journal.hpp`
+  - [ ] `EncodeLedgerJournal()` / `DecodeLedgerJournal()` lines 31-87 — wire codec for the policy-allocator revert journal (u32 count + 57-byte entries) with strict length and event-tag checks; commitments are read without canonicity checks.
+  - [ ] `CombineJournalRecord()` lines 90-100 — frames a length-prefixed effects section followed by the journal into one record (non-consensus framing).
+  - [ ] `EncodePlacedJournal()` / `DecodePlacedJournal()` lines 106-161 — wire codec of the placed journal (Created/Freed events in apply order) persisted with each block for exact revert and recovery roll-forward; strict length/tag checks.
+  - [ ] `CombinePlacedRecord()` / `SplitPlacedRecord()` lines 164-199 — frames/splits the revert record as two u32-length-prefixed sections (placed journal, allocator journal), rejecting short, overrunning or trailing bytes.
+- [ ] `node/src/ledger/word_codec.h`
+  - [ ] `WordFromBytes()` / `WordToBytes()` lines 228-256 — single raw 48-byte↔12-limb Word codec used for roots and commitments across stores, with no canonicality check (callers must validate separately).
+  - [ ] `WordToBytesBE()` lines 261-277 — big-endian-per-limb rendering used by history-proof output, a different encoding from membership proofs.
+- [ ] `node/src/ledger/ledger_abi.h`
+  - [ ] `specie_is_live_fn` / `specie_ledger_check_block_view()` lines 22-65 — C ABI contract that every tx validates against the same parent state (R_prev) via a liveness oracle over the confirmed state plus an opaque registry pointer; the caller must supply the parent-state oracle and registry, not a mutated or other-branch state.
+- [ ] `node/src/ledger/ledger_abi.cpp`
+  - [ ] `static_assert`s lines 145-161 — pin node consensus constants (AGG_LAG, fees, floor, release limits) to the vendored `specie_core` values so both layers apply the same height/ramp rules.
+  - [ ] `ValidateAssembled()` lines 182-226 — seeds a scratch `StateTree` only with commitments the oracle reports live (any oracle error returns -2, not a verdict), then runs `validate_block` against the caller-supplied registry; the scratch tree never writes back to live state.
+  - [ ] `specie_ledger_check_block_view()` lines 238-282 — marshals the block view into `specie_core` types, returning -1 (ABI error) on null arrays, version > 255 or a non-canonical v2 mint selector; negative returns must be treated as local faults, not block-invalid verdicts.
+- [ ] `node/src/ledger/payload_root.cpp`
+  - [ ] `ComputePayloadRoot()` lines 88-127 — header/body binder: payloadRoot over the coinbase section, an always-present matured-slot leaf, each tx's wire serialization and one release leaf per release (sharing its batch witness digest); a body may feed state or be condemned only after this matches the header.
+  - [ ] `ComputePayloadRoot()` lines 105-124 — release leaves are matched to witnesses by running `b_cnt`; releases beyond the witnesses get an empty-witness digest rather than failing, so the binding of a release to its witness depends on this cursor logic.
+  - [ ] `MaturedLeaf()` lines 72-85 — serializes the matured-slot section (count + slots) so the placement of matured coinbases is bound by the payload root.
+
+### `node/src/consensus/`
+
+- [ ] `node/src/consensus/genesis_roots.h`
+  - [ ] `RGenesisStateRootBytes()` lines 25-41 — decodes the pinned empty-tree genesis state root into header field bytes; used by `CoinState::OpenDurableInto` to tell a fresh empty store from a torn one and as the genesis stateRoot.
+- [ ] `node/src/consensus/consensus_constants.h`
+  - [ ] `TREE_DEPTH` / `RING_DEPTH` / `RING_SLOTS` / `COINBASE_MATURITY_BLOCKS` lines 71-74 — generated depth constants for the coin state tree and coinbase ring that every state instance must be constructed with.
+  - [ ] `R_GENESIS_HEX` / `Q_GENESIS_HEX` lines 99-100 — pinned genesis state-tree root and empty-ring root that the bootstrapped genesis state must equal.
+  - [ ] `OFF_*` header offsets lines 85-97 — header field layout (stateRoot, ringRoot, executionRoot, bridgeRoot, baseFee) from which committed roots are read for comparison at connect and recovery.
+  - [ ] `AGG_LAG` / `BRIDGE_MATURITY_HEADERS` / `ANCHOR_WINDOW` lines 111-147 — height-lag constants that gate releases and bridge maturity by height, applied during replay/rebuild/reorg.
+- [ ] `node/src/consensus/base_fee.h`
+  - [ ] `BaseFeeNext()` lines 24-67 — child base fee recomputed from the parent's base fee, payload vbytes and load; the header baseFee binding must be derived from the actual parent entry, and zero targets silently fall back to defaults.
+- [ ] `node/src/consensus/bridge_register_gate.hpp`
+  - [ ] `CheckRegistration()` lines 45-60 — pure registration gate (envelope, then duplicate, then fee); its `already_registered` input must reflect the running registry including earlier same-block registrations for the verdict to match a sequential replay.
+- [ ] `node/src/consensus/block_shape.hpp`
+  - [ ] `TxShape` / `AddTxShape()` / `TallyTxShape()` lines 17-41 — the single tally of inputs, outputs, locks, registers and vsize (u64, unchecked adds) feeding capacity class and the bridge-op ceiling.
+  - [ ] `BlockCapacityClass()` lines 44-55 — delegates to `specie_block_capacity_class` including matured count and releases (0 = no class fits); the class fixes padding for both connect and the fold witness.
+- [ ] `node/src/consensus/bridge_op_ceiling.hpp`
+  - [ ] `CountBridgeOps()` lines 27-33 — releases plus lock/register txs (`BridgeOpsInTx`, lines 22-24).
+  - [ ] `BridgeOpCeiling()` lines 35-38 — returns `MAX_BRIDGE_PROOFS` (32) as "K uniform op slots"; `fold-prover-interface.md` §4 says one op per block.
+  - [ ] `BridgeOpsWithinCeiling()` lines 40-43 — structural check total bridge ops ≤ 32, used by submit and connect.
+  - [ ] `NoTxAfterBridgeOp()` lines 47-59 — `rule:bridgeposition`: bridge txs must be the body's tail; order among bridge txs (register vs lock) is not constrained, though it determines same-block visibility.
+- [ ] `node/src/consensus/bridge_release_gate.hpp`
+  - [ ] `DeriveReleasedCoin()` lines 42-60 — derives the released coin commitment from net, dest and nf, the coin inserted into state for each release.
+  - [ ] `CheckRelease()` lines 63-84 — gross ≤ A_MAX and MAX_RELEASE_AMOUNT and net ≥ floor after `specie_release_fee(height, gross)`; charges the fee at every height while `SumReleaseFees` returns 0 at height ≤ AGG_LAG.
+
+### `node/src/chainstate/` — block commit, transition, commit sinks and outcome types
+
+- [ ] `node/src/chainstate/block_commit.hpp`
+  - [ ] `CommitResult` lines 30-49 — Outcome enum separating block verdicts (STRUCTURE/SIGNATURE/VALUE/EXPIRED/STATE_MISMATCH/BRIDGE_MISMATCH) from local faults (STATE_MISMATCH_POISONED, COINSTATE_ERR, RELEASE_VERIFY_UNAVAILABLE, JOURNAL_MISSING, BODY/DB write/read fail); the header comment says local faults must halt and never mark the block failed, which is the disposition-polarity contract callers must honour (COINSTATE_REJECTED is listed without saying which side it falls on).
+  - [ ] `ClassifyValueGateResult()` declaration lines 87-88 — Contract that the ledger value-gate return maps 0 to pass, positive to VALUE_FAIL (verdict) and negative to COINSTATE_ERR (local fault).
+  - [ ] `BlockCommit` class lines 90-145 — Ties body store, BlockDB and the coin-state engine together; `SetBridge` makes bridge apply/verify mandatory once set, and `MarkFailed`/`MarkFailedAtomic`/`AddFailedMark`/`RemoveFailedMark` are the durable failed-mark entry points.
+- [ ] `node/src/chainstate/block_commit.cpp`
+  - [ ] `LedgerIsLive()` lines 190-200 — Membership oracle for the value gate; maps an exception from `ICoinState::Contains` to ABI oracle-error -2 (local fault) rather than "not live", so a storage fault in the lookup cannot be read as an invalid-spend verdict.
+  - [ ] `ClassifyValueGateResult()` lines 204-210 — Sign-based mapping of the ledger value gate rc: 0 pass, <0 COINSTATE_ERR, >0 VALUE_FAIL.
+  - [ ] `BlockCommit::Connect()` lines 226-235 — Structural precheck, body parse and signature verification (height-dependent signing domain via `VerifyBlockBodySignatures(..., height)`) before any mutation.
+  - [ ] `BlockCommit::Connect()` lines 237-247 `BridgeUnwindGuard` — Takes a bridge `Checkpoint()` mark and an RAII guard that calls `RevertTo(mark)` on every exit (return or exception) unless `committed` is set; this is the whole-block bridge rollback for every non-success path of Connect.
+  - [ ] `BlockCommit::Connect()` lines 253-268 — Exhaustive switch mapping `PrescreenBody` results to verdicts (BridgeOps→STRUCTURE_FAIL, Expired→EXPIRED_FAIL, ReleaseHeight→VALUE_FAIL, RegisterEnvelope→BRIDGE_MISMATCH).
+  - [ ] `BlockCommit::Connect()` lines 270-284 — Runs the ledger value gate against live coin-state membership and the running bridge registry (pre-block registry), mapping the rc with `ClassifyValueGateResult`.
+  - [ ] `BlockCommit::Connect()` lines 286-299 — If no bridge state is installed but the block has bridge ops or a nonzero expected bridge root, returns RELEASE_VERIFY_UNAVAILABLE (local fault) rather than accepting without bridge state.
+  - [ ] `BlockCommit::Connect()` lines 301-335 — Applies bridge ops sequentially via `BridgeState::ApplyBlock` and maps each `ApplyError` to a verdict or local fault (VerifierUnavailable/LocalStateMissing/Internal→RELEASE_VERIFY_UNAVAILABLE; BadReleaseProof→VALUE_FAIL; NotRegistered→VALUE_FAIL or BRIDGE_MISMATCH by whether releases exist; others→BRIDGE_MISMATCH); the fall-through after the switch also maps to the local-fault class.
+  - [ ] `BlockCommit::Connect()` lines 336-345 — Computes the post-block bridge root over the 48-byte bridge-op digest and compares it to the header's expected bridge root before any coin-state mutation.
+  - [ ] `BlockCommit::Connect()` lines 348-381 — Parses the effects batch (op count, 49-byte ops), checks op count against body ops, bounds matured coinbase count by MAXCB, requires `matured_slots` count to match and each matured op tag to be 0x00, then builds transition ops and the `PlacedBlock` in canonical order.
+  - [ ] `BlockCommit::Connect()` lines 384-387 — Writes the body (or uses a prewritten position) before the coin-state apply and index commit, and builds the index entry from the body position (body-before-commit).
+  - [ ] `BlockCommit::Connect()` lines 389-402 — Applies the placed block to the coin state, maps REJECTED→COINSTATE_REJECTED and other non-OK→COINSTATE_ERR, and on root mismatch with the header reverts the placement, returning STATE_MISMATCH_POISONED if the revert fails else STATE_MISMATCH.
+  - [ ] `BlockCommit::Connect()` lines 404-427 — Durable write sequence: journal, pending-connect marker, coin-state `Checkpoint()`, then `CommitConnect` (index entry + tip pointer with height/hash/root); any exception maps to DB_WRITE_FAIL and a failed checkpoint to COINSTATE_ERR, both without reverting the already-applied in-RAM coin state (bridge is reverted by the guard).
+  - [ ] `BlockCommit::Connect()` line 429 — Sets `bridge_guard.committed` only after the tip commit succeeded, so bridge state is kept only for a durably committed block.
+  - [ ] `BlockCommit::Disconnect()` lines 434-484 — Reads the block's journal (missing→JOURNAL_MISSING, exception→DB_READ_FAIL), reverts the coin state from it, compares the resulting root to the parent header's state root, checkpoints, then durably flips the tip to the parent (height-1, parent hash, parent root); bridge state is not touched here.
+  - [ ] `BlockCommit::MarkFailed()` / `MarkFailedAtomic()` / `AddFailedMark()` / `RemoveFailedMark()` lines 486-499 — Thin pass-throughs to BlockDB for writing failed index entries and the durable failed-block set; none catch storage exceptions.
+- [ ] `node/src/chainstate/block_transition.hpp`
+  - [ ] Header contract lines 3-12 — Fixes the canonical op order (matured-coinbase inserts, then per tx input deletes, output inserts and its own bridge op, then trailing releases) shared with the prover's BlockAir; the coin-state apply and executionRoot both derive from this one list.
+  - [ ] `TransitionOp` lines 24-33 — One canonical op (type, commitment, mint/nullifier pair, tx index, slot, amount) from which state effects, executionRoot and the bridge digest are all derived.
+  - [ ] `BuildBlockOps()` declaration lines 35-43 — Contract that releases at height <= AGG_LAG are dropped at this single source (rule:releaseheight), with height mandatory so the gate is applied by the block's own height during replay/rebuild.
+- [ ] `node/src/chainstate/block_transition.cpp`
+  - [ ] `TouchesStateTree()` lines 116-130 — Explicit per-op predicate (delete, output insert, coinbase insert, release insert) with static_asserts that lock and register are registry-only and op-4 release must reach the state tree.
+  - [ ] `AppendBodyOps()` lines 131-176 — Builds tx-ordered input-delete/output-insert ops with recorded slots, interleaves each tx's lock/register op at its own tx_index, and appends releases only when `height > AGG_LAG` after `CheckRelease` passes, failing the whole build on any commitment-derivation or gate failure.
+  - [ ] `BuildBlockOps()` lines 179-191 — Rejects matured-coinbase lists exceeding MAXCB or mismatching `matured_slots` count, then emits matured-coinbase inserts (tx_index 0) at the body-recorded slots ahead of body ops.
+  - [ ] `BuildBridgeOps()` lines 193-196 — Bridge-only op stream with identical numbering and release gate, used to derive the bridge-op digest without ring data.
+  - [ ] `AssignPlacement()` lines 198-242 — Producer-side placement: assigns each input a distinct live slot from the coin-state view and assigns create slots from `PeekCreates` for matured, outputs and post-ramp releases; template correctness depends on the view being the parent state.
+  - [ ] `BuildPlacedBlock()` lines 244-273 — Regroups ops into a `PlacedBlock` (matured coinbase, per-tx inputs/outputs, trailing releases as a synthetic last tx) which is the unit applied and recorded by the coin-state engine; lock/register ops are silently dropped here.
+  - [ ] `SerializeEffects()` / `SerializeEffectIndices()` lines 275-300 — Serialize the state-tree leaf effects (tag 0x01 delete, 0x00 insert) and their slots in op order, the effects batch format Connect re-parses.
+  - [ ] `ComputeExecutionRoot()` lines 302-321 — Folds all ops with the vendored `execution_digest(eops, height)` so the node and prover share one leaf authority; height-dependent.
+  - [ ] `ComputeBridgeOpDigest()` lines 323-359 — Folds lock/release/register leaves into the bridge-op digest that is mixed into the bridge root at connect; zero when the block has none.
+  - [ ] `BridgeOpDigestFromBody()` lines 361-371 — Recomputes the bridge-op digest from a serialized body at a given height (used when the digest must be derived rather than taken from a caller).
+- [ ] `node/src/chainstate/coin_state_commit_sink_graft.hpp`
+  - [ ] `CoinStateCommitSink` class lines 37-55 — The IStateCommitSink that the vendored ConnectTip/DisconnectTip call; owns connect/disconnect, durable failed/reconsider writes, admission root checks and body classification under cs_main.
+  - [ ] `kMaxPendingPayloads` / `SetPendingPayload()` / pending limits lines 57-79 — Bounded (64 entries / 64 MiB / 600 s TTL) RAM cache of staged bodies and effects keyed by block hash; RAM-only state that is lost at restart and must be re-derived from durable bodies.
+  - [ ] `SetPayloadReconstructor()` / `SetPendingVerifier()` / `SetAdmissionVerifier()` lines 81-96 — Hooks (wired by NodeContext) that re-derive effects from durable or pending bodies and verify them against the header; the sink trusts their PayloadOutcome classification.
+  - [ ] `SetBridgeRebuilder()` / `SetBridgeRootVerifier()` lines 105-111 — Hooks used on disconnect to rebuild the bridge from the chain when no snapshot is retained and to verify a restored snapshot against the parent's committed bridgeRoot.
+  - [ ] `OurStateProvenSoundBeforeCondemn()` / `OurBridgeProvenSoundBeforeCondemn()` / `m_state_self_checked` lines 128-132, 159 — Deep-check helpers that must pass before a verdict is turned into a failed mark; `m_state_self_checked` caches a passed coin-state consistency check until the next `RecoverCoinState`.
+- [ ] `node/src/chainstate/coin_state_commit_sink_graft.cpp`
+  - [ ] `GetPayload()` lines 46-94 — Consumes a staged payload only if the pending verifier re-derives effects and returns Ok (never trusts caller-supplied effects), else falls back to the durable-body reconstructor, and combines the two outcomes into `m_payload_outcome`; on failure returns an empty body and zero effects.
+  - [ ] `SetPendingPayload()` / `PruneExpiredPendingPayloads()` / `ErasePendingEntry()` lines 96-152 — Pending payload LRU with TTL/byte/count eviction; an over-budget payload is not staged and connect falls back to the durable body.
+  - [ ] `PersistBridge()` / `PersistBridgeBestEffort()` lines 154-182 — After a committed connect/disconnect, writes `bridge.dat` bound to the new tip; failures/exceptions are only logged, leaving `bridge.dat` stale-behind for startup reconcile.
+  - [ ] `RecoverCoinState()` lines 184-187 — Calls `ICoinState::Reopen()` to reload the coin state from its durable checkpoint after a local fault and clears the self-check cache.
+  - [ ] `OurStateProvenSoundBeforeCondemn()` lines 189-221 — Runs a deep `CheckConsistency(true)` before condemning; any fault or inconsistency returns false (treated as our corruption, no failed mark).
+  - [ ] `OurBridgeProvenSoundBeforeCondemn()` lines 223-255 — Verifies live bridge state matches the parent's bridgeRoot before condemning; returns true (no check) when no bridge, verifier or parent is wired.
+  - [ ] `OnConnect()` lines 257-270 — Maps the payload outcome: LocalIoFault→ENGINE_POISONED, Mismatch/Unavailable→BODY_MISMATCH (not a failed mark), Ok→continue.
+  - [ ] `OnConnect()` lines 272-295 — Precondition that the live coin-state root equals the parent's header stateRoot; mismatch or a throwing `Root()` returns ENGINE_POISONED (engine-tracks-tip check).
+  - [ ] `OnConnect()` lines 305-314 `make_entry` — Sets the in-memory index nFile/nDataPos/BLOCK_HAVE_DATA (before commit outcome is known) and encodes a persisted entry whose validity level is forced to BLOCK_VALID_SCRIPTS while leaving the in-memory nStatus level unchanged.
+  - [ ] `OnConnect()` lines 316-337 — Recomputes the bridge-op digest from the body (BODY_MISMATCH if unparsable), takes a pre-block bridge snapshot keyed by this block's hash, calls `BlockCommit::Connect` (with the prewritten body position when BLOCK_HAVE_DATA is set) and removes the snapshot on any non-OK result.
+  - [ ] `OnConnect()` lines 344-391 — Exhaustive CommitResult→Result mapping: OK persists bridge and COMMITTED; structure/signature/expiry → REJECT_INVALID; bridge/value/state/slot rejections → REJECT_INVALID only after the coin-state and/or bridge deep checks pass, else ENGINE_POISONED; all local faults → ENGINE_POISONED, reopening the coin state for COINSTATE_ERR, STATE_MISMATCH_POISONED and DB_WRITE_FAIL.
+  - [ ] `OnDisconnect()` lines 394-437 — Requires a parent, encodes the pre-disconnect bridge state so any failure can restore the bridge to the still-connected tip.
+  - [ ] `OnDisconnect()` lines 439-466 — Restores the bridge from the block's pre-block snapshot, verifies it against the parent's bridgeRoot when a verifier is wired, else rebuilds the bridge to the parent from the chain; on rebuild failure restores the pre-disconnect state and returns ENGINE_POISONED.
+  - [ ] `OnDisconnect()` lines 468-498 — Runs `BlockCommit::Disconnect`, restoring the pre-disconnect bridge on any failure; exhaustive mapping returns COMMITTED (persisting bridge at the parent) or ENGINE_POISONED, reopening the coin state on COINSTATE_ERR/STATE_MISMATCH.
+  - [ ] `OnInvalidBlock()` lines 500-513 — Persists the failed index entry and failed mark in one synced batch via `MarkFailedAtomic`; a write exception emits a fatal and returns false.
+  - [ ] `OnReconsiderBlock()` lines 515-529 — Persists the cleared index entry then removes the failed mark as two separate writes (not one batch); exceptions emit a fatal.
+  - [ ] `VerifyRootsForAdmission()` lines 531-535 — Delegates to the admission hook and returns MATCH when none is wired.
+  - [ ] `IsLive()` lines 537-552 — Coin-state membership query returning -1 (unavailable) on exception so a read fault is not reported as absence.
+  - [ ] `ClassifyBody()` / `HasConnectableBody()` lines 554-571 — Classifies a block's body as Pending (staged), Durable (BLOCK_HAVE_DATA), CountedBodyless or Absent; connectability feeds candidate-set and fork-choice decisions.
+- [ ] `node/src/chainstate/state_commit_sink.hpp`
+  - [ ] `AdmissionVerdict` line 22 — Admission-time verdict on parent-relative roots (MATCH, TORN, LIE, DEFER); which values lead to condemnation is decided by the caller.
+  - [ ] `IStateCommitSink::Result` lines 30-37 — COMMITTED / REJECT_INVALID / ENGINE_POISONED / BODY_MISMATCH, with BODY_MISMATCH documented as a park-not-condemn outcome.
+  - [ ] `IStateCommitSink` default methods lines 46-70 — Base-class defaults return success for `OnInvalidBlock`/`OnReconsiderBlock` (mark "durable" without writing), MATCH for admission, -1 for IsLive and Durable for body classification; any sink that does not override these silently skips durability and checks.
+- [ ] `node/src/chainstate/chain_signal_sink.hpp`
+  - [ ] `IChainSignalSink` lines 91-104 — Connected/disconnected/tip-updated callbacks fired under cs_main that drive off-root reorg effects (mempool, relay, followers); must only enqueue work.
+- [ ] `node/src/chainstate/payload_outcome.h`
+  - [ ] `PayloadOutcome` lines 124-134 — Typed classification of a payload fetch: Ok, Unavailable, Mismatch (unattributed blame) and LocalIoFault (never the block's fault).
+  - [ ] `CombinePayloadOutcome()` lines 137-146 — Makes LocalIoFault sticky across pending and reconstruct phases, otherwise prefers a successful reconstruct, then Mismatch, then Unavailable.
+- [ ] `node/src/chainstate/body_resolution.h`
+  - [ ] `BodyResolution` / `IsConnectable()` lines 163-186 — Body state classification where CountedBodyless (a local missing body) must defer and never condemn, and only Pending/Durable are connectable.
+- [ ] `node/src/chainstate/block_submit_outcome.h`
+  - [ ] `BlockSubmitOutcome` lines 203-221 — Outcomes of submitting a block, separating INVALID (peer fault) from SYSTEM_ERROR (local fault), AGG_PENDING, TIME_FUTURE, STORED (parked) and LOW_WORK.
+  - [ ] `DispositionOf()` lines 239-263 — Exhaustive no-default mapping of outcomes to punish/relay disposition, falling back to OUR_FAULT (no punish) for unknown values.
+- [ ] `node/src/chainstate/validation.hpp`
+  - [ ] `ValidationState` / `RejectClass` lines 117-169 — Valid/Invalid/Error result with a mandatory peer-treatment class; `Error()` sets STORAGE so local faults are never blamed on the peer.
+  - [ ] `MAX_FUTURE_BLOCK_TIME` line 181 — Two-hour future-time bound used by contextual header checks (rule:futuretime).
+- [ ] `node/src/chainstate/validation.cpp`
+  - [ ] `CheckBlockHeaderFields()` lines 217-237 — Rejects any block version other than BLOCK_FORMAT_VERSION and any rulesVersion other than the single active RULES_VERSION (no height-scheduled version activation).
+  - [ ] `CheckBlockHeader()` lines 239-248 — Context-free check: field checks plus Blake3 PoW against the header's own nBits (correct nBits is checked contextually).
+  - [ ] `CalculateHeadersWork()` lines 256-273 — Header-batch work sum, documented as not wired into production.
+  - [ ] `CheckHeadersPoW()` / `CheckHeadersAreContinuous()` lines 275-301 — Headers-sync pre-filter: per-header PoW and parent-hash continuity.
+- [ ] `node/src/chainstate/coinbase_ring.hpp`
+  - [ ] Header contract lines 3-11 — The maturity ring is a pure function of the last N blocks' coinbase commitments; the node derives it from chain history and keeps no separate durable ring store, so every restart/reorg path must re-derive it from the active chain.
+  - [ ] `CoinbaseMaturityRing` lines 39-87 — Runtime-slot-count ring (power of two asserted) with slot `height mod N`, two-lane arity-binding leaf (`SPECIE_ENSURE` <= RING_SLOT_LANES), push/pop of a slot's commitments and Merkle root over slots; must be byte-identical to the vendored ring at N=128.
+  - [ ] `RingGenesisRoot()` lines 89-92 — Empty-ring root used as the genesis ring value.
+- [ ] `node/src/chainstate/ledger_block_view.hpp`
+  - [ ] `LedgerBlockView` lines 18-27 — owns the POD arrays behind `SpecieBlockView` with copying deleted so view pointers cannot dangle; `ins`/`outs` must outlive the `SpecieTxView` entries pointing into them.
+  - [ ] `BuildLedgerBlockView()` line 30 — the single body→ledger-ABI view mapping (height as `uint64_t`) used by connect.
+- [ ] `node/src/chainstate/ledger_block_view.cpp`
+  - [ ] `BuildLedgerBlockView()` lines 153-193 — Single body-to-ledger field mapping: coinbase outputs get the height-derived `CoinbaseSalt(height, j)`, register txs use the derived chain id, and inputs/outputs carry recorded slots, forming the view the value gate checks.
+- [ ] `node/src/chainstate/block_prescreen.hpp`
+  - [ ] `PrescreenBody()` lines 222-245 — Structural gate run before any mutation: bridge-op ceiling and no ordinary tx after a bridge op, tx expiry (0 or height > expiry), releases at height <= AGG_LAG rejected, registration envelope check; all decided by the block's own height.
+  - [ ] `TotalReleaseFees()` lines 248-255 — Sums release fees (height-dependent) only above AGG_LAG for the coinbase funding check.
+- [ ] `node/src/chainstate/release_batch_relay.h`
+  - [ ] `IReleaseBatchRelay::ShouldSkipReleaseBatch()` line 27 — shell-thread read of live release pool / pending / reject-cache state; locking is the implementation's.
+  - [ ] `IReleaseBatchRelay::ReadReleaseBatch()` line 30 — bool-only return, so "absent" and a read fault both become NOTFOUND.
+  - [ ] `IReleaseBatchRelay::SubmitRelayedReleaseBatch()` line 33 — the shell's entry for mutating release/bridge-pending state; must route through the node's serialized admission path and returns only enqueued/drop.
+
+### `node/src/chainstate/` — bridge, body and aggregate stores, index persistence and recovery
+
+- [ ] `node/src/chainstate/bridge_state.hpp`
+  - [ ] Header contract lines 3-12 — States that bridgeRoot is checked at connect against the parent's bridge state, Mark/RevertTo is the in-block rollback and per-block snapshots serve connect/disconnect.
+  - [ ] `RegWordsFor()` / `HasCompleteRegWords()` lines 64-73 — Registration words (release vk commitment, burn contract) are kept beside the registry but are not committed by the bridge root; completeness is the only structural check on them.
+  - [ ] `SeedRegWordsForTest()` / `SeedRegParamsForTest()` lines 75-96 — `SPECIE_TEST_SEAMS`-gated mutators that write registration words or register chains outside block apply; reachable in any build with BUILD_TESTING=ON.
+  - [ ] `ApplyError` lines 104-122 — Bridge apply outcome enum mixing block verdicts with local conditions (Internal, VerifierUnavailable, LocalStateMissing) that `BlockCommit::Connect` must map to local faults.
+  - [ ] `ApplyBlock()` / `BurnedFeeAt()` declarations lines 124-152 — Sequential bridge-op apply contract (bridge-op ceiling enforced by callers) and the burned-fee function used by registration fee checks, dependent on base_fee and height.
+  - [ ] `ProjectedRootFor()` / `ProjectionScratch()` / `ProjectOnto()` lines 154-165 — Projection API that computes a block's bridge root on a copy; must never write through to live state.
+  - [ ] `Mark` / `Checkpoint()` / `RevertTo()` lines 167-173 — Journal positions for both trees taken together so one block unwinds as a unit.
+  - [ ] `kSnapshotDepth` / `SnapshotFor()` / `RestoreTo()` / `SnapshotBlobFor()` / `LoadSnapshotBlob()` lines 175-196 — Per-block in-RAM snapshot ring (64 deep) keyed by block hash; deeper reorgs must rebuild from the chain.
+  - [ ] `ReplaceSnapshotForTest()` lines 198-201 — Test-seam overwrite of a retained snapshot blob.
+  - [ ] `Binding` / `Persist()` / `LoadBound()` / `Reset()` / `BindingOnDisk()` lines 203-224 — The (height, hash, bridge_root) binding written with `bridge.dat` and read at open; absent binding means rebuild from chain.
+  - [ ] `SnapshotEntry` / generation counters lines 227-263 — Snapshots carry a `state_gen` so `RestoreTo` can skip decode when the live state already equals the snapshot generation; correctness depends on every mutation bumping the generation via the `Invalidate*` helpers.
+  - [ ] `m_registry` / `m_nullifier` / `m_nullifier_keys` / `m_reg_words` lines 287-293 — Live bridge state: two vendored IMTs, a derived nullifier-key hash index, and the uncommitted registration words map.
+- [ ] `node/src/chainstate/bridge_state.cpp`
+  - [ ] `GetW()` lines 84-90 — Snapshot/file word decoder that rejects non-canonical field limbs (>= P).
+  - [ ] `BridgeState::BridgeState(dir)` lines 94-98 — Opening a durable instance immediately runs `LoadBound`; a missing file leaves genesis state with no binding.
+  - [ ] `CachedRegistryRoot()` / `CachedNullifierRoot()` / `EncodedCurrent()` lines 100-127 — Memoized roots and encoded blob, valid only while the generation counter matches; a mutation path that forgets to invalidate would serve stale roots/snapshots.
+  - [ ] `BridgeStateRoot()` / `BridgeRoot()` lines 136-144 — Pure state root (registry/nullifier roots with DOM_BRIDGE_ROOT) bound into `bridge.dat`, and the header bridge root including the bridge-op digest.
+  - [ ] `RegisterChain()` / `CreditReserve()` lines 146-158 — Pass-throughs to the vendored registry that invalidate the root cache on success.
+  - [ ] `IsNullifierSpent()` / `RebuildNullifierKeyIndex()` lines 167-182 — Derived nullifier-key index rebuilt from the nullifier tree leaves; must be resynchronized after every revert or decode.
+  - [ ] `Reset()` lines 184-194 — Returns to empty genesis state and clears registration words, snapshots and binding.
+  - [ ] `RevertTo()` lines 200-216 — Reverts each tree's journal to the mark; for the registry also erases registration words for chains no longer registered (restoring uncommitted data by derivation), and rebuilds the nullifier key index.
+  - [ ] `Encode()` lines 218-258 — Serializes both trees' leaves with IMT next-pointers and the registration-words map (REORG-EFFECT-CELL reg-words) into the snapshot blob.
+  - [ ] `SnapshotFor()` lines 260-273 — Records the current encoded state under a block hash, replacing an existing entry for that hash, and trims to `kSnapshotDepth` from the front unless `cap=false`.
+  - [ ] `RemoveSnapshot()` / `HasSnapshot()` / `SnapshotBlobFor()` lines 275-295 — Lookup/removal of retained snapshots by block hash only (no height binding in the entry).
+  - [ ] `RestoreTo()` lines 314-332 — Restores the newest snapshot for the hash (decoding unless the generation already matches) and pops all newer snapshot entries; returns false if none retained or decode fails.
+  - [ ] `Persist()` lines 334-386 — Writes `bridge.dat.tmp` with magic/version, height, block hash and BridgeStateRoot followed by the blob, `FileCommit`s it, renames over `bridge.dat` and `DirectoryCommit`s; crash-injection points `bridge_persist_pre_rename`/`post_rename`; any exception returns false.
+  - [ ] `LoadBound()` lines 388-438 — Parses `bridge.dat`, decodes the state, and if the recomputed BridgeStateRoot differs from the stored root or registration words are incomplete, `Reset()`s to genesis and returns not-present; does not itself check the binding against the block index.
+  - [ ] `Decode()` lines 440-538 — Strict decoder: version check, H bounds, index/next-index ranges, no duplicates, sentinel leaf zero, registration words whose recomputed chain id matches the key and which must be registered, no trailing bytes; commits to live state only after full parse.
+  - [ ] `AnchorFor()` lines 561-566 — Registry anchor_state lookup used as release-verification input.
+  - [ ] `ApplyBlock()` lines 582-606 — Applies registrations (gate check against running registry, then register and record reg words) and lock credits in block order against the running state.
+  - [ ] `ApplyBlock()` lines 608-627 — Post-ramp release batch shape checks (witness count, per-batch count, coverage equals releases) and VerifierUnavailable when verification is required but no verifier is installed.
+  - [ ] `ApplyBlock()` lines 632-703 — Per-batch checks: single chain id, registered, canonical words, registration words/anchor present (else LocalStateMissing local fault), and release proof verification mapping rc<0 to VerifierUnavailable (except tolerated unavailability when not required) and rc>0 to BadReleaseProof.
+  - [ ] `ApplyBlock()` lines 705-754 — Release gate per release then `apply_releases` against the running trees (after same-block locks/registrations), inserting nullifier keys and invalidating caches on success.
+  - [ ] `ApplyBlock()` lines 757-759 — Self-reverts to the entry mark on any error so a failed bridge apply leaves the registry, nullifiers and reg words at the pre-call state.
+  - [ ] `ProjectionScratch()` / `ProjectOnto()` / `ProjectedRootFor()` lines 762-791 — Projection on a non-durable copy (no dir, no snapshots) with apply then revert; verifier is not passed so release proofs are not checked in projection.
+- [ ] `node/src/chainstate/body_store.hpp`
+  - [ ] Header contract lines 3-14 — Body records are framed magic|size|payload|sha256 so torn tails inside zero-preallocated chunks are detected by hash; body is fsynced before the index commit; open resumes after the leading run of intact records of the newest file.
+  - [ ] `FailedOpen()` lines 44-45 — Flag that blk-file discovery hit an I/O fault so the store is not proven enumerable; callers must refuse to proceed.
+  - [ ] `RepairTail()` declaration lines 53-56 — Contract that truncation is refused (`*ok=false`, treat as halt) on I/O error or when it would cut committed data.
+  - [ ] `TestSetFail*()` / `TestOverwriteBody()` lines 66-70 — Fault-injection and overwrite hooks compiled unconditionally into the production class (not behind `SPECIE_TEST_SEAMS`).
+- [ ] `node/src/chainstate/body_store.cpp`
+  - [ ] `BodyStore::BodyStore()` lines 150-169 — Discovers the highest existing blk file, sets `m_open_failed` on a stat error (rather than resuming at a lower file and overwriting), then resumes at the intact length of that file (the scan's own io_error is ignored here).
+  - [ ] `WriteBody()` lines 172-186 — Rotation: refuses to rotate into a next file that already contains valid records (out-of-sequence) and flushes/finalizes the current file before advancing.
+  - [ ] `WriteBody()` lines 187-229 — Allocates (out-of-space → null pos), writes the framed record, fflush+fsync+fclose must all succeed and `m_seq.Flush` succeed before the offset advances and the position is returned; includes `SPECIE_CRASH_INJECT` torn-write point `c1_mid` and kill point `c1_done`.
+  - [ ] `ReadBody()` lines 232-257 — Reads a record at a position, requiring magic, size <= MAX_PAYLOAD_BYTES and matching SHA-256; any failure returns false with empty output (callers must not treat it as an invalid body).
+  - [ ] `TestOverwriteBody()` lines 259-276 — Rewrites a record in place with pwrite+fsync; a production-compiled test hook that can alter committed bodies.
+  - [ ] `ScanValidLength()` lines 279-326 — Walks records from offset 0, stopping at the first bad magic, overrun or hash mismatch, and distinguishes read failures via `io_error`.
+  - [ ] `RepairTail()` lines 329-352 — Missing active file: refuse on stat error or if committed positions exist, else reset offset to 0.
+  - [ ] `RepairTail()` lines 354-398 — Computes the intact length, reads each committed record header to find the committed end, and refuses if any committed record is missing/oversized or lies beyond the intact run.
+  - [ ] `RepairTail()` lines 400-422 — Leaves the file untouched (returns 0) when the bytes after the intact run do not start with the record magic, treating non-magic garbage (e.g. zero prealloc) as not a torn record.
+  - [ ] `RepairTail()` lines 424-456 — Truncates to the intact length, fsyncs the file and the directory, reporting failure on any step.
+- [ ] `node/src/chainstate/aggregate_store.hpp`
+  - [ ] Header contract lines 3-8 — Aggregates are a prunable, self-verifying replica keyed by attested ancestor block id, never authoritative state; corrupt reads must fail verification and be re-sourced.
+  - [ ] `AggregateStore` class lines 22-47 — API contract: atomic Write, untrusted Read, weak `Has` existence check that does not validate content, metadata-only `Size`, idempotent `Erase`.
+- [ ] `node/src/chainstate/aggregate_store.cpp`
+  - [ ] `AggregateStore::AggregateStore()` lines 77-80 — Creates the directory, ignoring the error code (a failed create surfaces only on later write).
+  - [ ] `AggregateStore::Write()` lines 87-133 — Rejects over-cap aggregates (to avoid store/cursor desync), writes `<hex>.agg.tmp`, `FileCommit`s, renames over the final name and `DirectoryCommit`s; temp removed on each failure path; the `DirectoryCommit` result is not checked.
+  - [ ] `AggregateStore::Read()` lines 136-150 — Reads the entry bytes with an over-cap refusal; does no integrity check (verification is the caller's job).
+  - [ ] `AggregateStore::Has()` / `Size()` lines 153-171 — Existence/size checks that say nothing about validity or branch; callers that use `Has` as coverage evidence would trust unverified files.
+  - [ ] `AggregateStore::Erase()` lines 174-177 — Unlinks the entry without a directory commit.
+- [ ] `node/src/chainstate/aggregate_relay.h`
+  - [ ] `AGG_STORAGE_ERROR` / `AGG_ALREADY_HELD` / `AGG_UNKNOWN_ANCESTOR` lines 200-206 — Negative return codes reserved for local faults so a storage failure or unknown ancestor is never treated as a peer/aggregate verdict.
+  - [ ] `IAggregateRelay::ActiveAggregate()` / `CoverageHeight()` / `CoverageForAnnouncement()` lines 228-235 — Contracts that the only aggregate served for GETAGGTIP is the newest retained one on the active chain, and coverage is per-branch.
+  - [ ] `IAggregateRelay::VerifyAndStoreAggregate()` lines 240-243 — Contract that aggregates are verified against local inputs before storage and that VK_UNAVAILABLE is a local gap, not a sender fault.
+- [ ] `node/src/chainstate/chain_persistence_graft.hpp`
+  - [ ] `RebuildBlockTreeFromSubstrate()` / `ReloadFailedBlocks()` declarations lines 21-26 — Contract that the whole index (including off-main forks and failed marks) is rebuilt into an empty manager under cs_main and that a false return must refuse startup.
+- [ ] `node/src/chainstate/chain_persistence_graft.cpp`
+  - [ ] `RebuildBlockTreeFromSubstrate()` lines 74-92 — Reads the committed tip pointer and all index entries, refusing startup if the tip is unreadable or the index enumeration is incomplete (iterator error).
+  - [ ] `RebuildBlockTreeFromSubstrate()` lines 94-106 — Decodes each entry and requires the decoded header to hash to its key; undecodable or mis-keyed entries are silently skipped rather than refusing startup.
+  - [ ] `RebuildBlockTreeFromSubstrate()` lines 108-120 — Requires the expected genesis hash among entries, initializes the manager from it and restores genesis status/body position.
+  - [ ] `RebuildBlockTreeFromSubstrate()` lines 122-154 — DFS from genesis re-adding children parent-before-child with persisted nStatus/nFile/nDataPos/nTx, re-marking descendants of a failed parent with BLOCK_FAILED_VALID (only the fork root's mark is persisted), and recomputing `m_chain_tx_count`; entries unreachable from genesis are dropped.
+  - [ ] `RebuildBlockTreeFromSubstrate()` lines 156-164 — Requires the committed tip to be in the rebuilt index with matching height and stateRoot, then sets it as the active tip; it does not check that the tip is not failed-marked or that its ancestors carry the needed validity level.
+  - [ ] `ReloadFailedBlocks()` lines 168-211 — Defense-in-depth: re-adds failed-marked blocks missing after the rebuild whose index entry decodes, hashes to the key and whose parent is present; an incomplete failed-mark scan is only logged.
+- [ ] `node/src/chainstate/disk_index_codec.hpp`
+  - [ ] `EncodeDiskIndex()` lines 233-239 — Serializes a CBlockIndex (header, roots, body position, nStatus validity ladder) in Bitcoin CDiskBlockIndex format as the persisted index entry.
+  - [ ] `DecodeDiskIndex()` lines 241-253 — Decodes an index entry, rejecting exceptions and trailing bytes so encode/decode is a bijection.
+  - [ ] `HeaderFromDisk()` lines 255-262 — Rebuilds the header from a decoded entry, copying the stored `hashPrev` (since `pprev` is unset) so the entry's own hash can be checked.
+- [ ] `node/src/chainstate/state_recovery.hpp`
+  - [ ] `RecoverCoinState()` declaration lines 174-189 — Contract that the coin state is in sync, one behind (disconnect crash) or one ahead (connect crash) of the committed tip and recovery rolls the single step, idempotently, else LAST_RESORT.
+- [ ] `node/src/chainstate/state_recovery.cpp`
+  - [ ] `ReadHeader()` lines 225-234 — Reads a header from the persisted index entry by hash for recovery decisions (decode-only, no hash-to-key check).
+  - [ ] `ApplyJournalIs()` lines 236-254 — Re-applies (forward) or reverts the recorded placement journal for (height, hash), requires the resulting root to equal the expected root, then checkpoints; failure leaves the engine partial for the caller to discard.
+  - [ ] `RecoverCoinState()` lines 261-272 — No readable tip: LAST_RESORT if a tip key exists (corrupt), FRESH only if no index entries exist and the coin-state root equals the genesis root.
+  - [ ] `RecoverCoinState()` lines 274-277 — In sync with the tip root: clears the pending-connect marker and returns IN_SYNC.
+  - [ ] `RecoverCoinState()` lines 279-288 — Deep consistency check of the loaded coin state before any replay; fault or inconsistency → LAST_RESORT.
+  - [ ] `RecoverCoinState()` lines 290-305 — Behind-by-one: if the coin-state root equals the tip's parent stateRoot, replays the tip block's journal forward to the tip root (REPAIRED_BEHIND), clearing the marker only after the checkpoint; crash point `recover_repaired`.
+  - [ ] `RecoverCoinState()` lines 307-316 — Ahead-by-one: if a pending-connect marker names height tip+1, reverts that block's journal and requires the tip root (REPAIRED_AHEAD); only the marker height (not its parent link) is checked.
+  - [ ] `RecoverCoinState()` lines 318-319 — Any other state clears the pending-connect marker and returns LAST_RESORT.
+- [ ] `node/src/chainstate/recovery.hpp`
+  - [ ] `RecoveryResult` lines 17-24 — FRESH / IN_SYNC / REPAIRED_BEHIND / REPAIRED_AHEAD / LAST_RESORT outcome of coin-state reconcile; callers must fail closed on LAST_RESORT.
+- [ ] `node/src/chainstate/recovery.cpp`
+  - [ ] `RepairBodyStore()` lines 54-86 — Enumerates all index entries (refusing on incomplete scan or any undecodable entry), collects committed body positions (BLOCK_HAVE_DATA) in the active blk file, refuses if a committed body lies in a file beyond the active one, then calls `RepairTail` and propagates its ok flag.
+- [ ] `node/src/chainstate/flatfile.cpp`
+  - [ ] `FlatFileSeq::Open()` lines 197-219 — Opens blk files read-only or rb+/wb+ (creating directories, which may throw `fs::filesystem_error` outside BlockCommit's try block).
+  - [ ] `FlatFileSeq::Allocate()` lines 221-248 — Zero-preallocates whole chunks after a disk-space check, reporting `out_of_space` (full disk) to the caller; an fclose failure is not surfaced as an error to `WriteBody`.
+  - [ ] `FlatFileSeq::Flush()` lines 250-278 — Optionally truncates to the logical end (finalize on rotation), `FileCommit`s and `DirectoryCommit`s the file; failures return false.
+- [ ] `node/src/chainstate/flatfile.h`
+  - [ ] `FlatFilePos` lines 15-19 — Specie's body position with 32-bit `nPos` (VARINT-serialized), while `bitcoin_shell/flatfile.h` line 17 declares the same type with 64-bit `nPos`; which layout a TU sees depends on include order, and the 32-bit width bounds every persisted body offset.
+
+### `node/src/chainstate/` — chain selection, block index, headers and parameters
+
+- [ ] `node/src/chainstate/consensus_graft.hpp`
+  - [ ] `GetNextWorkRequired()` line 21 — ASERT `nBits` from a `CBlockIndex` parent (Specie layout), which must agree with the index-free `RequiredBitsForHeader`.
+  - [ ] `RequiredBitsForHeader()` lines 24-29 — index-free ASERT with heights and times at full `int64_t` width.
+  - [ ] `CheckAsertPresyncDifficulty()` lines 32-38 — exact-equality ASERT check used by the shell's `headerssync.cpp` in place of the stubbed `PermittedDifficultyTransition`, so header presync work accounting follows Specie's difficulty rule.
+  - [ ] `ContextualCheckBlockHeader()` lines 41-45 — header-vs-parent check (ASERT, MTP, future limit) with caller-supplied `adjusted_time`.
+- [ ] `node/src/chainstate/consensus_graft.cpp`
+  - [ ] `RequiredBitsForHeader()` lines 78-100 — Index-free ASERT nBits from the anchor block's (height, nBits, time) and parent (height, time), so presync and full-index paths derive the same difficulty purely from header ancestry.
+  - [ ] `GetNextWorkRequired()` lines 112-131 — Reads the ASERT anchor via `pindexPrev->GetAncestor` with asserts that it exists at the anchor height; difficulty depends only on the block's actual ancestry.
+  - [ ] `ContextualCheckBlockHeader()` lines 134-169 — Header-vs-parent checks: exact nBits, time above parent MTP (CONSENSUS reject) and future-time bounds against adjusted and system time classified as TIME_FUTURE (not a permanent invalid verdict); the system-time check makes acceptance time-dependent.
+- [ ] `node/src/chainstate/block_manager.hpp`
+  - [ ] `BlockManager` lines 17-43 — Owns the block-index map and active CChain; `SetActiveTip` and `GetMutableBlockIndex` let callers move the tip or edit status flags without any validity check.
+- [ ] `node/src/chainstate/block_manager.cpp`
+  - [ ] `Initialize()` lines 59-68 — Seeds an empty index with the genesis header and makes it the active tip.
+  - [ ] `AddToBlockIndex()` lines 80-104 — Inserts a header only when its parent is known (or it is genesis), deriving height, cumulative chain work (rule:forkchoice), nTimeMax and skip pointer from the parent entry; returns the existing entry unchanged if already present.
+- [ ] `node/src/chainstate/block.hpp`
+  - [ ] `CBlockHeader` lines 33-107 — The 292-byte header carrying the commitments derived state is checked against (stateRoot, ringRoot, executionRoot, bridgeRoot, payloadRoot) plus baseFee and nBits; no stored id, every field is in the PoW preimage.
+- [ ] `node/src/chainstate/block.cpp`
+  - [ ] `CBlockHeader::GetHash()` lines 33-38 — Derives the block id from the PoW combiner and maps a header with a non-canonical root limb to the null id; the comment requires the id be used only for lookup (not insert) before `CheckBlockHeader` passes, which index-insert and persistence-rebuild paths must respect.
+  - [ ] `CBlockHeader::Deserialize()` lines 65-81 — Fixed-size parse of the 292-byte header without canonicality checks on the 48-byte roots (rejection happens via GetHash/PoW).
+- [ ] `node/src/chainstate/pow.cpp`
+  - [ ] `CalculateASERT()` lines 88-144 — ASERT target kernel with `assert`s on refTarget range, non-negative height diff and time-diff bound; these asserts stay on in Release, so a header ancestry violating them aborts the process.
+  - [ ] `CheckProofOfWork()` lines 190-239 — Rejects invalid/over-limit nBits and non-canonical headers (PowHash nullopt) and requires the recomputed hash <= target.
+  - [ ] `GetTargetFromBits()` lines 116-128 — compact nBits to target via `SetCompact`, returning 0 for negative, overflowing or zero encodings; the C++ helper whose accepted set must match Rust `target_from_nbits` (which rejects any set sign bit and exponents > 32 but returns a zero target rather than rejecting it).
+  - [ ] `CheckProofOfWork()` lines 131-180 (cross-language) — the node's PoW acceptance: rejects negative/zero/overflow nBits and targets above `powLimit`, requires a canonical `PowHash` and `hash <= target`; the fold's native precheck (`fold_core.rs` line 70-71) and in-circuit check (`canonicity.rs` 928-960) enforce the exponent band 1..=32 and `hash <= target` but have no `powLimit` bound, so the powLimit rule exists only on the C++ side.
+- [ ] `node/src/chainstate/chainparams.hpp`
+  - [ ] `ConsensusParams::nCoinbaseMaturity` / `nRingDepth` / `nAnchorFloorHeight` / `anchorFloorRoot` lines 57-65 — Per-network maturity ring depth (must match the fold's baked depth) and a configured anchor floor (height, 48-byte root) that NodeContext validates at startup (refusing startup if the height is set without a root).
+- [ ] `node/src/chainstate/chainparams.cpp`
+  - [ ] `CreateGenesisBlock()` lines 48-84 — Builds the genesis header from fixed roots: genesis state root from `RGenesisStateRootBytes`, ring root from an empty ring of `1<<ring_depth` slots, zero execution root, sentinel-seeded nonzero bridge root and baseFee 2; the genesis derived state must reproduce these.
+  - [ ] `ConsensusInvariantsHold()` lines 116-130 — Enforces ring depth in [1,63) and coinbase maturity == 1<<ring depth.
+  - [ ] `CMainParams`/`CTestNetParams`/`CRegTestParams` constructors lines 141-263 — Assert the computed genesis hash equals the pinned network genesis hash and the consensus invariants hold, aborting at startup otherwise.
+- [ ] `node/src/chainstate/kernel_notifications.hpp`
+  - [ ] `KernelNotifications` lines 24-51 — Latches fatal errors raised by the chainstate manager (connect/disconnect commit failure, no common ancestor) and requests clean shutdown; with no hook set it only logs and latches; `TestSetFatal` is an ungated test hook that can clear the latch.
+- [ ] `node/src/chainstate/kernel_notifications.cpp`
+  - [ ] `KernelNotifications::fatalError()` lines 70-78 — Records the message, sets the latched fatal flag, logs and invokes the shutdown hook.
+- [ ] `node/src/chainstate/chainstate_manager.hpp`
+  - [ ] `ArrivingCountIsUnsetOrCorrect()` / `CumulativeCountIsConsistent()` lines 44-60 — predicates on `m_chain_tx_count` (zero or own `nTx` plus parent's count) that `ReceivedBlockTransactions` and `CheckBlockIndex` assert; they define when a block counts as "body-linked" for candidate admission.
+  - [ ] `ActiveTipCandidates` lines 62-89 — the work-ordered candidate-tip set (`CBlockIndexWorkComparator`, heaviest last); `Add` stamps a first-seen `nSequenceId` used for equal-work tie-breaking, and `RemoveWorseThan` drops everything with strictly less work than the tip.
+  - [ ] `SetFinalityFloor()` lines 134-140 — in-memory finality floor setter that only ever raises `m_finality_floor`; it performs no persistence and no on-active-chain check, so durability-before-use and floor-raise preconditions are entirely the caller's responsibility.
+  - [ ] `SetCoverageGate()` / `SetAnchorCheckpointGate()` lines 121-125 — injection points for the aggregate-coverage predicate (`rule:aggproof`) and the weak-subjectivity checkpoint-root predicate that `ConnectTip`/`FindMostWorkCandidate` consult; null gate means "always pass".
+  - [ ] `SetCommitSink()` / `m_commit_sink` lines 153-154, 310 — the `IStateCommitSink` through which every connect, disconnect, invalidate and reconsider is made durable; ChainstateManager never mutates derived state directly.
+  - [ ] `LatchFatalError()` / `HadFatalError()` / `m_fatal_error` lines 165-170, 314 — the process-wide fatal latch; once set, `ActivateBestChain`, `ConnectTip`, `DisconnectTip`, `InvalidateBlock`, `ReconsiderBlock` and `ProcessNewBlockHeader` all refuse.
+  - [ ] `BlockManagerForRecovery()` / `SeedCandidatesAfterRecovery()` lines 175-181 — startup-recovery access to the block index and the post-recovery rebuild of candidates/best-header.
+  - [ ] `FloorRefusedBranch` / `GetFloorRefusedBranch()` lines 230-239 — record of the heaviest valid branch refused only because its fork point is below the finality floor (exposed to RPC/warnings, not persisted).
+  - [ ] Test hooks `TestPersistFailedNoDisconnect` / `TestDisconnectToHeightNoReactivate` / `TestSetSkipPoWChecks` / `TestSetSkipContextualChecks` / `TestJumpOutOfIbd` lines 198-222 — not compiled out under `SPECIE_TEST_SEAMS`; they are present in production builds (the skip/IBD setters throw unless REGTEST, the two Test* chain mutators have no chain-type guard), although no caller under `node/src/` outside tests was found.
+  - [ ] `ActivateResult` / `ConnectStatus` enums lines 253-255 — the outcome vocabulary of activation (`INVALID_RETRY`, `FLOOR_REFUSED`, `RECONSTRUCT_RETRY`, `COVERAGE_STALLED_RETRY`, `SYSTEM_ERROR`) and of a single connect (`CONNECTED`, `INVALID`, `FATAL`, `ABORT_UNCOVERED`, `ABORT_BODY_MISMATCH`), i.e. the disposition polarity between block-invalid, local fault and not-yet-available.
+  - [ ] RAM-only side-band sets lines 277-283, 301-302 — `m_reconstruct_failed`, `m_coverage_stalled`, `m_coverage_pending`, `m_coverage_latched`, `m_admission_matched`, `m_preindex_rejects`, `m_blocks_unlinked`, `m_counted_bodyless_strand`; none is persisted, so they start empty after restart and must be reconstructed or be safe when empty.
+  - [ ] `m_best_header` / `m_best_invalid` / `m_finality_floor` lines 305-308 — best-header pointer, heaviest known-invalid block and the in-RAM floor (default 0) guarded by `::cs_main`.
+- [ ] `node/src/chainstate/chainstate_manager.cpp`
+  - [ ] `IdxFailed()` / `IdxValidTree()` / `IdxRaiseTree()` / `IdxRaiseFullyValid()` / `IdxMarkFailed()` lines 41-66 — the free nStatus helpers: failed means `BLOCK_FAILED_VALID|BLOCK_FAILED_CHILD`; raise helpers refuse on failed blocks; `IdxRaiseFullyValid` sets `BLOCK_VALID_SCRIPTS` (Specie's "connected once" meaning); `IdxMarkFailed` only sets `BLOCK_FAILED_VALID`.
+  - [ ] `AcceptBlockHeader()` lines 78-171 — header acceptance: rejects known-failed and pre-index-rejected hashes as CACHED_INVALID without marking, rejects children of failed parents without marking them, runs PoW/contextual/full header checks, adds to the index, raises to VALID_TREE and updates `m_best_header` by work.
+  - [ ] `ProcessNewBlockHeader()` lines 173-183 — refuses after the fatal latch, accepts the header, tries to add it as candidate and re-activates.
+  - [ ] `IsNetworkExpired()` lines 185-214 — at the expiration height latches `m_network_expired` and emits a fatal error, stopping activation.
+  - [ ] `EmitFatalError()` lines 216-221 — latches the fatal flag and forwards to `kernel::Notifications::fatalError` (app halt).
+  - [ ] `DispatchNotifications()` lines 223-239 — delivers queued BlockConnected/BlockDisconnected/UpdatedBlockTip events to the signal sink while `cs_main` is still held by the caller.
+  - [ ] `CheckBlockIndex()` lines 245-382 — regtest-default (or forced) invariant sweep over the whole index: single genesis, height/chain-work/timeMax/pskip consistency, FAILED_VALID inherited by all descendants of a failed block, no failed block on the active chain or in candidates, best header not failed, and the Specie-added fork-choice-stall check that every fully connectable, covered, non-reconstruct-failed, non-stalled, above-floor block sorting >= tip is in the candidate set.
+  - [ ] `CheckBlockIndex()` lines 280-296, 330-346 — the `pindexFirstUncovered` / `pindexFirstReconstructFailed` / `pindexFirstCoverageStalled` / `below_floor` exemptions grafted onto Bitcoin's sweep (successor of the old CS-M1 `fUncovered` graft): coverage, parked bodies, coverage stalls and the floor are now consulted as side-band predicates instead of nStatus bits.
+  - [ ] `ActivateBestChain()` lines 384-420 — on entry re-adds `m_coverage_stalled` blocks as candidates and clears the set, then rolls back any FAILED committed tip (completing an invalidate interrupted by a restart), refusing with a fatal error if the failed tip is at/below the finality floor.
+  - [ ] `ActivateBestChain()` lines 422-466 — the activation loop: repeatedly picks `FindMostWorkCandidate`, calls `TrySwitchToNewTip`, retries on INVALID/RECONSTRUCT/COVERAGE_STALLED, removes FLOOR_REFUSED candidates, clears the floor-refused record once the tip has at least that work, emits UpdatedBlockTip and runs `CheckBlockIndex`.
+  - [ ] `ValidateReorg()` lines 468-496 — halts fatally if there is no common ancestor; refuses (FLOOR_REFUSED) any switch whose fork point is strictly below the finality floor while the old tip is at/above it, recording the heaviest such branch.
+  - [ ] `DisconnectToFork()` lines 498-510 — disconnects one tip at a time down to the fork point; any `DisconnectTip` failure is a fatal error (no partial unwind or reconnect of the old branch).
+  - [ ] `ConnectFromFork()` lines 512-542 — connects the new branch one block at a time and maps each `ConnectStatus`: ABORT_UNCOVERED parks the block and new tip in `m_coverage_pending` (and, for a reorg, `m_coverage_stalled` → retry, leaving the node on a prefix of the new branch), ABORT_BODY_MISMATCH → RECONSTRUCT_RETRY, INVALID → `InvalidBlockFound` + INVALID_RETRY, anything else fatal.
+  - [ ] `RememberPreIndexReject()` / `ForgetPreIndexReject()` / `IsPreIndexRejected()` lines 544-566 — bounded (4096) FIFO RAM cache of structurally rejected hashes not in the index; forgotten on reconsider, lost on restart.
+  - [ ] `MarkHeaderFailedOnStructuralReject()` lines 568-579 — condemns an indexed header via `InvalidBlockFound` or caches an unindexed hash; refuses after the fatal latch.
+  - [ ] `InvalidBlockFound()` lines 581-606 — sets FAILED_VALID on the block and every descendant (removing them from candidates), re-adds the parent as a candidate, recalculates the best header, then persists the mark through `OnInvalidBlock`; if persistence fails it latches fatal (in-RAM flags already changed).
+  - [ ] `InvalidChainFound()` / `HasLargeWorkInvalidFork()` lines 608-631 — tracks `m_best_invalid` and warns when an invalid chain exceeds the tip by more than six blocks of work.
+  - [ ] `TrySwitchToNewTip()` lines 633-672 — refuses candidates with work <= tip, computes the fork via `LastCommonAncestor`, validates the reorg against the floor, re-adds the old tip as a candidate on reorg, disconnects to the fork, connects the new branch, updates IBD and prunes candidates.
+  - [ ] `CoinIsLive()` lines 679-683 — coin-membership query forwarded to the commit sink under `cs_main`.
+  - [ ] `RecalculateBestHeader()` lines 690-697 — full-index rescan that sets `m_best_header` to the most-work non-failed entry (ties resolved by map iteration order).
+  - [ ] `SeedCandidatesAfterRecovery()` lines 699-716 — after restart: clears candidates, latches coverage for every non-failed active-chain block, adds every non-failed leaf (no non-failed child) as a candidate and recomputes the best header; does not consult coverage, body availability or the floor for those leaves.
+  - [ ] `IsOnActiveChain()` / `GetBlockAtHeight()` lines 728-737 — active-chain membership and height lookup used by RPC/serving code.
+  - [ ] `PassesCoverageGate()` lines 739-744 — coverage predicate: true if no gate is installed, if the block is in `m_coverage_latched` (connected once or on the recovered active chain), else the injected `coverage_gate_` callback.
+  - [ ] `ConnectTip()` lines 746-825 — single-block connect: asserts parent == tip and a connectable body, withholds uncovered blocks (ABORT_UNCOVERED, not invalid), applies the checkpoint gate (INVALID), calls `m_commit_sink->OnConnect` with an exhaustive switch (REJECT_INVALID → INVALID, ENGINE_POISONED → FATAL, BODY_MISMATCH → park in `m_reconstruct_failed`), and only after COMMITTED raises VALID_SCRIPTS, latches coverage and moves the in-RAM active tip.
+  - [ ] `DisconnectTip()` lines 827-856 — refuses after fatal latch or at genesis, requires `m_commit_sink->OnDisconnect` to return COMMITTED, then moves the in-RAM tip to the parent; it does not itself check the finality floor (callers must).
+  - [ ] `ReconsiderCoverage()` lines 858-870 — after coverage advances, re-offers every `m_coverage_pending` and `m_coverage_stalled` block via `TryAddBlockIndexCandidate` (clears pending; stalled set is cleared only on next activation).
+  - [ ] `TryAddBlockIndexCandidate()` lines 872-885 — candidate admission: requires VALID_TREE and non-failed, non-zero work, a connectable body per the commit sink, work >= tip, and the coverage gate (else parked in `m_coverage_pending`).
+  - [ ] `ReceivedBlockTransactions()` lines 893-928 — records `nTx`, propagates `m_chain_tx_count` breadth-first through `m_blocks_unlinked` and `m_counted_bodyless_strand` descendants and offers each as a candidate; otherwise links the block under its parent in `m_blocks_unlinked`.
+  - [ ] `UpdateIsInitialBlockDownload()` lines 934-946 — one-way IBD latch based on tip age and minimum chain work.
+  - [ ] `Initialize()` lines 948-963 — creates the genesis index entry, raises it to VALID_TREE, latches its coverage, makes it the only candidate and best header.
+  - [ ] `GetChainTips()` lines 975-1028 — getchaintips-style classification (ACTIVE/INVALID/HEADERS_ONLY/VALID_FORK/VALID_HEADERS) derived from nStatus and chain-tx counts.
+  - [ ] `CheckProofOfWork()` / `CheckBlockHeaderWrapper()` / `ContextualCheckBlockHeaderWrapper()` lines 1030-1050 — header check wrappers that honour the regtest-only skip flags.
+  - [ ] `InvalidateBlock()` lines 1052-1138 — operator invalidation: refuses genesis and heights at/below the floor, collects fork candidates, marks and persists FAILED on the target before any tip move (fatal latch on persist failure), disconnects while the block is on the active chain, then marks descendants FAILED in RAM only (descendants are not individually persisted), re-offers fork candidates and recalculates the best header; it does not call `ActivateBestChain`.
+  - [ ] `TestDisconnectToHeightNoReactivate()` / `TestPersistFailedNoDisconnect()` lines 1140-1159 — test seams compiled into production that disconnect without floor check / persist a FAILED mark ignoring the sink result.
+  - [ ] `ReconsiderBlock()` lines 1161-1225 — clears FAILED flags on the block's failed descendants and failed ancestors, persisting each through `OnReconsiderBlock` (fatal latch on failure), un-parks `m_reconstruct_failed` blocks on the subtree and ancestors and re-offers them as candidates; does not call `ActivateBestChain` or clear `m_admission_matched`.
+  - [ ] `AdmissionVerdictFor()` lines 1272-1280 — deep root check via `m_commit_sink->VerifyRootsForAdmission`, cached in the RAM-only `m_admission_matched` set once a block MATCHes.
+  - [ ] `FindMostWorkCandidate()` lines 1282-1334 — Specie's fork-choice walk (replacing Bitcoin's `FindMostWorkChain`): for the heaviest candidate, walks back to the active chain evaluating the locals `fFailedChain`, `fMissingData`, `fUncovered` (= `!PassesCoverageGate`, the successor of CS-M1's `fUncovered` flag), `fReconstructFailed` and `fCoverageStalled`; a non-MATCH admission verdict defers the branch for this call, any other blocker removes the branch's blocks from candidates (re-linking missing-data/uncovered ones in `m_blocks_unlinked` or `m_counted_bodyless_strand`, recording uncovered ones in `m_coverage_pending`) and updates `m_best_invalid` for failed chains.
+  - [ ] `PruneCandidates()` lines 1336-1350 — drops candidates with less work than the tip and any failed candidates, and prunes failed or worse-than-tip entries from `m_coverage_pending`.
+  - [ ] `AddTipCandidate()` lines 887-891 — unconditional insert into `active_tip_candidates_` with no failed/body/coverage/floor check of its own; every caller (failed-tip rollback, reorg re-add of the old tip, reconsider, recovery seeding, genesis) is responsible for eligibility.
+  - [ ] `ShouldCheckBlockIndex()` lines 241-243 — `-checkblockindex` override or, by default, on only for REGTEST; on mainnet/testnet in the default configuration `CheckBlockIndex()` (called after header accept, activation and invalidation) returns immediately, so its invariant sweep does not detect index inconsistency.
+- [ ] `node/src/chainstate/chain.h`
+  - [ ] `BlockStatus` enum lines 31-57 — the grafted Bitcoin validity lattice (VALID_TREE..VALID_SCRIPTS, HAVE_DATA/HAVE_UNDO, FAILED_VALID, FAILED_CHILD, reserved bits); Specie reuses VALID_SCRIPTS to mean "connected once" and only ever sets FAILED_VALID.
+  - [ ] `CBlockIndex` lines 59-236 — Specie's block-index node carrying the full 292-byte header fields (payloadRoot, stateRoot, ringRoot, executionRoot, bridgeRoot, rulesVersion, extraNonce, baseFee) plus `nChainWork`, `nTx`, `m_chain_tx_count`, `nStatus`, body position (`nFile`/`nDataPos` as 32-bit) and `nSequenceId`; its root fields are the header commitments every derived store is compared against.
+  - [ ] `CBlockIndex::GetBlockHeader()` lines 139-157 — reconstructs the header from the index entry (prev hash from `pprev`), used to re-derive header bindings from the parent entry.
+  - [ ] `CBlockIndex::IsValid()` / `RaiseValidity()` lines 200-221 — Bitcoin validity predicates: FAILED_VALID trumps any level; raise refuses on failed blocks.
+  - [ ] `CBlockIndexWorkComparator` lines 238-249 — fork-choice ordering: more chain work wins, then lower `nSequenceId` (earlier first-seen), then pointer address; this provides equal-work stickiness but depends on arrival order and RAM addresses.
+  - [ ] `CDiskBlockIndex` lines 261-315 — on-disk block-index row serialization: height, nStatus, nTx, body position (only if HAVE_DATA/HAVE_UNDO), all header fields and `hashPrev`; `ConstructBlockHash()` recomputes the id from the stored fields so a loaded row can be bound to its key.
+  - [ ] `CChain` lines 317-375 — vector-of-pointers active chain; `Contains`/`operator[]`/`FindFork` define on-active-chain checks used by fork choice, serving and the floor logic.
+- [ ] `node/src/chainstate/chain.cpp`
+  - [ ] `CChain::SetTip()` lines 16-24 — resizes the chain vector to the new tip's height and rewrites entries back to the first already-matching ancestor, so the in-RAM active chain follows each one-block tip move.
+  - [ ] `CChain::FindFork()` lines 48-56 — returns the highest active-chain ancestor of a block (used for branch length / fork-point reporting).
+  - [ ] `CBlockIndex::GetAncestor()` / `BuildSkip()` lines 66-110 — skip-list ancestor lookup used by invalidation/reconsider descendant tests (`GetAncestor(h) == pindex`) and fork computation; correctness depends on `pskip` having been built for every index entry including those loaded at startup.
+  - [ ] `GetBitsProof()` lines 112-121 — per-block work from compact `nBits` (0 for negative/overflow/zero targets), the summand of `nChainWork` cumulative work.
+  - [ ] `LastCommonAncestor()` lines 140-157 — fork-point computation for reorgs and floor checks via skip pointers.
+  - [ ] `GetBitsProof()` lines 112-121 (cross-language) — the node's per-block work `(~T/(T+1))+1`, accumulated into `nChainWork` by `block_manager.cpp` line 49 and handed to the fold verifier as `cum_work_be` via `CumWorkBE`; it must equal, for every header the node accepts, the Rust `mmr::work_from_target(target_from_nbits(nBits))` and the `work24` AIR's `PI_WORK`, which the circuit sums into `cum_latest` with a 16-bit-group carry chain that asserts no overflow past 2^256.
+- [ ] `node/src/chainstate/specie_validation_interface.h`
+  - [ ] `enum class ValidationResult` lines 21-25 — has no local-fault or not-yet-available value, so this (unwired) interface cannot express the three-way verdict.
+  - [ ] `StateRoot` line 32 — 48-byte root alias; the comment warns a 32-byte alias would truncate the root.
+  - [ ] `class SpecieValidationInterface` lines 35-88 — abstract shell-to-engine contract with no implementation whose notifications pass only header/block values, not post-state; dead today but a hazard if wired.
+- [ ] `node/src/chainstate/arith_uint512.hpp`
+  - [ ] `WidenTo512()` lines 22-30 — zero-extends a 256-bit value for ASERT/work intermediates.
+  - [ ] `NarrowTo256()` lines 33-41 — silently truncates to the low 256 bits; callers must clamp first (documented, not enforced).
+- [ ] `node/src/chainstate/blake3_pow.cpp`
+  - [ ] `PowWords()` lines 26-68 — canonical PoW limb stream over the header; rejects non-canonical state, ring, execution and bridge roots (nullopt), so a header with a non-canonical root encoding has no PoW hash.
+  - [ ] `PowDigest()` / `PowHash()` lines 70-108 — Poseidon2 fold over the PoW words then Blake3 over domain, length, the 292-byte header prefix and digest; the block identity every store is keyed on.
+  - [ ] `PrepareExtraNonceMidstate()` / `HashWithExtraNonce()` lines 110-178 — mining midstate shortcut pinned by static asserts to agree with `PowHash`.
+  - [ ] `PowWords()` / `PowHash()` (cross-language) lines 26-108 — the C++ twin of Rust `Header::pow_words()`/`pow_hash()` (`header.rs` lines 140-213) and of the in-circuit `c_pow_fold`/`c_pow_hash_combiner` (`gadgets.rs` 237-251, 453-515); the set of limbs checked canonical (< p) must be the same in all three (circuit: state-root limbs 41-52 and ring/exec/bridge limbs 59-94), and the 292-byte prefix layout must match `PW_OFF_*` offsets.
+
+### `node/src/storage/`
+
+- [ ] `node/src/storage/block_db.hpp`
+  - [ ] `TipPointer` lines 32-36 — the committed-tip record (height, block hash, 48-byte coin-state root): the single linearization point of the active chain.
+  - [ ] `BlockDB` contract comment lines 3-10 — journals are never pruned because reorg depth is bounded only by the anchor floor; a missing journal would halt disconnect.
+  - [ ] `FinalityFloorRecord` lines 93-112 — persisted floor record (height < 2^63, optional Specie block hash identity and justifying Bitcoin anchor height/hash/txid).
+  - [ ] `AnchorConflictRecord` lines 114-132 — durably latched anchor-conflict list (bounded) cleared only by an operator.
+  - [ ] `FormatStatus` / `CheckFormatVersion()` / `kFormatVersion` lines 146-161 — on-disk format gate; only `Ok` and `Stamped` may proceed.
+  - [ ] Test setters `TestSetFailWrites` etc. lines 163-169 — fault-injection flags compiled into production builds (not guarded by `SPECIE_TEST_SEAMS`); no production caller under `node/src/` was found.
+- [ ] `node/src/storage/block_db.cpp`
+  - [ ] Key band helpers lines 28-67 — one-byte-tagged keys: `P` tip, `PC` pending connect, `F`+hash failed mark, `AF` floor, `AC` anchor conflicts, `S` SPV headers, `b`+hash index, `t`+txid tx location, `j`+height+hash journal; the static_assert ties key lengths to the format gate's CompactSize ordering assumption.
+  - [ ] `SerializeTip()` / `DeserializeTip()` lines 73-91 — 88-byte tip encoding; any other size is treated as unreadable (ReadTip returns false, distinguishable from absence only via `HasTipKey`).
+  - [ ] `BlockDB::BlockDB()` lines 99-111 — opens the LevelDB through `CDBWrapper` (4 MiB cache, no obfuscation, optional wipe).
+  - [ ] `CheckFormatVersion()` lines 128-192 — scans from the first key: a malformed marker, wrong version, or application records without a marker refuse startup; iterator errors map to `StorageError`; a fresh DB is stamped with a synced write.
+  - [ ] `WriteJournal()` / `ReadJournal()` lines 194-209 — synced write and read of a block's mutation journal keyed by (height, hash); crash point `c2_journal`.
+  - [ ] `WriteIndexSync()` lines 211-213 — synced write of a single index row without moving the tip.
+  - [ ] `CommitConnect()` lines 215-227 — one synced batch writing the block's index row, flipping the tip pointer and erasing the pending-connect marker (crash points `c5_pre`/`c5_post`).
+  - [ ] `WriteTxLocations()` / `ReadTxLocation()` / `EraseTxLocations()` lines 229-266 — unsynced auxiliary txid→block index: first inclusion wins (existing keys are not overwritten), erase only removes records owned by the disconnected block, so after reorgs it can point at a block no longer on the active chain.
+  - [ ] `CommitTip()` lines 268-274 — synced tip-only batch used for the disconnect flip back to the parent (crash points `d4_pre`/`d4_post`).
+  - [ ] `ReadTip()` / `HasTipKey()` / `ReadIndex()` lines 276-291, 327-329 — tip and index reads; LevelDB errors throw `dbwrapper_error`, undecodable values read as absent.
+  - [ ] `ReadAllIndexEntries()` lines 293-325 — iterates the `b` band and reports `complete=false` on undecodable keys/values or iterator error, letting startup refuse an incomplete index scan.
+  - [ ] `AnyIndexEntry()` lines 331-345 — detects a non-empty index (also true on iterator error) to distinguish a fresh store from a lost tip.
+  - [ ] `WritePendingConnect()` / `ReadPendingConnect()` / `ClearPendingConnect()` lines 353-377 — synced pending-connect marker (height, hash) recording an in-progress connect for recovery (crash point `c2_done`); a malformed marker reads as absent.
+  - [ ] `WriteFinalityFloorRecord()` / `ReadFinalityFloorRecord()` / `WriteFinalityFloor()` / `ReadFinalityFloor()` / `HasFinalityFloorKey()` lines 390-454 — synced 112-byte floor record with range check; wrong length reads as absent (malformation detectable via `HasFinalityFloorKey`); write failure returns false.
+  - [ ] `WriteAnchorConflicts()` / `ReadAnchorConflicts()` / `WriteAnchorConflict()` / `EraseAnchorConflict()` lines 456-550 — synced, bounded (256, silently truncated) anchor-conflict latch; malformed list reads as absent.
+  - [ ] `WriteBtcSpvHeaders()` / `ReadBtcSpvHeaders()` lines 552-595 — synced persistence of verified Bitcoin SPV headers used to resume anchor following; malformed entries are skipped silently on read.
+  - [ ] `MarkFailedAtomic()` lines 597-606 — one synced batch writing the FAILED index row together with its `F` failed mark (crash points `markfailed_pre`/`post`).
+  - [ ] `AddFailedMark()` / `RemoveFailedMark()` / `ReadFailedMarks()` lines 608-641 — synced single-key failed-set edits and a scan reporting `complete=false` on decode/iterator errors.
+- [ ] `node/src/storage/history_store.hpp`
+  - [ ] `HistoryStore` contract comment lines 3-10 — leaves are not authenticated here (caller's job); rewrites publish a whole generation via one pointer flip; appends are bound to the caller's view of the current tip.
+  - [ ] `PeakRef` / `kMaxCount` / `LoadStatus` / `Loaded` lines 30-53 — prefix-peak proof element, 2^24-1 leaf bound, and the Fresh/Loaded/Corrupt load result.
+  - [ ] Test hooks lines 86-94 — `SetStopBeforeFlipForTest`, raw marker/pointer/node writers and fail/throw-next-append flags compiled into production builds.
+- [ ] `node/src/storage/history_store.cpp`
+  - [ ] Key/encoding helpers lines 24-87 — `G` generation pointer, `M`+gen (count, root) marker, `n`+gen+level+index node; `ValidTree` requires exactly `count>>l` nodes per level.
+  - [ ] `HistoryStore::HistoryStore()` lines 96-139 — reads the generation pointer and its marker at open; malformed pointer, zero generation, missing/malformed marker or count > kMaxCount set `m_corrupt`.
+  - [ ] `Load()` lines 152-194 — loads every node of the active generation; any missing or wrong-size node marks the store Corrupt; the result is not authenticated against headers.
+  - [ ] `PersistAppend()` lines 196-259 — refuses unless not corrupt, the stored (count, root) equals the caller's expectation, the delta shape matches, and every prefix peak byte-matches the stored node; then writes delta nodes and the new marker in one synced batch.
+  - [ ] `PersistReorg()` lines 261-331 — same expectation and fork-peak checks at `fork_count`, then in one synced batch erases nodes past the fork, writes the new branch delta and marker within the active generation.
+  - [ ] `RewriteLocked()` lines 338-376 — writes a new generation's nodes in unsynced 4096-node batches, the marker synced, then flips the `G` pointer synced (the atomic publication point), clears `m_corrupt` and garbage-collects older generations (starting at gen_old-1, so the immediately previous generation survives until the next rewrite).
+  - [ ] `GcGeneration()` lines 378-403 — unsynced erase of a superseded generation's nodes and marker.
+- [ ] `node/src/storage/crash_inject.hpp`
+  - [ ] `MaybeKill()` et al. lines 18-36 — inline no-op stubs when `SPECIE_CRASH_INJECT` is undefined; the named call sites in `block_db.cpp` and elsewhere mark the commit-protocol write boundaries the crash matrix exercises.
+- [ ] `node/src/storage/crash_inject.cpp`
+  - [ ] `CrashArmedFor()` / `CrashByteParam()` / `CrashKillNow()` / `MaybeKill()` lines 1-41 — SIGKILL crash hooks keyed by `SPECIE_KILL_AT`; the whole TU is under `#ifdef SPECIE_CRASH_INJECT`, which is defined only for the `*_inject` test library twins (not by `BUILD_TESTING`/`SPECIE_TEST_SEAMS`), so although `crash_inject.cpp` is always listed in `specie_storage` it compiles to an empty object and the header's inline no-ops are used in the shipped node.
+
+### `node/src/node/` — startup, lifecycle and peer wiring (with `node/src/main.cpp`)
+
+- [ ] `node/src/node/node_context.hpp`
+  - [ ] `NodeContext` member state lines 786-1050 — declares the node-owned derived-state handles (`m_state` coin state, `m_commit`, `m_sink`, `m_chainstate`, `m_bridge` GUARDED_BY cs_main, `m_bodies`, `m_agg_store`, `m_db`, `m_frontier`, `m_history`, `m_producer_trailing`) plus RAM-only caches (frontier-root cache, coverage memos, `m_bridge_unapp*`, `m_reorg_failed_payloads`, `m_agg_active`/`m_agg_acquiring`, `m_agg_verified_ancestors`, `m_blockindex`/`m_index_order` tx index) whose lifetimes and lock discipline determine whether they stay consistent with the active chain.
+  - [ ] `AggproofHalted()` / `AggproofBlockedSeconds()` lines 108-130 — inline predicates deciding whether coverage enforcement halts connection beyond the connectable height and how the blocked-time latch resets on progress or branch switch.
+  - [ ] `BridgeReplayMatchesParentCommit()` declaration line 133 — contract that a scratch bridge replay at the parent reproduces the parent's committed bridgeRoot (used before serving bridge witnesses).
+  - [ ] `FloorRaiseResult` / `AnchorConflict` / `ClearOutcome` / `FloorRefusedInfo` lines 711-776 — result and record types for finality-floor raises (incl. a distinct `StorageError` outcome) and durably latched anchor conflicts.
+  - [ ] `AggVerifyInputs` lines 985-992 — the header-derived inputs (header bytes, rules version, height, cum_work, genesis root/id) an aggregate is verified against, which must come from the node's own header view rather than peer data.
+  - [ ] `#ifdef SPECIE_TEST_SEAMS` test seams lines 507-528, 535-541, 944-946 — test-only hooks (`SeedBridgeForTest`, `ReplaceBridgeSnapshotForTest`, `TestThrowAfterProjectionApplyForTest`, `SetFatalForTest`, `SetBodyReadFailForTest`) that mutate live bridge/projection/fatal state; relevant if `SPECIE_TEST_SEAMS` can be defined in a production build.
+- [ ] `node/src/node/node_context.cpp`
+  - [ ] `RequiredBaseFee()` lines 152-196 — computes the child's required baseFee from the parent's stored body, rebinding the body to the parent's payloadRoot first and signalling `io_err` (not a verdict) on unreadable/unbound bodies or header-only parents.
+  - [ ] `NodeContext::NodeContext()` lines 204-206 — constructs `BridgeState` over `<datadir>/bridge` before any chain state is open (bridge RAM state exists before reconcile).
+  - [ ] `EmitFatalError()` lines 217-221 — latches the chainstate fatal flag and raises a kernel fatal error; the single node-level halt path for storage faults detected in sinks and projection.
+  - [ ] `PruneUnappliableBridgeTxs()` lines 254-354 — template-assembly filter that trial-projects bridge txs onto a `ProjectionScratch()` copy of bridge state and keeps a tip-keyed RAM cache (`m_bridge_unapp`) of unappliable txids; must never write through to live bridge state.
+  - [ ] `ProjectedBridgeRootOn()` / `ProjectedBridgeRoot()` lines 356-372 — computes the bridgeRoot a candidate body would produce by `ProjectOnto` on a scratch BridgeState with the block's bridge-op digest.
+  - [ ] `ApplyAutoTemplatePolicy()` lines 374-389 — orders and prunes template txs (bridge txs last, op/load ceilings) on scratch only.
+  - [ ] `NodeContext::~NodeContext()` lines 391-397 — stops release admission, history worker and producer thread before teardown of the stores they read.
+  - [ ] `Startup()` lines 416-430 — opens the body store and refuses startup when blk*.dat enumeration fails rather than treating an IO error as an empty store.
+  - [ ] `Startup()` lines 431-473 — opens AggregateStore and BlockDB and gates on `CheckFormatVersion()`, refusing unversioned, malformed-marker, unsupported, storage-error and stamp-failed databases (format/torn-store detection).
+  - [ ] `Startup()` lines 474-500 — constructs CoinState, BlockCommit and CoinStateCommitSink and wires the sink's fatal handler, bridge rebuilder (`RebuildBridgeTo(prime_full_path=true)`), bridge-root verifier, payload reconstructor, pending-payload verifier and admission verifier callbacks.
+  - [ ] `Startup()` lines 502-507 — runs `RepairBodyStore()` (torn-tail repair) before coin-state recovery and refuses startup if repair would not truncate cleanly.
+  - [ ] `Startup()` lines 509-520 — refuses on coin-state `FailedOpen()` and runs `RecoverCoinState()` against the BlockDB tip pointer, refusing on `LAST_RESORT`.
+  - [ ] `Startup()` lines 522-547 — post-recovery `CheckConsistency()` torn-state check, deep when recovery repaired ahead/behind or `-checkstatedb`, refusing on any non-Ok verdict (static_assert keeps verdict names exhaustive).
+  - [ ] `Startup()` lines 549-559 — creates ChainstateManager and installs the coverage gate lambda (enforcement-gated `AggproofVerdict(erase_bad=true)`; arms a retry on transient unavailability instead of condemning).
+  - [ ] `Startup()` lines 561-590 — builds the FrontierFollower with chain reads bound to the active tip's index (state root at height ≤ tip) and to durable block hash/parent/revert-journal/placed-block readers.
+  - [ ] `Startup()` lines 591-612 — constructs HistoryService/HistoryWorker (degraded-serving retry policy on storage faults or capacity overflow) and builds the mempool.
+  - [ ] `Startup()` lines 614-641 — block-index load: rebuilds the block tree from BlockDB rows when recovery found a committed tip (refusing rather than reinitializing from genesis if unreadable), else initializes genesis, checkpoints coin state and commits the genesis tip pointer+index entry via `CommitConnect`.
+  - [ ] `Startup()` lines 642-658 — on recovered chains, refuses startup if the committed tip's body is unreadable, then reloads failed-block marks (`ReloadFailedBlocks`) and seeds the candidate set (`SeedCandidatesAfterRecovery`).
+  - [ ] `Startup()` lines 662-689 — reads the persisted finality-floor record, refuses on a present-but-malformed record, and refuses when the recorded floor block hash is not the active chain's block at that height.
+  - [ ] `Startup()` lines 690-718 — reloads durably latched anchor conflicts and the floor's BTC-anchor backing metadata, then replays persisted SPV headers and recomputes floor backing.
+  - [ ] `Startup()` lines 719-765 — weak-subjectivity checkpoint: refuses on an empty checkpoint root or a height above HIST_MAX_HEIGHT, verifies the active chain's `root_at(floor)` against the shipped root, and installs an anchor-checkpoint gate for blocks at that height.
+  - [ ] `Startup()` lines 767-775 — sets the in-RAM finality floor to max(persisted, checkpoint) and persists a checkpoint-raised floor (write failure only warns).
+  - [ ] `Startup()` lines 778-797 — restores `m_agg_active` by walking back from the active tip up to 256 blocks and re-verifying each stored aggregate with header-derived inputs before adopting it.
+  - [ ] `Startup()` lines 799-830 — bridge reconcile: accepts durable bridge state only if its on-disk binding equals the tip's height and hash, its root with the tip's bridge-op digest equals the tip's bridgeRoot and reg words are complete; otherwise `RebuildBridgeFromChain()` or refuse.
+  - [ ] `Startup()` lines 834-850 — startup re-activation of the best chain on recovered chains, refusing on a latched fatal error and running `UpdateForReorg` if the tip moved.
+  - [ ] `Startup()` lines 852-855 — drives the frontier follower and notifies the history worker only after chainstate and bridge are reconciled (startup ordering of serving sinks).
+  - [ ] `Startup()` lines 857-912 — starts release admission whose `with_tip_lock` callback reads tip, bridge and release mempool under cs_main.
+  - [ ] `RebuildBridgeFromChain()` lines 916-919 — rebuilds bridge state to the active tip.
+  - [ ] `BridgeMatchesCommittedRoot()` lines 921-938 — compares live bridge root (with the target block's recomputed bridge-op digest) to the target header's bridgeRoot; false on missing body or op-derivation failure.
+  - [ ] `RebuildBridgeTo()` lines 940-1033 — resets bridge state and replays every ancestor body from genesis to target, priming up to kSnapshotDepth snapshots above max(floor, target-depth), checking the replayed root against each bridge-touching block's and the target's committed bridgeRoot, then persists bound to (height, hash) (persist failure only warns).
+  - [ ] `MineTo()` lines 1050-1122 — regtest mining loop that connects blocks through the normal submit/activate path.
+  - [ ] `FrontierRootOfAncestry()` lines 1138-1187 — computes `root_at(H)` for an ancestry: prefers HistoryService `RootAtCount(H+1, tip_id)` bound to the target hash, else replays block ids from genesis into a fresh HistoryArchive, caching results keyed by target block hash (FIFO 256).
+  - [ ] `FrontierRootAt()` / `RootAtHeight()` lines 1189-1202 — `root_at(H)` along the active tip under cs_main.
+  - [ ] `HeaderIdAtHeight()` / `GetAnchorSnapshot()` lines 1204-1260 — active-chain block id at a height and the anchor snapshot (tip − confs) handed to anchoring.
+  - [ ] `FinalityFloor()` lines 1262-1268 — reads the chainstate's in-RAM floor under cs_main.
+  - [ ] `RaiseFinalityFloorLocked()` lines 1270-1320 — raises the floor only when height ≤ active tip, above the current floor and the active block at that height has the expected id; writes the persisted record (with optional BTC anchor) before raising the in-RAM floor, returning `StorageError` without raising on write failure.
+  - [ ] `RaiseFinalityFloorEx()` / `RaiseFinalityFloor()` lines 1322-1332 — unconditional (non-BTC) floor raise entry point under cs_main.
+  - [ ] `RaiseFinalityFloorForBtcAnchorEx()` lines 1334-1377 — BTC-anchored raise preconditions: SPV depth ≥ min_confs, tip at least ANCHOR_SPECIE_FINALIZATION_DEPTH above H, no heavier known header branch forking below H, and successor work ≥ half of depth × block work.
+  - [ ] `RecordAnchorConflict()` lines 1387-1408 — dedups and persists anchor conflicts (cap 256) to BlockDB; persistence failure leaves the latch RAM-only.
+  - [ ] `RecordAnchorConflictIfStillConflicting()` lines 1410-1441 — latches a conflict only if the anchored BTC block is deep enough and the active block at H differs from the anchored id (no reorg is performed).
+  - [ ] `ClearAnchorConflict()` lines 1455-1482 — removes latched conflicts, writing the remaining set durably before mutating RAM.
+  - [ ] `UpdateFloorBackingLocked()` lines 1484-1507 — marks the floor "unbacked" when its justifying BTC block is no longer buried; never lowers the floor.
+  - [ ] `RestorePersistedBtcSpvLocked()` / `ConfigureBtcAnchorChain()` / `SubmitBtcHeaders()` lines 1509-1596 — rebuilds the SPV header chain from persisted headers and persists newly accepted headers (write failure logged only), recomputing floor backing.
+  - [ ] `GetFloorRefusedBranch()` lines 1657-1665 — exposes the chainstate's record of a branch refused by the floor.
+  - [ ] `GetAggproofStatus()` lines 1675-1721 — computes coverage/blocking-branch/connectable heights and halted state from coverage memos and the active tip.
+  - [ ] `GetBridgeMembership()` lines 1750-1844 — light-client bridge membership: snapshots the target's ancestry under cs_main, then (off-lock) replays every ancestor body into a fresh BridgeState and serves only if the replayed root with the block's op digest equals the header's bridgeRoot; reports `on_active_chain` but also serves off-active blocks.
+  - [ ] `GetBlockHeaderInfo()` / `GetChainTips()` / `GetBlockchainInfo()` lines 1846-1949 — RPC views of the block index (status classes, confirmations only on the active chain, best header height) under cs_main.
+  - [ ] `CoinIsLive()` / `EnginePersistedRoot()` lines 1956-1966 — expose live coin-state membership and the engine's persisted root.
+  - [ ] `BuildMempool()` lines 1968-1990 — constructs the mempool with a live-coin callback over `m_state->LiveSlots` (exceptions mapped to −1 "unknown") and a tip-height callback, binding mempool admission to the live engine at the active tip.
+  - [ ] `ConnectAssembledBlock()` lines 2015-2125 — local mint path: derives placement, effects, ring/exec roots and a projected state root and bridge root on scratch, accepts the header, sets the sink's pending payload, activates, and on tip-moved-elsewhere runs `UpdateForReorg`; on success indexes the block, observes aggregates, drives producer/frontier and evicts mempool/release-mempool entries.
+  - [ ] `AutoTemplateReproducesReorgFailed()` lines 2139-2160 — failed-payload mining guard: refuses to re-mine a template whose (tip, payloadRoot) pair is recorded in `m_reorg_failed_payloads`.
+  - [ ] `GenerateBlock()` lines 2162-2289 — template assembly under cs_main on the current tip (base fee from parent body, mempool selection, staged releases, placement, `DeriveV9Transition`, `ProjectPlacedStateRoot`, projected bridge root) captured with the tip hash for the later stale-tip check.
+  - [ ] `GenerateBlock()` lines 2291-2325 — off-lock PoW grind that aborts as `StaleTip` when the tip moves or pools grow.
+  - [ ] `GenerateBlock()` lines 2327-2404 — submit: re-checks fatal latch and tip identity, sets pending payload, accepts header, coverage gate, activates, drops staged releases only if the condemned block used the current stage generation, runs `UpdateForReorg` whenever the tip moved to a block other than ours, and on success indexes/evicts as in `ConnectAssembledBlock`.
+  - [ ] `DisconnectTip()` lines 2406-2421 — regtest-only disconnect implemented as `InvalidateBlock(tip)` followed by `UpdateForReorg`.
+  - [ ] `InvalidateBlock()` lines 2423-2440 — operator invalidation: calls chainstate `InvalidateBlock`, then re-activates with the old tip as hint, and runs `UpdateForReorg` whenever the tip moved (including on partial failure).
+  - [ ] `ReconsiderBlock()` lines 2442-2452 — clears failure via chainstate `ReconsiderBlock`, re-activates best chain and reconciles off-root effects via `UpdateForReorg`.
+  - [ ] `GetBlockTemplate()` lines 2454-2529 — builds an RPC template on scratch (placement, projected state root, projected bridge root) without mutating live state.
+  - [ ] `AssembleTemplateBlockBytesWithReleases()` lines 2535-2629 — assembles a header+body with caller-supplied releases on scratch projections; used by `StageRelease` as a dry run.
+  - [ ] `GrindAndSubmitTemplate()` lines 2631-2662 — grinds a template's PoW and routes it through `SubmitBlock`.
+  - [ ] `StageRelease()` / `ClearStagedReleases()` lines 2664-2691 — RAM-only staged op-4 releases with a generation counter; not reconciled on reorg except via mint outcomes.
+  - [ ] `VerifyReleaseBundle()` / `GetBridgeRegistration()` lines 2693-2781 — read live bridge registration words/anchors under cs_main for release verification at tip+1.
+  - [ ] `SubmitBlock()` lines 2803-2843 — pre-body gates under cs_main: fatal latch, parent lookup, context-free header check, cached-invalid/known-have-data, pre-index reject cache, nBits from parent, future time and MTP.
+  - [ ] `SubmitBlock()` lines 2845-2876 — off-lock body decode, payloadRoot binding to the header, structural checks (bridge-op ceiling/position, release height, capacity class) and signature verification producing a `structural_invalid` verdict.
+  - [ ] `SubmitBlock()` lines 2878-2934 — re-checks under cs_main, marks the header failed (`MarkHeaderFailedOnStructuralReject`) only for body-bound structural/baseFee/ring/exec-root mismatches, maps ring-derivation IO errors and unreadable parent bodies to SYSTEM_ERROR rather than invalid, and derives effects only when the parent has chain txs.
+  - [ ] `SubmitBlock()` lines 2936-2962 — accepts the header, writes the body (fsync) and sets `nFile/nDataPos/BLOCK_HAVE_DATA` before activation (halting via `EmitFatalError` on write failure), hands effects to the sink as pending payload, then activates and runs `UpdateForReorg` if the tip moved.
+  - [ ] `SubmitBlock()` lines 2964-2996 — maps header-accept reject classes (STORAGE → SYSTEM_ERROR) and post-activation status (failed → INVALID, not-tip → STORED/AGG_PENDING) to submit outcomes.
+  - [ ] `ActivateBestChain()` lines 3009-3019 — wrapper that activates under cs_main and runs `UpdateForReorg` whenever the tip moved.
+  - [ ] `PersistTxLocations()` lines 3037-3073 — writes/erases the auxiliary txid→block-hash index in BlockDB, swallowing exceptions as stale-but-harmless (readers re-check the active chain).
+  - [ ] `TrackIndexed()` / `EraseIndexed()` / `IndexConfirmedBlock()` / `UnindexBlock()` lines 3080-3119 — RAM body cache `m_blockindex` keyed by block hash with a bounded FIFO window, populated on connect and erased on disconnect.
+  - [ ] `GetConfirmedTx()` lines 3121-3151 — confirmation lookup that reports a tx only if its indexed block is on the active chain and the body contains a matching txid.
+  - [ ] `GetBlockBody()` lines 3153-3190 — body lookup order: RAM cache by hash, then BodyStore at the index's position, then the sink's pending body; does not re-check the payloadRoot binding itself.
+  - [ ] `ComputeRingTransition()` lines 3192-3246 — recomputes the coinbase ring root and the matured set for `height` purely from the parent's ancestry bodies (last N blocks), flagging `io_error` for unreadable non-genesis ancestor bodies; does not verify ancestor bodies against their payloadRoot.
+  - [ ] `AssignPlacementForMint()` lines 3248-3265 — assigns coin placements for a mint against the live coin state `m_state` and the matured count derived from the parent.
+  - [ ] `DeriveV9Transition()` lines 3267-3316 — derives ordered transition ops, serialized effects, effect indices, execution root and placed block from parent ancestry and body, enforcing body grammar, capacity class and bridge-op position.
+  - [ ] `GetConfirmedStateRoot()` / `GetConfirmedRingRoot()` / `ActiveBlockId()` lines 3318-3329, 3466-3477, 3792-3803 — active-chain-indexed header root/id lookups for fold producer and serving.
+  - [ ] `GetConfirmedEffects*()` / `GetConfirmedPlacedEffects*()` / `GetConfirmedPlacedBlockByHash()` lines 3331-3464 — re-derive a block's effects/placed block from its body and ancestry (by height on the active chain, or by hash for any indexed block) for the frontier follower and fold witnesses.
+  - [ ] `GetConfirmedRingWitnessByHash()` lines 3493-3546 — rebuilds the coinbase ring witness for a block from ancestor bodies using a second ring implementation (`specie_core::CoinbaseRing`) distinct from `ComputeRingTransition`'s `CoinbaseMaturityRing`.
+  - [ ] `BridgeReplayMatchesParentCommit()` lines 3631-3645 — checks a scratch bridge state's root (with the parent's op digest) equals the parent's committed bridgeRoot.
+  - [ ] `GetConfirmedBridgeWitnessByHash()` lines 3647-3776 — builds bridge witnesses from the retained bridge snapshot for the block (verified against the parent's committed root) or, failing that, from a genesis replay of bridge-touching ancestor bodies, refusing on any mismatch.
+  - [ ] `ActiveBlockWire()` / `BlockWireByHash()` lines 3805-3836 — serialize header plus producer body for the fold pipeline from the index and body store.
+  - [ ] `DeriveCheckedEffects()` lines 3843-3879 — connect-time body check: payloadRoot binding, ring/exec root and baseFee recomputation from parent ancestry, mapping unreadable ancestor/parent bodies to `LocalIoFault` plus `EmitFatalError` and genuine mismatches to `Mismatch`.
+  - [ ] `VerifyBlockRootsForAdmission()` lines 3881-3937 — admission verdict authority: classifies a candidate as TORN (stored body unbound to payloadRoot), DEFER (missing body or ancestor IO), LIE (body-intrinsic ring/exec/baseFee mismatch) or MATCH, also checking each maturity ancestor's body against its payloadRoot.
+  - [ ] `VerifyPendingPayload()` / `ReconstructConnectPayload()` lines 3939-3977 — sink callbacks that rebuild connect effects from a pending body or the stored own body, mapping unreadable/unparseable own bodies to `LocalIoFault` with a fatal error and missing data to `Unavailable`.
+  - [ ] `SetAggregateVerifier()` lines 3979-3985 — swapping the aggregate verifier clears `m_agg_verified_ancestors`, so cached verification verdicts never outlive the verifier that produced them.
+  - [ ] `SetReleaseVerifier()` / `SetRequireReleaseVerifyForTest()` lines 3992-4016 — propagate release-verifier presence and the require-verify policy into BlockCommit (connect-time behaviour depends on it).
+  - [ ] `BuildProducerEnv()` lines 4018-4050 — fold-producer trailing state reopen: loads the producer pointer and a separate trailing CoinState under `producerstate/`, and wipes and rebuilds from genesis unless the trailing root equals the active chain's header stateRoot at the pointer height.
+  - [ ] `EnableMockProducer()` / `EnableMockVerifier()` lines 4056-4079 — regtest-gated mock fold client and mock aggregate verifier (production-reachable code gated only by chain type).
+  - [ ] `OnSameBranch()` lines 4081-4086 — ancestor test used to decide whether coverage pointers belong to a branch.
+  - [ ] `NoteAggregateAdopted()` lines 4088-4114 — advances `m_agg_active` (aggregate on the active branch) or `m_agg_acquiring` (on another branch, preferring the blocking branch) only forward in height per branch.
+  - [ ] `CoverageForBranch()` / `BlockingBranchRef()` / `BranchCoverage()` / `BlockingBranchCoverage()` lines 4116-4145 — coverage of a branch derived from the RAM pointers `m_agg_active`/`m_agg_acquiring` filtered by `OnSameBranch`, plus store-derived `CoverageHeight()` for the active branch; the blocking branch is the best header.
+  - [ ] `AggPullTarget()` / `RefreshAggEpisode()` / `NoteAggRoundOutcome()` lines 4147-4200 — chooses the branch to request aggregates for and tracks progress episodes/failed rounds, separating local faults from not-supplied rounds.
+  - [ ] `ClassifyAggCoverage()` lines 4202-4215 — exhaustive mapping of an aggregate verdict to Exempt/Pending/Covered/TransientUnavailable (rc<0)/ConfigUnavailable (VK_UNAVAILABLE)/Invalid.
+  - [ ] `AggproofVerdict()` lines 4217-4294 — coverage verdict for a block: exempt below AGG_LAG, covered if branch coverage ≥ N−AGG_LAG, else scans ancestors in [N−AGG_LAG, N−1] using cached verified-ancestor marks or verifying stored aggregates against header-derived inputs, erasing provably bad ones when `erase_bad`, and returning transient/config faults without condemning.
+  - [ ] `AggregateSizeForBlockHex()` / `HeldAggregateForBlockHex()` lines 4296-4331 — serve stored aggregate bytes for any indexed block, not filtered to the active branch.
+  - [ ] `ActiveAggregateBytes()` lines 4333-4358 — serves the stored aggregate at `CoverageHeight()` on the active tip's ancestry.
+  - [ ] `DeriveAggVerifyInputs()` / `VerifyAggregateWithInputs()` / `VerifyAggregateForAncestor()` lines 4360-4400 — derive verification inputs from the node's own index (serialized header, rules version, height, cum_work minus genesis work, genesis root and id) and invoke the verifier.
+  - [ ] `ActiveAggregate()` lines 4414-4436 — relay-serving: returns the first stored aggregate walking back ≤256 blocks from the active tip, with a negative memo keyed on (tip, store epoch); does not re-verify.
+  - [ ] `CoverageHeight()` lines 4448-4471 — store-derived coverage: highest active-tip ancestor (≤256 back) for which the aggregate store `Has()` an entry, memoized on (tip hash, store epoch); presence alone counts, not verification.
+  - [ ] `CoverageForAnnouncement()` lines 4473-4479 — coverage of the branch containing an announced block.
+  - [ ] `VerifyStoreAndNoteAggRound()` lines 4485-4505 — verifies/stores a peer aggregate and classifies the round outcome (storage/verifier unavailability as LocalFault).
+  - [ ] `VerifyStoreAggImpl()` lines 4507-4610 — peer aggregate intake: derives inputs under cs_main, verifies off-lock, re-checks under cs_main that held bytes are unchanged, persists before adopting (`AGG_STORAGE_ERROR` without adoption on write failure), marks verified, advances coverage pointers and on advance runs `ReconsiderCoverage` + `ActivateBestChain` + `UpdateForReorg`.
+  - [ ] `EraseProvablyBadAggregateAt()` lines 4623-4635 — drops a stored aggregate that verified as invalid, bumps store/gap epochs and clears its verified mark.
+  - [ ] `CommitAggregate()` lines 4637-4663 — producer-side aggregate write: clears the verified mark and retracts `m_agg_active`/`m_agg_acquiring` if they point at the overwritten block, then writes the new bytes to the store without verifying them.
+  - [ ] `AggproofAccept()` lines 4665-4684 — enforcement gate on submit/mint: accepts only Exempt or Covered verdicts.
+  - [ ] `DriveProducer()` / `KickProducerToTip()` lines 4686-4732 — wake the producer thread with the new tip hash under the wake mutex.
+  - [ ] `ArmCoverageRetry()` / `RetryWithheldCoverageIfArmed()` lines 4699-4726 — on transient coverage unavailability, later re-runs `ReconsiderCoverage` + `ActivateBestChain` + `UpdateForReorg` when the best header has more work than the tip (mutator re-activation).
+  - [ ] `CBlockIndexAncestry` lines 4735-4750 — HistoryAncestry adapter over a fixed `CBlockIndex*` tip giving count and block id at each height via `GetAncestor` (immutable ancestry snapshot used off cs_main).
+  - [ ] `NotifyHistory()` / `DriveHistoryOnce()` lines 4752-4778 — publishes the history worker's target tip under `m_history_cap_mtx` and drives the HistoryService against that ancestry off cs_main, reporting CapacityExceeded/RecoveryFault/Transient.
+  - [ ] `DriveFrontier()` lines 4780-4788 — notifies history of the active tip and drives the frontier follower, calling `OnReorg(fork height)` before `OnConnect()` when a fork is supplied.
+  - [ ] `StartProducerThread()` / `StopProducerThread()` / `SignalProducerReorg()` / `TakePendingProducerReorg()` lines 4790-4817 — producer lifecycle and a min-LCA atomic that carries the deepest pending reorg height to the producer thread.
+  - [ ] `ProducerThreadLoop()` lines 4835-4883 — producer worker loop: exceptions back off and retry rather than terminate, then retries withheld coverage.
+  - [ ] `ProduceBundleUpTo()` lines 4885-4930 — reverts the trailing replica to the pending reorg LCA (warns and stalls if beyond journal retention), drives folding, then verifies the newest folded aggregate off-lock against header-derived inputs before marking it verified and adopting it.
+  - [ ] `ProduceBundleUpTo()` lines 4931-4947 — relays newly covered active-chain aggregates and re-activates (`ReconsiderCoverage` + `ActivateBestChain` + `UpdateForReorg`) when the best header out-works the tip.
+  - [ ] `ProduceBundleUpTo()` lines 4949-5004 — maps producer Halted/Stalled/SystemError outcomes to a failed height and backoff without touching consensus state.
+  - [ ] `NoteProducerCoveredIfActive()` lines 5030-5047 — advances the producer cursor only if the folded block is the active chain's block at that height.
+  - [ ] `UpdateForReorg()` lines 5066-5105 — off-root reorg effects for disconnected blocks (oldest first): erases persisted tx locations, records (parent, payloadRoot) of failed-marked disconnected blocks in `m_reorg_failed_payloads` (cleared first), collects txs and release batches for re-admission and unindexes the RAM body cache.
+  - [ ] `UpdateForReorg()` lines 5107-5121 — re-targets `m_agg_active` after a disconnect: promotes `m_agg_acquiring` if it lies on the new tip's branch, else walks back from the new tip to the nearest verified ancestor.
+  - [ ] `UpdateForReorg()` lines 5123-5139 — for connected blocks (height order): removes their txs from the mempool, re-indexes tx locations/body cache, observes aggregates; signals the producer reorg LCA and drives producer and frontier with the fork.
+  - [ ] `UpdateForReorg()` lines 5141-5170 — mempool reconciliation (evict non-live, revalidate for fork change, re-accept disconnected txs) and release-mempool revalidation against the new tip's bridge plus re-submission of disconnected release batches.
+  - [ ] `LatestAggregateTip()` lines 5197-5223 — chooses the newest active-ancestry aggregate that re-verifies against header-derived inputs as the anchor for served history receipts.
+  - [ ] `VerifyHistoryReceiptForTip()` lines 5238-5281 — checks a history receipt against the stored aggregate for a named tip with inputs derived from the node's index (header-rebuilt root via the fold aggregate), mapping VK decode failure to unavailable.
+  - [ ] `VerifyServedHistoryReceipt()` lines 5283-5332 — serve path: picks the tip (explicit hash of any indexed block, or `LatestAggregateTip()`), gets the proof from HistoryService bound to that tip id, re-derives the claimed header from the tip's ancestry under cs_main, then verifies the receipt before serving.
+  - [ ] `AncestorHashHex()` / `HeadersBytesRange()` / `BlockHashAtHeightHex()` lines 5187-5195, 5334-5368 — header serving from the active chain or a named tip's ancestry under cs_main.
+  - [ ] `GetBridgeEligibility()` / `GetBridgeRegistrationDetails()` lines 5414-5474 — read live bridge registry, reserves and nullifier status at the tip under cs_main for RPC/relayer clients.
+  - [ ] `ProjectPlacedStateRoot()` lines 5515-5587 — projects a placed block onto the LIVE coin state (`ApplyPlaced`) and restores it with an RAII revert guard that checks the reverted root equals the pre-projection root, falling back to `Reopen()` (checkpoint restore) and then `EmitFatalError`; IO/CORRUPT apply failures also Reopen; a test seam can throw `bad_alloc` between apply and revert.
+  - [ ] `PackReleaseMempoolBatches()` lines 5589-5698 — packs release batches into a template by applying them to a `ProjectionScratch()` bridge copy, checking registration words/anchor, nullifiers and reserves on the scratch only.
+  - [ ] `kServeWalkLimit` line 414 — the 256-block bound on every walk back from the active tip that looks for a stored aggregate (startup `m_agg_active` restore, `ActiveAggregate`, `CoverageHeight`, `LatestAggregateTip`); an aggregate deeper than this is treated as absent, so coverage reads as zero.
+  - [ ] `LatestAggregateTip()` lines 5197-5221 — collects stored aggregates on the active tip's ancestry (≤256 back) under cs_main together with header-derived verify inputs, then verifies outside the lock and returns the newest verifying one as (hash, height+1).
+  - [ ] `Startup()` lines 697-705 — restores the anchor-conflict latch only when `ReadAnchorConflicts` returns true; since that returns false for both a missing and a malformed/oversized record, a corrupt latch silently reads as "no conflicts" instead of refusing startup.
+  - [ ] `Startup()` lines 707-718 — restores the floor's BTC backing (height, hash, txid) but resets `m_floor_btc_min_confs` to the default (1 regtest / 6 otherwise) because `FinalityFloorRecord` does not persist the raise-time min-confs, then replays SPV headers and recomputes backing.
+  - [ ] `RaiseFinalityFloorForBtcAnchor()` lines 1379-1385 — wrapper passing a zero txid, so the persisted floor record's `btc_txid` is empty on this path.
+  - [ ] `BtcAnchorDepth()` / `BtcAnchorTipHeight()` / `BtcAnchorCheckpointHeight()` lines 1598-1628 — SPV depth/tip accessors read under `cs_main`; `submitanchor` derives anchor depth from `BtcAnchorDepth` rather than trusting the caller.
+  - [ ] `BtcAnchorCaughtUp()` lines 1630-1638 — wall-clock check that the SPV tip time is within 6 hours, not deterministic across restarts.
+  - [ ] `BtcFloorBackingStatus()` / `IsFloorUnbacked()` lines 1640-1655 — report `m_floor_unbacked`, which is not persisted and is recomputed after restore.
+  - [ ] `SubmitBlock()` lines 2850-2878 — receipt-time structural checks before any state mutation: payload root binds body to header, `BridgeOpsWithinCeiling` (32), `NoTxAfterBridgeOp`, no releases at height ≤ AGG_LAG, capacity class, then signatures.
+  - [ ] `ExtractBridgeOps()` lines 3550-3598 — maps a body's bridge ops to `BridgeOpInput` in native op order (releases matched by cursor with an `nf == mint_commitment` check, locks using the tx `a_lock`), allowing up to `MAX_BRIDGE_PROOFS` (32) ops (line 3597).
+  - [ ] `BlockTouchesBridge()` lines 3602-3610 — skips non-bridge ancestors during the genesis replay that rebuilds witness-path bridge state.
+  - [ ] `GetConfirmedBridgeWitnessByHash()` lines 3731-3762 — genesis-replay branch: collects ancestry under `cs_main`, then releases the lock and reads ancestor bodies by hash and applies them to a scratch bridge, verifying the result against the parent's committed bridgeRoot before use.
+  - [ ] `GetConfirmedBridgeWitnessByHash()` lines 3764-3775 — calls `BuildBridgeWitnessSequence` on the H-1 scratch state for up to 32 ops, giving later ops same-block visibility of earlier ones (the fold-interface doc §5 says paths prove against H-1 roots).
+  - [ ] `PackReleaseMempoolBatches()` lines 5603-5611 — applies the template's lock/register txs to the projection scratch before screening release batches, so registration, anchor, nullifier and balance checks see same-block bridge ops (a same-block lock can fund a release).
+  - [ ] `TargetBeFromBits()` lines 141-150 — static helper converting nBits to a big-endian target for `specie_mmr` work arithmetic; it is defined but never called, confirming the node does not use `mmr.hpp`'s `work_from_target` for chain work.
+  - [ ] `Startup()` line 526 — the deep coin-state fsck also runs when the environment variable `SPECIE_CHECKSTATEDB` is set, an undocumented-in-help config input alongside `-checkstatedb` (default off), so in a default configuration a clean (non-repaired) recovery runs only the cheap `CheckConsistency(false)`.
+- [ ] `node/src/node/init.cpp`
+  - [ ] `AppInitParameterInteraction()` lines 246-271 — refuses mainnet and refuses weakened Bitcoin-SPV PoW parameters (`-btcanchorpowlimit/-retarget/-noretarget`) off regtest, so floor-raise SPV confirmations cannot be fabricated by configuration.
+  - [ ] `AppInitLockDataDirectory()` lines 275-284 — takes the `.lock` on the network datadir so two daemons cannot mutate the same derived stores concurrently.
+  - [ ] `Shutdown()` lines 300-312 — shutdown order: RPC server, producer thread, P2P stack, then NodeContext destruction (stores close after their writers stop).
+  - [ ] `AppInitMain()` lines 331-345 — applies `-checkblockindex` and `-checkstatedb` (deep coin-state fsck at startup) and mempool sizing to the NodeContext before `Startup()`.
+  - [ ] `AppInitMain()` lines 346-375 — forces `-aggproof` (coverage gate) on value-bearing networks and refuses dev FRI there, so coverage-dependent tip selection is uniform across nodes.
+  - [ ] `AppInitMain()` lines 377-424 — configures the Bitcoin SPV checkpoint that backs BTC-anchored floor raises (release default or operator header with minimum-work check on value-bearing networks).
+  - [ ] `AppInitMain()` lines 425-510 — selects and installs aggregate, release and history-receipt verifiers (fold VK digest self-check, release profile pin, prover daemon preflight), refusing value-bearing startup without a real verifier.
+  - [ ] `AppInitMain()` lines 511-523 — regtest-only mock verifier/producer installation (`-provemock`/`-verifymock`) gated by `EnableMock*` chain-type checks.
+  - [ ] `AppInitMain()` lines 524-535 — calls `NodeContext::Startup()` (all recovery and reconcile) and refuses to continue on failure before any producer, P2P or RPC service starts.
+  - [ ] `AppInitMain()` lines 537-551 — builds the fold producer env (trailing state reconcile) only after Startup, then kicks the producer to the recovered tip.
+  - [ ] `AppInitMain()` lines 553-600 — starts P2P and RPC serving only after recovery and producer construction (startup ordering of serving).
+  - [ ] `NodeMain()` lines 666-759 — top-level init sequence and exception handling: any exception from `AppInitMain`/serving is caught and the node shut down with a failure exit code.
+- [ ] `node/src/node/cs_main.cpp`
+  - [ ] `cs_main` — the single definition of the global recursive chain lock; the header states it is the one serialization lock for the chain layer (block-index codec, commit sink, chain persistence, genesis commit) with no separate chainstate-manager mutex.
+- [ ] `node/src/main.cpp`
+  - [ ] `main()` — thin entry point forwarding to `NodeMain`, confirming all `specied` state initialization goes through `init.cpp`/`NodeContext::Startup()`.
+- [ ] `node/src/node/peer_stack.cpp`
+  - [ ] `PeerStack::Impl::Impl()` lines 76-101 — builds the shim `ChainstateManager` over the live Specie chainstate and a `BlockManager` bound to the live index and body store, so the vendored PeerManager reads the live block index.
+  - [ ] `PeerStack::Impl::OnBlockConnected()` / `OnBlockDisconnected()` lines 103-112 — forward live connect/disconnect events into vendored validation signals with a block re-read from the body store; the `ReadBlock` result is ignored, so a failed read forwards an empty block.
+  - [ ] `PeerStack::Impl::OnUpdatedBlockTip()` lines 113-118 — copies the live manager's best header into the shim chainman's `m_best_header` (const_cast, no lock analysis) on every tip update, so the shim's best-header view lags between updates.
+  - [ ] `PeerStack::PeerStack()` lines 121-137 — wires the shim's block submitter to `NodeContext::SubmitBlock` and its chain activator to `NodeContext::ActivateBestChain`, the P2P entry into connect/reorg.
+  - [ ] `PeerStack::PeerStack()` line 122 / `PeerStack::Start()` lines 214-215 — installs the shell's global `Params()` via `SetGlobalChainParams(MakeSpecieChainParams(...))` (and `SelectBaseParams`), bypassing Bitcoin's `SelectParams`/`CreateChainParams` and their genesis assertions; the installed params carry no genesis block.
+- [ ] `node/src/node/fee_assembly.hpp`
+  - [ ] `SumReleaseFees()` lines 41-48 — returns 0 at height ≤ AGG_LAG (inconsistent with `CheckRelease`, which always charges); unchecked sum.
+  - [ ] `CoinbaseReward()` lines 51-55 — emission + security fees + release fees as an unchecked u64 sum.
+  - [ ] `CoinbaseOutputCount()` / `AppendCoinbaseOutputs()` lines 64-109 — splits the coinbase at A_MAX with 128-bit multiply; `value + A_MAX - 1` can overflow near UINT64_MAX.
+  - [ ] `RecomputeFloatingChange()` lines 117-192 — template includability filter (128-bit conservation, floor, fee max, lock minimum, A_MAX, liveness against confirmed state).
+  - [ ] `EnforceBridgeOpCeiling()` lines 228-244 — drops template bridge txs beyond 32 ops counting already-placed releases.
+  - [ ] `MoveBridgeTxLast()` lines 247-254 — moves bridge txs to the tail and orders registers before locks in templates only, relying on same-block visibility (a lock seeing a same-block register); connect does not enforce this order.
+
+### `node/src/node/` — history accumulator, archive and service
+
+- [ ] `node/src/node/history_accumulator.hpp`
+  - [ ] `HistoryChainReads` — the injected header-ancestry seam (`header_count`, `id_at`) from which the archive is rebuilt; whatever view the caller binds here defines which branch the history archive authenticates against.
+  - [ ] `HistoryAccumulator::Recover()` lines 43-75 — rebuilds the archive from the header ancestry, loads the store, and either accepts it (count equal), extends it (authentic prefix), or rewrites a whole generation; `m_ready` is set only after persistence succeeds.
+  - [ ] `HistoryAccumulator::OnConnect()` lines 78-106 — appends ids for heights `[archive.Count(), header_count)` and persists the extension via `PersistAppend`; it drops `m_ready` before mutating and does not re-check that the existing prefix still matches the current ancestry (assumes no reorg happened in between), and on failure leaves the in-memory archive partly appended with `m_ready=false`.
+  - [ ] `HistoryAccumulator::OnReorg()` lines 110-146 — truncates the in-memory archive to `fork_count`, re-appends the new branch ids from the ancestry, persists incrementally (`PersistReorg`) or falls back to a full rewrite; readiness is restored only after persistence succeeds.
+  - [ ] `HistoryAccumulator::BuildReceipt()` / `AuthenticatedRootAt()` lines 149-166 — serve receipts and roots only when `m_ready`, using the caller-supplied expected root and the header-rebuilt frontier, never a store-loaded root.
+  - [ ] `HistoryAccumulator::RebuildFromHeaders()` lines 185-199 — rebuilds a fresh archive from every header id in `[0, header_count)`, refusing beyond `HIST_MAX_HEIGHT+1` or on any missing id.
+  - [ ] `HistoryAccumulator::StoredPrefixMatches()` lines 235-261 — authenticates a loaded store against the header-rebuilt archive: root at the stored count, every stored node, the level count and every level width must match.
+  - [ ] `HistoryAccumulator::BuildAppendArgs()` lines 263-295 — computes the per-level node delta from `expect_count` to the new count and the peak set of the `expect_count` prefix that the store uses to bind the append to its current generation.
+  - [ ] `HistoryAccumulator::PersistExtendFrom()` / `PersistReorgFrom()` / `PersistRewriteFrom()` lines 297-333 — the three store write paths (append conditioned on expected count+root, reorg conditioned on expected count+root and fork peaks, full generation rewrite).
+- [ ] `node/src/node/history_archive.hpp`
+  - [ ] `HistoryArchive::Append()` lines 60-82 — hashes a block id into a leaf (`hist_leaf`) and carries parents upward while the level length is even; refuses when invalid or `m_count > HIST_MAX_HEIGHT`, so each connect adds exactly one leaf at position `m_count`.
+  - [ ] `HistoryArchive::TruncateTo()` lines 85-98 — keeps `new_count >> lv` nodes per level and drops empty top levels; a no-op when `new_count >= m_count`, which is the history rewind used on reorg.
+  - [ ] `HistoryArchive::LoadFromNodes()` / `Rebuild()` lines 101-134 — load stored levels and validate them, or re-derive all upper levels from the leaves; validity is gated by `CheckInvariants`.
+  - [ ] `HistoryArchive::FrontierAt()` / `Root()` lines 137-162 — derive the peak frontier and root for any prefix count from the stored levels; this is the history root compared to header/aggregate roots.
+  - [ ] `HistoryArchive::BuildReceipt()` lines 165-197 — builds a membership path only if the frontier at `count` equals the caller's independently established `expected_root`, then self-verifies the leaf against the frontier.
+  - [ ] `HistoryArchive::CheckInvariants()` lines 212-225 — checks count bound, level count, per-level widths `count >> l`, and canonical KoalaBear limbs; refuses a malformed or torn loaded archive.
+- [ ] `node/src/node/history_service.hpp`
+  - [ ] `HistoryAncestry` — the immutable captured header ancestry (count + id-at-height) every drive resolves against, so a rebuild cannot mix branches.
+  - [ ] `HistoryService::Drive()` lines 50-65 — selects Recover (no tip or degraded), OnConnect (archive's last leaf matches ancestry at `C-1`), or OnReorg from the fork point found by `FindForkLocked`; this is the history connect/reorg dispatcher.
+  - [ ] `HistoryService::Recover()` / `OnConnect()` / `OnReorg()` lines 68-81 — explicit drive entry points that bypass the Drive selection logic and run the named adapter step against a caller-chosen ancestry and fork count.
+  - [ ] `HistoryService::ServeProof()` lines 92-114 — serves a receipt at the archive's actual count anchored to `AuthenticatedRootAt(count)` and labelled with `m_tip_id`; refuses when busy (try_lock), degraded, or without a tip.
+  - [ ] `HistoryService::ServeProofAtTip()` lines 117-145 — serves a receipt at a caller-chosen `count`, accepted only if the archive leaf at `count-1` hashes from `want_tip_id`, i.e. the requested tip lies on the archive's branch.
+  - [ ] `HistoryService::RootAtCount()` lines 148-162 — returns the header-authenticated archive root for `count` only if the leaf at `count-1` matches the requested tip id.
+  - [ ] `HistoryService::ExtendsCompletedLocked()` lines 181-193 — decides "pure extension" by comparing only the archive leaf at `C-1` with the target ancestry's id at `C-1` (relies on id chaining to imply the whole prefix matches).
+  - [ ] `HistoryService::FindForkLocked()` lines 194-208 — walks back from `min(C, target.Count())` comparing leaves to target ids to find the shared-prefix count; returns 0 (full rebuild path) on any missing id.
+  - [ ] `HistoryService::RunDriveLocked()` lines 210-248 — captures the tip id before mutating, runs the step, publishes `m_tip_id`/`m_has_tip` only on success, and converts exceptions or adapter-not-ready into `m_degraded`+`m_needs_retry` (fault degrades serving only).
+- [ ] `node/src/node/history_worker.hpp`
+  - [ ] `DriveResult` — typed drive outcome (Applied / Transient / RecoveryFault / CapacityExceeded) that decides retry policy for history faults.
+  - [ ] `HistoryWorker::Notify()` lines 66-72 — collapses tip-change notifications into a single pending flag so the background thread drives toward the newest captured target only.
+  - [ ] `HistoryWorker::Loop()` lines 97-145 — background drive loop: maps exceptions to RecoveryFault, retries transients with capped backoff and persistent faults with escalating cooldown; a fault only delays history serving, it does not touch consensus state.
+  - [ ] `HistoryWorker::Stop()` lines 75-89 — raises the cancel flag and joins; the header comment requires stopping the worker before destroying the service/store/captured ancestry it drives against.
+
+### `node/src/node/` — frontier follower and fold-producer trailing state
+
+- [ ] `node/src/node/frontier_follower.hpp`
+  - [ ] `FrontierFollower::ChainReads` — callbacks (tip height, state root, block hash, parent hash, revert journal, placed block by hash) through which the trailing follower reads the live chain; their binding in the node decides whether the follower trails the active branch.
+  - [ ] `FrontierFollower::m_unavailable` — terminal latch set on failed open or any storage-fault throw; while set, drives are no-ops and serving reports unhealthy.
+- [ ] `node/src/node/frontier_follower.cpp`
+  - [ ] `ReadCheckpoint()` lines 29-43 — reads the persisted `frontier_height` file (height + top-block hash); a missing or malformed file silently yields height 0 / null hash rather than failing closed, and a bad hex hash is ignored while the height is kept.
+  - [ ] `WriteCheckpoint()` (lines 45-84) — writes the follower checkpoint by tmp-file, `FileCommit`, rename and `DirectoryCommit`; every failure path returns silently, so the checkpoint can lag the trailing CoinState's durable position.
+  - [ ] `FrontierFollower::FrontierFollower()` (lines 87-111) — opens the trailing CoinState in its own statedir, constructs `FrontierState` from the restored checkpoint, and latches unavailable when the engine failed to open.
+  - [ ] `FrontierFollower::Rebuild()` (lines 123-138) — deletes the follower statedir, reopens an empty trailing engine and replays forward from height 0 via `OnTipAdvanced`.
+  - [ ] `FrontierFollower::DriveGuarded()` (lines 142-162) — runs a drive step, rebuilds when `FrontierState::NeedsRebuild()`, and converts any exception into the unavailable latch so follower faults never reach the main-chain path.
+  - [ ] `FrontierFollower::OnConnect()` / `OnReorg()` (lines 164-175) — the connect and reorg drive entry points (called under cs_main): reorg reverts to `fork_height` then re-advances to the new frontier.
+  - [ ] `FrontierFollower::Prove()` (lines 177-187) — serves a membership proof checking only `m_unavailable`, not `FrontierState::CanServe()`, unlike `ServeMembership`.
+  - [ ] `FrontierFollower::ServeMembership()` (lines 189-206) — serves a proof only when available and `CanServe()`, reporting height under the same lock and mapping a detected corruption to `Corrupt`.
+  - [ ] `FrontierFollower::GetStatus()` / `Root()` (lines 208-254) — status snapshot and trailing root; `GetStatus` maps a throwing root read to unhealthy, while `Root()` reads `m_trailing->Root()` with no guard.
+- [ ] `node/src/node/frontier_state.hpp`
+  - [ ] `IConfirmedChain` / `IDurableBlockSource` — the read seams (tip height, header state root per height, hash at height, placed block by hash, revert journal, parent hash) the trailing replica uses to follow the active chain.
+  - [ ] `FrontierState::OnTipAdvanced()` lines 87-134 — reverts any off-branch position by comparing `m_cur_hash` with the active hash at `m_height`, reverts above / applies up to `tip - lag`, checkpoints after each applied block, and finally compares the trailing root to the header state root (the comparison is skipped if the header root cannot be read).
+  - [ ] `FrontierState::OnReorg()` lines 137-155 — reverts the trailing state one block at a time down to the LCA height and checkpoints; a no-op if the follower is already at or below the LCA.
+  - [ ] `FrontierState::Reconcile()` lines 160-199 — startup reconciliation: NeedRebuild if ahead of the tip; Done if the engine root equals the header root at the checkpoint height and the stored hash (if any) is the active hash; otherwise probes up to 16 heights forward for a matching root (engine ahead of checkpoint) and adopts that height/hash, else NeedRebuild.
+  - [ ] `FrontierState::EnsureReconciled()` lines 201-219 — maps reconcile results to deferred serving, rebuild request with Stalled, or reconciled; gates every drive.
+  - [ ] `FrontierState::ApplyOne()` lines 221-252 — applies the placed block at `m_height+1` by active hash and requires the applied root to equal that height's header state root, latching Stalled on mismatch or apply failure.
+  - [ ] `FrontierState::RevertOne()` lines 254-273 — reverts the block at `m_height` using the revert journal keyed by `(height, m_cur_hash)` and steps `m_cur_hash` to its parent; the reverted root is not compared with the parent's header root.
+  - [ ] `FrontierState::CanServe()` / `Prove()` lines 72-84 — serving is refused unless health is Ok and reconciliation is not deferred.
+- [ ] `node/src/node/producer_trailing.hpp`
+  - [ ] `IBlockDataByHash` — per-hash committed state-root lookup the producer replica checks against, chosen because a reorg cannot change it.
+  - [ ] `ProducerTrailing::CatchUpTo()` lines 61-100 — reverts while the replica's `(height, hash)` is off the active chain, reverts above / applies up to the moving fold target with a checkpoint after every applied block, then compares the root with the committed state root of `m_cur_hash` (skipped if unavailable); checkpoint failures return false without latching Stalled.
+  - [ ] `ProducerTrailing::OnReorg()` lines 103-120 — reverts the replica down to the LCA height from durable revert journals and checkpoints if it moved.
+  - [ ] `ProducerTrailing::ApplyOne()` lines 137-168 — applies the next active block only if its parent hash equals the replica's current hash, and latches Stalled if the applied root differs from the block's committed state root.
+  - [ ] `ProducerTrailing::RevertOne()` lines 170-189 — reverts using the journal for `(m_height, m_cur_hash)` and steps to the parent hash; a missing journal (outside retention) or revert failure latches Stalled; the reverted root is not checked.
+- [ ] `node/src/node/producer_pointer.hpp`
+  - [ ] `ReadProducerPointer()` lines 36-52 — reads the 40-byte `(u64 height, hash)` restart pointer; short, absent or negative-height files read as "no pointer".
+  - [ ] `WriteProducerPointer()` lines 55-98 — atomically replaces the pointer via tmp + `FileCommit` + rename + `DirectoryCommit`; written after a successful checkpoint so it can lag but (per the header contract) never overstate the trailing state; failures are silent.
+- [ ] `node/src/node/producer_body.hpp`
+  - [ ] `SerializeProducerBody()` / `DeserializeProducerBody()` lines 29-159 — encode/strictly parse the producer-side block body (emission, coinbase, matured slots, txs, bridge-in sections) that the fold rebuilds its membership bundle from; `NodeProducerEnv::BlockSegParams` derives the capacity class and bridge-op positions from this parse of the stored block wire.
+- [ ] `node/src/node/node_producer_env.hpp`
+  - [ ] `NodeProducerEnv::NodeProducerEnv()` lines 41-52 — binds the producer trailing replica to the live node's confirmed-chain and durable-block adapters and, when the restored pointer has no hash, assumes the active block at `start_height` (`StartHash`, lines 213-218).
+  - [ ] `NodeProducerEnv::Cov()` lines 55-77 — computes the producer's covered prefix as the contiguous run of active-chain block ids present in the aggregate store, memoized per (tip, gap epoch); this is the hash-keyed, branch-current coverage walk.
+  - [ ] `NodeProducerEnv::Assemble()` lines 82-155 — catches the trailing replica up to `H-1`, captures block `H`'s active hash once, reads parent root, previous aggregate (by parent hash from the store), placed effects, ring witness, block wire and bridge witnesses all by that hash, re-checks the active hash at `H` is unchanged, then builds the witness bundle from the trailing engine against `parent_root`.
+  - [ ] `NodeProducerEnv::Assemble()` lines 109-113 — reads `prev_agg` from the aggregate store by parent hash and ignores a read failure (`(void)store->Read`), so a missing parent aggregate yields an empty `prev_agg` for `H > 1`.
+  - [ ] `NodeProducerEnv::Commit()` lines 158-186 — stores the aggregate keyed by the block-wire header hash (`CommitAggregate`), then advances the trailing replica only if that id is still active at `H`, and records producer coverage via `NoteProducerCoveredIfActive`.
+  - [ ] `NodeProducerEnv::Reconcile()` lines 189-198 — reports a change once per distinct active block id at `H`, so the driver re-assembles after a reorg replaces the block at that height.
+  - [ ] `NodeProducerEnv::BlockSegParams()` lines 220-246 — parses the block wire body to compute the block capacity class and post-effect positions of bridge-op txs passed to witness assembly.
+- [ ] `node/src/node/node_durable_blocks.hpp`
+  - [ ] `NodeDurableBlocks::GetBlockHash()` / `PlacedBlockByHash()` lines 34-38 — map the trailing replicas' height reads to the live active chain (`ActiveBlockId`) and hash-keyed placed blocks (`GetConfirmedPlacedBlockByHash`).
+  - [ ] `NodeDurableBlocks::GetRevertJournal()` lines 40-59 — reads the durable revert journal keyed by (height, hash) — the same record `BlockCommit::Disconnect` uses — and maps any LevelDB throw to "absent" so the replica latches Stalled.
+  - [ ] `NodeDurableBlocks::GetParentHash()` lines 61-83 — reads and decodes the persisted block-index row by hash to obtain the parent hash; faults read as absent.
+- [ ] `node/src/node/node_confirmed_chain.hpp`
+  - [ ] `NodeConfirmedChain` lines 20-35 — production `IConfirmedChain`/`IBlockDataByHash` that forwards tip height, per-height state root and per-hash state root to `NodeContext` accessors (which take cs_main); this is how replicas compare against header state roots.
+- [ ] `node/src/node/node_fold_client.hpp`
+  - [ ] `NodeFoldClient::Fold()` lines 54-75 — forwards a fold (prev_agg, header, body, witness bundle, derived load class) to the prover daemon; maps undecodable inputs to a local-fault code (`kFoldBundleDecode`), never the halt code.
+  - [ ] `DeriveLoadClassFromBlockWire()` lines 31-46 — derives the fold load class from the block wire body and the bundle's matured count, the same derivation the witness emitter pads to.
+
+### `node/src/consensus/fold/`
+
+- [ ] `node/src/consensus/fold/producer_driver.hpp`
+  - [ ] `ProducerEnv` lines 24-51 — the driver's chain/store seam: `Cov()` re-derived on each call from the active branch, `Assemble()` reading block H and its parent's aggregate, `Commit()` storing the aggregate keyed by the folded block's own hash, `Reconcile()` after a bundle decode failure.
+- [ ] `node/src/consensus/fold/producer_driver.cpp`
+  - [ ] `DriveToTarget()` lines 26-52 — loops while `Cov() < Target()`, always folding `H = Cov()+1` (no cursor, so a reorg re-derives the next height), and refuses to fold `H > 1` with an empty `prev_agg` (retrying until `max_reissue`, then yielding).
+  - [ ] `DriveToTarget()` lines 54-96 — dispatches on the fold return class: commits on success (retrying writes, SystemError if none succeeds), retries transients, calls `Reconcile` on bundle decode, halts on permanent; the committed aggregate's key comes from the block wire header, not from `H`.
+- [ ] `node/src/consensus/fold/stateless_fold.hpp`
+  - [ ] `ClassifyFold()` lines 51-59 — maps fold return codes to Success / Transient / BundleDecode / Permanent (rc>0 halts the producer), the producer's fault-vs-verdict classifier.
+  - [ ] `IStatelessFold` lines 20-31 — the stateless fold seam: the fold holds no chain state, so every branch-dependent input (prev_agg, block wire, witness bundle) must be supplied by the node.
+- [ ] `node/src/consensus/fold/cum_work.hpp`
+  - [ ] `CumWorkBE()` lines 21-27 — converts the node's `nChainWork` (little-endian `arith_uint256`) into the 32-byte big-endian cumulative work the aggregate verifier binds against; a byte-order slip here would mismatch the node's work with the aggregate's.
+- [ ] `node/src/consensus/fold/witness_bundle.hpp`
+  - [ ] `kWitnessBundleMagic` / `kWitnessBundleVersion` / `kStateDepth` / `kRingDepthMax` / `kMaxMatured` lines 27-34 — bundle framing pins ("SWBN", version 1, state depth = TREE_DEPTH, ring depth ≤ 7, ≤ 256 matured preimages); `kRingDepthMax` is used only for the size bound.
+  - [ ] `detail::kMaxSegs` / `kBridgeTerm` lines 36-50 — size-bound arithmetic: `kMaxSegs = 8*TOP_SIG_CLASS-1` (4095 with TOP_SIG_CLASS 512, the interface doc says 8191) and a bridge term budgeting 32 ops (the doc budgets one).
+  - [ ] `kMaxBundleSize` lines 55-56 — decoder pre-allocation ceiling built from the 32-op bridge term.
+  - [ ] `StateWitness` lines 59-64 — one state-stream entry; `op_tag` is not serialized, so insert vs delete is not carried in the bundle.
+  - [ ] `WitnessBundle` lines 135-141 — full per-block witness; `bridge_flag` 0/1/2 encodes none, one, or 2..K ops (multi-op format).
+  - [ ] `BundleDecodeStatus` lines 144-159 — typed decode outcomes documented as retryable, never a halt.
+- [ ] `node/src/consensus/fold/witness_bundle.cpp`
+  - [ ] `WordIsCanonical()` lines 26-33 — rejects any 48-byte word with a limb ≥ the KoalaBear modulus.
+  - [ ] `PutBridgeWitness()` lines 92-114 — writes tag then tag-specific members; sibling counts (30) are checked only by `assert` (assertions stay enabled in Release via `-UNDEBUG`, so a mismatch aborts the node).
+  - [ ] `EncodeWitnessBundle()` lines 158-206 — deterministic encoder; depth and `bridges.size() ≤ MAX_BRIDGE_PROOFS` checks are asserts, count written as `u8`, flag 1 for exactly one op and flag 2 for 2..32.
+  - [ ] `ReadRegEntry()` / `ReadRegPath()` / `ReadNullPath()` / `ReadSlotOpening()` lines 229-274 — strict sub-record parsers that do not range-check `balance`, `mono`, `index` or `next_index`.
+  - [ ] `DecodeWitnessBundle()` lines 320-434 — checks size ceiling, magic, version, state depth, ring depth against the caller's expected depth, segment and matured counts, canonical words and no trailing bytes; flag 2 requires 2..32 ops (line 416), so the node-side codec accepts multi-op bridge bundles.
+- [ ] `node/src/consensus/fold/witness_emitter.hpp`
+  - [ ] `BridgeOpInput` lines 50-56 — per-op input (kind, chain_id, nf, amount, anchor) documented as "sequential" bridge ops.
+  - [ ] `BridgeEmitStatus` lines 59-67 — includes `TooManyOps` for more than `MAX_BRIDGE_PROOFS` (32) ops.
+  - [ ] `AssembleStatus` lines 82-86 — `BundleStale` when the view root is not the folded block's parent root.
+- [ ] `node/src/consensus/fold/witness_emitter.cpp`
+  - [ ] `AssembleWitnessBundle()` lines 372-406 — refuses (`BundleStale`) unless the trailing replica's root equals the folded block's parent state root, then builds the class-padded state stream from that view; this is the guard that the fold never builds witnesses on a mixed-branch or wrong-height replica.
+  - [ ] `BuildStateWitnesses()` lines 63-205 — authenticates each delete/insert path against the read-only trailing view, taking insert slots from the allocator's `PeekCreates` (or recorded effect indices) without mutating the replica.
+  - [ ] `BuildBridgeWitnessSequence()` lines 309-370 — builds sequential bridge witnesses on local copies (`wreg = reg`, `wnul = nul`) of the registry and nullifier trees, applying register/credit/insert+debit per op so later ops see earlier same-block ops without writing through to live bridge state.
+  - [ ] `BuildRingSlotWitness()` line 207 — opens the coinbase ring slot `height % RING_SLOTS` against the ring supplied by the caller (expected to be the parent's ring).
+  - [ ] `MakeRegPath()` lines 48-60 — copies a registry entry and path via `reg.leaves.at(index)`, which throws `std::out_of_range` rather than returning a status for a missing index.
+  - [ ] `BuildBridgeWitness()` lines 219-307 — builds one op's witness from the trees passed in (lock: registry path; register: low-leaf splice at `reg.H` plus prev-slot opening; release: registry path plus nullifier splice at `nul.H`, rejecting a present nf); called from `BuildBridgeWitnessSequence` with mutated scratch trees, so later ops prove against running (not H-1) roots, contrary to `fold-prover-interface.md` §5.
+- [ ] `node/src/consensus/fold/aggregate_verifier.hpp`
+  - [ ] `VERIFIER_UNAVAILABLE` / `VK_UNAVAILABLE` / `MALFORMED_INPUT` lines 24-30 — verdict sentinels: unavailable (no verifier linked) and VK-unavailable (local gap) are documented as "log and skip / do not penalise", so callers must not map them to block-invalid or to "covered".
+  - [ ] `NullVerifier` lines 56-66 — default verifier when no fold is linked, always returning `VERIFIER_UNAVAILABLE`; how the coverage gate and aggregate adoption treat this value decides whether a non-fold build ever stores or adopts an aggregate.
+  - [ ] `AggregateVerifier::Verify()` lines 42-53 — the aggregate-adoption seam whose inputs (header, height, cum_work_be, genesis root/id) must be derived from the node's own header view rather than from the aggregate or peer.
+- [ ] `node/src/consensus/fold/aggregate_verifier_fold.cpp`
+  - [ ] `FoldVerifier::Verify()` lines 25-47 — size-checks inputs, returns `VK_UNAVAILABLE` (2, a positive code for a local fault equal in value to the ABI's "VK decode" failure) when no VK is pinned, else the `specie_verify_aggregate` rc; callers must special-case 2 as non-verdict.
+- [ ] `node/src/consensus/fold/history_receipt_verifier.hpp`
+  - [ ] `CheckHistoryReceipt()` lines 89-140 — validates and packs a served history receipt and checks it against a stored aggregate for the tip (used by `gethistoryproof` when a verifier is installed); negative codes mean "cannot judge locally" and must not condemn anything.
+  - [ ] `NullHistoryReceiptVerifier` lines 61-76 — fail-closed default that never accepts when no fold artifact is linked.
+- [ ] `node/src/consensus/fold/history_receipt_verifier_fold.cpp`
+  - [ ] `RealHistoryReceiptVerifier::Verify()` lines 18-46 — passthrough to `specie_verify_history_receipt` with no span-size checks, relying on `CheckHistoryReceipt` having validated the fixed-width fields.
+- [ ] `node/src/consensus/fold/release_verifier.hpp`
+  - [ ] `NullReleaseVerifier` lines 45-57 — default returning UNAVAILABLE (-100, skip tip verify), leaving release verification to the fold alone.
+  - [ ] `CheckReleaseProfilePinValues()` lines 66-94 — compares the derived release profile digest and `D_release` words with the compiled-in pin.
+- [ ] `node/src/consensus/fold/release_verifier_fold.cpp`
+  - [ ] `FoldReleaseVerifier::VerifyBatch()` lines 19-47 — wrong-sized release/param/registry/anchor spans return -1 (retry) although they come from the block or batch; empty proof or VK → 1 (reject); else the `specie_accept_batch_release_stateless` rc.
+- [ ] `node/src/consensus/fold/mock_aggregate.hpp`
+  - [ ] `MockAggregateVerifier` / `MockFoldClient` lines 31-80 — production-compiled regtest stand-ins (installed only via `-provemock`/`-verifymock` through `NodeContext::EnableMockVerifier/EnableMockProducer`, which refuse non-regtest) whose sentinel binds only the header and genesis, not cum_work or height; they drive the real aggregate store, coverage and producer plumbing.
+- [ ] `node/src/consensus/fold/mock_release.hpp`
+  - [ ] `MockReleaseVerifier` lines 19-69 — scripted-result release verifier; not included by anything under `node/src` (tests only).
+- [ ] `node/src/consensus/fold/prover_client.hpp`
+  - [ ] `BuildProveBundleRequest()` lines 42-67 — frames prev_agg, header, body, bundle and load class; carries no target block id beyond the header bytes, so binding the result to its block is the caller's job.
+  - [ ] `ProverClient::owns_daemon()` line 84 — false when attached to an operator daemon via `SPECIE_PROVERD_SOCKET`; the comment says a producer must not fold there, enforced only by the caller.
+  - [ ] `ProverClient::Prove()` declaration lines 96-102 — legacy stateful prove marked "test only" but compiled into the production class.
+- [ ] `node/src/consensus/fold/prover_client.cpp`
+  - [ ] `daemon_path()` / `daemon_socket()` lines 63-88 — `SPECIE_PROVERD` / `SPECIE_PROVERD_SOCKET` env vars select an arbitrary prover binary or socket in any build, not gated to test networks.
+  - [ ] `ProverClient::ProverClient()` lines 178-255 — operator-socket branch (182-206) skips the protocol-version and prove-socket VK check; otherwise spawns the owned daemon with the network ring depth.
+  - [ ] `ProverClient::ConnectVerifySocket()` lines 390-415 — requires a `.verify` socket whose baked VK digest equals the pinned `FoldVkFor(RULES_VERSION, ring_depth)`, else `m_ok=false` (fail closed).
+  - [ ] `ProverClient::RequestResilient()` lines 585-635 — reconnects on failure and re-runs `CheckVerifyVk` for verify; prove is not resent after reconnect and reports UNAVAILABLE.
+  - [ ] `ProverClient::Prove()` lines 637-685 — legacy stateful opcode 0x01 with an optional `SPECIE_FOLD_DUMP3` dump; a production-compiled test path.
+  - [ ] `ProverClient::ProveBundle()` lines 687-709 — transport failure → -1 (retry); otherwise passes the daemon's signed rc through unchanged and clears the output on rc ≠ 0; the result is not bound to a block id here.
+  - [ ] `ProverClient::Verify()` lines 737-803 — input size checks (→ `MALFORMED_INPUT`), maps any op failure or out-of-range verdict to `VERIFIER_UNAVAILABLE`.
+  - [ ] `ProverClient::PreflightVkDigest()` lines 820-845 — reads the daemon VK digest at fixed offset 104..136 of the opcode 0x06 reply and compares it with the pin.
+- [ ] `node/src/consensus/fold/fold_vk.hpp`
+  - [ ] `RING_DEPTH_MAINNET` / `RING_DEPTH_REGTEST` lines 24-26 — 7 and 3, baked into the VK and the bundle depth check.
+  - [ ] `CheckFoldVkDigest()` lines 43-49 — startup check that embedded VKs match pinned digests (regtest VK skipped if absent).
+  - [ ] `FoldVkFor()` lines 52-61 — VK keyed by rules version (only 1) and ring depth; empty otherwise, leading to `VK_UNAVAILABLE`.
+- [ ] `node/src/consensus/fold/specie_fold.h`
+  - [ ] rc contract comment lines 4-8 — verify and produce codes are all positive at the C ABI, so the fault-vs-verdict split depends on wrapper mapping.
+  - [ ] `specie_verify_aggregate()` lines 22-30 — binds header, height, cum_work and genesis via fixed-width pointers with no lengths.
+  - [ ] `specie_fold_prove()` / `specie_fold_take_last_aggregate()` lines 73-97 — stateful produce ABI whose held aggregate lives in the handle, not bound to a block id.
+- [ ] `node/src/consensus/fold/proverd_profile.hpp`
+  - [ ] `ChooseProfile()` lines 103-127 — selects the prover daemon binary by CPU profile, assuming all profiles compute identical results.
+
+### `node/src/anchor/`
+
+- [ ] `node/src/anchor/anchor.h`
+  - [ ] `ANCHOR_SPECIE_FINALIZATION_DEPTH` line 49 — the Specie successor depth `k` (6) the active chain must exceed `H` by before an anchor may raise the node's finality floor.
+- [ ] `node/src/anchor/anchor.cpp`
+  - [ ] `DecodeAnchorPayload()` / `DecodeAnchorFromScript()` lines 42-78 — strict decoding of the 45-byte `(magic, version, height, id)` anchor payload in a single canonical OP_RETURN push; the decoded `(H, id)` is what the node later compares with its own block at `H`.
+  - [ ] `AnchorAdvancedStatus()` lines 81-85 — maps a floor-raise attempt to "advanced" / "already-final" / "reorg-raced"; the reorg-raced label covers a raise that failed because the active block at `H` changed between verification and the raise.
+- [ ] `node/src/anchor/anchor_watcher.h`
+  - [ ] `AnchorState::ReorgAllowedTo()` line 66 — the floor predicate: a reorg keeping `fork_height` is allowed iff `fork_height >= m_floor`, i.e. the floor block itself is never disconnected.
+- [ ] `node/src/anchor/anchor_watcher.cpp`
+  - [ ] `AnchorState::Observe()` lines 61-89 — floor state machine: rejects shallow anchors, flags a confirmed id disagreement at or below the floor or at a validated height as `Conflict` (never reorgs), returns NotYetValidated if the node has no block at `H`, enforces the successor-depth gate with an underflow guard, and only then raises the floor to `H` (monotone because `H > m_floor` is required).
+- [ ] `node/src/anchor/anchor_verify.h`
+  - [ ] `VerifiedAnchor` lines 27-32 — verified anchor tuple whose `btc_depth` is advisory; the node re-derives depth from its own SPV chain.
+  - [ ] `IntakeStatus` / `IntakeResult` lines 62-77 — anchor intake outcomes, with `Conflict` the path that latches an anchor conflict.
+  - [ ] `NodeVerifyAnchors()` declaration lines 79-93 — takes `btc_depth`, `current_floor` and `active_tip_height` as plain values, so correctness depends on the caller passing the node-derived depth and a floor/tip pair read together.
+  - [ ] `NodeVerifyAnchor()` declaration lines 95-108 — single-result summary in which `Conflict` takes precedence over every other outcome.
+- [ ] `node/src/anchor/anchor_verify.cpp`
+  - [ ] `NodeVerifyAnchors()` lines 193-249 — node-side intake for `submitanchor`: checks Bitcoin header PoW and Merkle inclusion of the stripped-witness txid, decodes every anchor output, and classifies each with a fresh `AnchorState{current_floor}` against the node's `id_at` and active tip height; the Bitcoin depth is a caller-supplied value.
+  - [ ] `NodeVerifyAnchor()` lines 251-296 — reduces per-anchor results with Conflict taking precedence over all others, then the highest-height Advanced.
+  - [ ] `VerifyAnchorAgainstChain()` lines 17-38 — SPV check against the node's header chain: known header, Merkle inclusion, and depth only when the block is on the SPV active chain.
+  - [ ] `DecodeAnchorsFromBtcTx()` / `StripWitness()` lines 79-184 — parse a raw Bitcoin tx's outputs (rejecting 64-byte preimages) and compute the legacy serialization for the txid used in inclusion checks.
+- [ ] `node/src/anchor/spv_chain.h`
+  - [ ] `kMaxFutureBlockTimeSeconds` / `kMinBitcoinBlockVersion` lines 30-33 — acceptance constants; the future-time bound uses the wall clock, so a header rejected as future at first submission can be accepted when persisted headers are replayed at restart.
+  - [ ] `SpvChainParams` lines 42-51 — `pow_limit`, retarget interval, `no_retargeting`, min version, max drift: node configuration not persisted with or bound to the stored headers, so restarting with different params changes which persisted headers replay.
+  - [ ] `SpvHeaderChain::Accept` lines 56-65 — header-add outcome enum that `SubmitBtcHeaders` and the restore path branch on.
+  - [ ] `SpvHeaderChain` query API lines 74-93 — `Tip`, `HeightOf`, `OnActiveChain`, `ActiveHashAt`, `Depth`, `IsBuried`: the surface the node uses for floor backing and anchor depth.
+  - [ ] `SpvHeaderChain` private members lines 98-120 — index, tip and active vector are RAM-only and rebuilt from persisted headers on restart.
+- [ ] `node/src/anchor/spv_chain.cpp`
+  - [ ] `SpvHeaderChain::AddHeader()` lines 94-133 — the node's Bitcoin SPV chain: validates version, MTP/future time, retarget bits and PoW, records cumulative work, and switches tip only on strictly greater work (first-seen wins ties).
+  - [ ] `SpvHeaderChain::SetTip()` / `OnActiveChain()` / `Depth()` lines 135-201 — maintain the active-hash vector and compute anchor depth only for blocks on the active Bitcoin chain; this depth feeds the floor-raise precondition.
+- [ ] `node/src/anchor/bitcoin_spv.h`
+  - [ ] `BtcHeader` lines 25-35 — the 80-byte Bitcoin header type that is the stored unit of the node's SPV chain and of its persisted `S` header records.
+  - [ ] `MerkleRootFromBranch()` / `VerifyTxInclusion()` / `ComputeMerkleBranch()` declarations lines 54-64 — the Merkle inclusion API used by both the anchor syncer at ingest and the node's anchor-intake re-check.
+- [ ] `node/src/anchor/bitcoin_spv.cpp`
+  - [ ] `BtcHeader::Hash()` lines 17-21 — SHA256d over the six header fields; this is the SPV index key and the hash persisted alongside each SPV header record.
+  - [ ] `BtcHeaderFromBytes()` lines 23-37 — rejects anything not exactly 80 bytes and decodes little-endian fields; the persisted SPV encoding is the raw header with no version or format tag.
+  - [ ] `BtcHeaderToBytes()` lines 39-54 — exact inverse 80-byte serialization used by `SubmitBtcHeaders` when persisting accepted headers.
+  - [ ] `CheckHeaderPoW()` lines 56-65 — rejects negative, zero or overflowing compact targets and targets above the caller-supplied `pow_limit`, then checks hash ≤ target; its strength is that of the configured `pow_limit`.
+  - [ ] `GetBlockProof()` lines 72-79 — per-header work `~target/(target+1)+1` (0 for an invalid compact) that drives most-work selection of the SPV tip and therefore which anchors count as buried.
+  - [ ] `MerkleRootFromBranch()` lines 81-93 — folds a branch by position bits without checking `position < 2^branch.size()` (high bits ignored) and without 64-byte-tx or duplicate-node (CVE-2012-2459) guards.
+  - [ ] `VerifyTxInclusion()` lines 95-100 — compares the folded root to the expected header merkle root only, inheriting the branch-fold gaps above.
+  - [ ] `CalcNextWorkRequired()` lines 128-160 — retarget rule (timespan clamped to [T/4, 4T], capped at the limit) the SPV chain enforces on header bits; `SetCompact(last_bits)` at line 140 ignores the negative/overflow flags.
+
+### `node/src/rpc/`
+
+- [ ] `node/src/rpc/light_serve.cpp`
+  - [ ] `HTTPReq_Light()` lines 79-209 — Maps every unauthenticated `/light/` GET onto a fixed allowlist of read-only RPCs (getblockcount, getbestblockhash, getblockhash, getblockheader, getblockheadersbytes, getaggregatebytes, getmembershipproof) and runs them through `ExecuteHTTPRPC`. It adds no state of its own, so what light clients are served (active-chain headers, active aggregate, frontier membership) is exactly what those `node_rpc.cpp` handlers return.
+  - [ ] `HTTPReq_Light()` lines 174-186 — The `aggregate` endpoint with no `?hash=` resolves to `getaggregatebytes` without a parameter, i.e. `NodeContext::ActiveAggregateBytes()` (the highest held aggregate on the active chain); with `?hash=` it serves any held aggregate keyed by that block, whichever branch it is on.
+- [ ] `node/src/rpc/node_rpc.cpp`
+  - [ ] `getblockcount()` / `getbestblockhash()` lines 340-362 — Report the active tip height and hash from `NodeContext::Height()` / `BestBlockHashHex()`; these are the light-client "blockcount"/"bestblockhash" source.
+  - [ ] `getaggregate()` lines 364-389 — Reports whether an aggregate is stored for an arbitrary block hash via `AggregateSizeForBlockHex`; it does not check that the block is on the active chain.
+  - [ ] `getaggregatebytes()` lines 391-438 — Serves raw SAGG bytes: with no hash it uses `ActiveAggregateBytes()` (highest held aggregate on the active chain, the "serve only the active aggregate" path), otherwise `HeldAggregateForBlockHex()` for any keyed block, which may be on an abandoned branch.
+  - [ ] `getblockheadersbytes()` lines 440-470 — Serves concatenated 292-byte headers for an active-chain height range from `NodeContext::HeadersBytesRange()`. This is the light-client header-sync source and has to reflect the current active chain after a reorg.
+  - [ ] `getblockhash()` lines 472-486 — Returns the active-chain hash at a height via `BlockHashAtHeightHex()`; used by light clients and by `getmembershipproof` to name the block a proof is against.
+  - [ ] `waitfornewblock()` lines 488-525 — Polls `node.Height()` without a lock until it exceeds the starting height. A reorg to a branch of equal or lower height is not reported, and a hash/height pair read afterwards may come from two different moments.
+  - [ ] `getcoin()` lines 527-554 — Answers liveness of a coin commitment in the confirmed state tree via `NodeContext::CoinIsLive()`; a negative result (lookup fault) becomes an RPC error rather than "not live".
+  - [ ] `getrawtransaction()` lines 664-715 — Under `cs_main`, looks a txid up in the mempool and then in the confirmed-tx index (`GetConfirmedTx`, an in-memory window plus a durable txid->block record). It reports blockhash/height/confirmations; its help text promises that transactions on a reorged-away branch are reported absent, so the off-root tx-location index has to be reconciled on reorg.
+  - [ ] `getblock()` lines 717-846 — Serves any block body in the session index (`GetBlockBody`) with header info, including off-active-chain blocks. It recomputes release effects with `CheckRelease(r, height)` and txids with `Txid(tx, network, height)`, so the height-dependent signing domain is applied by the block's own height.
+  - [ ] `getblocktemplate()` lines 848-937 — Returns a template from `NodeContext::GetBlockTemplate()` with all five roots (state, payload, ring, execution, bridge) computed by the node. This is the RPC entry point for the scratch-copy template assembly, which must never write through to live coin/bridge/history state.
+  - [ ] `submitblock()` lines 939-982 — Strips only a minimal CompactSize body-length prefix that matches the remaining length, then feeds the bytes to `NodeContext::SubmitBlock()` (the live connect path).
+  - [ ] `generatetoowner()` / `generateblock()` lines 984-1106 — Regtest-only mint paths that call `ConnectCoinbaseBlock` / `GenerateBlock` to build and connect blocks on the live chain, waiting for producer coverage when aggproof is enforced. They are a second route into connect, alongside `submitblock`.
+  - [ ] `submitreleaseblock()` lines 1108-1242 — Assembles a template carrying releases (`AssembleTemplateBlockBytesWithReleases`, scratch bridge state) and connects it via `GrindAndSubmitTemplate`, reporting CONNECTED tip hash and height.
+  - [ ] `stagerelease()` / `clearstagedreleases()` lines 1244-1361 — Stage and drop node-local release ops for the built-in miner. Staged releases are off-root RAM state cleared only "on connect", which the help text admits can wedge the miner when a connect fails.
+  - [ ] `getbridgeregistration()` lines 1440-1473 — Reports the live registry entry (vk_commit, burn_contract, anchor, reserve balance) together with tip hash and height from `GetBridgeRegistrationDetails`; the consumer relies on tip identity and registry values coming from one consistent snapshot.
+  - [ ] `getbridgeeligibility()` lines 1475-1548 — Atomic tip-identified query of registration, anchor, reserve balance, finality floor and per-nullifier spent status via `GetBridgeEligibility`. It exposes the bridge registry/nullifier set as derived state to relayers.
+  - [ ] `getblockchaininfo()` lines 1710-1812 — Reports blocks/headers/bestblockhash/chainwork from `GetBlockchainInfo` plus tip header bits, and folds in warnings from `BuildWarnings`. It is the RPC face of active tip and best-header selection.
+  - [ ] `getblockheader()` lines 2085-2137 — Serves header bytes, confirmations and nextblockhash for any known block via `GetBlockHeaderInfo`. This is the light-client `header` endpoint, and confirmations must be computed against the current active chain.
+  - [ ] `getchaintips()` lines 2150-2187 — Lists every block-tree tip with status active/invalid/headers-only/valid-fork/valid-headers from `NodeContext::GetChainTips()`, exposing the validity-flag classification of each branch.
+  - [ ] `getchaintxstats()` lines 2189-2243 — Under `cs_main`, rejects an explicit blockhash not on the active chain (`on_active_chain`) and computes windows from `chain_tx_count`.
+  - [ ] `testmempoolaccept()` lines 2245-2359 — Runs `Mempool::Accept(tx, true)` (test_only) under `cs_main` for up to 25 txs; it must not mutate the pool or its caches.
+  - [ ] `invalidateblock()` lines 2417-2438 — Operator invalidation entry: calls `NodeContext::InvalidateBlock(hash)`, which refuses unknown, genesis, or at/below-finality-floor blocks. It marks the block failed and re-activates the best remaining chain.
+  - [ ] `reconsiderblock()` lines 2460-2478 — Operator reconsideration entry: calls `NodeContext::ReconsiderBlock(hash)` to clear failure status on the block and its descendants and re-activate.
+  - [ ] `submitanchor()` lines 2480-2721 — Floor-raise entry point. It derives anchor depth from the node's own SPV chain (`BtcAnchorDepth`), runs `NodeVerifyAnchors` against `FinalityFloor()`, the active tip height and the `HeaderIdAtHeight` id lookup, then per result either latches a conflict (`RecordAnchorConflictIfStillConflicting`) or raises the floor (`RaiseFinalityFloorForBtcAnchorEx`, which can return AwaitingSync/StorageError/reorg-raced). Floor, tip and ids are read before the raise without one lock held across both, so the raise must re-check that the anchor is still on the active chain.
+  - [ ] `submitbtcheaders()` lines 2723-2777 — Feeds Bitcoin headers into the node's own SPV chain (`SubmitBtcHeaders`), which is the depth source for later floor raises.
+  - [ ] `getanchor()` lines 2779-2827 — Returns the id (hashPow) of the active-chain block at tip-confirmations via `GetAnchorSnapshot`; it publishes the node's view of the active chain to anchor producers.
+  - [ ] `getbridgemembership()` lines 2829-2937 — Serves bridge-op leaves, bridge_state_root and op digest for a block via `GetBridgeMembership`. It refuses (`serveable=false`) unless the node can reproduce the header's committed bridgeRoot from the body and replayed bridge state, and reports `on_active_chain`.
+  - [ ] `getfinalityinfo()` lines 2939-3059 — Reports finality floor, height, latched anchor conflicts, SPV status, floor backing status (`IsFloorUnbacked`) and the floor-refused heavier branch (`GetFloorRefusedBranch`), i.e. the consumed finality state.
+  - [ ] `clearanchoralert()` lines 3061-3112 — Clears latched anchor-conflict records only by explicit operator ack, requiring a height when several are latched. A storage error preserves the alert; fork choice and the floor are not changed.
+  - [ ] `getaggproofinfo()` lines 3114-3202 — Reports coverage_height (active chain), blocking_coverage_height (the best header's branch), max_connectable_height and the halted flag from `GetAggproofStatus()`. It is the observable face of branch-current coverage versus the active branch.
+  - [ ] `getfrontierinfo()` lines 3204-3244 — Reports the membership follower's height, healthy flag and root (only when healthy), plus blocked rounds, from `FrontierFollower::GetStatus()`.
+  - [ ] `SubmitBlockReply()` lines 3246-3273 — Exhaustive switch mapping `BlockSubmitOutcome` to Bitcoin-style replies: SYSTEM_ERROR (coin-state/IO fault) throws an RPC error, INVALID becomes "rejected", CACHED_INVALID becomes "duplicate-invalid", and the AGG_PENDING/STORED/ORPHAN/LOW_WORK outcomes become "inconclusive". The comment says `-Werror=switch` makes the mapping exhaustive, which keeps a local fault from being reported as an invalid verdict.
+  - [ ] `BuildMembershipResponse()` lines 3275-3304 — Turns a follower `Stalled` outcome into an error ("frontier divergence or un-revertable reorg") and `Corrupt` into RPC_DATABASE_ERROR, so an unreconciled or corrupt frontier never answers present/absent.
+  - [ ] `gethistoryproof()` lines 3311-3433 — Serves a history receipt. The tip is either a caller-supplied block (any known block, `count = height+1`) or `LatestAggregateTip()`. It calls `HistoryService::ServeProofAtTip`, resolves the claimed header by `AncestorHashHex(tip, height)` (erroring on reorg), and, when an aggregate is held, self-verifies the receipt with `VerifyHistoryReceiptForTip` before serving.
+  - [ ] `getmembershipproof()` lines 3435-3488 — Calls `FrontierFollower::ServeMembership()` for (proof, height) and then separately looks up `BlockHashAtHeightHex(height)` on the active chain. The returned blockhash is therefore read after the proof, so a reorg in between can pair a proof with a different block hash.
+  - [ ] `BuildWarnings()` lines 3551-3595 — Surfaces anchor-conflict, floor-unbacked, floor-stranded (heavier branch refused by the floor) and proof-starvation (coverage-halted) conditions as node warnings.
+- [ ] `node/src/rpc/rpc_blockchain.cpp`
+  - [ ] `RpcGetBlockchainInfo()` lines 13-23 — builds chain info from `ChainParams` only (blocks/headers 0, genesis as best hash) for a pre-chainstate startup flag; would report constants if ever wired to a live RPC.
+- [ ] `node/src/rpc/shim/validation.h`
+  - [ ] include of `kernel/cs_main.h` line 12 — the vendored net RPCs' only chain lock is the global `cs_main`; consistency with Specie tip state holds only where Specie code also takes `cs_main`.
+- [ ] `node/src/rpc/shim/node/context.h`
+  - [ ] `struct node::NodeContext` lines 31-43 — a second, reduced layout of Bitcoin's `node::NodeContext` holding raw pointers bound once at RPC start; `chainman` and `validation_signals` are never set and stay null.
+- [ ] `node/src/rpc/shim/server_util_shim.cpp`
+  - [ ] `EnsureAnyNodeContext()` / `EnsureConnman()` / `EnsurePeerman()` lines 15-49 — null pointer → JSON-RPC error (fail-closed against null only, not dangling pointers).
+  - [ ] `EnsureAnyMemPool()` lines 66-73 — returns a static empty `CTxMemPool` when unbound instead of throwing, so mempool-derived RPC answers silently report empty.
+- [ ] `node/src/rpc/rpc_server_init.cpp`
+  - [ ] `StartNodeRpcServer()` lines 73-143 — binds the process-global shim `NodeContext` (`g_node_ctx`) to raw PeerStack pointers and registers `/light/` against it; nothing ties PeerStack lifetime to the RPC server.
+  - [ ] `TeardownRpcServer()` lines 48-69 — unregisters `/light/`, stops HTTP workers (joined only when `g_http_inited`) and then resets `g_node_ctx`.
+
+### `node/src/p2p/`
+
+- [ ] `node/src/p2p/shim/validation.h`
+  - [ ] `ChainstateManager` (shim) lines 111-173 — Bitcoin-layout adapter that net_processing sees. It holds a *cached* `m_best_header` pointer, refreshed only inside shim calls, plus `m_active` wrapping the live `ActiveChain()` CChain by reference, and callbacks `m_block_submitter` / `m_chain_activator` into the live connect and reorg-effects paths.
+  - [ ] `Chainstate` (shim) lines 94-109 — Exposes `FindForkInGlobalIndex` and `ActivateBestChain` over the live CChain; there is no coins view and assumeutxo is always VALIDATED.
+- [ ] `node/src/p2p/shim/validation_shim.cpp`
+  - [ ] `ChainstateManager::ChainstateManager()` lines 70-81 — Binds the shim to the live manager. It sets the process-global `g_live_manager`/`g_live_params` (saved and restored LIFO in the destructor) and snapshots `m_best_header` from `live.GetBestHeader()` under cs_main.
+  - [ ] `ChainstateManager::ProcessNewBlockHeaders()` lines 112-158 — Refuses unless `min_pow_checked`, then under cs_main feeds each header to live `AcceptBlockHeader`. It maps the reject class to a Bitcoin result (STORAGE becomes BLOCK_RESULT_UNSET so it is not punished as invalid; CONSENSUS becomes BLOCK_INVALID_HEADER) and refreshes the cached `m_best_header`.
+  - [ ] `ChainstateManager::ProcessNewBlock()` lines 160-220 — Rebuilds header‖body bytes and submits them via `m_block_submitter`. It refreshes the cached best header and maps `DispositionOf(outcome)` to a BlockChecked state; an OUR_FAULT disposition fires no BlockChecked, so peers are not punished for local faults, and COVERAGE_PENDING/DEFERRED map to BLOCK_RESULT_UNSET.
+  - [ ] `ChainstateManager::ProcessNewBlock()` lines 222-228 — Fallback when no submitter is bound: it only accepts the header into the live index and never connects the body.
+  - [ ] `Chainstate::FindForkInGlobalIndex()` lines 243-254 — Locator fork search over the live CChain, falling back to genesis.
+  - [ ] `Chainstate::ActivateBestChain()` lines 256-263 — Calls the bound `m_chain_activator` (activation plus node-level reorg effects). If that is unbound it calls live `ActivateBestChain(nullptr)` directly under cs_main, which skips the node-level off-root reorg effects.
+  - [ ] `HasValidProofOfWork()` lines 265-272 — Recomputes header PoW via `CheckHeadersPoW` against the live params, bypassed when the live manager has the test skip-PoW flag set.
+  - [ ] `SpecieChainParams` / `MakeSpecieChainParams()` lines 30-67 — the shell `CChainParams` built from live params: copies only target spacing, chain type, port, magic and headers-sync bounds, sets SegWit height to INT_MAX, and never calls `SetGenesis`, so any shell code reaching `Params().GenesisBlock()` would hit the `assert(m_genesis)` and `consensus.powLimit`/`hashGenesisBlock` stay default-zero in the shell params.
+- [ ] `node/src/p2p/shim/blockstorage_shim.cpp`
+  - [ ] `BlockManager::ReadBlock(block, pos, expected_hash)` lines 33-51 — Rebuilds a block for peer serving from the live index header for `expected_hash` plus the body read at the caller-supplied `pos` from the body store. It does not re-check that the body matches the header's payload root.
+  - [ ] `BlockManager::ReadBlock(block, index)` lines 53-66 — Reads `index.GetBlockPos()` under cs_main and pairs that body with the index header for serving.
+- [ ] `node/src/p2p/net_processing.cpp`
+  - [ ] `PeerManagerImpl::BlockRequestAllowed()` lines 1393-1398 — Serves blocks on the active chain, or off-chain blocks only if `IsValid(BLOCK_VALID_SCRIPTS)` and recent. This relies on the meaning Specie gives to the scripts-level validity flag.
+  - [ ] `PeerManagerImpl::BlockConnected()` / `BlockDisconnected()` lines 1482-1508 — Validation-signal handlers that update only the tx-download manager on connect and disconnect, i.e. off-root p2p tx state on reorg.
+  - [ ] `PeerManagerImpl::BlockChecked()` lines 1700-1722 — Punishes the block's source peer only when the BlockValidationState is invalid. Combined with the shim's disposition mapping, this is where verdict polarity (local fault versus block-invalid) reaches peers.
+  - [ ] `PeerManagerImpl::ProcessGetBlockData()` lines 1805-1830 — If a requested block has `HaveNumChainTxs`, is not `BLOCK_VALID_SCRIPTS` and is `BLOCK_VALID_TREE`, it calls `ActivateBestChain` (shim activator) from the peer thread before serving.
+  - [ ] `PeerManagerImpl::IsAncestorOfBestHeaderOrTip()` lines 2205-2215 — Treats headers that are ancestors of the shim's cached `m_best_header` or in the active chain as already work-validated, which skips the low-work headers-sync gate.
+  - [ ] `PeerManagerImpl::ProcessHeadersMessage()` lines 2340-2400 — Looks up the chain start, applies the low-work/presync gate, then calls shim `ProcessNewBlockHeaders`. An invalid result (including BLOCK_CACHED_INVALID from a failed-marked ancestor) punishes the peer; it then updates peer best-known-block state.
+  - [ ] `PeerManagerImpl::TryLowWorkHeadersSync()` lines 2172-2203 — Builds a `HeadersSyncState` with the Specie ASERT anchor time taken from the chain-start ancestor, so headers-sync PoW/difficulty checks are tied to the indexed ancestry.
+  - [ ] `PeerManagerImpl::ProcessBlock()` lines 2706-2718 — Hands a received block to shim `ProcessNewBlock`; only a fresh CONNECTED (`new_block`) clears the block request and refreshes last-block time.
+  - [ ] `PeerManagerImpl::ProcessMessage()` GETAGGTIP branch lines 3336-3357 — Serves `aggregate_relay->ActiveAggregate(ancestor, agg)`, the aggregate selected from the active branch, to peers.
+  - [ ] `PeerManagerImpl::ProcessMessage()` AGGPROOF branch lines 3359-3434 — Discards unsolicited or oversized aggregates without verifying them. Solicited ones go to `VerifyStoreAndNoteAggRound(ancestor, agg, epoch, target, target_cov)`; only rc==0 (verified and stored) is relayed, and local verifier/storage faults (rc<0, VK_UNAVAILABLE) are not blamed on the peer.
+  - [ ] `PeerManagerImpl::ProcessMessage()` INV MSG_AGGPROOF lines 3236-3245 — Uses `CoverageForAnnouncement(hash)` against the announced block's height to decide whether to pull an aggregate.
+  - [ ] `PeerManagerImpl::ProcessMessage()` BLOCK branch lines 3939-3979 — Decodes a peer block, records its source, sets `min_pow_checked` from the parent's nChainWork plus block proof against the anti-DoS threshold, and calls `ProcessBlock`.
+  - [ ] `PeerManagerImpl::SendMessages()` lines 4826-4830 — If the shim's cached `m_best_header` is null it assigns the active tip to it. This writes only the shim copy, not the live best header, so the two pointers can diverge until the next shim refresh.
+- [ ] `node/src/p2p/net_processing.h`
+  - [ ] `PeerManager::Options` lines 85-98 — injects the Specie `IAggregateRelay*`, `IReleaseBatchRelay*` and `ChainParams*` into the shell as raw pointers (null = feature off); this is how shell threads reach aggregate and release-batch state.
+  - [ ] `class PeerManager : CValidationInterface` line 82 — the peer manager subscribes to validation signals (`BlockConnected`, `UpdatedBlockTip`, ...), the anchor for "signals applied against the state they describe".
+  - [ ] `PeerManager::make()` lines 100-102 — binds the shim `ChainstateManager&` and `CTxMemPool&`, i.e. the shim views whose agreement with the live manager the property needs.
+  - [ ] `RelayAggregate()` / `RelayReleaseBatch()` / `OnReleaseBatchP2pFinished()` lines 109-115 — Specie-to-shell entry points called after state changes, which take shell locks (`cs_main`/peer locks) and so matter for callback re-entrancy.
+  - [ ] `SetBestBlock()` line 135 — pushes a copy of tip height/time into the shell from `UpdatedBlockTip`; the shell's tip copy is only as fresh as signal delivery.
+- [ ] `node/src/p2p/specie_net_processing.h`
+  - [ ] `class SpecieMessageProcessor` lines 27-35 — holds a `SpecieValidationInterface&` (an interface with no implementation); an unwired adaptation surface, not a live path from the shell to state.
+- [ ] `node/src/p2p/specie_net_processing.cpp`
+  - [ ] `SpecieMessageProcessor::ProcessMessage()` lines 10-13 — no-op returning false; compiled into `specie_net` but not on the dispatch path (real handling is the vendored `net_processing.cpp`).
+- [ ] `node/src/p2p/shim/primitives/block.h`
+  - [ ] `class CBlock` lines 23-60 — replaces the vendored 80-byte-header `CBlock` with Specie's 292-byte `::CBlockHeader` plus an opaque body for TUs that see the p2p shim first; the header comment (lines 7-8) claims the 80-byte definition is never linked, but the `bitcoin_shell` library is built with only `node/src/bitcoin_shell` on its include path (`cmake/BitcoinShell.cmake` lines 211-215) and `validationinterface.cpp` calls `block->GetHash()` on `CBlock` objects built with this layout, a second layout of one shared type.
+  - [ ] `CBlock::SERIALIZE_METHODS` lines 41-46 — P2P block framing: canonical header serializer followed by the body vector.
+  - [ ] `CBlock::vtx` / `fChecked` / `m_checked_*` lines 25, 31-33 — `vtx` is always empty and the shell's cached-check flags carry no meaning; vendored code inferring validity from them would act on wrong information.
+- [ ] `node/src/p2p/shim/node/blockstorage.h`
+  - [ ] `BlockManager::BindLive()` lines 33-36 — stores raw pointers to the live `ChainstateManager` and `BodyStore` once at startup (`peer_stack.cpp`); null until bound, no rebind.
+  - [ ] `BlockManager::ReadBlock()` / `ReadRawBlock()` lines 43-48 — `FlatFilePos` overloads resolved against `chainstate/flatfile.h` (32-bit `nPos`) whereas `bitcoin_shell/flatfile.h` has 64-bit `nPos`; `ReadRawBlock` returns `nullopt` for both not-found and read fault.
+  - [ ] `IsPruneMode()` / `LoadingBlocks()` / `IsBlockPruned()` lines 50-52 — hard-wired false, so the shell never sees an import/reindex phase (bears on IBD-latch reasoning).
+- [ ] `node/src/p2p/shim/txmempool.h`
+  - [ ] `CTxMemPool` native read surface lines 57-73 — `size()`, `exists()`, `get()`, `info()` return constant empty/zero, so vendored code or RPC reading the mempool through the shim sees an empty pool instead of failing.
+  - [ ] `CTxMemPool::cs` line 50 — shim-owned mutex unrelated to the live Specie mempool lock; holding it gives no consistency with live mempool state.
+  - [ ] `SpecieBridge` / `BindSpecie()` lines 77-85 — callbacks into the live mempool documented as running under `::cs_main` (not enforced here); accept returns 0 ok / 1 consensus-invalid / 2 policy / negative malformed.
+  - [ ] `AcceptSpecieTx()` / `GetSpecieTxBytes()` / `HaveSpecieTx()` lines 87-94 — unbound fallbacks return -1 (malformed, a peer-fault verdict) and "absent", conflating a local wiring gap with peer fault.
+- [ ] `node/src/p2p/shim/net_feature_stubs.cpp`
+  - [ ] `PermittedDifficultyTransition()` lines 21-23 — always true; safe only because `headerssync.cpp` calls `CheckAsertPresyncDifficulty` instead, so any new vendored caller would accept arbitrary difficulty transitions.
+  - [ ] `GetBlockFilterIndex()` / `BlockFilterIndex::Lookup*()` lines 25-42 — filter index absent (nullptr/false), so no chain-derived filter cache is served.
+
+### `node/src/mempool/` and `node/src/tx/`
+
+- [ ] `node/src/mempool/mempool.hpp`
+  - [ ] `Mempool` lines 107-269 — RAM-only, off-root pool guarded by `cs_main`. Its indexes are `m_entries`, `m_spends` (input commitment -> txid), `m_by_prefix` and a signature-verified cache keyed by txid plus all signatures, and admission consults confirmed-state liveness through the injected `LivenessFn`. There is no API to re-insert a disconnected block's transactions, so reorg re-admission has to be driven from outside via `Accept`.
+  - [ ] `MempoolEntry` lines 86-99 — Each entry records `admitted_fork_id`, the signing-domain fork id at admission; the txid depends on it and is re-keyed when the next-block fork id changes.
+- [ ] `node/src/mempool/mempool.cpp`
+  - [ ] `Mempool::Accept()` lines 46-248 — Admission pipeline: structure and expiry against the tip, conservation and fees using `sec_fee` at tip+1, commitments, txid under `ForkIdAt(NextBlockHeight())`, conflict/duplicate, membership of every input in confirmed state (`live < 0` gives COINSTATE_UNAVAILABLE), size, then signatures. With `test_only` it returns before any `Insert`/`Erase`, though the signature-verified cache is still updated.
+  - [ ] `Mempool::Insert()` / `Mempool::Erase()` lines 250-281 — Keep `m_bytes`, `m_spends` and `m_by_prefix` in step with `m_entries`; `Erase` removes a spend or prefix mapping only if it still points at the erased txid.
+  - [ ] `Mempool::EvictExpired()` lines 304-317 — Drops entries whose `expiry_height` is at or below the current tip height (or zero).
+  - [ ] `Mempool::EvictNonLive()` lines 319-349 — After a tip change, drops entries whose input commitments have fewer live instances in confirmed state than their multiplicity, and keeps entries when the liveness oracle errors. This reconciles the mempool to the new state after a reorg.
+  - [ ] `Mempool::RevalidateForForkChange()` lines 409-459 — When the next-block fork id differs from an entry's `admitted_fork_id` (activation, or a reorg across a schedule boundary), rebuilds every index: it re-derives the txid under the new domain, re-verifies signatures, evicts failures and clears the verified cache.
+  - [ ] `Mempool::RemoveForBlock()` lines 461-494 — On connect, removes pooled txs whose txid, computed under `ForkIdAt(NextBlockHeight())` (the post-connect tip+1, not necessarily the block's own height), matches a block tx, or which spend an input the block spent. It then runs `EvictExpired` and `RevalidateForForkChange`.
+  - [ ] `Mempool::RankedSelection()` / `CollectForTemplate()` lines 496-535 — Select pooled entries for block templates (filtering on the current fork id), feeding the scratch template assembly.
+- [ ] `node/src/mempool/release_mempool.hpp`
+  - [ ] `ReleaseMempoolEntry` lines 22-34 — Each pooled release batch carries the `reg_words`, `anchor` and `admission_tip_hash` it was verified against; these are the bridge-state facts that must be revalidated after any tip change.
+- [ ] `node/src/mempool/release_mempool.cpp`
+  - [ ] `ReleaseMempool::RevalidateAgainstTip()` lines 146-212 — On connect and disconnect, evicts batches that are invalid against the new tip's bridge state: ramp height, unregistered chain, reg_words or anchor changed, total gross above reserve balance, a nullifier already spent, or a `CheckRelease` failure at next height. Survivors' `total_fee` is recomputed at the new height.
+  - [ ] `ReleaseMempool::InsertAtomic()` lines 93-144 — Inserts a verified batch, replacing nullifier conflicts only with a strictly higher total fee or evicting the lowest-priority tail, keeping the pool pairwise nullifier-disjoint.
+- [ ] `node/src/mempool/release_admission.cpp`
+  - [ ] `ReleaseAdmission::RunPhaseA()` lines 202-416 — Screens a batch and, under `with_tip_lock`, snapshots tip hash/height, reg_words and anchor from live bridge state into the pending job (`snap_tip_hash`, `snap_tip_height`) that is used for the off-thread proof verify.
+  - [ ] `ReleaseAdmission::ProcessJob()` lines 731-960 — After proof verification it re-enters `with_tip_lock` and compares the current tip with the snapshot: a proof reject on a stale tip is not cached as a reject, and on success it re-checks registration, reg_words, anchor (re-verifying once on anchor change), nullifiers and the release gate against the *current* bridge state before inserting.
+  - [ ] `ReleaseAdmission::OnTipChanged()` lines 167-170 — Clears the tip-dependent reject cache on every connect and disconnect so verdicts tied to an abandoned tip are not reused; the permanent-reject cache is kept.
+  - [ ] `ReleaseAdmission::SubmitFromReorg()` lines 631-655 — Re-queues a release batch from a disconnected block for full re-admission (phase A plus proof verify) against the new tip, i.e. the release-pool side of off-root reorg effects.
+- [ ] `node/src/tx/transaction.cpp`
+  - [ ] `Txid()` lines 440-447 — Computes dig(tx) under `domain_limbs(network_id, height)`, so the txid (and thus signature validity) depends on the height-scheduled signing domain; historical validation and rebuild must pass the block's own height.
+  - [ ] `VerifyTxSignatures()` / `VerifyTxSignaturesWithDomain()` lines 472-491 — Verify each input signature over the domain-bound txid.
+  - [ ] `CoinbaseSalt()` / `CoinbaseCommitment()` lines 493-504 — Derive coinbase output salts and commitments deterministically from (height, index), with height truncated to 32 bits and then reduced mod p, so coin state inserts for coinbase are a function of height alone.
+  - [ ] `DeriveEffects()` lines 449-470 — Emits the ordered DELETE-input/INSERT-output commitment effect list for a transaction, the canonical mutation order applied to coin state.
+  - [ ] `DeserializeBlockBody()` lines 621-677 — Strict body grammar (coinbase count 1..MAXCB, matured slots below LEDGER_CAPACITY, tx list, bridge-in sections, no trailing bytes). It decides which bytes can feed a state transition.
+- [ ] `node/src/tx/release_batch.hpp`
+  - [ ] `MAX_RELEASE_BATCH_WIRE_BYTES` lines 40-47 — pre-parse ceiling sized for 32 records.
+  - [ ] `UnplacedBurnRecord` / `ReleaseBatch` lines 27-37 — the relayed release-batch type later placed into block bodies.
+- [ ] `node/src/tx/release_batch.cpp`
+  - [ ] `SerializeUnplaced()` lines 70-90 — canonical encoding without the count/length bound checks the deserializer applies.
+  - [ ] `DeserializeUnplaced()` lines 92-149 — strict inverse: ceiling first, count 1..32, non-empty capped proof and VK, canonical words, no trailing bytes.
+  - [ ] `ComputeBatchId()` lines 151-160 — SHA-256 of the raw unplaced bytes; a stable id only because the decoder admits a unique encoding.
+  - [ ] `ToPlacedReleases()` lines 190-199 — maps unplaced records to placed slots with the `slots.size()` match checked only by `assert` (abort in Release, since `-UNDEBUG`).
+  - [ ] `FromPlacedSlice()` lines 201-210 — rebuilds an unplaced batch from a disconnected block's placed releases, resetting `b_cnt` to the slice size and reusing the covering witness unchanged (the reorg re-admission path).
+
+### build configuration
+
+- [ ] `CMakeLists.txt`
+  - [ ] `BUILD_TESTING` block lines 34-40 — `SPECIE_TEST_SEAMS` is defined project-wide only when `BUILD_TESTING` is ON (default OFF), so every `#ifdef SPECIE_TEST_SEAMS` hook is excluded from a default build but included in any build configured with tests.
+  - [ ] `add_compile_options(-UNDEBUG)` lines 49-50 — assertions stay enabled in Release, so `assert`-only checks in node and vendored code abort the process rather than compiling out.
+
+## bitcoin-shell
+
+### `node/src/chainstate/vendor/` — fork-choice oracle and block-manager adapter
+
+- [ ] `node/src/chainstate/vendor/vendored_chainstate.hpp`
+  - [ ] `VendoredChainstate` lines 39-60 — byte-faithful Bitcoin fork-choice skeleton (own `m_chain`, `setBlockIndexCandidates`, `m_best_invalid`); not constructed in production (compiled into `specie_tx` but referenced only by the differential test), it is the oracle asserting Specie's `FindMostWorkCandidate` picks the same tip as Bitcoin's code.
+- [ ] `node/src/chainstate/vendor/vendored_chainstate.cpp`
+  - [ ] `VendoredChainstate::FindMostWorkChain()` lines 29-79 — verbatim Bitcoin walk removing failed or missing-data branches using `BLOCK_HAVE_DATA`, whereas the live CSM uses the commit sink's `HasConnectableBody` plus coverage/reconstruct/stall predicates, so the oracle and live fork choice differ by construction on those side-band conditions.
+  - [ ] `PruneBlockIndexCandidates()` / `TryAddBlockIndexCandidate()` lines 81-123 — verbatim Bitcoin candidate pruning (asserts set non-empty) and admission by work >= tip; header comment notes no CI pin enforces fidelity to upstream.
+- [ ] `node/src/chainstate/vendor/block_manager_adapter.hpp`
+  - [ ] `VendorBlockManager` lines 48-91 — adapter wrapping the live `BlockManager` index and `BodyStore`; its own `m_blocks_unlinked`, `m_dirty_blockindex` and `m_best_header` are separate instances unrelated to the CSM's (documented as unmaintained shape-only members).
+- [ ] `node/src/chainstate/vendor/block_manager_adapter.cpp`
+  - [ ] `VendorBlockManager::ReadBody()` lines 14-34 — harness check I5: reads the body at the index's FlatFilePos and asserts it deserializes and its `ComputePayloadRoot` equals the index entry's `payloadRoot` (body bound to header); test-oracle only, not on the production path.
+  - [ ] `VendorBlockManager::WriteBody()` lines 37-52 — appends via BodyStore and (debug only) asserts read-after-write equality (I6).
+
+### `node/src/bitcoin_shell/` — LevelDB wrapper, storage engine and file helpers
+
+- [ ] `node/src/bitcoin_shell/dbwrapper.h`
+  - [ ] `DBParams` lines 42-64 — LevelDB open parameters (path, cache, memory_only, wipe_data, obfuscate, testing_env) used by BlockDB, HistoryStore and other stores.
+  - [ ] `dbwrapper_error` lines 66-70 — exception type every LevelDB I/O or corruption status is converted into; the storage-fault contract's raw signal.
+  - [ ] `CDBWrapper::TryRead()` / `Read()` lines 224-302 — `Read` returns false both for a missing key and for an undecodable value (DeserializationError), and throws only for DB errors, so callers that do not use `TryRead`/`Exists` cannot distinguish a corrupt record from an absent one.
+  - [ ] `CDBWrapper::Write()` / `Erase()` / `WriteBatch()` lines 304-329 — single-key writes are one-entry batches; `fSync` defaults to false, so durability depends on each caller passing `true`.
+  - [ ] `CDBIterator::HasError()` / `GetKeySize()` / `GetValueSize()` lines 155-195 — SPECIE additions surfacing iterator I/O/corruption status and raw sizes, used by BlockDB format and scan-completeness checks; `GetKey`/`GetValue` swallow decode exceptions and return false.
+- [ ] `node/src/bitcoin_shell/dbwrapper.cpp`
+  - [ ] `HandleError()` lines 46-54 — converts any non-OK LevelDB status into a thrown `dbwrapper_error` after logging.
+  - [ ] `GetOptions()` lines 139-154 — enables `paranoid_checks` (corruption surfaces as errors on open/recovery) and disables compression.
+  - [ ] `CDBWrapper::CDBWrapper()` lines 244-296 — enables checksum verification on reads/iterators, sets `syncoptions.sync = true`, optionally destroys the DB on `wipe_data`, opens with `create_if_missing` (a missing directory silently becomes a fresh empty store).
+  - [ ] `CDBWrapper::WriteBatch()` lines 312-326 — writes a batch with sync or non-sync options and throws on failure.
+  - [ ] `ReadImpl()` / `ExistsImpl()` lines 346-374 — NotFound → absent; any other status throws via `HandleError`.
+  - [ ] `CDBIterator::HasError()` line 429 — SPECIE: exposes `iter->status()` so scans can detect truncation by I/O error instead of treating it as end-of-data.
+- [ ] `node/src/bitcoin_shell/leveldb/util/env_posix.cc`
+  - [ ] `PosixWritableFile::Sync()` / `SyncDirIfManifest()` / `SyncFd()` lines 312-400 — flushes the user buffer and `fdatasync`/`F_FULLFSYNC`s the file (and the directory for MANIFEST writes); errors propagate as Status, except EINVAL on directory sync is ignored.
+  - [ ] `RenameFile()` lines 634-639 — plain `rename(2)` used for CURRENT/MANIFEST switching; no directory fsync here.
+- [ ] `node/src/bitcoin_shell/leveldb/db/db_impl.cc`
+  - [ ] `DBImpl::Write()` lines 1197-1260 — appends the batch to the WAL, syncs the log when `options.sync`, applies to the memtable; a sync failure records a sticky background error so every later write fails (DB poisoned until reopen).
+  - [ ] `DBImpl::RecoverLogFile()` lines 381-420 — WAL replay on open; with `paranoid_checks` a corrupt record fails the open instead of being dropped, which is how a torn LevelDB write surfaces to startup.
+  - [ ] `DBImpl::MakeRoomForWrite()` / `RecordBackgroundError()` lines 650-660, 1320-1335 — return the sticky `bg_error_` to all subsequent writers (e.g. after a compaction I/O error or full disk).
+- [ ] `node/src/bitcoin_shell/util/fs_helpers.cpp`
+  - [ ] `FileCommit()` lines 108-138 — fflush + fdatasync/F_FULLFSYNC used by the bridge, aggregate, frontier, producer-pointer and SPV-chain temp-then-rename writers and by FlatFileSeq; on Linux an EINVAL from `fdatasync` is treated as success.
+  - [ ] `DirectoryCommit()` lines 140-147 — best-effort directory fsync after rename whose result is ignored (no error reported if open or fsync fails).
+  - [ ] `TruncateFile()` / `AllocateFileRange()` lines 150-230 — used by `chainstate/flatfile.cpp` to finalize/preallocate block files.
+  - [ ] `RenameOver()` lines 262-267 — atomic rename helper (Specie writers mostly call `std::filesystem::rename` directly).
+
+### `node/src/bitcoin_shell/` — chain types, lock, header sync, signals, arithmetic and chain parameters
+
+- [ ] `node/src/bitcoin_shell/chain.h`
+  - [ ] `BlockStatus` / `CBlockIndex` (upstream layout) lines 42-316 — unmodified Bitcoin Core `CBlockIndex` (with `hashMerkleRoot`, 64-bit `nDataPos`, no Specie roots) under the same `BITCOIN_CHAIN_H` guard as `chainstate/chain.h`; TUs compiled with only `bitcoin_shell/` on the include path (e.g. `validationinterface.cpp` in the `bitcoin_shell` library) see this layout while chainstate/p2p TUs see Specie's, an ODR divergence for `::CBlockIndex*` passed across that boundary (current uses touch only prefix fields `phashBlock`/`nHeight`).
+- [ ] `node/src/bitcoin_shell/kernel/cs_main.h`
+  - [ ] `cs_main` line 16 — the extern recursive mutex (defined in `node/src/node/cs_main.cpp`) that is the single serialization lock for the block index, active chain and every commit-sink mutation.
+- [ ] `node/src/bitcoin_shell/headerssync.h`
+  - [ ] `CompressedHeader` / `GetFullHeader()` lines 22-80 — SPECIE: carries every non-prevhash field of the 292-byte header (payload/state/ring/execution/bridge roots, rulesVersion, extraNonce, baseFee) so headers rebuilt after presync redownload are bit-identical and hash to the same id.
+- [ ] `node/src/bitcoin_shell/headerssync.cpp`
+  - [ ] `static_assert(sizeof(CompressedHeader) == 264)` line 18 — pins the compressed size so a missing field would be caught.
+  - [ ] `HeadersSyncState::ValidateAndStoreRedownloadedHeader()` lines 238-301 — redownload continuity, ASERT difficulty check against the parent time, and redownload chain-work accumulation (`GetBlockProof`) that gates acceptance into the block index.
+  - [ ] `HeadersSyncState::PopHeadersReadyForAcceptance()` lines 303-317 — releases redownloaded headers to `AcceptBlockHeader` with prev hash re-linked from the previous released header.
+- [ ] `node/src/bitcoin_shell/validationinterface.cpp`
+  - [ ] `ValidationSignals::UpdatedBlockTip()` / `BlockConnected()` / `BlockDisconnected()` lines 179-256 — fan tip events from the CSM's signal sink (via `peer_stack.cpp`) to net-processing subscribers asynchronously through the task-runner queue, so subscribers observe `CBlockIndex*` events after `cs_main` has been released and possibly after further tip moves.
+  - [ ] `SyncWithValidationInterfaceQueue()` / `FlushBackgroundCallbacks()` lines 102-157 — the only barrier ensuring queued tip events have been processed.
+- [ ] `node/src/bitcoin_shell/arith_uint256.cpp`
+  - [ ] `arith_uint256::SetCompact()` lines 180-200 — compact-to-target decoding underlying `GetBitsProof`, i.e. each block's work contribution to `nChainWork`; SPECIE adds `base_uint<512>` instantiations (lines 171-178) for ASERT intermediates.
+  - [ ] `arith_uint256::SetCompact()` lines 186-201 (cross-language) — overflow is flagged only when the mantissa is nonzero and `size > 34`, `(word > 0xff && size > 33)` or `(word > 0xffff && size > 32)`, and negative only when the mantissa is nonzero; Rust `target_from_nbits` and the circuit's `c_nbits_to_target` instead reject every exponent > 32 and any set sign bit, so the C++ and Rust accepted sets differ on exponents 33-34 with small mantissas (excluded on the C++ side only by the separate `powLimit` check).
+- [ ] `node/src/bitcoin_shell/chainparams.cpp`
+  - [ ] `CreateChainParams()` / `SelectParams()` lines 133-169 — Bitcoin's path that builds per-network `CChainParams` (whose constructors assert the Bitcoin genesis hash); neither is called anywhere in `node/src`, so these genesis assertions never run in `specied`.
+  - [ ] `SetGlobalChainParams()` lines 171-175 — SPECIE addition that installs caller-built params as the global `Params()` with no genesis or consistency assertion; called only from `peer_stack.cpp` with `MakeSpecieChainParams` output.
+  - [ ] `Params()` lines 126-131 — global accessor asserting only that params were installed; shell consumers (net, addrdb, bip324, torcontrol) read only magic and port from it.
+- [ ] `node/src/bitcoin_shell/kernel/chainparams.cpp`
+  - [ ] `GenesisBlockData` / `CChainParams::GenesisBlock()` / `SetGenesis()` lines 76-79 — SPECIE's opaque genesis holder; `GenesisBlock()` asserts the holder is set, and `SetGenesis` is called only by the Bitcoin network constructors, never by `SpecieChainParams`.
+  - [ ] `CMainParams` / `CTestNetParams` / `CTestNet4Params` / `SigNetParams` / `CRegTestParams` genesis blocks lines 163-167, 289-293, 399-409, 546-548, 640-644 — Bitcoin genesis construction with `assert` on hash and Merkle root; compiled in but unreachable from production because `CreateChainParams` is never called.
+  - [ ] `CChainParams::ApplyDeploymentOptions()` lines 81-108 — applies `-testactivationheight`/`-vbparams` overrides to buried/version-bits deployments; reachable only through the unused `CreateChainParams` path.
+
+### build configuration
+
+- [ ] `cmake/BitcoinShell.cmake`
+  - [ ] `bitcoin_shell` library include directories lines 211-215 — the vendored shell library compiles with only `node/src/bitcoin_shell` (plus leveldb/univalue) on its include path, so its TUs see the upstream `chain.h`/`flatfile.h`/`primitives/block.h` layouts while Specie TUs see the Specie/shim definitions of the same types.
+
+## prover
+
+### `prover/fold/specie-fold/` — fold crate (C ABI, prover, daemon, bundle codec, circuit and fold support)
+
+- [ ] `prover/fold/specie-fold/src/abi.rs`
+  - [ ] `specie_fold_prove_bundle()` lines 598-660 — the only fold entry the node reaches (daemon `OP_PROVE_BUNDLE`): decodes the node-supplied `prev_agg` and witness bundle and calls `FoldProver::fold_stateless` through a shared `&FoldProver`, so no producer state carries between calls and all branch-dependent inputs come from the node.
+  - [ ] `specie_fold_take_last_aggregate()` lines 568-595 — delivers once an aggregate a stateful prove completed but could not write (held in `FoldProver::last_aggregate`); this cross-call buffer belongs to the retired stateful `specie_fold_prove` path, not the bundle path the node uses.
+  - [ ] `specie_accept_batch_release_stateless()` lines 673-722 — node tip-check ABI requiring 1..=32 releases and an exact `4 + n_rel × 156` record length; non-canonical words → -2, caught panic → -3.
+- [ ] `prover/fold/specie-fold/src/server.rs`
+  - [ ] `serve()` OP_PROVE branch lines 182-230 — still serves the stateful `specie_fold_prove` (handle-held tree/ring, poisoned on mismatch, "stateful reorg reset is retired") to any socket client; the node's `ProverClient` sends only `OP_PROVE_BUNDLE`/`OP_PROTO_VERSION`/verify ops.
+  - [ ] `serve()` OP_PROVE_BUNDLE branch lines 231-271 — parses `(prev, header, body, bundle, class)` and calls `specie_fold_prove_bundle` on the shared prover handle, returning the aggregate or a signed rc.
+- [ ] `prover/fold/specie-fold/src/prove.rs`
+  - [ ] `FoldProver` lines 118-133 — the prover handle; besides the cached circuit (`core`) it carries running stateful-path state (state tree, ring, matured buffer, registry, nullifier, height, `last_aggregate`, `pending_bridge_agg`, `parent_triple`, `poisoned`) that the stateless bundle path does not read.
+  - [ ] `FoldProver::fold_stateless()` lines 704-714 — stateless fold: uses the genesis root only when `prev_agg` is absent and otherwise derives everything from `prev_agg`, header, body and bundle.
+  - [ ] `FoldProver::hold_aggregate()` / `take_held_aggregate()` / poison lines 1453-1471 — hold-and-poison handling on the stateful path; a poisoned handle refuses further stateful proves until the daemon is restarted.
+  - [ ] `fault_injection` module lines 150-166 — `cfg(feature = "fault-injection")` thread-local `Fault {Off, ReturnNone, Panic}` for rollback tests.
+  - [ ] `derive_witness_bundle()` lines 196-226 — reference bundle builder taking ring slot `h % (1 << ring_depth)` (line 213).
+  - [ ] `derive_bridge_witness()` lines 606-702 — reference bridge witness builder mutating cloned registry/nullifier op by op (running roots), matching the fold precheck and the node's `BuildBridgeWitnessSequence` rather than the doc's H-1 rule.
+  - [ ] `save_state()` / `restore_state()` lines 770-796 — snapshot/rollback of all stateful-path held state including bridge aggregates.
+  - [ ] `try_build_block_with_batch_witnesses()` lines 1194-1229 — after native apply the held tree and ring roots must reproduce `r_new`/`q_new`, then a pending bridge aggregate is built only when ops exist.
+  - [ ] fault-injection hook lines 1230-1235 — `cfg(feature = "fault-injection")` post-mutation `ReturnNone`/`Panic`.
+  - [ ] `build_batched_bridge_aggregate()` lines 1240-1414 — applies lock/register/release to the held trees in order capturing running-root paths, returning after partial mutation on failure and relying on the caller's `restore_state`.
+- [ ] `prover/fold/specie-fold/src/fold_core.rs`
+  - [ ] `FoldCore::fold()` lines 819-842 — derives the parent (base fee, payload load, ...) triple from `prev_agg` (or genesis) and installs it, with base fee and trace slots, in thread-local trace state that is restored on exit; a missed restore path would leak one fold's parent context into the next fold on the same thread.
+  - [ ] `FoldCore` struct lines 31-45 — holds a single baked `dummy_bridge_agg`, the registry/nullifier genesis roots, ring depth and network id; no per-root identity-aggregate cache.
+  - [ ] `precheck_header_canonicity()` lines 60-91 — native pre-prove checks: PoW, `hash_prev == prev.id_latest`, and the ring root rebuilt from the bundle slot equals `prev.q_latest`; does not check `ring_slot.index == h % RING_SLOTS` (only the circuit does).
+  - [ ] `agg_latest_roots()` lines 93-99 — reads the entering state, registry and nullifier roots from `prev_agg` PIs (the H-1 roots).
+  - [ ] `witnesses_from_bundle()` lines 101-163 — requires one state path per class-padded segment, anchors them on `r_old`, and requires the implied new root to equal `header.stateRoot` (`StateRootUnreachable`).
+  - [ ] `ring_statement_from_slot()` lines 165-177 — computes `q_old`/`q_new` from the bundle ring slot and the new coinbase leaf with the same path math as the connect-path ring, slot index taken from the bundle.
+  - [ ] `build_real_bridge_aggregate()` lines 341-513 — builds one bridge STARK over all ops (locks/registers in tx order, then releases) from the H-1 entering roots, rejecting releases at height ≤ AGG_LAG and more than 4 batches.
+  - [ ] `prove_step()` lines 516-664 — network pin from genesis id, parent-triple check and cyclic verifier binding; the `identity_guard` argument is discarded (line 613).
+  - [ ] `fold()` lines 738-748 — bridge op count gate: locks + registers + releases ≤ 32 and equal to `bundle.bridge.len()` (the doc says 1).
+  - [ ] `fold()` lines 749-768 — bridge witness i must match op i in canonical order with matching chain id for lock and release; register witnesses are not chain-id checked here.
+  - [ ] `fold()` lines 769-800 — runs `precheck_sequential_bridge_witness` from the H-1 roots, then screens each release batch with `accept_batch_release_self_cert` (non-Foldable → `StateRootUnreachable`).
+  - [ ] `fold()` lines 802-813 — each active state op's bundle path index must equal its recorded placement slot.
+  - [ ] `fold()` lines 871-878 — the rebuilt ring root must equal `header.ring_root`.
+  - [ ] `fold()` lines 880-893 — selects the dummy aggregate (outputs = entering roots) for no-op blocks or the real one (outputs read at raw PI offsets 36/48), and hard-codes `identity_guard = None`, so the spec's `StaleRegNull` identity check does not exist.
+  - [ ] `fold()` lines 894-901 — requires `bridge_root_12(reg_out, null_out, op_digest)` to equal `header.bridge_root` (`HeaderCanonUnmet(BridgeRoot)`), the abandoned-fork bridge check of the interface doc §4.
+  - [ ] `precheck_sequential_bridge_witness()` lines 964-1116 — threads running registry/nullifier roots from H-1 through each op, requiring each op's path to open against the root left by earlier same-block ops (low-leaf ordering, empty append slot, balance bounds, duplicate in-block nullifiers); implements same-block visibility, contrary to doc §5.
+  - [ ] `set_work_witness()` lines 209-224 — fills the inline work row from Rust `target_from_nbits` and `mmr::work_from_target`, panicking (`expect`) if the header's nBits does not decode; the native values the circuit's work constraints then check.
+  - [ ] `hist_frontier_of_pis()` / `hist_frontier_of_agg()` lines 917-941 — reads the attested history frontier from aggregate PIs with bounds checks and rebuilds it with `Frontier::from_authenticated(peaks, height + 1)`, i.e. leaf count = height + 1 including genesis.
+- [ ] `prover/fold/specie-fold/src/bundle.rs`
+  - [ ] `STREAM2_OP_MAX_BYTES` / `STREAM2_MAX_BYTES` / `MAX_BUNDLE_SIZE` lines 47-57 — size bounds built from `MAX_BRIDGE_PROOFS` (32) ops; the interface doc sizes stream 2 for one op.
+  - [ ] `BundleDecodeError` lines 60-74 — decode-failure taxonomy (`BadFlag`, `BadBridgeTag`, `TrailingBytes`, `NonCanonical`, depth mismatches), all mapped to the negative retry rc -10.
+  - [ ] `RegPath` / `RegSplice` / `SlotOpening` lines 101-134 — registry witness records documented as "against the incoming registry root", which with several ops is the running root after earlier same-block ops, not H-1.
+  - [ ] `null_slot_opening()` / `reg_slot_opening()` lines 136-154 — build predecessor slot openings from the already-spliced trees (missing leaf → zero).
+  - [ ] `WitnessBundle` lines 184-192 — `bridge: Vec<BridgeWitness>`, so the bundle type itself carries many bridge ops per block.
+  - [ ] `Cursor::read_word()` lines 340-353 — rejects limbs ≥ P, giving each word one encoding.
+  - [ ] `Cursor::read_auth_path()` / `read_ring_slot()` lines 355-374 — sibling counts taken from the expected depths, never from the wire.
+  - [ ] `decode_envelope()` lines 460-483 — size cap, magic, version 1, `state_depth` and `ring_depth` equal to the caller's expected depths.
+  - [ ] `encode_bundle()` lines 486-524 — asserts ≤ 32 bridge witnesses and emits flag 0/1/2(+u8 count), the Rust mirror of the node's `EncodeWitnessBundle`.
+  - [ ] `decode_bundle()` lines 546-598 — full decode with flag 2 requiring a count in 2..=32 (lines 572-583) and trailing bytes rejected; the fold-side codec accepts up to 32 bridge ops.
+- [ ] `prover/fold/specie-fold/src/screen.rs`
+  - [ ] `accept_batch_release_inner()` lines 88-173 — accepts a release batch of 1..=32 with `b_cnt == releases.len()`, one chain id, amount/cap/floor, param pins and the batch-burn proof against `reg_anchor`; nullifier freshness and reserves are left to the caller.
+  - [ ] `accept_batch_release_self_cert()` lines 176-186 — fold entry that skips VK-commit/burn-contract pins and takes the anchor from the bundle's `RegEntry.anchor_state` (root-checked by the sequential precheck).
+  - [ ] `accept_batch_release_stateless()` lines 190-211 — node/ABI entry that also checks the registered VK-commit and burn-contract pins, so the node tip-check and the fold apply different pin sets.
+- [ ] `prover/fold/specie-fold/src/gadgets.rs`
+  - [ ] `c_bridge_fold_weld()` lines 165-205 — in-circuit weld: when the block's op digest is nonzero the bridge aggregate's entering roots must equal the fold's latest registry/nullifier roots and its outputs become the new latest; when zero, roots pass through and the dummy aggregate's PIs are unconstrained.
+  - [ ] `c_bind_bridge_domain()` lines 209 onward — binds the bridge aggregate's network and height PIs to the block's, only when a bridge op is present.
+  - [ ] `c_pow_fold()` lines 235-251 — in-circuit left fold of the nine PoW words into the 12-limb digest with the width-24 permutation; the fold's own implementation of `PowDigest`, twin of Rust `Header::pow_words`/digest and C++ `PowDigest`.
+  - [ ] `c_pow_hash_combiner()` lines 451-515 — in-circuit Blake3 PoW hash over `DOM_POW_OUTER`, the prefix length, the header limbs (root limbs via `c_canonical_msg_word`, others split to 16 bits) and the digest; the fold's own implementation of `PowHash`, whose byte order and canonicity set must equal the C++ `PowHash` and Rust `pow_hash`.
+  - [ ] `c_canonical_msg_word()` / `c_assert_lt_p_band()` lines 386-404 — force a 31-bit decomposition of a limb to be below the KoalaBear prime, giving each root limb one byte encoding in the PoW hash (the in-circuit counterpart of `PowWords` rejecting limbs ≥ p).
+  - [ ] `c_nbits_to_target()` / `NBITS_EXP_MIN` / `NBITS_EXP_MAX` lines 517-578 — in-circuit compact-target decode: sign bit (bit 23) must be zero and the exponent must be exactly one of 1..=32, mantissa bytes placed at byte `34 - e - m`; a third implementation of `SetCompact` with no `powLimit` bound, whose accepted set must match Rust `target_from_nbits` for every header the node accepts.
+  - [ ] `c_hist_height_gate_bits()` / `c_hist_height_bits()` lines 406-423 — canonical 31-bit decomposition of the new height with bits ≥ 24 forced zero, the in-circuit form of `HIST_MAX_HEIGHT`.
+  - [ ] `c_hist_height_gate_bits_high_bits_unchecked_for_test()` lines 413-418 — public, non-`cfg(test)` variant that skips the high-bit check; documented as test-only, so its absence from production circuit builders is what keeps the height bound.
+  - [ ] `c_hist_leaf()` / `c_hist_node()` / `c_hist_bag_step()` lines 629-647 — in-circuit history leaf, node and bag hashes using the Rust `DOM_HIST_*` tags; the fold's own history hashing, which must match C++ `hist_leaf`/`hist_node`/`hist_bag_step` and Rust `history_w24.rs`.
+  - [ ] `c_hist_append()` lines 648-669 — in-circuit frontier append by the carry recurrence over the entering count's bits, asserting the final carry is zero.
+  - [ ] `c_hist_root()` lines 670-682 — in-circuit bagged root seeded with `DOM_HIST_BAG` and the count, folding occupied peaks high-to-low; used to derive the history anchor from the genesis id.
+- [ ] `prover/fold/specie-fold/src/canonicity.rs`
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1042-1061 — welds the entering state root, ring Q and block id to the inner aggregate's latest values (or initial at base): the in-circuit H-1 chaining.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1106-1111 — binds the ring slot to the low `ring_depth` bits of the new height (`h % RING_SLOTS`), the only place the slot index is enforced.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1122-1157 — carries registry/nullifier initial and latest roots through `c_bridge_fold_weld` and welds `bridge_root` to the header PoW word.
+  - [ ] `build_cyclic_ivc_canonicity_direct()` lines 424-431 — non-bridge variant pins `bridge_root` to the genesis `bridge_root_12(reg_genesis, null_genesis, 0)`.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 928-960 — the production PoW check: decodes header nBits with `c_nbits_to_target`, welds the 256 target bits to the inline `work24` statement, recomputes the PoW hash with `c_pow_hash_combiner`, takes the block id from it, and asserts hash ≤ target by an MSB-first scan; no `powLimit` or ASERT-prescribed-nBits check exists in the circuit.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 972-985 — registers the step's public inputs (initial/latest state root, initial/latest block id, cumulative work, height, ring Q) and pins `q_initial` to `q_genesis_at(ring_depth)`.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1073-1084 — cumulative work: `cum_latest = condition·inner_cum + work24.PI_WORK` over sixteen 16-bit groups with an explicit carry chain and a final `assert_zero(carry)`, so in-circuit cumulative work cannot wrap at 2^256 (unlike Rust `add_work` and C++ `add_work`, which wrap).
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1085-1086 — new height = `condition·inner_height + 1`, so the base step is height 1 and each step increments by one.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1087-1105 (`#[cfg(feature = "history")]`) — history frontier: entering peaks are the inner aggregate's or, at base, the single genesis-id leaf; appends the new block id leaf and derives the history anchor from the genesis leaf; compiled only with the default `history` feature.
+  - [ ] `build_cyclic_ivc_canonicity_direct()` lines 436-466 — the test/demo direct-lane copy of the nBits decode, target weld, PoW combiner and hash ≤ target scan, built with a separately verified work proof rather than the inline work AIR.
+  - [ ] `c_pin_network_from_genesis()` lines 54-97 — in-circuit selection of the network id from the pinned genesis table by the step's initial block id.
+- [ ] `prover/fold/specie-fold/src/work_inline_lab.rs`
+  - [ ] `WorkTargets` / `direct()` lines 9-21 — inlines the `work24` AIR's symbolic constraints (asserted to be exactly 2740 equations) directly into the fold circuit over one witnessed row and the 272-element statement; the production path by which the fold proves per-block work.
+  - [ ] `emit()` lines 22-34 — translates symbolic expressions to circuit gates, panicking on any non-row/non-public input or selector, so only the single-row work constraints can be inlined.
+- [ ] `prover/fold/specie-fold/src/fold_cache.rs`
+  - [ ] `cache_key()` lines 72-80 — durable bake cache keyed by (ring depth, FRI mode, pinned digest); there is no root-keyed `identity_agg_for` cache as `fold-prover-interface.md` §4 describes.
+  - [ ] `anchor_or_reject()` lines 54-69 — fail-closed comparison of the computed fold VK digest against the pin.
+  - [ ] `load_or_bake_fixed_point()` lines 455-460, 472-475 — `cfg(feature = "test-seams")` cache bypass/redirect; production loads are VK-anchored (lines 490-505).
+- [ ] `prover/fold/specie-fold/src/fold_rc.rs`
+  - [ ] `FoldFailReason::disposition()` lines 75-90 — `BundleDecode` → retry with reconcile, transient → identical retry, everything else → halt.
+  - [ ] `FoldFailReason::signed_rc()` lines 93-108 — decode -10, transient -11, root/rule disagreements +10..+19, matching the spec's sign rule.
+  - [ ] `From<ProveError>` lines 130-144 — maps `StaleBridgeAgg` to `StaleRegNull` (rc 11), but nothing constructs `StaleBridgeAgg`, so rc 11 is unreachable.
+- [ ] `prover/fold/specie-fold/src/native.rs`
+  - [ ] `skip_native_final_poly_check()` / `SkipNativeFinalPolyCheck` lines 302-333 — thread-local switch skipping the native FRI final-poly assert, existing only under `test-seams` and hard false otherwise.
+- [ ] `prover/fold/specie-fold/src/pi_view.rs`
+  - [ ] typed PI views lines 73-156 — role-typed views over burn/release PIs; there is no view for `BridgeBlock24` aggregate PIs, so `fold_core.rs` and `gadgets.rs` read `reg_out`/`null_out` by raw offsets 36/48.
+- [ ] `prover/fold/specie-fold/src/network_pins.rs`
+  - [ ] `genesis_network_table()` / `network_of_genesis()` lines 18-59 — genesis-id → network map with mainnet unpinned (`None`), so `prove_step` fails closed with `UnpinnedGenesis` for an unknown genesis.
+- [ ] `prover/fold/specie-fold/src/vk.rs`
+  - [ ] `verify_batch_burn_wrap()` lines 170-187 — rejects empty batches or more than `MAX_BRIDGE_PROOFS` (32) items.
+
+### `prover/validity/` — validity crate (native reference code and AIRs the fold links)
+
+- [ ] `prover/validity/src/header.rs`
+  - [ ] `target_from_nbits()` lines 233-255 — Rust compact-target decoder used by the fold's PoW and work checks (`fold_core.rs` lines 70, 215; `abi.rs` line 410); rejects any set sign bit and exponents above 32 ("safe superset" of Bitcoin Core), and must agree with the node's C++ `SetCompact` for every accepted header.
+  - [ ] `meets_target()` lines 294-301 — compares the byte-reversed hashPow to the big-endian target; the fold-side twin of the node's PoW acceptance.
+  - [ ] `Header::deserialize()` / `pow_words()` / `pow_hash()` / `id()` lines 110-213 — Rust header parsing at fixed offsets, canonical-limb checks on header roots and the header identifier used as history leaves and aggregate identity; must match the node's 292-byte header layout and `PowHash`.
+  - [ ] `payload_root()` lines 272-292 — Rust RFC-6962 payload Merkle root, a second implementation of the body binding the node computes in `ledger/payload_root.cpp`.
+- [ ] `prover/validity/src/mmr.rs`
+  - [ ] `work_from_target()` lines 75-83 — per-header work floor(2^256/(target+1)) computed as (~T/(T+1))+1, returning zero for a zero target; called by `fold_core.rs` line 217 and must equal the node's `GetBlockProof`.
+  - [ ] `add_work()` / `u256_add()` lines 30-38, 85-88 — 256-bit cumulative-work addition that silently drops the final carry (wraps at 2^256), the Rust counterpart of `nChainWork` accumulation.
+- [ ] `prover/validity/src/history_w24.rs`
+  - [ ] `HIST_PEAKS` / `HIST_MAX_COUNT` / `HIST_MAX_HEIGHT` lines 15-19 — Rust history capacity constants that must equal the node's `history_w24.hpp` limits.
+  - [ ] `id_groups()` / `leaf()` / `node()` / `bag_step()` lines 31-50 — Rust history leaf, node and bagging hashes with domain tags; a second implementation of the node's history accumulator hashing.
+  - [ ] `Frontier::genesis()` / `from_authenticated()` / `append()` / `root()` lines 56-95 — frontier construction, peak merge with a `debug_assert!`-only carry-out check (off in release), and count-seeded bagged root; `abi.rs` lines 186-190 compare the aggregate's history anchor against `Frontier::genesis`.
+  - [ ] `Frontier::covering_peak()` / `verify_leaf_at()` / `verify_receipt()` lines 96-133 — the receipt check behind `specie_verify_history_receipt` (`abi.rs` lines 209-288), used by the node's `history_receipt_verifier_fold.cpp` for light-client history proofs.
+- [ ] `prover/validity/src/ring_w24.rs`
+  - [ ] `CoinbaseRing::slot_of()` / `leaf_of()` / `root()` lines 37-70 — Rust ring slot arithmetic (height mod 2^depth), slot leaf h2(c0, c1) with MAXCB lanes, and root; the fold-path twin of `node/consensus/ring.hpp` used by `fold_core.rs` (line 23 import, ring statement at line 175).
+  - [ ] `q_genesis()` / `q_genesis_at()` lines 87-89 — empty-ring genesis root per depth used by the fold (`fold_core.rs` line 533) and required to equal the node's `q_genesis_at`.
+- [ ] `prover/validity/src/state_machine.rs`
+  - [ ] `AGG_LAG` line 39 — Rust aggregation lag (6) used by the fold's release ramp guard (`fold_core.rs` line 373, `height <= AGG_LAG`) and ABI tests; must match the node's lag and inclusivity convention.
+  - [ ] `check_release_amount()` / `release_net()` lines 183-205 — height-dependent release fee/net computation the fold precheck uses (`fold_core.rs` line 458, `screen.rs` line 100); a second implementation of the value rule native connect applies, in scope only as cross-implementation agreement.
+  - [ ] `MAXCB` line 541 / `BASE_FEE_GENESIS` line 112 — coinbase-lane and genesis base-fee constants the fold uses for ring leaves and the genesis parent triple.
+- [ ] `prover/validity/src/registry_w24.rs`
+  - [ ] `MAX_BRIDGE_PROOFS` line 28 — 32 (the interface doc says 1).
+  - [ ] `MAX_RELEASE_BATCHES` line 32 — at most 4 release batch proofs per block.
+  - [ ] `bridge_op_count()` / `within_bridge_op_ceiling()` lines 35-42 — locks + registers + releases ≤ 32, the prover-side twin of the node's `BridgeOpsWithinCeiling`.
+- [ ] `prover/validity/src/tx_wire.rs`
+  - [ ] `deserialize_releases_gross()` lines 479-504 — release count ≤ 32, gross ≤ `MAX_RELEASE_AMOUNT`, idx < CAPACITY, trailing bytes rejected.
+  - [ ] `deserialize_batch_witnesses()` lines 528-568 — ≤ 4 batches, `b_cnt` 1..=32, batches present iff releases present, coverage equals release count, no trailing bytes.
+  - [ ] `deserialize_producer_body_batch_v2()` lines 833-872 — prover-side body decode with release count 1..=32; locks/registers are capped only by the later combined ceiling.
+- [ ] `prover/validity/src/air/work24.rs`
+  - [ ] module doc / `PI_TARGET` / `PI_WORK` / `NUM_PIS` lines 1-10, 52-54 — defines work as `floor(2^256/(target+1))` with public inputs target bits MSB-first (256) and work as 16-bit groups (16); the in-circuit twin of `mmr::work_from_target`, C++ `GetBitsProof` and `mmr.hpp` `work_from_target`.
+  - [ ] `Work24Air::eval()` lines 165-257 — constrains `work·target + work + r = 2^256` in 8-bit limbs with 14-bit carries pinned so nothing passes 2^256, and `r ≤ target` by an MSB-first scan, making (work, r) unique; a zero target is unprovable here (work would be 2^256), whereas the native helpers return zero work.
+- [ ] `prover/validity/src/air/ring24.rs`
+  - [ ] `Ring24Air::eval()` lines 145-197 — proves `leaf_old → Q` and `leaf_new → Q'` along the same slot path and accumulates the slot index from path bits; the fold's in-circuit ring transition, which `canonicity.rs` binds to `height mod 2^ring_depth` and which must agree with `CoinbaseRing` in `node/consensus/ring.hpp`.
+  - [ ] `roots()` / `public_inputs()` lines 62-115 — native helpers computing the old/new roots and the 49-element statement (leaf_old, leaf_new, Q, Q', slot) the fold witnesses.
+- [ ] `prover/validity/src/air/bridge_block24.rs`
+  - [ ] module doc lines 1-13 — states the bridge AIR applies up to 32 ordered ops with roots threading R_i → R_{i+1}, i.e. same-block visibility.
+  - [ ] `BridgeBlockWitness` lines 299-305 — entering `reg_in`/`null_in`/`bd_in` plus the ordered op list.
+  - [ ] test-fixtures forge seam lines 380-411 — `set_forge_release_slots_for_test` overriding release slots, compiled only under `test-fixtures` (pulled in by `test-seams`).
+  - [ ] `build_trace_and_pis()` lines 414-1222 — trace builder that starts running roots at the inputs (454-456) and advances them per segment (1188-1190); PI out is the final running root.
+  - [ ] `BridgeBlock24Air::eval()` lines 1388-1403 — constrains first-row inputs to the PI-in roots, last-row outputs to PI-out, and each segment's input to the previous segment's output, enforcing sequential same-block visibility in-circuit.
+
+### build configuration — Rust profiles, features and toolchain
+
+- [ ] `prover/fold/Cargo.toml`
+  - [ ] `[workspace]` / `[profile.test]` lines 5-11 — the workspace that builds the shipped fold library and `specie-proverd` (`cmake/Rust.cmake` passes this manifest with `--release`); it sets `opt-level = 3` only for tests and has no `[profile.release]`, so the linked Rust (including `specie-prover` pulled in as a path dependency, whose own `[profile.release]` is ignored) is built with Cargo's default release profile: `debug-assertions` and `overflow-checks` off and no LTO, so integer overflow wraps silently and every `debug_assert!` in the fold and validity code is compiled out.
+- [ ] `prover/fold/specie-fold/Cargo.toml`
+  - [ ] `[features]` lines 16-24 — default `["history"]`; `fault-injection` and `test-seams` (which enables `p3-fri/test-forge` and `specie-prover/test-fixtures`) are opt-in.
+  - [ ] `[dev-dependencies]` self-reference lines 56-57 — turns on `test-seams` only for `cargo test` builds.
+- [ ] `prover/validity/Cargo.toml`
+  - [ ] `[profile.release]` lines 62-64 — `debug = 1`, `lto = "thin"`; applies only when `specie-prover` is the root package (the `BUILD_TESTING` staticlib for C++ differential tests, `cmake/Rust.cmake` lines 54-75), not when it is linked into the fold workspace, so the differential-test build of the validity code uses a different profile from the shipped fold build.
+  - [ ] `[lib] crate-type` / `[features]` lines 17-26 — `lib`/`cdylib`/`staticlib` with `test-fixtures` off by default and `simd-avx512` optional; the staticlib is linked by the node only in `BUILD_TESTING` builds.
+- [ ] `rust-toolchain.toml`
+  - [ ] `[toolchain]` lines 5-7 — pins `nightly-2026-10-08` for every Cargo workspace, so the fold library linked into the node and the reference verifier are built with the same compiler; a host toolchain override would bypass the pin.
+- [ ] `cmake/Rust.cmake`
+  - [ ] `_fold_features` / `specie_fold_build` lines 89-120 — the shipped fold library and `specie-proverd` are built `--release` with only `simd-avx512` optionally added, never `fault-injection` or `test-seams`; the `SPECIE_FOLD_PREBUILT` branch links a prebuilt library without checking its features.
+  - [ ] extra proverd profile builds lines 140-163 — same feature rule for per-CPU daemon binaries.
+- [ ] `cmake/with-cpu-profile.sh`
+  - [ ] profile → `CARGO_ENCODED_RUSTFLAGS` mapping lines 9-34 — sets the only Rust codegen flags for fold builds (`target-cpu` x86-64 / +avx2 / x86-64-v4 / generic) and refuses to run if `RUSTFLAGS` is already set or a cross target is configured, so per-CPU builds differ only in target-cpu.

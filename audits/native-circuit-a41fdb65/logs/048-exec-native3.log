@@ -1,0 +1,32 @@
+I ran one batch of four top-level properties from `security-properties.md`. The auditor's readback labels matched what I sent, so I ticked exactly those four lines (95, 115, 119 and 127) and none of their children.
+
+**Covered (all four parent arguments hold):**
+- **A, Bridge operation agreement:** the node and the circuit compute `bridgeRoot` with the same formula. The node checks it in `block_commit.cpp:187-191`; the circuit fixes it to the header in `canonicity.rs:1122-1130`. The verifying-key commitment and `D_release` pins also match. Whether both sides give the same accept/reject verdict for each operation is left to the children, which still need their own dispatches.
+- **B, Capacity-class agreement:** the node's load rule and the fold's per-class limits (`prove.rs:356-371`) are the same condition over the same counts, for classes 128, 256 and 512. The circuit lets the prover pick any class that fits, not necessarily the smallest. That is harmless, because the block-load public input comes from the real counts.
+- **C, Aggregate public-input binding agreement:** every production verify path goes through `verify_aggregate_impl`, using inputs the node derives from its own chain. The ring, execution, bridge and base-fee roots are bound only through `hashPow`. That depends on the outer-BLAKE3 agreement item, which is still open.
+- **D, History accumulator agreement:** leaf, node, bag and append hashing, the genesis leaf and the 2^24−2 height limit are identical in the C++, the Rust and the circuit.
+
+**Deferred or skipped:** none.
+
+**Issue filed:** one, `issues/plausible/mainnet-genesis-pinned-natively-but-absent-from-fold-network-table.md`, rated Info. The node pins a mainnet genesis, but the fold's network table has no mainnet row. Shipped as is, every mainnet aggregate would fail verification and coverage would stop at height 6. It fails closed, and the fold source says this is deliberate ("genesis not cut yet"). A Rust unit test that looks up the mainnet genesis in the table and verifies against it would confirm this.
+
+**Found outside the batch (not filed; they belong to later dispatches):**
+- The node has no connect-time check against `HIST_MAX_HEIGHT` and relies on the aggregate rule instead. This only matters about 319 years out.
+- On regtest without a fold build, the node accepts releases without checking their proofs, while the aggregate requires a valid proof. This is a regtest-only completeness gap.
+
+**Questions I would have asked you:**
+- **Should a valid aggregate imply node acceptance on its own?** The auditor found two bridge cases where a valid aggregate exists for a header the node rejects: releases at height ≤ 6, and garbage release-proof bytes in the body. It treated both as by design, because the spec leaves `payloadRoot` checking to the node. If the main property should mean "a verified aggregate alone implies node acceptance", these should go to the design auditor.
+- **Two child items look wrongly worded.** I left both unchanged, as the operator asked.
+  - The capacity child that says "the smallest fitting class is selected and bound in-circuit" claims something the code doesn't do.
+  - The release "Native and recursive proof-shape agreement" child rests on a wrong premise. The node verifies against trusted common data, not a shape read from the proof, so the auditor suggests re-scoping it to the prover's block-wrap path.
+
+**Proposed list additions:** these are in the run log only and were not applied, per the operator's instructions. They cover:
+- new properties for the bridge-aggregate weld, release common-data agreement, and the fold's genesis table covering every network;
+- two failure modes;
+- four code locations;
+- three spec statements (`def:chainagg`, `def:histappend`/`rule:histappend`, and the `rule:forkchoice` height cap).
+
+**Not examined:** the known pending rebake of the verifying keys at 23/59/62 was recorded once as known. Nothing new was added to `missing.md`.
+
+The run log is at `runs/sub-properties/bridge-capclass-aggpi-history-parents.md`. Next, run `/audit-execute native-circuit` for the next batch, or `/audit-validate native-circuit` to triage the filed issue.
+exit 0

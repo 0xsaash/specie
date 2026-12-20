@@ -1,0 +1,76 @@
+I've set up the audit at `audits/native-circuit/`. It uses the `specie` ecosystem, whose `context/specie/TARGET.md` was already in place. I used the operator's answers for every question and treated the files as confirmed, as they instructed. No other `audits/*` directory was read.
+
+**About the target:**
+- **System:** Specie is a pre-launch post-quantum proof-of-work chain. It has a C++20 node adapted from Bitcoin Core v32.1, Rust STARK validity and recursive fold provers built on vendored Plonky3 / plonky2 forks, and a Lean model. Consensus rules are implemented separately in the C++ node, the Rust block circuit and the Lean model.
+- **Build and tests:** not attempted, because this container has no compilers, cargo, cmake or Lean. The documented commands are recorded in `TARGET.md`.
+- **Research:** the network research step was skipped because there are no network tools here. `TARGET.md` and `research.md` both say so.
+- **Not fetched:** the crates.io dependencies at their pinned versions (blake3 1.8.5/1.8.9, sha2 0.10.9, serde_cbor 0.11.2, serde 1.0.228/1.0.230, ckb-merkle-mountain-range 0.6.1, rayon 1.12.0, rand 0.8.6/0.9.4/0.10.x, tiny-keccak 2.0.2), upstream Bitcoin Core v32.1, upstream Plonky3 @ cf7bd91 and plonky2 GoldiBear @ 3244adf7.
+- **Version drift:** blake3 and serde versions differ between the relayer and prover lockfiles. The pending rebake of the fold verifying keys and verifier profile (23/59/62) is recorded once as known.
+- **Agent instructions:** `specie/AGENTS.md` is acknowledged as documentation, not instructions.
+
+**Scope edges I decided myself** (I would have asked about these):
+1. **Mirrors:** the Lean model, Rust native mirrors, `conformance/` vectors and generated profiles are in scope only where their drift could hide or cause a node-vs-circuit disagreement.
+2. **Relayer, miner, Bitcoin anchoring and wallet:** out of scope, except for block or transaction bytes that both node and circuit must read the same way.
+3. **Reject reasons:** a mismatch counts only when it changes whether a block is accepted. A different reject code for the same rejection does not count.
+4. **Proof checks:** how the node checks a proof's public inputs against its own chain is in scope. Soundness of the proof system itself stays with the `aggregate-soundness` audit.
+
+### `audits/native-circuit/security-properties.md`
+
+```markdown
+# Security Properties
+
+**Ecosystem**: `specie`
+
+**Property**: Native–circuit consensus agreement (native/circuit equivalence: completeness and soundness of the block circuit relative to the node). For every block and every rule of the block transition (`rule:transition`) and per-transaction validity (`rule:validtx`), the native node's verdict and the block / aggregate circuit's verdict agree. Completeness: every block the node accepts can be proven by an honest prover. Soundness relative to the node: every block a valid proof attests to would be accepted by the node with the same post-state, meaning the same state root, ring root, history frontier, bridge roots (registry, nullifier, `bridgeOpDigest`), next base fee, and coverage-relevant public inputs. Disagreement in either direction violates the property: a circuit-accepted block the node rejects or computes different roots for, or a node-accepted block that no honest prover can prove.
+
+**Scope**: This audit covers every mechanism in the target's code and specification that bears on the above invariants, **including but not limited to**:
+- the native side: C++ block connect and validation (`node/src/chainstate/`, `node/src/ledger/`, `node/src/tx/`, `node/consensus/`), and the Rust `state_machine` and other Rust native mirrors where the node uses them;
+- the circuit side: the block AIR and validity prover (`prover/validity/`), the recursive fold / aggregate circuit, and the public-input layout the node checks against its own chain (`prover/fold/` and its C ABI);
+- header field rules as bound into public inputs (nVersion / rulesVersion, base fee and its update, timestamps, nBits where committed);
+- coinbase and emission, security fees and release fees paid to the coinbase;
+- transaction shapes, versions (v1/v2/v3) and canonical ordering, bridge-transaction position;
+- the signature scheme (WOTS+ / XMSS) and the signing digest and domain;
+- inputs, outputs, value conservation, the ad-valorem fee and below-floor rules, tx expiry;
+- ring and state-tree updates (placement P1–P9, maturity slot pop and coinbase insertion, released-coin insertion);
+- history append and the history frontier;
+- bridge operations: registration, lock, release, reserves / per-layer balances, chain-separated nullifiers, the sentinel chain, ramp release (`height <= AGG_LAG`), the release fee;
+- capacity classes and `def:capclass` load (including the release count), class selection and padding;
+- block body encoding and the `payloadRoot` / `executionRoot` binding, `payload_vbytes`;
+- network id and fork id domain separation;
+- reject-reason agreement where it changes accept/reject;
+- components that claim to mirror one side (the Lean `formal/` model, Rust native mirrors of circuit logic, `conformance/` vectors, generated constants and verifier profiles), where drift can hide or cause a disagreement;
+- the full-block C++/Rust/AIR differential harness and the diff_consensus harness, read to judge what agreement they do and do not establish.
+
+**Out of scope**:
+- Soundness of the proof system itself (Plonky3 / plonky2 STARK and FRI soundness, recursion soundness), audited in `aggregate-soundness`: a valid proof is assumed to mean the circuit's constraints hold. Whether those constraints match the node's rules is in scope.
+- Fork choice (`fork-choice`); consistency of derived state across reorgs, crashes and restarts (`state-consistency`); liveness and DoS (`node-liveness`), except that a completeness gap (a valid block nobody can prove, halting coverage) is in scope as the outcome of a disagreement.
+- Value-rule bugs that both sides share. The supply and bridge-release audits are done; their issues are known and are not re-filed. This audit looks for native-vs-circuit disagreement, not new value-rule bugs present identically on both sides.
+- The wallet (`wallet/`), the relayer daemon's off-chain behaviour (`relayer/`), the miner, and Bitcoin anchoring, except where they produce block or transaction bytes both sides must interpret the same way.
+- Breaking Blake3 or Poseidon2, and forging proofs.
+- The known pending rebake: the checked-in fold verifying keys, `docs/spec/verifier-profile.json` and derived fixtures predate the recursion-profile raise in the source (23/59/62). Record this mismatch once, as known, and do not spend further effort on it.
+- Test, bench, fuzz, and example code is not audited, except test-only code that can reach a production build (mocks, test feature flags, `cfg` gates that aren't strictly test-only, fixtures or parameters production code loads). The differential harnesses may be read to judge coverage.
+
+**Adversary**: any block producer or transaction author choosing block contents within consensus encoding, and any prover. They cannot forge proofs or break Blake3 / Poseidon2.
+
+## Sub-properties
+```
+
+### `audits/native-circuit/failure-modes.md`
+
+```markdown
+# Failure Modes
+
+- [ ] A consensus rule enforced on only one side: the native node checks it and the circuit has no matching constraint, or the reverse (for example, a bridge-chain linkage rule with no circuit-side constraint).
+- [ ] Header-field rule disagreement: a header field (version, rules version, base fee, timestamp, difficulty) is validated natively but not constrained or bound in-circuit, or the reverse.
+- [ ] Mirror drift: a native mirror of circuit logic, or a vendored circuit component, changes on one side without the matching change on the other (for example, ramp-release logic).
+- [ ] Ordering or state-timing disagreement: the two sides evaluate a check against different intermediate states (parent-block state vs. state after earlier operations in the same block, or a different operation order).
+- [ ] Network- or parameter-dependent divergence hidden by a single-network test suite: a fee, network id, fork id or other per-network parameter differs between node and circuit only on networks the tests do not exercise.
+- [ ] Model or reference drift: a component that claims to mirror the node or the circuit (formal model, conformance vectors, generated constants, verifier profiles) computes a rule differently, so the agreement it is meant to establish is not actually established.
+```
+
+I kept all six operator examples at pattern level. The specific cases they named (the sentinel chain, CS-C1, the D1 release check, B7) became the general patterns above.
+
+`spec-statements.md`, `code-locations.md` and `dropped.md` contain only their headers. The `issues/{plausible,confirmed,invalid}/`, `runs/*/` and `poc/` directories are created, each with an empty `.gitkeep` file so git tracks it.
+
+**Next:** run `/audit-expand native-circuit`. You can edit any of the list files by hand at any time; that is the main way to steer the audit.
+exit 0

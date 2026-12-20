@@ -1,0 +1,35 @@
+I ran one batch as instructed and then stopped. The batch was the first four unticked depth-3 items in `security-properties.md`, sent to one `sub-property-auditor` with readback labels A–D. All four labels came back with descriptions matching the dispatch, so I ticked exactly those four lines and nothing else.
+
+**What the auditor covered** (nothing deferred, nothing skipped):
+- **A (Proof-only consumer sufficiency, l.146):** Holds for what served objects carry. The aggregate envelope includes the genesis values, tip state root, tip id, cumulative work, height, network id and history anchor. `/light/header` serves the exact 292 bytes the block id is hashed over. The one remaining gap is already filed: served aggregates are chosen because they are in the store, not because they passed verification.
+- **B (Verified-bytes identity, l.148):** Holds for the peer relay, the activation gate, restart and history receipts. Every "verified" mark is set on the exact bytes that were verified, or after a byte-equality re-check under the lock. The only code that overwrites stored aggregates (`CommitAggregate`) clears that mark first. The remaining gaps are already filed: the producer and fold input, and serving.
+- **C (Key-instance identity, l.149):** Holds for the aggregate verifier (in-process, library and daemon) and the receipt verifier. The one gap is already filed: the release screen's startup pin hashes a different copy of its common data than the screen actually uses.
+- **D (Commitment-encoding identity, l.150):** Holds for three things:
+  - The release VK commitment is computed the same way natively and in-circuit.
+  - The header id is computed by matching C++ and Rust code over all 292 bytes.
+  - The fold VK digest is SHA-256 over the exact bytes the verifier parses, and the checked-in `fold_vk.bin` hashes match the pins.
+  
+  The one gap is the same filed issue as C.
+
+**Issues filed under `issues/plausible/`:** none. Every gap found was already filed, so the auditor cited these instead:
+- `aggregate-serving-selects-by-store-presence-not-verification.md`
+- `producer-stores-and-folds-on-unverified-aggregates.md`
+- `release-screen-startup-pin-hashes-a-different-common-than-the-screen-uses.md`
+
+**Out-of-batch findings** (noted, not filed):
+- **Regtest key check:** on regtest without `-aggproof`/`-prove`, the fold VK self-check is skipped, but the history-receipt verifier still runs with the regtest key. `cmake/gen_fold_vk.py` does not check the generated key bytes against the pinned digest, so drift there would go unnoticed. This affects regtest only.
+- **`getmembershipproof` help text:** it names `gethistoryproof` as a way to bind a proof, but that RPC is not served on `/light`. The route that does work over `/light` (a later aggregate plus the header chain from `/light/headers`) is not mentioned. This is documentation only.
+- **Unpinned key argument:** `specie_verify_aggregate` accepts whatever key bytes the caller passes and does not compare them to the compiled-in pin. Every current caller passes pinned bytes. This belongs to the key-pin leaves, not this batch.
+
+**Question I would have asked you:** the spec requires an outside verifier to bind cumulative work to "native cumulative work at A", but a client holding only the pins cannot compute that itself. The node's verbose `chainwork` includes genesis work, so it does not match and the check fails safe. The auditor ticked A on the reading that the envelope carrying the value is enough. Under the stricter reading, that the node must serve an independently derived value, A fails by design, and the fix would be a spec clarification rather than a code change.
+
+**Missing from targets:** I appended one entry to `missing.md`: the cargo toolchain and a CMake build, needed to run four confirming tests (a `/light` end-to-end binding test, a concurrent aggregate-store write test, a daemon with a mismatched cache, and a C++/Rust header-hash differential fuzz). The light-client code and light-serve spec were already listed there.
+
+**Proposed list additions (not applied, per your instructions):** they are in the run log under "Items to add to enumeration lists":
+- two sub-properties: that binding routes are reachable on the public `/light` surface, and that every "verified" mark is cleared by any writer that replaces the bytes;
+- two failure modes;
+- three code locations;
+- one spec statement from `PROOF-HANDLING-SPEC.md` §4.3.
+
+Run log: `runs/sub-properties/depth3-proofonly-verifiedbytes-keyinstance-commitenc-A-B-C-D.md`. 30 items in `security-properties.md` are still unticked; the next depth-3 batch starts at l.151 (Authoritative anchoring of equalities). After that, run `/audit-validate aggregate-soundness`.
+exit 0

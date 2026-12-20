@@ -1,0 +1,36 @@
+I ran one batch of four items, as the operator asked, and stopped. The auditor covered all four; it deferred and skipped nothing. I ticked exactly those four items in `security-properties.md` (lines 67, 79, 90, 91) after checking that its labels matched my dispatch. No children or parents were ticked, and 96 items remain unticked. All work was static reading: no builds, tests or fetches were possible here, so each issue file says which test or fault injection would confirm it.
+
+**Results:**
+- **A (Per-store reconciliation at startup):** holds at the parent level. Every store in the recovery spec has a reconcile, rebuild or refuse step in the default startup order. One new gap was filed: a malformed anchor-conflict record is read as empty. Several gaps in individual stores were already on file.
+- **B (Recovery procedure discipline):** the startup order and refusal of untrusted stores hold. Two new gaps:
+  - A repair interrupted after its checkpoint looks in sync on the next run, so the post-repair deep check never runs.
+  - The catch-all "last resort" branch erases the pending-connect marker, losing the evidence an operator would need.
+- **C (Fault propagation and engine poisoning):** holds on the connect, disconnect, checkpoint and recovery paths. New gap: `ProjectPlacedStateRoot` (template projection) handles a coin-state fault by reopening the engine and carrying on. It does not set the fatal latch or reset the self-check memo.
+- **D (Faults are never verdicts):** holds. Every result-to-status mapping is exhaustive, and none turns a fault into "invalid".
+
+**Issues filed in `issues/plausible/`** (all four are Info severity, by the sub-property auditor):
+- `interrupted-recovery-repair-reruns-in-sync-and-skips-post-repair-deep-check.md`
+- `last-resort-recovery-clears-pending-connect-marker.md`
+- `malformed-anchor-conflict-record-silently-dropped-at-startup.md`
+- `template-projection-absorbs-coin-state-faults-via-reopen-without-latch.md`
+
+**Findings outside the batch (noted, not filed):**
+- `BuildProducerEnv` doesn't check whether the producer store failed to open. That stops the node starting (liveness), but doesn't cause divergence.
+- The operator reset messages name different sets of stores. Every store they leave out is reconciled at startup anyway.
+- `FrontierState::CanServe()` returns true before the first reconcile. Nothing can reach it today, because RPC starts after startup.
+- Two malformed-block cases in the ledger ABI return the local-fault code, which would halt the node instead of rejecting the block. The body decoder rejects both cases first, so this can't happen today.
+- `ReloadFailedBlocks` only logs its errors and does nothing useful.
+
+**Proposed list additions:** recorded only in the run log (`runs/sub-properties/startup-reconcile-recovery-discipline-fault-poisoning-verdicts.md`, "Items to add to enumeration lists"), as instructed. None were applied. They are three failure modes, one child under C, five code locations and four spec statements.
+
+**Missing from targets:** nothing new.
+
+**Questions I would have asked:**
+- **Wording of C:** the auditor says C could be read as allowing "reopen and continue" to count as a rollback. Under that reading, the template-projection issue shrinks to a fault-class and memo concern. Validation should settle which reading is meant.
+- **Known stale fixtures:** the auditor was told not to spend effort on the pending fold-key rebake.
+
+Next steps:
+1. Run `/audit-execute state-consistency` again for the next batch: the next four unticked items at the shallowest depth, starting with "Fault class handling".
+2. Run `/audit-validate state-consistency` to sort the plausible issues into confirmed or invalid.
+3. For any finding confirmed at Critical or High, run `/audit-variant-sweep state-consistency <issue-file>`.
+exit 0

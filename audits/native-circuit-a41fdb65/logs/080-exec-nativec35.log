@@ -1,0 +1,38 @@
+I sent this run's one batch to a single sub-property-auditor: the last two unticked items at the shallowest level of `security-properties.md`. It audited both and filed no new issues. As the operator asked, I stopped after that one batch.
+
+**What the auditor covered** (both labels matched my dispatch, so I ticked lines 209 and 210 and nothing else):
+- **A, line 209: "Verifier absence never yields acceptance".** This holds on mainnet and testnet. Every way the verifier can be missing ends in one of three outcomes, and none of them is acceptance or coverage:
+  - The node refuses to start.
+  - The block is withheld: only return code 0 counts as covered, and a missing aggregate is also withheld.
+  - The node halts (`ENGINE_POISONED`).
+
+  Every coverage cache is written only after a verify returns 0. The one branch where "unavailable" means "skip" is reachable only on regtest (`bridge_state.cpp:695`). The auditor treated regtest as outside the claim.
+- **B, line 210: "Build-configuration agreement" (a parent item).** By static reading, B's own claim holds and its three children add up to it:
+  - On the C++ side, every test-seam site leaves behaviour unchanged, consensus code is always built with assertions on, and the node binary always links the fold library.
+  - On the Rust side, the shipped library is built with `cargo build --locked --release`, and CI runs `cargo test --release`.
+
+  One caveat: builds for specific CPU profiles and prebuilt libraries are covered only by sibling items, at line 204 (which already has an issue filed) and line 182, not by B's own children.
+
+The three children of B (lines 211–213) stay unticked for later batches. Nothing was built or run: the container has no compilers. The auditor's run log lists the tests that would confirm each conclusion.
+
+**Deferred:** none of the batch items. The auditor left scope hints for two children:
+- Release-profile semantics: about 60 of the 79 `debug_assert` sites were sampled. The rest still need checking, including the vendored plonky2 verify path and the debug-only code in `p3-uni-stark`.
+- Test seams: whether the `testkit` and `work_inline_lab` modules belong in production.
+
+**Skipped:** none.
+
+**Issues filed:** none this run. `issues/plausible/` still holds the 25 issues from earlier runs.
+
+**Out-of-batch findings (not filed):**
+- `NodeContext` has public setters that could switch release verification off (`SetRequireReleaseVerifyForTest`, `SetReleaseVerifier`, `SetAggregateVerifier`). They sit outside any test-seam guard, though no production code calls them today.
+- `testkit` and `work_inline_lab` are documented as test-only, but production circuit construction uses them (`sample_cache.rs:38-60`, `fold_core.rs:211`). This has the same shape as the existing `state-machine-rs-declares-test-only…` issue.
+- The RPC status field `coverage_height` counts stored aggregates that were never verified. Operators see it, but it doesn't affect any verdict.
+
+**Proposed list additions** are recorded in the run log only, as the operator instructed. They are three new items under line 209, one under line 210, two failure modes (test setters that turn verification off, test-only modules used in production) and four code locations. No unanchored findings, and nothing new for `missing.md`.
+
+**Questions I couldn't ask (no interactive user):** whether leaving regtest outside A's claim is the right scope.
+
+**Next:** run `/audit-execute native-circuit` again for the next batch. At the shallowest level that still has unticked items there are now 39 of them, starting at line 103 (release public-input layout agreement). When the list is done, run `/audit-validate native-circuit`.
+
+The run log is at `audits/native-circuit/runs/sub-properties/verifier-absence-buildconfig-parents.md`.
+exit 0

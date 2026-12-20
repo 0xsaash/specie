@@ -1,0 +1,31 @@
+I ran the one batch the operator specified and stopped there. The auditor argued all four items, found no new gaps and filed no issues. This was static reading only; nothing was built or run in this container.
+
+**The batch:** the first four unticked items at the shallowest depth with unticked items in `security-properties.md`, sent to one sub-property-auditor.
+- **A, Security-fee schedule agreement:** audited; the argument closes. The node and the block circuit use the same `r_bps` table, the same era index and the same floor over the full input sum. In the circuit the input-sum pieces stay small enough under the 32-input cap that the floor cannot wrap. The one gap is that heights at or above the field modulus wrap, and that is already filed as `block-air-sec-fee-era-reduces-height-mod-p-relies-on-fold-canonical-limbs.md`.
+- **B, Fee-ceiling agreement:** audited; the argument closes. The node checks the wire `fee_max` in 128-bit arithmetic. The circuit checks `FMAX - (FEE + SEC) >= 0` with exact borrows against the signed fee ceiling. The proof itself does not bind the wire `fee_max`, but the spec documents that and the node checks it on its only connect path, so the auditor did not file it.
+- **C, Release height ramp agreement:** audited; the argument closes. The node rejects early releases in `PrescreenBody` on its only connect path. In the circuit, release rows cannot be satisfied at heights 6 and below.
+- **D, Release proof and public-input binding agreement:** audited for its own claim only; the argument closes. The native release check and the aggregate both check every listed equality, from the batch proof through `batch_digest`. Its three children were read for context and remain unticked for a later dispatch.
+
+I ticked exactly A–D, after checking that each label's description in the run log (`runs/sub-properties/secfee-feeceiling-release-ramp-pibinding-children.md`) matches what I sent. Nothing was deferred or skipped.
+
+**Known pending rebake, recorded once:** in production mode the node's release check loads verifier data from the checked-in `docs/spec/verifier-profile/release-common.bin`. The aggregate builds its own from source, so until the rebake lands the two sides can disagree on a release.
+
+**Out-of-batch notes, neither filed:**
+- The wallet keeps its own security-fee table, not checked against the node's; the wallet is out of scope.
+- The batch release check no longer compares the `ANCHOR_GENESIS` parameter to the registered anchor the way the old single-release check did. The anchor is still bound elsewhere, so the two sides don't disagree.
+
+**Proposed list additions, recorded in the run log only and not applied, as the operator asked:**
+- Two failure modes:
+  - the native and recursive release verifiers take their common data from different sources;
+  - a fee floor computed over limb sums that are not normalised, whose safety rests on a separate input-count cap.
+- Four code locations:
+  - `pipeline.rs:bridge_block_uniform_circuit`
+  - `pipeline.rs:canonical_batch_burn_common`
+  - `gadgets.rs:c_bind_bridge_domain`
+  - two ranges in `bridge_block24.rs`
+- One spec statement: the definition of the batch release statement digest.
+
+There was nothing new for `missing.md`, and there were no unanchored findings.
+
+**Next:** the next batch at this depth starts with the three children of D (release public-input layout, registrant-chosen verifying key, native vs recursive proof shape). When the run is complete, run `/audit-validate native-circuit`.
+exit 0

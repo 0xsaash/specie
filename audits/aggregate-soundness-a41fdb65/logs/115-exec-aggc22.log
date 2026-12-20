@@ -1,0 +1,50 @@
+I ran one batch as instructed. Three of the four items were audited and ticked, one was deferred, and no new issues were filed.
+
+**Batch:** the first four unticked items at the shallowest level of `security-properties.md` that still has any (lines 50, 78, 80 and 81). One sub-property-auditor took them, labelled A to D. It found no bugs. Nothing was compiled or run, because the container has no toolchain, so every conclusion comes from reading the code. For each one the auditor named a test that would confirm it.
+
+**Audited and ticked (the readback labels and descriptions matched the dispatch):**
+- **B, Witness-to-body correspondence:** the claim holds.
+  - **Release batches:** each release-batch proof is tied to its release slot in the bridge-block proof.
+  - **Bridge operations:** these are tied to the block proof through the bridge-op digest, which the fold requires to match.
+  - **Block proof:** this is tied to the header's state, ring, execution and bridge roots.
+  - **payloadRoot:** this is deliberately not checked in-circuit. Block submission, admission and connect each check it natively and recompute the roots from the body.
+  - **Remaining gap:** a verified aggregate is still stored and served even when the node rejected the block body. That is already filed as `aggregate-acceptance-ignores-native-block-verdict.md`, so it was not filed again.
+- **C, Intra-block segment and bridge-op chaining:** the claim holds. Segments chain from the parent's roots to the header's final roots in the block proof (`block_tx24.rs:3515-3521`). Registry, nullifier and digest values chain the same way in the bridge-block proof. The fold pins both ends.
+- **D, Parent-link binding:** the claim holds.
+  - Each step forces hashPrevBlock to equal the predecessor's tip id on all 16 limbs (`canonicity.rs:1055-1060`).
+  - The genesis base case can only be reached at height 1.
+  - `abi.rs:144-160` pins the starting id to genesis and pins the tip id and height to the node's indexed header.
+
+**Deferred, left unticked:**
+- **A, Upstream advisory coverage:** deferred for the eighth time. `targets/upstream/` is still missing and there is no network, so "every published advisory" cannot be checked.
+  - The four advisories named in the operator notes (vrmm, m23j, f69f and 3g92) all appear among the six recorded in `PATCHES.md`, and the auditor confirmed m23j and 3g92 are patched in the code.
+  - To close it, it needs:
+    - advisory exports for Plonky3, telosnetwork/plonky3, 0xPolygonZero/plonky2 and the GoldiBear fork;
+    - the two pristine base trees;
+    - the upstream history after cf7bd91 and after plonky2 0.2.2.
+
+  I'd have asked whether A should keep being re-dispatched or be moved to `dropped.md` until those inputs are in place. Re-running it without them won't change the result.
+
+**Skipped:** none.
+
+**Issues created under `issues/plausible/`:** none. There are still 21 plausible issues in total, all from earlier runs.
+
+**Interpretation the auditor flagged on B:** it read "bound to the one committed in the block body" as meaning the same statement, not the same proof bytes. If byte-identical proofs were intended, B fails by design, because payloadRoot is intentionally not checked in-circuit. Native paths still enforce it.
+
+**Out-of-batch notes (not filed; none affects soundness today):**
+- In the bridge-block proof, the coin-slot fields of lock and register operations are forced to zero only by the digest match with the block proof, not by the bridge-block constraints themselves.
+- The way releases are grouped into batches in-circuit can differ from the body's grouping. Every release is still covered by its own verified burn proof, so the proven statement is the same.
+- One temporary column in the bridge-block proof holds its value on a row where that value is zero, which is harmless.
+
+**`missing.md`:** I added one entry. The cargo toolchain is also needed for two negative tests that don't exist yet: one that breaks the chain between two consecutive bridge-block segments, and one that sets step 2's hashPrevBlock to the genesis id. A's inputs were already listed.
+
+**Proposed list additions:** recorded only in the run log, as instructed, and not applied:
+- two sub-leaves under B;
+- three failure-mode patterns, all of which the current code passes;
+- `bridge_block_uniform_circuit` and two sections of `bridge_block24.rs` `eval()`, plus `header.rs` `pow_words()`, as code locations;
+- the "release proof partition" spec statement.
+
+**Next steps:** run `/audit-validate aggregate-soundness` next. No findings are confirmed at Critical or High yet, so a variant sweep isn't due.
+
+The run log is at `runs/sub-properties/depth2-advisory-witnessbody-intrablock-parentlink-A-B-C-D.md`.
+exit 0

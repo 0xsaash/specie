@@ -1,0 +1,27 @@
+I ran one batch: the first four unticked depth-1 sub-properties. A single sub-property-auditor covered all four, and its readback labels matched what I dispatched, so I ticked exactly those four items. Everything was static reading; no builds or tests were run.
+
+**What was audited**
+- **A, Fault class handling:** Holds for halting. Every IO, corruption, full-disk and allocation fault during apply, revert, checkpoint, commit or recovery ends in a halt or a refused startup, including on write paths whose return values are ignored. The gap is that durable corruption never takes its documented "reindex" path: when the deep self-check finds a torn coin-state tree, the node halts with exit status 0 and keeps no record of it. A plain restart then runs only the cheap check and carries on using the torn tree.
+- **B, Auxiliary-store faults degrade service only:** Holds. Faults in the history, aggregate, frontier, transaction-location and light-client stores only stop serving or retry. Consensus code either doesn't read those stores or re-checks what it reads. No issue filed.
+- **C, Fatal latch and halt discipline:** Holds only in part. Only test hooks can clear the latch, shutdown writes nothing from memory, and every chain-changing entry point checks the latch. The exception is the shim header path, which already has an issue on file. The gap is that the RPC calls `submitanchor`, `clearanchoralert` and `submitbtcheaders` never check the latch, so they keep writing to disk after a fatal halt has started.
+- **D, Validity flag lattice:** Holds only in part. The validity ladder itself holds. The gap is that a block that fails because an ancestor failed carries the same flag as a block that is itself invalid, and only the root of a failed subtree is saved to disk. After `reconsiderblock` on one branch, its sibling branches stay failed in memory but come back as valid after a restart, and the node can then switch to a heavier one.
+
+**Issues filed in `issues/plausible/`**
+- `detected-coin-state-tear-not-remembered-restart-resumes-on-torn-store.md` (Low)
+- `reconsider-leaves-sibling-subtree-failed-in-ram-only-restart-unfails-it.md` (Low)
+- `fatal-latch-not-consulted-by-anchor-spv-rpc-durable-writes.md` (Info)
+
+Each one names the test that would confirm or rule it out.
+
+**Out-of-batch findings (noted, not filed)**
+- There is a disconnect-side twin of the existing issue `db-write-fail-after-coin-checkpoint-reopens-coin-state-ahead-of-tip-served-before-halt`. If the tip write fails after the checkpoint has landed, coin state sits one block *behind* the tip and is served until shutdown. Whoever validates that issue should treat this as a sibling.
+- Fault classes are sometimes reported under the wrong status: a corrupted engine faulting again reports `IO_ERROR`, and running out of memory during revert reports `CORRUPT`. This is harmless today, because nothing downstream tells the classes apart.
+
+**Nothing deferred or skipped**, and there are no new "Missing from targets" entries. As the operator note asked, I did not apply the auditor's proposed list additions; they are recorded only in its run log, `runs/sub-properties/storage-fault-classes-aux-faults-fatal-latch-flag-lattice.md`. They cover four sub-properties, three failure modes, several code locations (`init.cpp` exit and `Shutdown()`, `kernel_notifications`, `RunDriveLocked`/`RootAtCount`, `RaiseFinalityFloorLocked`), and three spec statements (NODE-ORCHESTRATION §7, and two CSM §4a rules).
+
+**Questions the auditor raised, which I couldn't put to anyone**
+- **Reconsider semantics:** Upstream Bitcoin keeps sibling branches failed after a reconsider and saves that to disk. The spec says Specie matches upstream, so the restart behaviour in issue D is probably the bug, but the intended behaviour should be confirmed.
+- **Torn-store severity:** The Low rating assumes someone restarts the node without resyncing. Because the halt exits with status 0, a supervisor that restarts only on failure won't trigger it.
+
+I stopped after this batch as instructed; 92 unticked items remain. Next, run `/audit-validate state-consistency` on the plausible issues.
+exit 0

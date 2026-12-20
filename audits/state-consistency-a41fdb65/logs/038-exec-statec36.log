@@ -1,0 +1,24 @@
+I ran one batch: the first four unticked items at the shallowest depth in `security-properties.md`, all under "Recovery procedure discipline". Each auditor report echoed my description back correctly, so I ticked exactly those four items and none of their children. Everything was settled by reading the code. No build or tests ran, because the container has no toolchain; the run log names, for each risk, the crash scenario or fault injection that would confirm it.
+
+**What the auditor covered:**
+- **A, Recovery idempotence (ticked):** If startup repair is interrupted by another crash, running it again lands the coin state in the same place or refuses again. The pending-connect marker is cleared only after the repair checkpoint has been synced. It found two gaps, both already filed: the re-run skips the deep check that a repair requires, and the last-resort refusal erases the marker. A third, conditional gap is already covered by `coin-state-recovery-classifies-behind-by-root-before-consulting-marker`.
+- **B, Store format and torn-state detection (ticked):** This holds for the block database's format check, the tail of the block-body store, and `bridge.dat`. Its gaps were already filed: the coin-state store has no format marker, the deep check is opt-in on a normal start, and a "torn" verdict is forgotten on restart.
+  - The auditor found a new way to hit that last gap and added it to the existing issue rather than filing a duplicate. If the deep check after a repair refuses startup, a plain restart (or a supervisor that restarts on failure) comes back looking in-sync and runs only the cheap check.
+- **C, Startup ordering (ticked):** Holds. The code runs the steps in the order the design document requires, and the producer, P2P and RPC start only after startup finishes. Its one weak spot is already filed (`frontier-state-canserve-true-before-first-reconcile…`).
+- **D, Operator repair procedures (ticked):** Gap found and filed as a new issue:
+  - About 20 fail-closed log messages name two different sets of stores to delete, and none of them mentions `history/` or `producerstate/`.
+  - Every reset tells the operator to delete `blockdb`. That also throws away, silently, the finality floor, latched anchor conflicts, Bitcoin SPV headers and the operator's invalidation marks. This contradicts the anchor-conflict runbook.
+  - The datadirs these instructions produce still reconcile or refuse at startup, so the second half of D holds.
+
+**Nothing deferred or skipped.**
+
+**Issue filed:** `issues/plausible/reset-instructions-name-inconsistent-store-sets-and-silently-discard-recorded-external-inputs.md` (Info).
+
+**Finding outside this batch (not filed):** at restart, the producer checks its saved restart pointer by state root only, then takes the block hash stored in that pointer. Sibling blocks can have equal roots, so after a reorg while the node was down the producer can resume from the abandoned sibling. The impact is bounded to the producer stalling. This belongs to the unticked "Trailing state instances reopen" leaf and should get its own dispatch later.
+
+**Missing from targets:** the tree ships no supervisor or systemd unit. The auditor wanted one to tell whether a refused start gets restarted automatically, which matters for the new trigger under B. I added this to `missing.md`.
+
+**Proposed list additions:** none applied, as you instructed. They are recorded in the run log only: two sub-properties ("Repair-owed obligations are durable", "Recorded external inputs survive local-fault resets"), three failure modes, three code locations and one spec statement.
+
+The run log is `runs/sub-properties/recovery-idempotence-format-ordering-operator-procedures.md`. Next, `/audit-execute state-consistency` picks up the next batch. Once the lists are complete, run `/audit-validate state-consistency`.
+exit 0

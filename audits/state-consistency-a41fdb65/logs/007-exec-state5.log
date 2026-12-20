@@ -1,0 +1,57 @@
+I sent one sub-property auditor on the batch you set: the first four unticked top-level items, labelled A–D. The batch was too big for one pass. Only B (production builds exclude test, fault-injection and mock paths) was argued all the way through. A, C and D were deferred at the parent level, with some of their children argued. Nothing was built or run; every conclusion comes from reading the code.
+
+**Ticked in `security-properties.md`.** I ticked only items the auditor reported under their own label with a matching description:
+- **B group:** B, B.1 (compile-time exclusion of test hooks), B.2 (build options for shipped binaries), B.3 (runtime-gated hooks confined to test networks).
+  - B.2 assumes the README Release build is what ships. `RELEASING.md` describes a release record, not how to build a release binary.
+  - The "no production caller" conclusions behind B.1 come from grep, not a link map.
+- **A group:**
+  - A.3 (version-dependent rules applied by height) holds only because every fork schedule today is a single `{0,0}` entry.
+  - A.4 (initial-sync state does not change derived state).
+  - A.7 (recorded external inputs determine non-chain state): audited, with a gap filed.
+- **D group:**
+  - D.2 (exact framing).
+  - D.3 (versioned formats): audited, with a gap filed.
+  - D.4 (corruption is not end-of-data): the confirmation covers bodies, index rows, and the Bitcoin SPV-header and failed-block-mark scans. It doesn't explicitly mention history levels.
+  - D.5 (field width round-trips).
+  - D.6 (body bytes fixed by the header commitment).
+
+**Left unticked:**
+- **A, C and D parents:** deferred by the auditor.
+- **A.5 (unwired dependencies fail closed):** partial. The `CoinStateCommitSink` setter defaults and the `BlockCommit` dependencies were not checked.
+- **D.1 (decode-time canonicity):** partial. Commitments in the ledger and placed journals are decoded without canonicity checks, and no one traced whether every consumer re-checks them.
+- **B.4 (build-profile parity for linked Rust code):** only spot-checked.
+- **A.6.5 (header-derived values across languages):** the readback was narrower than the list item. It covered compact target and work, where the C++ and Rust decoders differ only for encodings that need a regtest-only skip flag. It did not cover the history-MMR leaf, peak, bagging or receipt verification.
+- **Not attempted at all:** A.1 (genesis state), A.2 (path independence), A.6.1–A.6.4 (the other implementation pairs), and C's children. C was checked only for the aggregate-lag boundary, the bridge generation counter and zero-work sentinels, all of which were consistent.
+- **Suggested narrower re-dispatches:**
+  - A.2 + A.6.1 + A.6.2 (path independence, coin-state engines, ring derivations).
+  - A.1 + A.6.3 + A.6.4 (genesis, native vs fold bridge semantics, spec agreement).
+  - C.2 + C.3 (boundary conventions and capacity exhaustion across C++, Rust and Lean).
+  - D.1 on its own, plus the MMR and receipt half of A.6.5.
+
+**Issues filed in `issues/plausible/` (both Info, sub-property auditor):**
+- `spv-header-reload-order-changes-equal-work-tip-across-restart.md`: Bitcoin SPV headers are stored by height and hash and replayed in that order at restart. When two Bitcoin tips have equal work, the node can follow a different tip after a restart than before.
+- `coin-state-store-unversioned-aux-blob-accepts-non-canonical-forms.md`: the coin-state database has no format marker. Its allocator and index-map blob accepts several encodings per value and, on a clean restart, gets only a structural check.
+
+**Out-of-batch findings (noted, not filed):**
+- `BridgeState::LoadBound` treats an I/O error on `bridge.dat` as "file absent". The bridge is then rebuilt from the chain, so state stays correct.
+- The startup aggregate-restore walk treats "verifier unavailable" the same as "failed to verify" and falls back to an older stored aggregate. Its per-block sibling handles the two cases separately.
+- `RebuildBlockTreeFromSubstrate` silently skips an index row whose header doesn't hash to its key.
+- The two `FlatFilePos` layouts (32-bit and 64-bit position) are a variant of the ODR issue already filed.
+
+**Other outcomes:**
+- **Unanchored findings:** none.
+- **Missing from targets:** nothing new, so `missing.md` is unchanged.
+- **Proposed list additions:** per your instruction, not applied. They are recorded only in the run log. They are:
+  - One new leaf under A.7: arrival-order tie-breaks must survive replay.
+  - Two failure modes: an input log keyed by content rather than arrival order, and sibling paths that treat "verifier unavailable" differently.
+  - Six code locations.
+- **Stopped as instructed:** no other batch was dispatched.
+
+**Questions I would have asked you:**
+- Whether D.4 should stay ticked, since history levels weren't explicitly covered.
+- What "shipped binary" means for B.2, given there is no build recipe for a release binary.
+
+**Next steps:** run `/audit-validate state-consistency` on the two new issues. Since neither finding is Critical or High, no variant sweep is called for yet. You may also want `/audit-find-blindspots`.
+
+Run log, with my coordinator notes appended: `audits/state-consistency/runs/sub-properties/determinism-testpaths-arithmetic-encodings.md`
+exit 0

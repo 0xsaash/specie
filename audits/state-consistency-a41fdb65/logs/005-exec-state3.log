@@ -1,0 +1,37 @@
+I ran one batch: the next four unticked top-level sub-properties went to a single sub-property-auditor. It audited all four, deferred none and skipped none. I ticked only those four parent items in `security-properties.md` (lines 105, 111, 117, 121), after checking that each readback label (A–D) and its description matched what I dispatched. None of their children were labeled, so all of them stay unticked. Nothing was built or run; every finding comes from reading the code.
+
+**What the auditor covered** (full log in `runs/sub-properties/selection-shell-bridge-coverage.md`):
+- **A, Active tip and best-header selection:** holds. A reorg needs strictly more work and is refused below the finality floor. Every block entering or leaving the candidate set goes through the full blocker check. The coin state engine is resynced after every activation. Two gaps filed.
+- **B, Vendored Bitcoin shell integration:** holds for assertions, status flags, candidate-set membership, how outcomes are mapped onto shell validation states, and `cs_main` locking. Three gaps filed.
+- **C, Bridge state as a chain-derived cache:** holds. Snapshots are keyed by block hash and their root is checked against the parent on restore. Registration words are bound to the chain_id hash. Every bridge mutation bumps the generation counter. No issue filed.
+- **D, Coverage cursors and aggregate storage:** holds for consensus. The coverage gate checks a stored aggregate is on the right branch and re-verifies it with inputs from the node's own headers, and the cursor is rebuilt and re-verified at startup. One gap filed.
+
+**New issues in `issues/plausible/`** (six, all rated Info by the auditor):
+- `checkblockindex-stall-check-vacuous-genesis-not-connectable.md`: genesis has no stored body, so it is classed as not connectable. That switches off the check that every eligible block is a tip candidate, on a real node.
+- `store-scan-coverage-without-cursor-advance-not-reconsidered.md`: a newly stored, verified aggregate that doesn't advance a cursor doesn't re-offer withheld blocks. They wait for some other trigger; this delays the tip but never sets a wrong one.
+- `shim-best-header-stale-after-invalidate-reconsider.md`: after `invalidateblock` or `reconsiderblock`, the shim's copy of the best header can point at a failed block, so header sync asks peers for the wrong branch.
+- `shim-header-acceptance-bypasses-fatal-latch.md`: the shim's header path skips the fatal-error check, so peers can still add headers after a fatal error.
+- `duplicate-cblockheader-gethash-definitions-odr.md`: the vendored Bitcoin `CBlockHeader::GetHash` and Specie's own block-hash function have the same symbol name in two static archives. The right one is linked only because of link order.
+- `producer-commit-stores-unverified-aggregate-counted-as-coverage.md`: the local fold producer stores and relays aggregates without verifying them, overwriting any verified copy, and two coverage counters count the file being present as coverage.
+
+**Out-of-batch findings** (the auditor did not file these; they are about serving and p2p):
+- `ActiveAggregate` and `ActiveAggregateBytes` serve unverified stored bytes to light clients.
+- The shim's `ReadBlock` doesn't re-check the body against `payloadRoot` before serving it.
+- `peer_stack.cpp` `OnBlockConnected` ignores a `ReadBlock` failure.
+
+The first two fall under the still-unticked "Light-client served state matches the active chain" item.
+
+**Spec notes** the auditor recorded but did not file:
+- CSM invariant 9 and the consensus spec word the finality-floor boundary differently; the code follows the consensus spec.
+- CSM invariant 11 allows reconnecting the prior tip at "equal or greater" work, but the code requires strictly greater. The auditor argued the two can't differ in practice.
+
+**Proposed list additions.** As you instructed, I recorded these in the run log only and changed no list:
+- Three sub-properties.
+- Three failure-mode patterns.
+- About seven code locations, including `validation_shim.cpp::ProcessNewBlockHeaders`, `node_context.cpp::CommitAggregate` and `cmake/BitcoinShell.cmake`.
+- One spec statement: the consensus `rule:btcfinality` boundary sentence.
+
+**Missing from targets:** only upstream Bitcoin Core v32.1, which is already in `missing.md`.
+
+The next run of `/audit-execute state-consistency` picks up at "Consumption of the anchoring finality floor". When the list is done, run `/audit-validate state-consistency` to triage the 12 plausible issues now in `issues/plausible/`.
+exit 0

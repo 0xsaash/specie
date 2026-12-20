@@ -1,0 +1,31 @@
+I ran one batch of four children of "Per-block transition exactness" through a sub-property auditor, as the operator asked. All four were reported as audited, and I ticked them after checking that each readback label matched what I dispatched. No items were deferred or skipped, and nothing was compiled or run; every verdict comes from reading the code.
+
+| Label | Item | Result |
+|---|---|---|
+| A | Header MMR and cumulative work | Holds for cumulative work. The node no longer has a header MMR; a `static_assert` in `block.hpp` says the old `mmrRoot` field was removed. Each block's cumulative work (`nChainWork`) is set in exactly one place, `AddToBlockIndex`, as the parent's work plus this block's. It is recomputed on restart and never read from disk or taken from a peer. The C++/Rust and circuit code handle overflow past 2^256 differently, but reaching that needs about 2^256 hashes of real work, so it was recorded and not filed. |
+| B | Header-derived bindings recomputed from the parent | Holds. Height, the parent state root, ring, execution and payload roots, and base fee are all recomputed from the actual parent entry. Staged effects are thrown away and derived again. |
+| C | Root comparison at connect | Holds for every root the header carries (state, bridge, ring, execution, payload, base fee). Each is compared before anything is committed, and a failure rolls back both the bridge and the coin state. The item's "history root" part has nothing to compare against, because the header has no history field. |
+| D | Off-root state exactness | Holds for everything the item names. It has a gap in one structure the item doesn't list: the coin-state map from commitment to tree index. Whether a spend is legal at connect is decided by that map alone. `spend_at_placed` never reads the tree leaf, and `tree_remove` silently ignores a key mismatch. On a normal start nothing checks the map against the tree, and the state-root comparison can't catch it, because the incoming block's header commits to the same wrong result. A stale map entry would let the node accept a block that every honest node rejects. Reaching that needs a local storage fault or a future revert bug, so it was filed as Info. |
+
+I did not tick the grandchild "Work defined only over spec-valid targets", because it had no label. The auditor argued it under A: it holds for every header the node accepts, since the encodings where C++ and Rust decode targets differently are rejected by the difficulty and `powLimit` checks.
+
+**New issue in `issues/plausible/`:**
+- `placed-spend-legality-decided-by-off-root-commitment-map-not-tree-leaf.md` (Info). It suggests checking the tree leaf in `spend_at_placed` and failing closed when the map and tree disagree, and includes a unit-test sketch that would confirm the bug.
+
+**Things the auditor noticed outside this batch (not filed):**
+- `make_index_entry` updates the in-memory block index (body position, "have data") before the state-root comparison runs.
+- `getblockheader` reports cumulative work including genesis, while the spec and the aggregate proof exclude it. It's a constant offset, but a light client comparing the two would see a mismatch.
+- The comment in `mmr.hpp` and the wording of item A still describe the removed header MMR.
+
+**Proposed list additions (in the run log only, not applied as instructed):**
+- `security-properties.md`: a new child under D, "the commitment-to-index map agrees with the tree before connect relies on it". Item A and C's history-root clause are worded around a header MMR and history root that no longer exist; any rewording is for you, since list entries aren't edited in place.
+- `failure-modes.md`: two patterns. One is a consensus check that reads a secondary index while the removal it guards ignores the value. The other is cumulative work reported under a different genesis convention than the spec's.
+- `code-locations.md`: `state_engine.hpp` (`key_present`, `tree_remove`), `block_manager.cpp` (`AddToBlockIndex`) and `node_context.cpp` (`GetBlockBody`).
+- `spec-statements.md`: the header `static_assert` that records the removed field.
+
+The auditor found nothing missing from the targets. It recorded the known fold verifying-key mismatch (23/59/62) once and did not pursue it. The run log is at `audits/state-consistency/runs/sub-properties/per-block-headermmr-bindings-rootcmp-offroot.md`.
+
+**Next steps:**
+- The next batch at this depth starts with "Cache and memo coherence", followed by the three "Atomicity of a failed or rejected connect" children.
+- When execution finishes, run `/audit-validate state-consistency`.
+exit 0

@@ -1,0 +1,40 @@
+I ran one batch, as instructed. A single sub-property-auditor took the first four unticked items at the shallowest depth that still had any: the depth-1 children of "Consumption of the anchoring finality floor". It audited all four and I ticked them. It found no problem that changes the finality floor's value or fork choice. As with every run here, nothing was built or run: all conclusions are from reading the code.
+
+**Audited and ticked** (each readback label matched the dispatch):
+- **A (Bitcoin SPV view consistency across restart):** the floor and the conflict latches survive a restart unchanged, because each is reloaded from its own saved record. The Bitcoin header chain does not:
+  - Saved headers are re-checked against the current clock and the current checkpoint setting, not the conditions they were first accepted under.
+  - When two Bitcoin tips have equal work, the live node keeps the first one it saw, but a restart can pick the other.
+  - Both points were already filed. A's three children have no labels of their own and stay unticked.
+- **B (Anchor evidence admits one interpretation):** the checks match the spec for target decoding, txid computation, Merkle inclusion, anchor-script decoding and network magic. The sidecar and the node extract anchors with the same function. One gap: Bitcoin's median-time-past check is cut short for the first 10 headers above the checkpoint (Info).
+- **C (Anchor outcome independent of evidence order):** within one submission the result does not depend on order. Two gaps, both Low:
+  - `submitanchor` returns one status for a transaction carrying several anchors, so a higher anchor still waiting for depth is never retried.
+  - The conflict list holds at most 256 entries. Anyone who can publish a Bitcoin transaction can fill it with junk anchors, after which later conflicts are dropped but still reported as `"conflict"`.
+- **D (Operator-submitted anchoring inputs take the validated path):** the sidecar submits through the same RPCs the operator uses, so both get identical checks, and floor raises are saved to disk before they take effect. One gap (Low): `clearanchoralert` can erase conflicts the operator never saw. This happens through a check-then-clear race, and because clearing by height removes every conflict at that height, contrary to what the runbook says.
+
+**Deferred / skipped:** none.
+
+**New issues in `issues/plausible/`** (5, all from the sub-property-auditor):
+- `submitanchor-collapses-multi-anchor-tx-to-one-terminal-status-dropping-deferred-anchors.md` (Low)
+- `anchor-conflict-latch-cap-makes-latched-set-arrival-order-dependent-and-reports-unlatched-conflicts.md` (Low)
+- `clearanchoralert-can-dismiss-conflicts-the-operator-never-saw.md` (Low)
+- `spv-median-time-past-truncated-at-checkpoint-not-bitcoin-exact.md` (Info)
+- `floor-btc-backing-min-confs-not-persisted-backing-status-differs-across-restart.md` (Info)
+
+The auditor did not re-file gaps already covered by six earlier issues, including `spv-header-reload-order-changes-equal-work-tip-across-restart`.
+
+**Out-of-batch findings** (noted only, not filed):
+- When two matching anchors exist for the same height in different Bitcoin blocks, the floor's recorded backing depends on which arrived first.
+- Changing the checkpoint setting silently drops saved headers at or below the new checkpoint, which can make the floor show as "unbacked".
+- `BtcAnchorCaughtUp` reads the wall clock, but it only feeds `getfinalityinfo`.
+
+**Missing from targets:** I added one entry to `missing.md`: Bitcoin mainnet headers for heights 977750–977770. They are needed to tell whether the median-time-past gap actually affects the shipped checkpoint at height 977760.
+
+**Proposed list additions:** these are in the run log only and were not applied, per the operator. They are two sub-properties, two failure modes, four code locations and four spec statements.
+
+**Questions I would have asked:** none came up for this batch. The auditor flagged three ambiguities in the spec and scope:
+- The spec defines no tie rule for equal-work Bitcoin tips; that requirement comes only from the property tree.
+- The conflict latch is an operator alert rather than consensus state, which is why the latch findings are Low.
+- It is unclear whether checkpoint configuration changes count against the property's "no dependence on node-local configuration" clause.
+
+Run log: `runs/sub-properties/anchoring-spv-evidence-order-operator-inputs.md`. Next, run `/audit-execute state-consistency` again for the next batch, then `/audit-validate state-consistency` to sort the plausible issues into confirmed and invalid.
+exit 0

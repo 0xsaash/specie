@@ -1,0 +1,213 @@
+# Security Properties
+
+**Ecosystem**: `specie`
+
+**Property**: Native–circuit consensus agreement (native/circuit equivalence: completeness and soundness of the block circuit relative to the node). For every block and every rule of the block transition (`rule:transition`) and per-transaction validity (`rule:validtx`), the native node's verdict and the block / aggregate circuit's verdict agree. Completeness: every block the node accepts can be proven by an honest prover. Soundness relative to the node: every block a valid proof attests to would be accepted by the node with the same post-state, meaning the same state root, ring root, history frontier, bridge roots (registry, nullifier, `bridgeOpDigest`), next base fee, and coverage-relevant public inputs. Disagreement in either direction violates the property: a circuit-accepted block the node rejects or computes different roots for, or a node-accepted block that no honest prover can prove.
+
+**Scope**: This audit covers every mechanism in the target's code and specification that bears on the above invariants, **including but not limited to**:
+- the native side: C++ block connect and validation (`node/src/chainstate/`, `node/src/ledger/`, `node/src/tx/`, `node/consensus/`), and the Rust `state_machine` and other Rust native mirrors where the node uses them;
+- the circuit side: the block AIR and validity prover (`prover/validity/`), the recursive fold / aggregate circuit, and the public-input layout the node checks against its own chain (`prover/fold/` and its C ABI);
+- header field rules as bound into public inputs (nVersion / rulesVersion, base fee and its update, timestamps, nBits where committed);
+- coinbase and emission, security fees and release fees paid to the coinbase;
+- transaction shapes, versions (v1/v2/v3) and canonical ordering, bridge-transaction position;
+- the signature scheme (WOTS+ / XMSS) and the signing digest and domain;
+- inputs, outputs, value conservation, the ad-valorem fee and below-floor rules, tx expiry;
+- ring and state-tree updates (placement P1–P9, maturity slot pop and coinbase insertion, released-coin insertion);
+- history append and the history frontier;
+- bridge operations: registration, lock, release, reserves / per-layer balances, chain-separated nullifiers, the sentinel chain, ramp release (`height <= AGG_LAG`), the release fee;
+- capacity classes and `def:capclass` load (including the release count), class selection and padding;
+- block body encoding and the `payloadRoot` / `executionRoot` binding, `payload_vbytes`;
+- network id and fork id domain separation;
+- reject-reason agreement where it changes accept/reject;
+- components that claim to mirror one side (the Lean `formal/` model, Rust native mirrors of circuit logic, `conformance/` vectors, generated constants and verifier profiles), where drift can hide or cause a disagreement;
+- the full-block C++/Rust/AIR differential harness and the diff_consensus harness, read to judge what agreement they do and do not establish.
+
+**Out of scope**:
+- Soundness of the proof system itself (Plonky3 / plonky2 STARK and FRI soundness, recursion soundness), audited in `aggregate-soundness`: a valid proof is assumed to mean the circuit's constraints hold. Whether those constraints match the node's rules is in scope, and so is vendored proof-system code that decides which circuit's constraints those are or what they constrain: the designated preprocessed-commitment and verifying-key pins, field-element constructors and canonicity helpers used on consensus values, and gadgets (bit decomposition, range and canonical-bit checks) that consensus circuits call.
+- Fork choice (`fork-choice`); consistency of derived state across reorgs, crashes and restarts (`state-consistency`); liveness and DoS (`node-liveness`), except that a completeness gap (a valid block nobody can prove, halting coverage) is in scope as the outcome of a disagreement.
+- Value-rule bugs that both sides share. The supply and bridge-release audits are done; their issues are known and are not re-filed. This audit looks for native-vs-circuit disagreement, not new value-rule bugs present identically on both sides.
+- The wallet (`wallet/`), the relayer daemon's off-chain behaviour (`relayer/`), the miner, and Bitcoin anchoring, except where they produce block or transaction bytes both sides must interpret the same way.
+- Breaking Blake3 or Poseidon2, and forging proofs.
+- The known pending rebake: the checked-in fold verifying keys, `docs/spec/verifier-profile.json` and derived fixtures predate the recursion-profile raise in the source (23/59/62). Record this mismatch once, as known, and do not spend further effort on it.
+- Test, bench, fuzz, and example code is not audited, except test-only code that can reach a production build (mocks, test feature flags, `cfg` gates that aren't strictly test-only, fixtures or parameters production code loads). The differential harnesses may be read to judge coverage.
+
+**Adversary**: any block producer or transaction author choosing block contents within consensus encoding, including a bridge registrant choosing registration parameters and the release verifying key its `vk_commit` designates, and an external spend layer or relayer supplying release records, batch witnesses and release proofs; and any prover. They may choose inputs whose handling depends on how the node and prover were built and where they run (release vs test build profile, CPU-feature dispatch, the thread on which a value is read). They cannot forge proofs or break Blake3 / Poseidon2 / SHA-256.
+
+## Sub-properties
+
+- [x] Header-field rules agree between node and proof — every header field is either constrained identically by the node and by the block/aggregate circuit, or enforced natively on every path whose verdict the property covers, with the division of labour complete.
+  - [x] Format and rules version agreement — both sides accept exactly the same `formatVersion` and `rulesVersion` values, and the verifying key and circuit used for a block are the ones designated for its `rulesVersion`.
+  - [x] Authenticated block height agreement — the height the node derives from the parent index and the height the circuit uses (block AIR input, aggregate height counter, emission, fee, ring-slot and domain schedules) are always equal.
+  - [x] Parent linkage and header identifier agreement — the circuit's `hashPrevBlock` linkage and header-identifier (`hashPow`) derivation match the node's, over the same header bytes and field order.
+  - [x] Proof-of-work and cumulative-work agreement — `nBits` compact decoding, target validity, the `hashPow <= target` predicate and the per-block work and cumulative-work arithmetic agree exactly between node and aggregate.
+  - [x] Canonical Word encoding of header roots — both sides reject the same non-canonical root limbs in `stateRoot`, `ringRoot`, `executionRoot` and `bridgeRoot`, before PoW and before binding.
+  - [x] Header roots bound to computed post-state — the header's `stateRoot`, `ringRoot`, `executionRoot`, `bridgeRoot` and `baseFee` equal the values the circuit computes and the values the node recomputes from the same parent and body.
+  - [x] Native-only header rules are complete and consistently placed — ASERT `nBits`, MTP-11, future-time eligibility and `payloadRoot` are enforced natively on every path where the proof does not enforce them, and the circuit imposes no extra restriction on them that a node-valid block could violate.
+- [x] Base-fee update agreement — the base fee the node prescribes and the base fee the circuit derives and carries are identical for every block.
+  - [x] Byte-occupancy metric agreement — B(h) (body framing, coinbase output vbytes, transaction vsize excluding placement, release vbytes) is computed identically natively and in-circuit.
+  - [x] Load metric agreement — the congestion load L(h) used for the base fee is computed identically on both sides and is kept distinct from the capacity-class load L_cap.
+  - [x] Update-formula agreement — occupancy-ratio selection (cross-multiplication, tie to bytes), the max(1, ...) step, 128-bit intermediates, floor at F_FEE and clamp at BASE_FEE_MAX before narrowing are identical on both sides.
+  - [x] Base-step and carry-forward agreement — the genesis sentinel (F_FEE, 0, 0) and the aggregate's carry of the previous block's fee and occupancy match the node's parent values.
+  - [x] Single base fee per block — the derived base fee equals the header `baseFee` and is the value used in every transaction's realized fee and burn on both sides.
+- [x] Block body interpretation agreement — the node and the prover/circuit interpret the same block bytes as the same set of records.
+  - [x] Exact, canonical body parse — both sides accept exactly the same producer bodies (section order, counts, bounds, trailing bytes, non-canonical Words) and an accepted body re-serializes byte-exactly.
+  - [x] Relayed and producer framings map to the same block — every framing of a body that the node accepts yields the same records the fold consumes, with uncommitted counts and witness sections unable to change the effects.
+  - [x] Transaction wire decode agreement — the C++ codec and the Rust `tx_wire` decoder accept the same transactions and decode the same version, counts, amounts, fee ceiling, expiry, slots, version-specific fields and signatures.
+  - [x] Coinbase wire-total agreement — the body `emission` field, coinbase count and amounts are checked against the prescribed coinbase total identically on both sides.
+  - [x] Body committed by the header is the body proved — the body the fold proves is the body bound by `payloadRoot`, so the native-only `payloadRoot` check and the proof refer to the same records.
+  - [x] Body size and count limits agreement — MAX_PAYLOAD, MAXIN/MAXOUT, MAXCB, matured-count, release-section and batch bounds are the same on both sides or the circuit's are never tighter than the node's.
+- [x] Transaction validity agreement (`rule:validtx`) — for each transaction, the node and the composed block proof reach the same verdict and the same effects.
+  - [x] Transaction shape and version agreement — supported versions (v1/v2/v3), per-version input and output counts and version-specific fields are enforced identically, including the operation shapes committed by the verifying key.
+  - [x] Transaction authorization agreement — the signature the node verifies and the signature the circuit verifies are over the same digest, by the same owner, and authorize exactly the effects the circuit executes.
+    - [x] Signing-digest agreement — the digest initial Word (version, counts, fee ceiling, expiry, signing-domain pair), appended commitments, last-output floating encoding and version suffix are computed identically by the node, the circuit and the signer.
+    - [x] Signature verification agreement — WOTS+/XMSS verification (message expansion, digits and checksum, chain steps, leaf compression, auth path, leaf-index bound) accepts exactly the same signatures natively as the signature AIR, against the same owner and digest.
+    - [x] Effect-summary binding — each transaction's signed fields (fee ceiling, expiry, input and output commitments, version-specific fields) are bound to the operations the circuit executes, with no omitted or extra effect and correct multiplicity.
+  - [x] Expiry agreement — the expiry range and the `h <= expiry_height` check use the same bounds and the same authenticated height on both sides.
+  - [x] Fee agreement — the realized fee, the security fee and the fee ceiling are computed and enforced identically on both sides.
+    - [x] Realized-fee and vsize agreement — `floor(b * vsize / VSIZE_REF)`, with vsize defined identically, gives the same value natively and in-circuit.
+    - [x] Security-fee schedule agreement — the era index and `r_bps` table and the `sec_fee` floor computation over real input amounts are identical on both sides.
+    - [x] Fee-ceiling agreement — `realized_fee + sec_fee <= fee_max` is enforced on both sides against the signed `fee_max`.
+  - [x] Exact conservation agreement — the conservation equation including lock amounts and registration burns holds under exact integer semantics on both sides, with the circuit's limb sums unable to wrap or carry differently.
+  - [x] Output floor and amount-range agreement — FLOOR (multi-output and v2 change cases), coinbase floor exemption, A_max ranges and nonempty-commitment rules are applied to the same outputs on both sides.
+  - [x] Parent-root independence agreement — every transaction validates against the parent state root and the block's base fee on both sides, so neither side admits intra-block chained spends the other rejects.
+- [x] State-tree update agreement (placement P1–P9) — the node and the circuit apply the same operations at the same slots and reach the same state root.
+  - [x] Slot range agreement (P1) — recorded slots are bounded by CAPACITY identically, and the circuit's path index bits equal the recorded slot (P7).
+  - [x] Input-slot agreement (P2) — an input slot must hold the signed commitment in the parent state and be consumed at most once per block, identified by slot, on both sides.
+  - [x] Insert-slot agreement (P3) — an insert slot must be empty in both the parent state and the running state on both sides.
+  - [x] Operation-order agreement (P5) — matured inserts, transaction deletes/inserts/bridge ops and release inserts are applied in the same order natively and in-circuit, and reordering never changes a P2/P3 verdict.
+  - [x] State-root computation agreement — tree depth, leaf encoding, child order, empty-leaf and zero-ladder values match, so identical operations give identical roots.
+  - [x] Segment and padding neutrality — class padding and proof-segment splits introduce no state, amount or signature effect and cannot hide or add a real operation (real flags form a prefix; segment boundaries chain).
+- [x] Coinbase and emission agreement — the coinbase is accepted by the node if and only if the circuit accepts it, with the same value split.
+  - [x] Emission schedule agreement — `emis(h)` (initial emission, halving interval, zero era) is identical on both sides at the authenticated height.
+  - [x] Coinbase total equation agreement — the coinbase output sum equals emission plus security fees plus release fees on both sides, including totals above A_max up to MAXCB·A_max and the circuit's signed-carry limb arithmetic.
+  - [x] Coinbase count and salt agreement — `1 <= n_cb <= MAXCB` and the prescribed salt derivation from height and output index are enforced identically.
+  - [x] Coinbase public-input and presence-bit agreement — the coinbase commitments and presence bits exposed by the block AIR describe exactly the actual coinbase list the node applies.
+- [x] Coinbase ring and maturity agreement — the ring transition and matured-coin insertion agree between node and circuit.
+  - [x] Ring slot and pop/replace agreement — the popped slot is `h mod 2^d_ring`, its contents are replaced by this block's coinbase commitments, and the resulting ring root equals the header `ringRoot` on both sides.
+  - [x] Ring-leaf encoding agreement — `ring_leaf` with EMPTY padding, MAXCB=2 and nonempty present commitments is computed identically.
+  - [x] Matured-coin insertion agreement — the matured coins inserted into S are exactly the popped ring entries, in ring-pop order, at the body's matured slots, with the matured count checked identically.
+  - [x] Maturity boundary agreement — the empty-pop regime for `h <= 2^d_ring` and the first-spendable height are the same on both sides.
+  - [x] Ring-depth agreement — the node, circuit, witness bundle and verifying key use the same per-network ring depth.
+- [x] Execution-root and bridge-op digest agreement — the node and the circuit compute the same `executionRoot` and `bridgeOpDigest` from the same operations.
+  - [x] Execution-leaf layout agreement — per-op-type leaf preimages (tags, `tx_index` convention, slot limbs, release amount limbs, op Words) are identical natively and in-circuit.
+  - [x] Execution fold agreement — the fold seed, leaf order (P5) and absence of padding are identical, and the same witnessed operations determine both the state transition and the root.
+  - [x] Bridge-op digest agreement — `bridgeOpDigest` folds exactly the lock, registration and release leaves in P5 order, is zero iff there are no bridge ops, and drives the aggregate's bridge branch selection identically.
+- [x] Bridge operation agreement — registration, lock and release are accepted by the node if and only if the circuit accepts them, with the same registry, reserve and nullifier effects.
+  - [x] Bridge transaction position and count agreement — the contiguous v2/v3 suffix and the bridge-operation and release-batch count limits are the same on both sides and the circuit can prove every count the node admits.
+  - [x] Sequential bridge execution agreement — bridge operations are applied in the same canonical order against running registry and nullifier roots on both sides, so same-block register/lock/release interactions get the same verdict.
+  - [x] Registration agreement — parameter parsing, `chain_id` derivation, registration fee burn, duplicate rejection, fresh leaf values and envelope/profile checks agree.
+  - [x] Lock agreement — registered-chain membership, lock amount bounds, `mint_commitment` derivation, single change output floor, credited amount and the lock bindings (registry update, full v2 digest, cross-bindings) agree.
+  - [x] Release agreement — each bridge release is accepted by the node if and only if the circuit accepts it, with the same reserve debit, nullifier insertion, released coin and fee.
+    - [x] Release height ramp agreement — releases at `height <= AGG_LAG` are rejected identically on both sides.
+    - [x] Release proof and public-input binding agreement — the batch proof, VK commitment, `D_release` pin, parameter opening, `chain_id`, contract, anchor, `b_cnt` and `batch_digest` equalities are enforced identically by native release validation and by the aggregate.
+      - [x] Release public-input vector layout agreement — the release statement and wrapper public-input count and layout are the same in the native release verifier, the aggregate's in-circuit release verification and the normative artifacts that designate them.
+      - [x] Registrant-chosen verifying-key agreement — for any verifier-only data a registrant can designate through `vk_commit`, the native release verifier and the aggregate's in-circuit release verifier accept the same proofs, including the structural checks (length bounds, cap height, canonical decode, circuit digest) the native path applies before verification.
+      - [x] Native and recursive proof-shape agreement — the native release verifier, which reads degree bits, row widths, opening counts and reduced-opening heights from the proof, accepts exactly the proof shapes and transcript order the in-circuit release verifier fixes at circuit construction.
+    - [x] Release domain agreement — the batch's named signing-domain pair must equal the pair scheduled at the release height on both sides.
+    - [x] Release nullifier agreement — chain-separated nullifier key derivation, absence in the running nullifier set and intra-block repeat rejection agree.
+    - [x] Release reserve agreement — the reserve debit uses the gross amount, is checked against the running balance after same-block locks, and leaves other chains and anchors unchanged on both sides.
+    - [x] Release fee and amount agreement — `release_fee(a,h)`, `net`, the FLOOR on net and MAX_RELEASE_AMOUNT are computed identically by the node, the block AIR's coinbase sum and the bridge debit proof.
+    - [x] Released-coin agreement — the released coin's commitment, derived salt, destination slot and execution leaf (binding the wire gross amount) are identical on both sides.
+    - [x] Batch atomicity and partition agreement — release batches must partition the release section contiguously and in committed order, identically on both sides.
+    - [x] Release verification outcome classification — every native release-verification outcome is classified as a block reject only for conditions fixed by the block and its parent (unbound public inputs, below-floor net, parameter mismatch, malformed or rejected proof, amount range) and as local unavailability only for local faults (caught panics, missing verifier, registered chain with missing local metadata), so the node never condemns a release the aggregate accepts and never connects one it rejects.
+  - [x] Bridge tree insertion agreement — indexed-Merkle-tree allocation (predecessor membership and update, new-key non-membership, slot boundary openings, native off-root next index, capacity exhaustion) gives the same verdict and roots on both sides.
+  - [x] Bridge root composition agreement — `bridgeRoot` from registry root, nullifier root and `bridgeOpDigest`, the per-operation root chaining, and the identity transition on blocks without bridge ops agree.
+- [x] Capacity-class agreement — the node's load computation and class bound match the circuit's provable classes.
+  - [x] Capacity load agreement — L_cap (signatures, real segments including matured coins, locks, registrations and releases) is computed identically on both sides.
+  - [x] Class set and selection agreement — the node's top class and class set equal the classes the fold can verify, and the smallest fitting class is selected and bound in-circuit.
+  - [x] Class bounds support circuit arithmetic — the class bound the node enforces is sufficient for the circuit's no-wrap and segment-count assumptions.
+- [x] Aggregate public-input binding agreement — the aggregate's public inputs bind to the node's own chain, so a verified aggregate attests exactly the post-state the node computes.
+  - [x] External verifier bindings — the node supplies and checks the genesis root and identifier, the covered block's `stateRoot`, `hashPow` and height, native cumulative work, `network_id` and `root(F_1)` from its own chain, with the public-input count and cyclic VK data pinned.
+  - [x] Step-linkage bindings — each folded block's entering state, ring, registry and nullifier roots and parent identifier equal the previous aggregate's latest values, and the base case pins the genesis values the node uses.
+  - [x] Header-to-transition binding inside the aggregate — the roots, base fee, height and parent linkage proved for each block are bound to the header bytes from which its identifier is derived.
+  - [x] Coverage-window agreement — the same-branch, `height >= N - AGG_LAG` coverage rule and the ramp exemption are applied consistently with the aggregate's height semantics.
+  - [x] Proof-byte independence — no node or prover decision compares, caches or keys on proof bytes as if proofs were reproducible; acceptance and agreement are judged only by public inputs and verification under the designated key.
+  - [x] Aggregate wire acceptance agreement — framing, version, size limit and canonical proof encoding are checked identically by every node verify path.
+  - [x] Only verified aggregates count as coverage — locally produced, persisted, cached, restored or relayed aggregates are verified against the node's own chain before they count as coverage.
+- [x] History accumulator agreement — the history frontier the aggregate exposes equals the frontier the node computes.
+  - [x] History leaf, node and bag agreement — leaf, node and bag hashing (domain tags, identifier limb split) are identical natively and in-circuit.
+  - [x] History append and occupancy agreement — append, carry and root bagging follow count-derived occupancy and HIST_MAX_HEIGHT bounds identically, including the genesis leaf and `F_1` anchor.
+- [x] Network and fork domain separation agreement — per-network and per-fork parameters are bound identically by node and circuit.
+  - [x] Signing-domain pair agreement — `network_id` and the `fork_id` schedule at the authenticated height enter the digest, the release domain and the aggregate identically.
+  - [x] Network binding in proofs — the aggregate binds the network pair to the genesis identifier and to every wrapped block proof, and the node selects keys and parameters for its own network.
+  - [x] Per-network parameter agreement — every per-network constant (ring depth, fees, genesis, MAX_TARGET, keys) used by the node matches the one the circuit and its keys were built for on every network, not only the tested one.
+  - [x] Domain-tag agreement — every hash domain tag used by node and circuit comes from the same registry with the same values and positions.
+- [x] Completeness: every node-accepted block is provable — an honest prover can produce a valid block proof and aggregate for every block the node accepts.
+  - [x] Witness-bundle construction completeness — the node's bundle (parent-root paths, segment order, bridge stream with intermediate roots, ring slot and maturation preimages, version tag depths) is what the fold needs for every valid block.
+  - [x] Circuit limits cover native limits — every count, size, class, bridge-op, release-batch, release proof/VK size and bundle-size limit the node admits is provable.
+  - [x] Release proofs verifiable in-circuit — every release proof the node accepts under the verifier profile and envelope is also accepted by the aggregate's in-circuit release verification.
+  - [x] Edge-value completeness — boundary values (amount extremes, coinbase totals above A_max, limb-carry corners, exact-fill padding, first block, low heights within ring size and AGG_LAG, zero-matured and zero-bridge blocks) are provable when node-valid.
+  - [x] Fold failure classification — a fold or bundle failure on a node-valid block is never turned into block invalidity, and only node-valid blocks can obtain coverage.
+  - [x] Proof-system ceilings cover node limits — the largest and smallest node-valid block shapes fit the proof system's fixed ceilings (KoalaBear two-adicity bound on the LDE domain, verifier and common-data degree-bit caps, minimum trace rows, recursion circuit size), so no node-valid block is unprovable for a reason outside the consensus constraints.
+- [x] Soundness: circuit acceptance implies node acceptance — every block a valid proof attests to satisfies every node rule with the same post-state.
+  - [x] Every native rule has an enforcement channel — each node reject condition is enforced by an AIR or fold constraint, by the VK-committed operation shape, or as a native obligation on every path that relies on the proof.
+  - [x] Witness determinism — every free witness dimension that influences a consensus value consumed by the fold also influences a signature-bound or root commitment, so the prover cannot choose a different post-state for the same block.
+  - [x] Public-input completeness — every consensus value the node relies on from a proof is a bound public input, not an unconstrained or unconsumed one.
+    - [x] Component public-input weld completeness — in every fold composition, each public input of each verified component proof is copy-constrained to its consumer, re-exposed as a public input, or explicitly waived, so no component value the node relies on is welded to nothing.
+  - [x] Public-input interpretation agreement — every consumer of a public input (aggregate, fold, node verifier) interprets its limb split, width, order and recombination, including limb-wise amount totals, exactly as the producing circuit encodes it.
+  - [x] Cross-component consistency — values shared among the composed component proofs (block AIR, signature batches, ring, work, bridge block, history) are equated, so every component attests the same block, trace and transaction set.
+  - [x] Fixed circuit structure — selector, op-class and layout columns that determine which constraints apply on each row are fixed by the verifying key rather than chosen by the prover.
+    - [x] Preprocessed commitment pinned on every verify path — the native verifiers and the recursive verifier all require the designated preprocessed (selector) commitment derived from the AIR, so no verify path accepts a prover-chosen selector table.
+  - [x] No ambient context in consensus values — thread-local or process-global context (signing domain, base fee, slots, parent values, network defaults) never substitutes for the block-authenticated value on either side.
+    - [x] Ambient context is scoped per block and per thread — trace context set for one block is visible on every thread that builds that block's trace and is reset on every exit, including panics caught at the C ABI or daemon boundary, so it never carries into another block.
+  - [x] Prover-side pre-checks are neither sole enforcement nor stricter than the node — native pre-checks and release screens in the prover never carry a rule the circuit omits and never reject a node-valid block.
+- [x] Agreement over the full parameter domain — the two sides agree for every input the node admits, not only over the tested range.
+  - [x] Height-range agreement — in-circuit widths for height-dependent schedules (emission and security-fee eras, fork schedule, expiry, release ramp, history bound) cover the full native height range.
+  - [x] Fork-activation agreement — rules keyed on a non-zero fork id or a future activation height agree once activated.
+  - [x] State-capacity premise — the state tree has a free slot for every node-valid block across the node's height range, so no node-valid block is unprovable for lack of an empty leaf.
+- [x] Arithmetic and encoding agreement — shared primitives give identical results on both sides.
+  - [x] Field and Word canonicality agreement — values `>= p` are rejected, not reduced, identically in every decoder and in-circuit.
+    - [x] Canonical bit-decomposition gadgets — every bit-decomposition or canonical-bit gadget whose width reaches the field bit length, including vendored range-check gadgets called by consensus, wrap and fold circuits, rejects the alias x + p, so a decomposed value has exactly one bit pattern.
+  - [x] Limb decomposition agreement — 16-bit little-endian limb splits of amounts, slots, heights, fees, identifiers and network ids are identical and range-checked.
+  - [x] Integer-width agreement — exact, non-wrapping semantics (signed intermediates, 128-bit and 512-bit arithmetic, truncating division) produce the same results natively and in-circuit.
+  - [x] Hash-primitive agreement — Poseidon2 parameters, width, H2 and Word-fold definitions are identical between the node's consensus hash and the circuit's.
+    - [x] Outer BLAKE3 agreement — the in-circuit BLAKE3 used for the header identifier computes the same digest as the node's BLAKE3 for every header input.
+    - [x] Recursion-field Poseidon2 agreement — every in-circuit Poseidon2 used for fold-level consensus values (history, root and digest welds), including the recursion layer's own KoalaBear Poseidon2 gates, computes the same permutation and constants as the node's consensus hash.
+  - [x] Hash injectivity and domain separation — every hashed structure either side relies on is tagged and length-bound so distinct records cannot share a digest.
+    - [x] Leaf-type separation — execution, bridge-op, payload, ring and tree-node leaves of different kinds have mutually distinguishable preimages.
+    - [x] Bare-compression site separation — every bare two-to-one compression site is restricted or tagged so a value valid at one site is not accepted at another.
+    - [x] Fold length binding — every Word fold or Merkle–Damgård chain is bound to its length or count where the count is not otherwise committed.
+- [x] Reject-reason agreement where it changes accept/reject — the two sides' reject sets coincide even where diagnostics differ.
+  - [x] Reject-code inventory agreement — the native and Rust reject enumerations match, and every code maps to an enforced condition on both sides.
+  - [x] Diagnostic precedence does not change verdicts — differing check order or diagnostic precedence never causes one side to accept what the other rejects.
+  - [x] Verdict-kind agreement — a consensus-input violation yields a block reject on both sides, never an abort, local fault, retry or pass on one side.
+    - [x] Untrusted proof shape bounded before use — degree bits, lengths and widths read from an aggregate or release proof are bounded and checked before allocation or verification on every verify path, so an adversarial proof yields a reject rather than a process abort or an acceptance.
+- [x] Native entry points apply one rule set — every native path that yields a verdict or post-state (submit, connect, reconstruct, admission) applies the same rules from the block's own parent and height.
+  - [x] Single-snapshot verdicts — the native verdict, the admission verdict and the witness bundle for a block are computed against the same parent state the circuit proves against, with no time-of-check/time-of-use gap.
+  - [x] Admission verdict is computed, not defaulted — the parent-relative root admission verdict is derived from the block's own roots on every production configuration and agrees with the connect verdict.
+  - [x] Validated copy is the consumed copy — the record copy that passes validation (wire record, parsed struct, effects batch, witness bundle) is the one used to compute post-state, witnesses and public inputs.
+  - [x] Consensus rules live at block connect — no consensus rule is enforced only in mempool, relay or template policy, so hand-built blocks get the native verdict the circuit gives.
+  - [x] Verdict independence from local configuration and host — the native verdict and post-state for a block depend only on the block, its parent chain and consensus parameters, so every honest node reaches the verdict the circuit gives.
+    - [x] Configuration independence — optional checkpoint or anchor-floor gates, command-line flags and enabled or disabled subsystems never change a block's verdict or post-state.
+    - [x] Host independence — CPU-feature dispatch, SIMD versus portable backends, platform integer widths and byte order never change a consensus value or verdict computed natively.
+- [x] Mirror and reference faithfulness — components that claim to mirror one side compute the rules the way that side does.
+  - [x] Rust native mirrors — the Rust `state_machine`, release screening and other native mirrors used by the node or prover match both the C++ node and the AIR.
+  - [x] Lean model and premise inventory — the Lean model, its NativeChecks premises and extractor coverage (including fold connect/split gaps) correspond to the production node and circuit.
+    - [x] Soundness premises are discharged by production — each NativeChecks premise the Lean soundness theorem assumes is a check the production node performs on the same values.
+    - [x] Completeness premises cover the node's domain — the completeness corollary's premises (fork id, parent base fee, integer bounds, ring depth) are no narrower than what the node accepts.
+    - [x] Model bindings and residual hypotheses discharged — every binding production relies on (network id, `root(F_1)`, public-input count) is in the modelled acceptance predicates, and every residual gate, owed field or collision-exclusion hypothesis is discharged rather than assumed.
+    - [x] Decoder correspondence scope — the formal decoder correspondence covers the full body grammar the node parses, not only a prefix.
+    - [x] Extracted gate coverage — the constraints the Lean model reasons about are those extracted from the production AIR and fold, with every uncovered gate identified.
+  - [x] Conformance vectors and generated constants — conformance vectors, generated constants and spec tables have a single source of truth consistent with node, circuit and documentation (including bridge-proof limits, class set and release fee).
+  - [x] Verifier profile and key designation — the designated verifying keys and profile match the circuit the node expects for each rules version and network.
+    - [x] Keys track vendored proof-system changes — every change to the vendored proof-system code is either VK-neutral or accompanied by a lockstep re-pin of the node's baked keys and conformance pins.
+    - [x] Loaded or cached keys equal designated keys — a verifying key loaded from a durable cache, rebuilt at startup or supplied to the daemon equals the pinned designated key for the network and rules version.
+  - [x] Agreement evidence establishes what it is cited for — the verified-model, differential, conformance and formal evidence cited for agreement covers the production code, is current, and gates consensus changes.
+    - [x] Verified-model preconditions hold at production call sites — preconditions assumed by the Verus and CBMC proofs are enforced by the production callees those proofs are claimed to cover.
+    - [x] Differential harness coverage — the full-block C++/Rust/AIR differential and diff_consensus harnesses compare the values that matter and their gaps are known.
+    - [x] Agreement evidence is current and gating — the formal, differential and conformance evidence cited for agreement is regenerated from the current source, runs as a gate on every consensus source change on both the C++ and Rust sides, and fails rather than skips when a pin or sub-stage is stale.
+    - [x] Evidence targets the production artifact — verification and model results are established for the production node and circuit code, not a hand-copied twin, a self-compared committed artifact or only the Rust reference.
+- [x] Node–prover trust boundary and build agreement — the node binary, the linked fold and validity libraries and the prover daemon run the same consensus code with the same parameters.
+  - [x] Linked code and ABI agreement — the node, the linked fold and validity libraries and the prover daemon run one designated implementation, and failures crossing the boundary keep their verdict class.
+    - [x] Single implementation per ABI symbol — every consensus C ABI symbol resolves to one implementation, independent of link order or weak-symbol resolution.
+    - [x] ABI failure semantics preserve verdicts — return-code sign and meaning, and panics or exceptions crossing the C ABI or the daemon protocol, map to the same verdict class on both sides.
+    - [x] Loaded verifier code is the designated build — the fold and validity libraries the node loads and the prover daemon it spawns are bound by version or digest to the designated build and feature set, not only by key digests.
+  - [x] Parameter and verifier-mode agreement — the node, the linked libraries and the prover daemon use the same constants, verifier mode and network parameters.
+    - [x] Build-time constant equality — the constants compiled into the node and those compiled into the prover and fold libraries are checked equal at build or startup.
+    - [x] Explicit production verifier mode — FRI mode and verifier profile are selected explicitly and identically for node verification, release screening and proving, with no development default on a value-bearing network.
+    - [x] Daemon parameter handshake — the prover daemon is bound to the node's network id, ring depth, FRI mode, protocol version and pinned VK digest before its output is used.
+  - [x] Verifier absence never yields acceptance — an unavailable, null or skipped aggregate or release verifier never results in acceptance or coverage where the other side would verify.
+  - [x] Build-configuration agreement — every build the node and prover ship carries each consensus check the tested build carries, and no test seam.
+    - [x] Production builds exclude test seams — mock verifiers, forge hooks, test-seam builders and test flags cannot change witnesses, constraints or verdicts in a production build or on a value-bearing network.
+    - [x] Release-profile semantics agreement — consensus checks in the Rust code the node links and the prover runs do not depend on debug assertions or overflow checks, so the release build rejects (rather than reduces, truncates or wraps) every input the test build rejects, and both agree with the C++ node.
+    - [x] Build-configuration independence of consensus checks — every consensus and binding check is present in each configuration the node and prover ship (default features disabled, NDEBUG, alternate panic strategy), and the configuration tests exercise is the one shipped.

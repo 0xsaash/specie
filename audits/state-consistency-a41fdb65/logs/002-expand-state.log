@@ -1,0 +1,55 @@
+I ran all three expansion rounds of `/audit-expand state-consistency`, the mid-loop blindspot pass and the finalize pass. The loop stopped at the 3-round cap, not at a fixed point: round 3 still added 160 items.
+
+## Final counts
+
+| List | Start | After R1 | After R2 | After R3 | Final |
+|---|---|---|---|---|---|
+| security-properties (sub-properties) | 0 | 88 | 153 | 176 | 176 |
+| failure-modes | 7 | 257 | 296 | 342 | 341 |
+| spec-statements | 0 | 327 | 372 | 414 | 396 |
+| code-locations (files / sub-items) | 0 | 148 / 820 | 212 / 1038 | 229 / 1109 | 219 / ~1083 |
+
+The round 2 and round 3 columns already include the blindspot additions and the grouping parents the organizer added. Round 3 enumerators alone added 41 spec statements, 17 sub-properties, 12 files with 56 sub-items, and 34 failure modes.
+
+**Finalize** moved items to `dropped.md`, each with a one-line reason:
+- **Spec statements (18):** mostly liveness, test or CI tooling, or the sidecar's own state.
+- **Code locations (10 whole files, 26 sub-items):**
+  - test-only: `crash_harness.hpp`, `node_run_main.cpp`, `header_pow24.rs`, `difficulty.rs`;
+  - the sidecar's own code: `anchor_sync`, `anchor_feed`, `rpc_source`, `esplora_source`, `tool/anchord.cpp`, and the SPV chain file save/load.
+- **Failure modes (1):** reserve arithmetic, which belongs to supply-integrity.
+- **Sub-properties:** none.
+
+## Blindspot pass (auto-applied)
+
+The pass applied 5 property revisions and 16 list additions. The report, with an "Auto-applied" section at the end, is at `audits/state-consistency/blindspots/2026-12-19-0837.md`. Review it before running `/audit-execute`.
+
+The property paragraph, Scope and Out-of-scope text changed:
+- "Replay" now includes external inputs the node has durably recorded.
+- Detection only counts if it runs in the default configuration before the state is used.
+- New adversaries are named: Bitcoin transaction publishers, Bitcoin reorganizations, and the sidecar's data source.
+- Operator RPCs and runbook procedures are named as events state must stay consistent across.
+- The supply-integrity and proof-soundness exclusions were narrowed: disagreement between implementations and the native Rust fold code are now in scope.
+
+## Things to look at when you review
+
+- **Thin areas:** no list stalled. Sub-properties grew least in round 3 (+17), and the finalize pass moved nothing there. The `relayer`, `wallet` and `miner` groups have no code entries, which fits the scope.
+- **Excluded audits:** this audit defers to supply-integrity, node-liveness, bridge-release and proof-soundness audits, and none of them exists under `audits/`. Anything pushed out at those boundaries is currently audited by nobody.
+- **Candidate findings surfaced while enumerating:** these are recorded as sub-items or failure modes, not yet as issues:
+  - The three compact-target decoders (C++, Rust, circuit) accept different inputs.
+  - Cumulative work wraps at 2^256 in C++ and in Rust, while the circuit forbids overflow.
+  - The shipped Rust fold library uses Cargo's default release profile, which turns off overflow checks and `debug_assert!`.
+  - `CheckBlockIndex` runs by default only on regtest.
+  - The rebuild instructions in the halt messages leave out the aggregates, history and producer-state stores.
+  - An anchor-conflict record that fails to decode is restored as "no conflicts".
+  - `fold-prover-interface.md` says one bridge operation per block; all the code allows 32.
+- **Stale line numbers:** the `pow.cpp` entries for `CalculateASERT` and `CheckProofOfWork` point past the end of the file. Fix them by hand.
+- **Mempool scope:** the mempool and the failed-payload mining guard count as in scope only through the stale-input clause. Name them in the paragraph if you want that to be unambiguous.
+
+## Notes
+
+- **`missing.md`:** one entry, the upstream Bitcoin Core v32.1 source, needed to diff the vendored shell. The blindspot hunter thinks it matters less than it looks, because `provenance/*.tsv` lists every file Specie modified.
+- **Finalize order:** I dispatched the first two finalize enumerators in parallel instead of one after the other. The properties enumerator moved nothing, so they never wrote `dropped.md` at the same time; the other two ran in sequence.
+- **No questions asked:** this was a non-interactive run. The two decisions I would have asked you about were keeping fault-injection code that compiles into production (`crash_inject.*`) and dropping the sidecar-internal files. I followed the scope text for both.
+
+The lists in `audits/state-consistency/` are now yours to edit. Read through each one and hand-edit before running `/audit-execute state-consistency`. Run `/audit-find-blindspots` again after the first execute round; filed issues will show it where coverage is weak, which the mid-loop pass couldn't see.
+exit 0

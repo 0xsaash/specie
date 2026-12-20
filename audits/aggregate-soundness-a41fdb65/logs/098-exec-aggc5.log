@@ -1,0 +1,48 @@
+I ran one batch: the first four unticked depth-2 sub-properties. Three were audited and ticked; the fourth was deferred again. No new issues were filed. As the operator instructed, I dispatched no other batch.
+
+**Batch** (one `sub-property-auditor`, labels A–D):
+
+| Label | Item | Result |
+|---|---|---|
+| A | Vendored proof-system fork integrity (line 48) | **Deferred**, stays unticked |
+| B | Bridge and release proof composition in the aggregate (line 94) | Audited, argument closes, **ticked** |
+| C | History accumulator soundness (line 101) | Audited, argument closes, **ticked** |
+| D | Consensus hash domain separation and preimage injectivity (line 108) | Audited, argument closes, **ticked** |
+
+The auditor's titles for B, C and D matched the dispatch exactly. I ticked only those three lines.
+
+- **B:** the fold works out the "no bridge ops" branch from the block's own bridge-op digest, so a prover can't choose it. In that branch the registry and nullifier roots pass through unchanged.
+  - Each of the four release-batch proofs is verified under the registered VK commitment, with all 57 public inputs tied to the block.
+  - Operations run in the same order as the native rule (`BridgeState::ApplyBlock`): registrations and locks first, then releases. Both sides use the same per-block limits.
+  - **Caveat:** two facts about the block circuit were read locally because that code belongs to the supply-integrity audit. They are that the lock, release and register selectors count only real operations, and that a release's operation type works out to 4. B depends on both.
+- **C:** each fold step appends the leaf for the block's own identifier, and heights above 2^24 are rejected. The receipt verifier works out the peak and the path order itself. The circuit, the Rust reference and the C++ archive encode leaves and nodes identically.
+- **D:** the header identifier, history hashes, bridgeRoot and release VK commitment all hash fixed-length inputs with a domain tag in a fixed position.
+  - The two variable-length chains (executionRoot, bridge-op digest) would only collide through a hash collision or a preimage of zero.
+  - No legitimate value can equal the zero placeholders.
+  - The property's wording is stricter than the design: the bare compression is also used on tagged structural words, not only on pairs of digests. Every such use is fixed-length, which is what security actually needs. The auditor proposes rewording.
+- **A, deferred for the second time:** the fork claim can't be argued without the pristine upstream bases (Plonky3 @ cf7bd91, plonky2_goldibear @ 3244adf7) and an advisory list. The operator's note said they would be in `targets/upstream/`, but that directory doesn't exist. Checks inside the tree found nothing new beyond an earlier Info issue, `plonky2-recursion-core-edits-recorded-as-type-instances`.
+  - The plonky2 lookup-table advisory doesn't apply, because no fold circuit uses lookup tables.
+  - Suggested scope once the bases are under `targets/specie/deps/`: run `diff -r` on each vendored crate, then check each advisory against both the native verifier and the in-circuit replay. This is the one thing I would have asked you: can those bases be supplied? Without them A can't be ticked.
+
+**Issues filed under `issues/plausible/`:** none.
+
+**Out-of-batch findings** (not filed, all low impact):
+- When the server builds a receipt, it checks the archive against a root taken from that same archive, so the check can never fail. No verifier is affected.
+- `gethistoryproof` still returns a `hist_root` when its re-check against the aggregate didn't run, and a client has nothing to check that value against. This belongs to the "proof-only consumer" and "persisted archive" items.
+- Documentation only: the plonky2 table in `PATCHES.md` leaves out entries #10–#13, and entries #2 and #3 have no marker in their files.
+- Known and pending, recorded once: the checked-in fold VKs and verifier profile predate the 23/59/62 raise.
+
+**Missing from targets:** nothing new. The upstream bases and `ADVISORIES.md` are already listed in `missing.md`.
+
+**Proposed list additions** (recorded in the run log only, not applied, per the operator):
+- The rewording of D.
+- Two sub-properties: "release batch-slot partition consistency" under B and "zero-digest sentinel unreachability" under D.
+- Two failure modes: a receipt root check anchored to the same archive it checks, and a batch slot verified with non-frozen common data.
+- Several code locations, mainly in `pipeline.rs`, `bridge_block24.rs`, `history_service.hpp` and `bridge_release.hpp`.
+
+Nothing was built or run. The container has no compilers or network, so every conclusion comes from reading the code.
+
+The next run's batch will be the next unticked depth-2 items: line 48 (A again) and lines 109, 111 and 125. Afterwards, run `/audit-validate aggregate-soundness`.
+
+The run log is at `audits/aggregate-soundness/runs/sub-properties/depth2-fork-bridge-history-hash-A-B-C-D.md`.
+exit 0

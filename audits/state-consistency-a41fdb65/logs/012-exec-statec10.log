@@ -1,0 +1,31 @@
+I ran one batch of four security properties, as the operator asked, and ticked all four. The auditor worked only by reading the code, since nothing can be built or run here. Three of the four properties hold; the fourth has one gap, filed as an Info issue.
+
+The batch was the first four unticked items at the shallowest level that still had any (lines 32 and 34–36 of `security-properties.md`). I dispatched them to one `sub-property-auditor`, labelled A–D. Its run log echoed every label with the same description I sent, so I ticked exactly those four lines and nothing above or below them.
+
+**Results** (run log: `runs/sub-properties/failed-connect-unwind-and-cache-coherence.md`):
+- **A, Cache and memo coherence: holds.**
+  - Every cache the auditor could find is reset when its underlying state changes. That covers the bridge root caches, the bridge generation counter and encoded snapshot blobs, the snapshot shortcut, the coin-state node cache and staged writes, the persisted root, the history store's generation, count and root, the aggregate-store caches, and the frontier-root cache.
+  - The only hole is an exception thrown partway through `Decode`, which an earlier run already filed.
+  - `BridgeState::m_binding` (which block `bridge.dat` describes) is never updated when `Persist` writes the file. It is only read at startup, so nothing breaks today.
+- **B, Consensus-rejected transitions leave state consistent: holds.** The coin state checks each operation before changing anything and undoes the ones it already applied. Bridge rejects are undone twice. The undo journal and pending-connect marker are only written after the root check passes, so a rejected block leaves nothing on disk except its body, which is harmless.
+- **C, Bridge unwind on any non-success: holds.** The bridge unwind guard reverts on every early return and exception, and is only switched off after the tip commit is written to disk. What it can leave behind (an extra snapshot, or one dropped by the 64-entry cap) only forces a rebuild that is checked against the header root.
+- **D, Cross-store unwind ordering: one gap.**
+  - **Connect:** if writing the tip fails after the coin state was already saved for the new block, the bridge goes back to the parent but the coin state reopens one block ahead of the tip.
+  - **Disconnect:** the same failure leaves the coin state one block behind the tip.
+  - **Containment:** only the fatal flag and an asynchronous shutdown stop it. Neither `getcoin` nor the mempool's coin lookup checks the flag before answering.
+
+**Issue filed** (1, Info): `issues/plausible/db-write-fail-after-coin-checkpoint-reopens-coin-state-ahead-of-tip-served-before-halt.md`. It includes a suggested fault-injection test at the failing tip write.
+
+**Out-of-batch findings (not filed):**
+- The release mempool's reject cache is cleared only on connect/disconnect notifications. This is mempool policy, not chain-derived state.
+- The registry and nullifier trees change their leaves before recording the undo entry, so an out-of-memory failure in between leaves a change that cannot be undone. The next block's bridge-root check would halt the node. This is a variant of the exception issue filed earlier.
+
+**Proposed list additions:** per the operator's instruction I did not apply these; they are recorded in the run log only.
+- `security-properties.md`: once the fatal flag is set, nothing answers from a store that is ahead of or behind the tip.
+- `failure-modes.md`: recovery reloading a saved coin state that is itself ahead of the tip; an undo record added after the change it records.
+- `code-locations.md`: `getcoin`, `NodeContext::CoinIsLive` and the mempool coin lookup, the coin-state node cache and staged-write overlay in `state_engine.hpp`, and `ChainstateManager::AdmissionVerdictFor`.
+
+Nothing was deferred or skipped, and there was nothing new for `missing.md`.
+
+The operator limited this run to one batch, so I stopped here. Running `/audit-execute state-consistency` again will take the next four unticked items at that level, starting with "Coin state revert from recorded placement". When the list is done, run `/audit-validate state-consistency`.
+exit 0

@@ -1,0 +1,32 @@
+I ran one batch with one sub-property-auditor. It finished all four items and filed no new issues: each gap it found already has an issue under `issues/plausible/`. Everything was settled by reading the code; nothing was built or run.
+
+**Ticked in `security-properties.md`** (each auditor label matched what I sent it):
+
+- **A. Fail-closed outcomes preserve recovery evidence:** holds except at one exit. The catch-all last-resort branch at `state_recovery.cpp:125` erases the pending-connect marker, which is already filed as `last-resort-recovery-clears-pending-connect-marker`. A failed recovery replay never reaches disk, journals are never deleted, and nothing is flushed on shutdown after a refusal.
+- **B. Fresh versus lost store distinction:** holds for the tip, block index, coin state, block bodies, finality floor and bridge file. The frontier follower checkpoint and fold producer pointer read as height 0 when missing, but are then checked against header state roots and rebuilt, so a lost store never passes as a fresh one. The remaining gaps are already filed:
+  - a malformed anchor-conflict record is read as "no conflicts";
+  - Bitcoin SPV header reload ignores iterator errors;
+  - a malformed pending-connect marker is erased by the catch-all branch.
+
+  The auditor also noted, without filing, that "genesis only over an empty datadir" is weaker in the code than in the property. Startup checks only that the block index is empty and the coin root is genesis. If the whole `blockdb/` is lost before coinbase maturity, genesis is recreated next to populated sibling stores. Those stores then reconcile to the new genesis, so the result is safe, but the floor, conflict latches and SPV headers are lost with `blockdb`.
+- **C. Startup re-activation:** holds. Failed marks are re-applied to the whole subtree on reload, fork-choice candidates are rebuilt, and a failed committed tip is rolled back, with a refusal if that would go at or below the floor. Every activation failure latches a fatal error that `Startup` refuses on, and all of it runs before the follower, history, P2P and RPC start.
+- **D. Complete store sets in repair instructions:** the gap is already filed as `reset-instructions-name-inconsistent-store-sets-and-silently-discard-recorded-external-inputs`. The auditor found one more vague instruction that issue doesn't list: `chainstate_manager.cpp:474`, "Delete blockchain data and resync". It should be added to the existing issue rather than filed separately.
+
+Nothing was deferred or skipped.
+
+**Out-of-batch observations (not filed):**
+- If network expiration were ever turned on, its "keep the current tip" branch could let `Startup` succeed after a fatal error was latched. It can't happen today because the expiration interval is 0 on all three networks.
+- `ReadFinalityFloorRecord` turns an out-of-range anchor height into 0 instead of rejecting the record as malformed. The node's own write path can't produce that value.
+
+**Questions the auditor recorded instead of asking:**
+- **Aggregates:** the property requires coverage from received aggregates to be identical across restart, but the restart-recovery spec allows an unreadable aggregate to be "re-sourced". The auditor followed the spec. If the property should win, the case where a read error at `node_context.cpp:786` falls back to an older aggregate should be filed at Info.
+- **"Provably empty datadir":** if that means no chain data anywhere in the datadir, the lost-`blockdb` case above should become an Info issue.
+
+**Proposed list additions:** recorded in the run log only, as instructed; none were applied. They are three sub-properties, three failure-mode patterns, and four code locations (`indexed_engine_inc.hpp` `commit()`, the failed-tip rollback loop in `ActivateBestChain`, `chainstate_manager.cpp:474`, and the expiration-interval values in `chainparams.cpp`).
+
+The auditor found nothing new missing from the tree; the earlier note about the absent systemd/supervisor unit still stands.
+
+One sub-property is still unticked: "Partial or mixed datadirs detected" (line 88). Per the operator's one-batch rule I stopped here.
+
+Run log: `audits/state-consistency/runs/sub-properties/failclosed-evidence-fresh-vs-lost-reactivation-repair-store-sets.md`
+exit 0

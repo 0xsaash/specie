@@ -1,0 +1,38 @@
+I ran one batch with one sub-property auditor. It audited all four items and found no bugs, so it filed no issues. This was static reading only: the container has no compilers, cargo, cmake or Lean, so none of the tests it proposes as confirmation have been run.
+
+**The batch** was the first four unticked items at the shallowest depth that still had any, which is depth 2 (`security-properties.md` lines 62, 63, 64 and 67):
+
+| Label | Item | Auditor's verdict |
+|---|---|---|
+| A | Signing-digest agreement | Holds. The node (`StructWord`/`TxidWithDomain`), the block AIR's digest region (`block_tx24.rs` 4054–4280) and the wallet signer (`node_digest`, which calls the node's own `Txid`) build the same digest. Every cell of the circuit's first Word is tied to a checked value, and fee ceiling and expiry fit in 32 bits, so nothing is lost when they are split into 16-bit pieces. |
+| B | Signature verification agreement | Holds. The node's WOTS+/XMSS verifier (`xmss_w24.hpp`, `wots.hpp`) and the signature AIR (`multi_wots_batch24`, `block_wots24`) accept the same signatures. The checks that could differ (digits, checksum, chain steps, leaf compression, auth path) match. The leaf index is below 2^16 on both sides, so there is no off-by-one. |
+| C | Effect-summary binding | Holds. Each transaction's digest takes in exactly the inputs, outputs and v2/v3 fields the circuit executes. The signed counts equal the executed counts. Each executed input has exactly one verified signature, in order. |
+| D | Realized-fee and vsize agreement | Holds. vsize is `19 + {0,156,200} + 7300·n_in + 104·n_out` on the node, in the Rust code and in the AIR, with `VSIZE_REF` = 7527. The AIR's division is exact, so it computes the same floor as the node. The circuit cannot prove a realized fee of 2^32 or more, and the node rejects such a transaction through the 32-bit fee ceiling, so both sides give the same verdict. |
+
+Each label came back with the same description I dispatched, so I ticked exactly those four items and nothing else. The auditor deferred nothing and skipped nothing. It did not run into the known pending fold-key rebake (23/59/62). The run log is `runs/sub-properties/txauth-digest-sig-effect-realizedfee-children.md`.
+
+**New issue files in `issues/plausible/`:** none; there are still 9 files there.
+
+**Findings outside the batch** (logged by the auditor, not filed):
+- **Real-flag prefix:** The spec rule `#blockproof-padding-prefix` requires the real-row flags to form a prefix. In the signature batch, the real-group flag `IS_REAL` is only checked to be 0 or 1 and the same within a group; nothing forces the real groups to come first. The auditor sees no impact, because the owner and message digests both filter on the same flag. This bears on "Segment and padding neutrality" (line 79, already ticked).
+- **`FSUMB` bits:** This repeats an earlier run's note on the fee-ceiling item: the `FSUMB` bits are never constrained to be 0 or 1. There is no impact, because the `FDB` bits carry the inequality.
+
+**Proposed list additions:** these are recorded in the run log only and not applied, as you instructed.
+- **`security-properties.md`:**
+  - a child for "signature-batch digests match the block's digests over active inputs, in order";
+  - a child for "message lanes are read in canonical form".
+- **`failure-modes.md`:**
+  - a lane decomposition that accepts both a value and value + p;
+  - real flags that are constant per group but do not form a prefix.
+- **`code-locations.md`:**
+  - the message weld in `block_tx24.rs` (4207–4294);
+  - `multi_wots_batch24::preprocessed_trace`;
+  - walletd `node_digest` / `to_node_tx`.
+
+**Missing from targets:** nothing new.
+
+**Next steps:**
+- The next batch at depth 2 starts with "Security-fee schedule agreement" (line 68) and "Fee-ceiling agreement" (line 69).
+- You may want to run `/audit-find-blindspots native-circuit` to review the proposed additions.
+- When the audit is complete, run `/audit-validate native-circuit`.
+exit 0

@@ -1,0 +1,28 @@
+I audited one batch: the first four unticked items one level below the top of `security-properties.md`, all children of the "Soundness: circuit acceptance implies node acceptance" parent. All four were audited and ticked. Nothing was deferred or skipped, and the auditor filed one new issue at Info severity. Everything was settled by reading the code; nothing was built or run, so each conclusion comes with a named test or fault injection that would confirm it.
+
+**What the auditor found, by label**
+- **A (Public-input interpretation agreement), line 147 — holds.** Every production reader of the public inputs (the fold, the inner aggregate, and the node's `specie_verify_aggregate` / `specie_verify_history_receipt`) uses the same offsets and limb encodings the producing circuit writes. The limb-wise amount totals (public inputs [38,42)) have no production reader, so they agree only because nothing reads them.
+- **B (Cross-component consistency), line 148 — holds for production.** In the classed fold, the bridge compositions and the block wrap, every shared value (header fields, height, network, parent triple, roots, digests) is either equated or shared as a single public-input cell. The other compositions are reachable only from tests.
+- **C (Fixed circuit structure), line 149 — only partly holds.** Layout and row-role selectors are fixed by the verifying key, but the op-class selectors are witness columns the prover chooses, bound only through the exec-root, bridge-digest, signature and ring commitments. The project docs (PLONKY3-MODIFICATIONS #1, the "VK shape" reject channel) and the determinism scan's "structure premise" assume they are fixed by the key. This argument depends on the grandchild at line 150, which has not been audited yet.
+- **D (No ambient context in consensus values), line 151 — holds.** Thread-locals are read only by trace and public-input builders, and each value they produce is pinned to an authenticated source. On the node side, the network comes from chain parameters and the height and parent from the block.
+
+**Issue filed in `issues/plausible/`**
+- `block-air-op-class-selectors-witness-not-vk-fixed-docs-and-scan-assume-otherwise.md` (Info) — the gap under C.
+
+**Out-of-batch observations (none filed)**
+- `FoldCore::fold` resets its thread-locals with explicit `restore()` calls rather than a guard that runs on every exit (`fold_core.rs:838-869`). A panic between set and restore would leave the previous block's values on that thread. Every current reader sets them again first, so there is no effect today. This belongs to the grandchild at line 152.
+- `BlockCommit::m_signing_network_id{3u}` starts with a regtest default. It is safe only because `NodeContext` always overwrites it before use.
+- `sample_cache::fresh` and `gen_fold_vk` take the designated preprocessed commitment from an honest sample proof, not straight from the AIR. This is relevant to the grandchild at line 150.
+- The known pending rebake (23/59/62) was recorded once; no effort was spent on it.
+
+**Proposed list additions (recorded in the run log, not applied)**
+As instructed, I did not change the lists. The auditor proposed:
+- one sub-property: "Op-class selectors bound by commitments";
+- two failure modes: docs or automated evidence assuming op-class selectors are fixed by the key, and a latent unconstrained output in the compact shared-lane layout, which is not in production;
+- four code locations: `block_tx24/compact.rs`, `multi_wots_batch24.rs:412-456`, `bridge_block24.rs:1299-1386` and `formal/docs/raw-witness-inventory.md`.
+
+**Questions I would have asked**
+- Should line 149 (C) be reworded to cover only the layout and row-role selectors, with op-class binding made its own sub-property? Lists are append-only for me, so I left the wording alone.
+
+No new items for `missing.md`. The run log is `runs/sub-properties/pi-interp-crosscomp-fixedstruct-ambient-children.md`, with a coordinator note added at the end. Next, run `/audit-validate native-circuit`. The following `/audit-execute` batch would start with line 153 and include the remaining unticked items at the same depth.
+exit 0

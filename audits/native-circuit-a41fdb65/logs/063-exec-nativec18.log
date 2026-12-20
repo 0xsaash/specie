@@ -1,0 +1,37 @@
+I audited one batch of four sub-properties. All four were covered and ticked, and no new issues were filed.
+
+The batch was the first four unticked items at the shallowest level of `security-properties.md` that still has any. One sub-property-auditor took them; its readback labels matched what I sent.
+
+**Audited and ticked:**
+- **A, Ring-depth agreement:** holds for mainnet, testnet and regtest. The node ties ring depth to coinbase maturity with a check that also runs in release builds. That depth then drives which verifying key is picked, the in-process verifier, the prover daemon and its key-digest check, and the witness bundle's depth byte. The fold circuit uses the same depth. The checked-in verifying-key files themselves can't be checked by reading; they are the known pending rebake, noted once and not pursued.
+- **B, Execution-leaf layout agreement:** holds. For every operation type, the leaf contents match between `exec_root.hpp`, the block circuit (`block_tx24.rs:3776-3807`) and the bridge-block circuit (`bridge_block24.rs:1621-1633`).
+- **C, Execution fold agreement:** holds except for one gap that was already filed earlier: `issues/plausible/block-air-matured-insert-position-unconstrained-exec-root-off-p5.md`. It was not filed again.
+- **D, Bridge-op digest agreement:** holds. The circuit folds only lock, release and registration leaves, in the same order as the node. The aggregate's choice between its bridge and no-bridge branches comes from the block circuit's digest. When a block has no bridge operations, the node's bridge step does nothing, matching the circuit's pass-through branch.
+
+Nothing was deferred or skipped. This was a static reading only; no compilers, cargo or Lean are available here.
+
+**Issue files created:** none (`issues/plausible/` still has 9).
+
+**Out-of-batch findings (none filed):**
+- The Lean model hard-codes ring depth 7, so regtest's depth 3 falls outside what it models.
+- `specie_fold_prover_new` always builds at depth 7, and the constructor that takes an explicit depth doesn't check it against the network. The node calls neither that way today.
+- `bridge_op_fold24.rs` leaves the release gross amount out of the leaf, but it is test-only code.
+
+**Proposed list additions** (recorded in the run log only, as the operator instructed; no list files were changed):
+- **Failure modes:**
+  - A verifying key's ring depth is only implied by the directory it is written to: `gen_fold_vk` puts every non-7 depth under `regtest/`, and the key file has no depth field.
+  - The circuit's transaction counter relies on every node-valid transaction having at least one input and at least one output or bridge operation.
+- **Code locations:** `gen_fold_vk.rs:17-21`, `fold_core.rs:370-470`, `BridgeState::ApplyBlock` (`bridge_state.cpp:576-606`), and `bridge_block24.rs:1621-1633`.
+- **Optional sub-property under Ring-depth agreement:** check that each designated verifying key was actually built at the depth it is selected for.
+
+**Tests that would settle the open points once a toolchain exists:**
+- Run the execution known-answer vectors through both the native code and the block circuit, with added cases for a lock at transaction 3, a registration, and a release at a slot of 2^16 or more with a gross amount of 2^16 or more.
+- Build a block that has releases but no transactions.
+- Use the test hooks that drop or reorder a leaf, and confirm the check fails.
+- Compare `q_genesis_at(3)` with `RingGenesisRoot(8)`.
+- Set regtest to depth 4 with maturity 16 and expect "VK unavailable".
+
+The auditor noted that ring depth involves different code from the other three items and would have been cleaner as its own dispatch. Nothing was added to `missing.md`.
+
+Run log: `audits/native-circuit/runs/sub-properties/ringdepth-execleaf-execfold-bridgeopdigest-children.md`. As instructed, I stopped after this one batch. Many depth-1 sub-properties are still unticked, starting with Bridge transaction position and count agreement, so run `/audit-execute native-circuit` again to continue, and `/audit-validate native-circuit` once the lists are done.
+exit 0

@@ -1,0 +1,29 @@
+I ran one batch of four items and ticked all four in `security-properties.md`, since the auditor argued each under its own label and its readback matches the dispatch. Nothing was built or run; this was static reading only, so each verdict comes with the test or fault injection that would confirm it.
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Deferred slot reuse at the block boundary | Holds. Reusing a slot inside the same block is rejected. Moving freed slots back into use is recorded per block and undone exactly on reject, root mismatch and disconnect. Exceptions and write failures reopen the coin state from its last checkpoint, and crash recovery requires the replayed records to match the stored ones exactly. Freed slots are moved back in memory before the commit; every exit that doesn't commit undoes that, so it has no visible effect. |
+| B | Archive RAM-store coherence | The failed-persist half holds: the archive is marked not-ready before it changes, a failure stops serving, the next run rebuilds it, and the store rejects writes that don't match what memory expected. The item's other claim is wrong: extension checks only the last leaf, not the whole prefix. That gap is already filed as `history-receipt-root-check-is-self-referential-archive-ancestry-invariant-unchecked`, so the auditor referenced it instead of filing again. |
+| C | Work defined only over spec-valid targets | Holds. Every path that adds a header to the block index first rejects zero, negative, overflowing and above-limit targets and requires an exact difficulty match. All three work functions (Specie node, Bitcoin shell, SPV) return 0 for excluded encodings. The Rust fold decoder differs only on encodings the node never accepts, which an earlier run already recorded. Work is computed before validation only on anti-DoS paths, and those values never reach chain state. |
+| D | Body-before-commit | The write order holds: the body is synced, its position recorded, then the index entry and tip are committed in one synced batch. Durability has a gap, filed below. |
+
+**New issue (Info):** `issues/plausible/body-store-new-blk-file-directory-entry-not-checked-before-index-commit.md`
+- When a new block file is created, the sync of its directory entry ignores errors. If that sync fails and power is lost, the committed tip can point into a block file that no longer exists.
+- Startup then refuses to run, so state never silently diverges, but that refusal is the only protection.
+- It is the block-file counterpart of the existing aggregate-store directory issue. It matters more here, because a lost aggregate can be re-derived and a lost committed block cannot.
+- To confirm: make the directory sync return an IO error on a connect that starts a new block file, delete that file, and restart.
+
+**Out-of-batch findings (not filed):**
+- The in-memory coin-state engine rebuilds its slot allocator on revert instead of restoring it exactly. It is only used in tests; production always uses the on-disk engine.
+- Regtest headers presync computes difficulty differently from full validation. This affects only anti-DoS acceptance, not chain state.
+
+**Not applied, as the operator instructed:** the auditor proposed list additions, recorded only in its run log:
+- A new sub-property: a new block file's directory entry is durable before anything references a position in it.
+- Two failure modes: unchecked directory sync on append-only files, and the restart rebuild trusting stored headers instead of re-checking proof of work and difficulty.
+- Several code locations.
+- A spec question: whether `DURABLE-WRITE-ORDERING` covers the directory entry.
+
+Three items are worded more strictly than the code behaves (a list-wording problem, not a code bug): A says frees are moved back "only once the block commits", B says "re-checks the whole prefix", and C says "before any work is computed".
+
+Nothing was deferred or skipped, and nothing was missing from the target tree. The run log is `runs/sub-properties/slot-reuse-archive-coherence-valid-targets-body-before-commit.md`. As the operator instructed, I stopped after this one batch. The next run's batch is the remaining depth-4 items, starting at "Coin-state checkpoint atomicity".
+exit 0

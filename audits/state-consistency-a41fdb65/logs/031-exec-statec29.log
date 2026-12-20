@@ -1,0 +1,36 @@
+I audited one batch of four items, as the operator asked, and stopped there. The four items were the first unticked ones at the shallowest level: the children of "Durable write ordering → Per-store write protocols". One sub-property-auditor took all four. It reported every item as audited, its labels and descriptions matched my dispatch, and I ticked exactly those four in `security-properties.md`. Nothing was deferred or skipped.
+
+**What the auditor found (A–D):**
+- **A, coin-state checkpoint atomicity:** holds. A checkpoint is one synced LevelDB write covering the tree, root, allocator and auxiliary keys (`LdbBackend::bcommit`, `state_engine.hpp:439-481`). If it fails, the store is either the old or the new checkpoint, never a mix.
+- **B, pending-connect marker and journals:** holds for the main coin state. A connect writes the journal and marker, synced, before the checkpoint. The index, tip and marker removal then go in one synced write. A disconnect needs no marker, because the tip block's journal already exists and recovery handles a coin state one block behind.
+- **C, `bridge.dat` write protocol:** the file writer holds. It writes a temp file, syncs it with the result checked, renames it, and syncs the directory. The file is bound to height, block hash and state root. One ordering gap was filed as Info (below).
+- **D, history store generation flip:** the pointer flip is atomic and synced, and writes are tied to the caller's view of the chain. A generation is not guaranteed complete after a power loss. Filed as Info: startup re-checks every stored node, so nothing wrong is served.
+
+**Issues filed** in `issues/plausible/`, both Info:
+- `history-store-rewrite-generation-completeness-relies-on-unsynced-batches-surviving-leveldb-log-rotation.md`
+  - A history rewrite writes its tree nodes without syncing, then the pointer with a sync. The code assumes the later synced write also makes the earlier ones durable.
+  - That fails when LevelDB switches to a new log file in between, because it closes the old one without syncing it (`db_impl.cc:1362-1374`). A rewrite of more than about 15,000 nodes crosses such a switch.
+  - The auditor says two earlier run logs relied on the same false assumption.
+- `bridge-dat-persisted-at-parent-before-disconnect-tip-flip-on-rebuild-path.md`
+  - When a disconnect has no usable in-memory snapshot, `RebuildBridgeTo(parent)` writes `bridge.dat` for the parent before the tip moves. The ordering spec says the reverse.
+  - A crash or failed disconnect in between is caught only by the startup check that compares the block hash.
+
+**Out-of-batch findings (not filed):**
+- A variant of the existing `db-write-fail-after-coin-checkpoint-reopens-coin-state-ahead-of-tip-served-before-halt`. A checkpoint can be written to disk and still reported as failed: an exception in the cache update after the write (e.g. `bad_alloc`), or a LevelDB sync error after the record was appended. The node then reopens the coin state one block ahead of the tip.
+- Out of scope: an aborted history rewrite can leave node records that are never cleaned up. That is a storage leak only.
+
+**Missing from targets:** I added one entry to `missing.md`. LevelDB's upstream `FaultInjectionTestEnv` is not in the tree, and it is the natural harness to confirm the history-store issue.
+
+**Proposed list additions**, recorded in the run log only and not applied, per the operator:
+- **`failure-modes.md`:**
+  - Assuming a synced LevelDB write makes earlier unsynced writes durable.
+  - The crash matrix simulates power loss with a process kill, which keeps the OS cache, so missing-sync bugs pass it.
+  - A write that lands on disk but is reported as failed.
+- **`security-properties.md`:** tighten C to "`bridge.dat` is written only after the tip commit it is bound to".
+- **`code-locations.md`:** `db_impl.cc` `MakeRoomForWrite`, `dbwrapper.cpp` `GetOptions` (write buffer size), and `history_service.hpp` `Drive`.
+- **`spec-statements.md`:** the two `bridge.dat` statements in DURABLE-WRITE-ORDERING.md.
+
+**Wording problem in an existing entry (I did not change it):** item C says bridge snapshots are written to disk with temp-then-rename, but the per-block snapshots exist only in memory. The auditor read C as the `bridge.dat` protocol plus the hash binding of the in-memory snapshots. The operator may want to reword C.
+
+The run log is `runs/sub-properties/per-store-write-protocols-checkpoint-marker-bridge-history.md`. 40 items in `security-properties.md` are still unticked; the next one at this level is "Validity status durability". When execution is finished, run `/audit-validate state-consistency`.
+exit 0

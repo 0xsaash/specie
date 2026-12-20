@@ -1,0 +1,29 @@
+I ran one batch: the first four unticked depth-2 children under "Header-field rules agree between node and proof". The auditor argued all four through and found no new problems; no issues were filed.
+
+**What the auditor covered.** One `sub-property-auditor` took labels A–D. Its readback descriptions matched what I sent, so I ticked those four items (`security-properties.md` lines 39–42) and nothing else:
+- **A (Format and rules version agreement):** the argument holds. The node accepts only `nVersion == 1` and `rulesVersion == 1`. The production fold pins the same values into the header bytes it hashes. `FoldVkFor` returns a verifying key only for rules version 1, and that key fixes every sub-circuit.
+- **B (Authenticated block height agreement):** the argument holds. The node always uses parent height + 1. In the circuit the height counter can only restart at 1 if the block's parent is genesis. Every height-dependent schedule in the block AIR reads the welded height inputs.
+- **C (Parent linkage and header identifier agreement):** the argument holds. The node, the Rust verifier and the circuit gadgets build the same 99-limb proof-of-work input and the same 348-byte Blake3 preimage, in the same field order.
+- **D (Proof-of-work and cumulative-work agreement):** the argument holds. The circuit decodes every `nBits` value the node can accept to the same target. Per-block work matches the node's `~T/(T+1)+1` exactly, and cumulative work adds without wrapping. The circuit never checks `0 < target ≤ MAX_TARGET`. That is safe only because every header it folds is tied to a header the node has already validated and indexed.
+
+**Deferred or skipped:** none.
+
+**Issues filed under `issues/plausible/`:** none new. Two gaps next to this batch are already on file and were not re-filed:
+- `daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs.md` (bears on A)
+- `node-has-no-native-cap-at-hist-max-height-aggregate-does.md` (bears on B)
+
+The pending verifying-key rebake (23/59/62) was noted once, as known.
+
+**Out-of-batch findings (not filed):**
+- The node's `nBits` decoder (Bitcoin's `SetCompact` rules) accepts exponents 33–34, which the spec rejects. The rule that `nBits` must equal the ASERT-computed value means no accepted block can use them. This is a gap between the node and the spec, not between the node and the circuit.
+- The fold's direct lane binds height without range-checking its parts. Only test code uses that lane; production uses the classed lane.
+
+**Proposed list additions (recorded in the run log only, not applied):**
+- `security-properties.md`: "Base-step height anchoring" (under B) and "Folded headers are node-indexed headers" (under D).
+- `failure-modes.md`: a target bound enforced only by anchoring to the tip; the node's compact decoder accepting exponents above 32.
+- `code-locations.md`: `work_inline_lab.rs: direct()/emit()`, `canonicity.rs: c_pin_header_limb()`, and `block_manager.cpp: AddToBlockIndex()`.
+
+**Missing from targets:** nothing new. The confirmation tests listed in the run log need cargo/cmake, which this container does not have and `missing.md` already records.
+
+Run log: `audits/native-circuit/runs/sub-properties/header-version-height-linkage-pow-children.md`. Per the operator's instructions I stopped after this one batch. The next run should start at line 43, "Canonical Word encoding of header roots".
+exit 0
