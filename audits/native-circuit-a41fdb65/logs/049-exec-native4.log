@@ -1,0 +1,45 @@
+I ran this batch: the next four unticked top-level sub-properties. The auditor covered all four and found one new gap, filed at Info. Everything was settled by reading the code; nothing was built or run.
+
+**Ticked (each readback label matched its dispatch description; parents only, no children ticked):**
+- **A, network and fork domain separation agreement:** holds for testnet and regtest. Mainnet fails only through the issue already filed, `mainnet-genesis-pinned-natively-but-absent-from-fold-network-table.md`, which was not filed again.
+- **B, completeness (every block the node accepts can be proven):** holds except for the height gap below.
+  - Every capacity class has a fixed trace size well under the KoalaBear 2^24 limit.
+  - The node and circuit limits are the same: 32 bridge ops, 4 release batches, classes {128, 256, 512}.
+  - A fold failure stops the producer; it never marks the block invalid.
+- **C, soundness (a block the circuit accepts, the node accepts):** holds when judged against the node's own acceptance path.
+  - Every aggregate public input the node uses is compared to a value the node computes itself.
+  - The checks the proof does not cover (`payloadRoot`, ASERT `nBits`, MTP and future time) are always re-run by the node.
+- **D, agreement over the full parameter domain:** this is where the new gap is.
+
+**Deferred / skipped:** none. The auditor relied on some children without arguing them, so they need their own runs:
+- release proofs verifiable in-circuit;
+- witness-bundle construction completeness;
+- witness determinism and cross-component consistency;
+- the pinned preprocessed commitment;
+- domain-tag agreement.
+
+**Issue filed:** `issues/plausible/node-has-no-native-cap-at-hist-max-height-aggregate-does.md` (Info).
+- The circuit rejects heights above `HIST_MAX_HEIGHT` (2^24 − 2), but the node has no check of its own. Only the coverage gate stops activation.
+- As a result, up to `AGG_LAG` = 6 blocks above the limit activate on the node, which the spec forbids and no proof can ever cover. The chain then halts one block later.
+- This is about 319 years away at 600-second blocks.
+
+**Out-of-batch observations (none filed):**
+- The fold keys, verifier profile and fixtures still predate the recursion-profile raise; recorded once, as you instructed.
+- The test-only build `SPECIE_FEE_TEST_NODE` uses a regtest fee target of 2048, which differs from the circuit's constant.
+- For an unknown network id, the C++ `fork_schedule_of` falls back to the regtest schedule while the Rust side rejects it. No current caller can pass an unknown id.
+- `nASERTHalfLife` and `nASERTAnchorHeight` are never set on regtest. This is harmless because regtest returns before reading them.
+
+**Proposed list additions:** per your instructions, these are in the run log only and nothing was added to the lists:
+- two sub-properties: native height cap equals the aggregate's; genesis-to-network map checked at build or startup;
+- two failure modes: a bound enforced only in-circuit with an `AGG_LAG` overshoot window; per-network literal tables duplicated with no cross-check;
+- four code locations: `consensus_graft.cpp`, `signing_domain.hpp`, `fork_domain_model.rs`, and the history gadgets in `gadgets.rs`;
+- one spec statement: `spec.tex:2222`.
+
+**Questions I would have asked:**
+- Is `HIST_MAX_HEIGHT` meant to be a rule the node enforces? If not, the spec's real maximum height is `HIST_MAX_HEIGHT + AGG_LAG`.
+- Should C be judged against a client that reads only the proof? That stronger reading is a design question for a design-auditor pass, not a code issue.
+
+**Missing from targets:** nothing new.
+
+The run log is `runs/sub-properties/domain-completeness-soundness-paramdomain-parents.md`. Totals so far: 2 issues in `issues/plausible/`, both from sub-property auditors, and 16 items ticked in `security-properties.md`. Next, run `/audit-validate native-circuit`; neither issue is Critical or High, so a variant sweep isn't needed yet. Continuing with `/audit-execute native-circuit` picks up the next batch.
+exit 0

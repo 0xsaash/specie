@@ -1,0 +1,38 @@
+I ran the one batch you scoped, the first four unticked depth-4 items in `security-properties.md`, through one sub-property-auditor. Three of the four held and are now ticked; the fourth was deferred again. Everything was settled by reading the code only: no cargo here, so nothing was built or run, and the run log lists the negative tests that would confirm each conclusion.
+
+**Ticked (readback labels and descriptions matched the dispatch):**
+- **B (In-circuit release-batch verification):** holds. The release circuit checks each of the 4 batch slots against fixed common data and recomputes the release key commitment in-circuit. Its 8-element D_release suffix is pinned in every slot, and for slots in use the other 49 public inputs are tied to the block's release data. The bridge-block circuit then ties those values to the block's release rows, and the fold ties them to the block itself.
+- **C (Release gross-amount binding):** holds. A single held pair of 16-bit limbs carries the gross amount into the release fee, the operation leaf, the batch digest and the reserve debit. The fold ties the block's digest chain to the bridge-block's, so the amount is never recomputed separately in two places.
+- **D (Frontier append correctness):** holds. `c_hist_append` (`gadgets.rs:649-669`) follows the same carry steps as the native `Frontier::append`:
+  - occupancy comes from the canonical height bits;
+  - height bits 24–30 are forced to zero;
+  - a carry past the last peak is rejected;
+  - leaf and node hashes are domain-separated.
+
+**Deferred:**
+- **A (Upstream advisory coverage):** deferred again, at least the fifth time. The six advisory dispositions recorded in `PATCHES.md` still agree with the code. Whether every published advisory is covered can't be shown without the advisory lists (GitHub/RustSec, or your `ADVISORIES.md`) and the pristine upstream bases at cf7bd91 and 3244adf7. Neither is in the tree, and there is no network. If you want it closed, put those under `targets/specie/deps/` and dispatch A on its own.
+
+**Skipped:** none.
+
+**Issues filed in `issues/plausible/`:** none; the folder still holds 21 files. No unanchored findings.
+
+**Out-of-batch findings (nothing filed):**
+- An earlier run log (`depth4-advisory-height-carryforward-keypin`) says the in-circuit release common data is read from `release-common.bin`. It is actually built from code at bake time (`pipeline.rs:855-856`). The built data should equal what's in the file, since the same builder and settings produce both, but nothing checks it. There is no attacker path, so it belongs with the unticked "Bake-input integrity" and "Pinned-artifact freshness" items.
+- D's leaf encoding is only shown to match the native identifier order indirectly. The unticked "Native/in-circuit history encoding agreement" item should argue it directly.
+- The pending 23/59/62 rebake was recorded once, as known.
+
+**Proposed list additions:** as instructed, these are recorded only in the run log and not applied to the lists.
+- Two failure modes:
+  - circuit common data built at bake time, with no check that it equals the frozen bytes the screen reads;
+  - an amount carried as limbs across several circuits where one of them lacks a range check or a hold constraint.
+- Three code locations:
+  - the uniform bridge circuit and `dummy_batch_burn_wrap`;
+  - the gross-amount limb ranges in `block_tx24.rs` and `bridge_block24.rs`;
+  - the history gadgets at `gadgets.rs:630-686`.
+
+**`missing.md`:** nothing new. The advisory inputs and the `nightly-2026-10-08` toolchain were already listed.
+
+Next, per your instructions I've stopped after this one batch. Running `/audit-execute aggregate-soundness` again would pick the next four depth-4 items, starting with A and then lines 103–106 (history anchor, receipt verification, persisted frontier, encoding agreement). When the audit is done, run `/audit-validate aggregate-soundness`.
+
+Run log: `audits/aggregate-soundness/runs/sub-properties/depth4-advisory-releaseverify-grossamount-frontier-A-B-C-D.md`
+exit 0

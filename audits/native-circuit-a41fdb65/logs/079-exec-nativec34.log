@@ -1,0 +1,33 @@
+I ran the one batch the operator asked for. A single sub-property-auditor took the first four unticked items at the shallowest open depth (depth 6) of `security-properties.md`. It audited all four, and I ticked exactly those four after checking that its labels matched the dispatch. Nothing was ticked above or below them. Everything was settled by reading the code: this container has no cargo, cmake, Verus, CBMC or Lean.
+
+**Audited and ticked**
+- **A, verifier profile and key designation (line 192):** holds on mainnet and testnet. The node picks the fold verifying key by rules version and ring depth. Any combination without a pinned key fails closed instead of falling back to another key. Keys from the daemon and from the cache are compared against the same pinned digest. The known pending rebake was noted once and not filed. One residual, not filed: after an edit to the vendored proof-system code, the fold key is only re-derived in the full CI tier, the pre-launch check, or at daemon spawn. A missed edit would fail closed rather than cause a disagreement.
+- **B, agreement evidence establishes what it is cited for (line 195):** gap, filed at Info. The Verus proofs (release screen, ABI, canonicity, hash) and the CBMC proofs (C++ ledger, signing domain) are pinned to source hashes that no longer match the code, yet their READMEs still report passing runs. No gate runs Verus, CBMC, `full_block_diff` or `diff_consensus`.
+- **C, linked code and ABI agreement (line 201):** each consensus symbol the node calls has one definition, in Rust; the duplicate C++ definitions are only called from the wallet. Return codes keep their meaning on the in-process path; the daemon-path variant was already filed. New gap, filed at Info: the avx2/avx512 CPU-profile builds, `SPECIE_FOLD_PREBUILT` and `SPECIE_PROVERD` run verifier code that the verifier profile does not designate, and nothing at startup checks which build is loaded.
+- **D, parameter and verifier-mode agreement (line 205):** holds on value-bearing networks. The FRI mode is set explicitly, frozen once and read back. Aggregate verification takes its settings from the pinned key bytes. The daemon is checked by key digest and protocol version. One residual, not filed: equality of the Rust constants with the JSON export is enforced only by a CI gate, never at startup. On a strict reading of "checked equal at build or startup" that would be a gap.
+
+Nothing was deferred or skipped.
+
+**Issues filed in `issues/plausible/`** (25 there now)
+- `verus-cbmc-differential-evidence-stale-pins-and-never-gated.md` (Info)
+- `linked-fold-verifier-build-not-bound-to-designated-profile-build.md` (Info)
+
+Neither issue shows a node/circuit disagreement today; both are gaps in verification.
+
+**Findings outside the batch (recorded in the run log, not filed)**
+- `FoldVkFor` hard-codes rules version 1 instead of using `RULES_VERSION`, so a rules bump would fail closed.
+- `OUTPUT_BUFFER_SMALL = 6` is a positive "halt" code for a local condition, but it cannot be reached.
+- The Verus `bridge_release` suite proves a legacy flat-fee function that production never calls.
+- The CBMC block-load proofs assume block totals of at most 32, narrower than what the node accepts.
+- The avx512 code path is a host-independence concern; that belongs to line 182, which was not in this batch.
+
+**Proposed list additions:** recorded in the run log only and not applied, as the operator instructed. They are two sub-properties, two failure modes, five code locations and one spec statement (the `RELEASING.md` table of required and optional lanes).
+
+**Missing from targets:** I added two entries to `missing.md`: the Verus and CBMC toolchains, and the repository's git history, which would show which commits made the pins stale.
+
+**What I would have asked:** whether "checked equal at build or startup" (line 206) is meant to cover a CI-gate check. The auditor read it as covering it and did not file.
+
+Next, two depth-6 items remain unticked: line 209 (verifier absence never yields acceptance) and line 210 (build-configuration agreement), then the depth-8 leaves. After the audit, the next step is `/audit-validate native-circuit`.
+
+The run log is `runs/sub-properties/verifier-profile-evidence-abi-params-children.md`.
+exit 0

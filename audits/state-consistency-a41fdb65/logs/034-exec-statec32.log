@@ -1,0 +1,28 @@
+I dispatched one batch to a single sub-property auditor and stopped, as the operator notes require. The batch was the first four unticked items at the shallowest unticked level of `security-properties.md`. The auditor audited all four, deferred none and skipped none. Each label it echoed back matched what I sent, so I ticked those four items (lines 64, 68, 70 and 71) and nothing else.
+
+Everything was settled by reading the code. Nothing was built or run, because this container has no compilers or cargo.
+
+**What the auditor found:**
+- **A — Relied-upon writes not silently dropped:** holds. The only exceptions are gaps already filed: Bitcoin SPV headers and anchor-conflict records whose save failures are only logged, and the genesis coin-state checkpoint whose result is ignored.
+- **B — Coin-state roll to committed tip:** holds. A crash can leave the coin state only in sync, one block ahead or one block behind. Each case is repaired by one step and checked against the committed tip's root, and any other state refuses startup. Remaining gaps are already filed (root compared before the pending-connect marker, marker cleared on the final refusal path, deep check skipped when an interrupted repair is re-run).
+- **C — Body store torn-tail repair:** holds. Only bytes after the intact records are cut, both syncs are checked, and every body read verifies its frame and SHA-256. The gap about a new block file's directory entry not being synced is already filed.
+- **D — Block index rebuild:** holds for the main chain, the tip check, refusing an incomplete scan, and re-marking descendants of failed blocks. One new gap is below.
+
+**New issue (Info):** `issues/plausible/block-index-rebuild-silently-skips-mis-keyed-rows-and-relies-on-body-repair-to-refuse-undecodable-ones.md`
+- A stored row whose contents don't hash to its key is skipped silently, along with everything beneath it, and startup goes ahead. An off-main branch can disappear this way, including failed marks or operator invalidations in it.
+- Rows that can't be decoded are refused only because an earlier, separate pass over the same rows happens to refuse them.
+- Triggering it needs corruption that LevelDB's checksums miss, or a software bug, hence Info.
+
+**Out-of-batch notes (not filed):**
+- `SeedCandidatesAfterRecovery` can put header-only rows (left by a reconsider) into the fork-choice candidate set. At worst this is a liveness problem; it belongs to the "RAM-only state reconstructed" item.
+- `ReloadFailedBlocks` can never add a row, so it is dead code.
+- The `BodyStore` constructor ignores I/O errors on its first scan. This has no impact, because a later scan checks them before any write.
+
+**Proposed list additions:** these are recorded only in the run log and were not applied, per the operator notes. They are one failure mode, one child under "Block index rebuild", three code locations and two spec comments.
+
+**Wording conflict to settle:** the unaudited child item "Side-branch and unconnected block rows" says such rows are persisted so they survive restart. The node spec (CSM §6a case 1) says bodies of fork blocks that were never connected deliberately get no index row. That item may need rewording before it is audited.
+
+**Remaining:** 28 unticked items in `security-properties.md`. The auditor reported nothing missing from the targets, so `missing.md` is unchanged.
+
+The run log is `runs/sub-properties/relied-writes-coinroll-bodytail-indexrebuild.md`.
+exit 0

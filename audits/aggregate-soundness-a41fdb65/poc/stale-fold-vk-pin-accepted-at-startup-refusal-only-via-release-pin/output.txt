@@ -1,0 +1,20 @@
+== conformance/mainnet/fold_vk.bin
+cap_height 4
+digest 09aa773b279c0915d819053c40dbc15b28a7db122bd56f03c84202638805d52b
+config {'num_wires': 174, 'routed': 64, 'consts': 2, 'sec': 100, 'challenges': 21, 'maxq': 8, 'base_arith': 1, 'zk': 0, 'fri': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}}
+fri_params {'cfg': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}, 'arity': [2, 2, 2, 2, 2, 2], 'degree_bits': 17, 'hiding': 0}
+== conformance/regtest/fold_vk.bin
+cap_height 4
+digest 29a4fd5030c47238bd5ba85d8e8691090aa8155cee31dd0161ce4e116695a474
+config {'num_wires': 174, 'routed': 64, 'consts': 2, 'sec': 100, 'challenges': 21, 'maxq': 8, 'base_arith': 1, 'zk': 0, 'fri': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}}
+fri_params {'cfg': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}, 'arity': [2, 2, 2, 2, 2, 2], 'degree_bits': 17, 'hiding': 0}
+== conformance/mainnet/aggregate_kats/vk.bin
+cap_height 4
+digest 09aa773b279c0915d819053c40dbc15b28a7db122bd56f03c84202638805d52b
+config {'num_wires': 174, 'routed': 64, 'consts': 2, 'sec': 100, 'challenges': 21, 'maxq': 8, 'base_arith': 1, 'zk': 0, 'fri': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}}
+fri_params {'cfg': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}, 'arity': [2, 2, 2, 2, 2, 2], 'degree_bits': 17, 'hiding': 0}
+== docs/spec/verifier-profile/release-common.bin
+config {'num_wires': 174, 'routed': 64, 'consts': 2, 'sec': 100, 'challenges': 21, 'maxq': 8, 'base_arith': 1, 'zk': 0, 'fri': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}}
+fri_params {'cfg': {'rate': 4, 'cap': 4, 'queries': 54, 'pow': 22, 'red': ('const', 2, 5)}, 'arity': [2, 2, 2, 2, 2], 'degree_bits': 15, 'hiding': 0}
+selectors 10 [(0, 6), (6, 10)]
+qdf 8 num_gate_constraints 157 num_constants 4 num_pis 57

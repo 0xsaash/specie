@@ -1,0 +1,43 @@
+I audited one batch of four sub-properties. All four arguments held, I ticked those four items, and no new issues were filed. The work was static reading only; nothing was built or run.
+
+**Batch:** the first four unticked items at the shallowest level with open items, which is the second level of `security-properties.md`. One sub-property-auditor covered all four. Each readback label matched what I sent.
+
+| Label | Item | Result |
+|---|---|---|
+| A | In-flight fold results bound to their target | Holds. A late fold result is stored under the hash of the exact block it was computed for. Counting it as coverage, adopting it, and advancing the producer's trailing state each re-check under the chain lock that this block is still active at that height. |
+| B | Floor monotonicity and persistence | Holds. The floor record is written and synced before the in-memory floor changes. The floor only rises, and at startup it is the maximum of the saved floor and the configured checkpoint. A malformed record stops startup. |
+| C | Floor raise preconditions | Holds for the floor itself. Every acceptance condition is re-checked against the active chain while holding the chain lock. Anchor conflicts never cause a reorg. The gaps in saving conflicts durably were already filed. |
+| D | Weak-subjectivity checkpoint gate | Holds as written. The code never runs today, though, because no network sets a checkpoint height (`nAnchorFloorHeight` is 0 everywhere). The existing Info issue `weak-subjectivity-gate-maps-uncomputable-root-to-invalid` still applies. |
+
+Nothing was deferred or skipped. A and B–D don't share code; I batched them together only because your instructions picked the first four items. The auditor gave A its own read.
+
+**Existing issues that apply** (already in `issues/plausible/`, none duplicated):
+- `producer-commit-stores-unverified-aggregate-counted-as-coverage` (A)
+- `anchor-conflict-latch-held-in-ram-when-persist-fails-lost-on-restart` (C)
+- `malformed-anchor-conflict-record-silently-dropped-at-startup` (C)
+- `fatal-latch-not-consulted-by-anchor-spv-rpc-durable-writes` (C)
+
+**Findings outside the batch** (in the run log, not filed):
+- **Conflict list cap:** once 256 anchor conflicts are stored, new ones are dropped, but `submitanchor` still reports "conflict". Anyone can publish anchors, so junk entries can hide a real alert. This hides an alarm rather than making state diverge.
+- **Reorg race in `submitanchor`:** if a reorg lands between the first check and the locked re-check, the anchor is dropped as "raced" and never checked as a conflict. Whether a conflict gets recorded then depends on the sender retrying.
+- **Bitcoin confirmation setting lost on restart:** the floor record doesn't save the minimum-confirmations value used when the floor was raised. After a restart it falls back to the default, so whether the floor counts as Bitcoin-backed can differ before and after the restart. This belongs to the "Recorded external inputs determine non-chain state" item.
+- **Startup checkpoint write:** it drops the old record's block identity and Bitcoin-backing fields. If that write fails and a later release sets a lower checkpoint, the node can restart with a lower floor. It can't happen while no network sets a checkpoint.
+- **Producer coverage walk:** `NodeProducerEnv::Cov()` takes the chain lock separately for each step, so one walk can span a reorg. It is harmless because every consumer re-checks.
+
+**Item A's wording conflicts with the spec:** the item says a late fold result is committed "only if that block is still eligible". The fold-producer spec (rule I7) says such a result "MUST be committed, never discarded". The auditor read it as: storing always happens, and only counting, adopting and advancing are gated. I haven't changed the item; you may want to reword it.
+
+**Proposed list additions** (recorded in the run log only, not applied, as you instructed):
+- **`security-properties.md`:** a child under "Floor raise preconditions": every detected conflict is either saved durably or reported as not saved.
+- **`failure-modes.md`:**
+  - A raise re-check that fails because of a reorg is dropped without being checked as a conflict.
+  - A note that storing a late fold result for an abandoned block is required behaviour; only acting on it is the hazard.
+- **`code-locations.md`:**
+  - `AssembleWitnessBundle` in `witness_emitter.cpp`
+  - `AnchorState::Observe` in `anchor_watcher.cpp`
+  - `SpvHeaderChain::Depth` in `spv_chain.cpp`
+  - `RootAtCount` in `history_service.hpp`
+
+Nothing was reported missing from the targets.
+
+Per your instructions I stopped after this one batch. The next four open items at this level are "Bitcoin SPV view consistency across restart", "Anchor evidence admits one interpretation", "Anchor outcome independent of evidence order" and "Operator-submitted anchoring inputs take the validated path". The run log is `runs/sub-properties/inflight-fold-floor-persistence-raise-ws-gate.md`. When the batches are done, run `/audit-validate state-consistency`.
+exit 0

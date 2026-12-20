@@ -1,0 +1,32 @@
+I ran one batch as instructed: the first four unticked items at the shallowest depth in `security-properties.md` (depth 2), sent to a single `sub-property-auditor`. It reported all four as audited, its readback descriptions matched my dispatch, and I ticked lines 165, 167, 168 and 169. Nothing was deferred or skipped. Everything was settled by reading the code; no tests or proofs were run, since there is no toolchain in this container.
+
+**What the auditor found, per item:**
+- **A — Recursion-field Poseidon2 agreement:** holds.
+  - The width-16 and width-24 round constants are identical in every copy: the validity prover, the plonky2 hash module and gate, the C++ and Rust code, the GPU kernel, and the published profile.
+  - A Python model of the permutation, built from reading the code, reproduces the width-16 known-answer test and all three width-24 ones.
+  - Every in-circuit hash of a fold-level consensus value (history, roots, digests) uses the width-24 consensus permutation.
+- **B — Leaf-type separation:** holds, provided the truncated width-24 hash is hard to invert on its structured half. That assumption is already filed as `h2-truncated-permutation-binding-rests-on-undocumented-structured-half-invariant`, so the auditor did not file it again.
+- **C — Bare-compression site separation:** holds under the same assumption. Each untagged two-to-one compression is either computed forward from data or only opened along a fixed-depth path into its own root.
+- **D — Fold length binding:** holds. Each fold is bound to its count, has a fixed length, or starts from a constant zero value. For the last kind, two lists of different lengths can only collide if the same assumption fails.
+
+**Issue filed (1):** `issues/plausible/fold-generator-serializer-poseidon2-koalabear-shares-poseidongenerator-id.md` (Info). Four vendored witness generators share the id `"PoseidonGenerator"`, which the fold's on-disk prover cache uses to identify them. If a second one were ever registered, the cache would still load and fold proving would fail until it was deleted. This is a risk of the honest prover failing to produce proofs, not a disagreement between node and circuit.
+
+**Out-of-batch observations (not filed):**
+- An unused permutation at `block_tx24.rs:3781-3787`.
+- Leftover width-16 commitment helpers that only a tool and a known-answer test use.
+- The gate serializer accepts BabyBear and Goldilocks gates, but block content cannot reach it.
+
+**List additions:** per your instruction I did not apply them; they are recorded only in the run log `runs/sub-properties/recursion-poseidon2-leafsep-compression-foldlen-children.md`:
+- Two sub-properties: the in-circuit transcript and Merkle constructions match Plonky3's, and the GPU/SIMD prover permutations match the width-16 one.
+- Two failure modes: generator ids shared between generators, and structured values separated only by value range or tree position.
+- Six code locations, including the CUDA Merkle kernel, `challenger.rs`, `wrap.rs`, `gadgets.rs`, `fold_cache.rs` and `poseidon2_constants.hpp`.
+- The `poseidon2-w24-profile.json` statements as spec statements.
+
+**Missing from targets:** nothing new.
+
+**Questions I would have asked:**
+- **Hardness exclusion:** B, C and D rest on the hash being hard to invert on its structured half. If the audit's "breaking Poseidon2 is out of scope" exclusion does not cover that, those three verdicts should be re-read.
+- **Item A's wording:** it names the node's consensus hash, which is width-24. For the width-16 recursion gate, the auditor read it as "matches the node's own width-16 verifier".
+
+**Next:** 31 items remain unticked: 3 at depth 3 (lines 103–105) and 28 at depth 2. Run `/audit-execute native-circuit` again for the next batch, then `/audit-validate native-circuit` once the lists are done.
+exit 0

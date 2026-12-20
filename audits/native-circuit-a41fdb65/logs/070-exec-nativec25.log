@@ -1,0 +1,32 @@
+I ran one batch: the first four unticked items at the shallowest depth that still has any. These are the children of "Completeness: every node-accepted block is provable" (`security-properties.md:137–140`). One sub-property-auditor took them as labels A–D. Its run log echoed all four labels with descriptions that match the dispatch, so I ticked exactly those four lines and nothing else. Everything below comes from reading the code only; nothing was compiled or run.
+
+**Audited and ticked**
+- **A, Circuit limits cover native limits:** holds. Every limit the node accepts is equal to or tighter than what the prover side can carry. That covers inputs and outputs per transaction, coinbase outputs, matured coins, capacity classes, bridge operations, release batches, release proof and verifying-key size, witness bundle size, and the prover daemon's message and reply size caps.
+- **B, Release proofs verifiable in-circuit:** holds, apart from the known pending rebake. The node and the aggregate run the same plonky2 verification against the same circuit common data, and both take the proof's shape from that common data, not from the proof. The one thing B depends on that the rebake breaks is that the checked-in `release-common.bin` equals the common data built from source. It is recorded once as known and was not pursued.
+- **C, Edge-value completeness:** holds for every listed boundary. Exact-fill padding, the zero-bridge path, the release ramp at low heights and the first block were argued fresh in this run. The carry-range arithmetic leans on earlier runs: the auditor re-read the constraints but did not recompute them.
+- **D, Fold failure classification:** holds. No fold or bundle error code reaches a path that marks a block failed. A block without coverage is withheld, not marked invalid. Coverage is only taken from ancestors the node has already connected.
+
+**Deferred or skipped:** none.
+
+**Issues filed under `issues/plausible/`:** none. There are no unanchored findings.
+
+**Out-of-batch observations (not filed):**
+- **Pending rebake, effects:** on networks that carry value, the node refuses to start because the release-profile pin check fails. In the prover daemon, every block containing a release would be unprovable (fold code 13, then the producer halts).
+- **Liveness, outside this audit's scope:** a transient panic in `fold_stateless` is treated as a permanent halt.
+- **Regtest only:** when no release verifier is installed, release proofs are never checked. A block with a bad release proof is then accepted by the node but cannot be proven. This belongs to the "Verifier absence never yields acceptance" item.
+
+**Proposed list additions:** these were recorded in the run log only and not applied, as you instructed.
+- **New sub-property, "Release common-data identity":** every process that uses the release common data should check it against the same pin. Today only the node runs `CheckReleaseProfilePin`; the prover daemon does not.
+- **Two failure modes:**
+  - The verifier's common data is loaded from a pinned file on one path and rebuilt from source on another, with the equality checked in only one process.
+  - The fold reads the registry anchor from the witness bundle, while the node reads it from its own registry. The two agree today.
+- **Four code locations:**
+  - `init.cpp:433-439`
+  - `prover_client.cpp:95`
+  - `fold_core.rs:762-787`
+  - `fold_core.rs:381-395`
+
+**Missing from targets:** nothing new. The cargo/cmake toolchain needed to run the confirming tests the auditor names for each item is already listed in `missing.md`.
+
+The run log, with the per-item arguments and the tests that would confirm them, is `audits/native-circuit/runs/sub-properties/completeness-limits-release-edge-foldclass-children.md`. As you scoped it, I stopped after this one batch. The next unticked child is "Proof-system ceilings cover node limits" (line 141).
+exit 0

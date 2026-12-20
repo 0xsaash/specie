@@ -1,0 +1,43 @@
+I ran one batch: the first four top-level sub-properties. The auditor covered all four and filed no issues. Everything was settled by reading the code; nothing was built or run, because this container has no compilers.
+
+**What was audited and ticked** (parents only; their children stay unticked). The auditor's readback labels matched the dispatch:
+- **A, header-field rules agree** (`security-properties.md:38`): every header field has a clear owner.
+  - Both the fold and the node check version, rules version, the four roots, baseFee, parent linkage and height.
+  - Only the node checks ASERT nBits, the median-time rule, future time and payloadRoot, and it does so on every header path.
+  - The fold adds no restriction on those node-only fields that a node-valid block could break.
+- **B, base-fee update agreement** (line 46): the node's `RequiredBaseFee` and the circuit's base-fee constraints compute the same formula.
+  - The occupancy and load inputs are fixed by roots in the header that the node recomputes itself.
+  - The fold carries the previous block's values correctly, and the circuit's value widths cover everything the node allows.
+- **C, block body interpretation agreement** (line 52): the post-state matches for every body framing.
+  - The one extra field in the producer framing (emission) can't steer the proof, because the prover recomputes it from height.
+  - Which body the header commits to (payloadRoot) is checked only by the node, as the spec intends.
+- **D, transaction validity agreement** (line 59): each per-transaction check in `node/consensus/ledger.hpp` has a matching circuit check in `block_tx24.rs`, with the same widths, carries and height.
+
+**Deferred:** none of the four parents. The auditor named three children that most need their own dispatch:
+- transaction wire decode (C++ `ReadTxFrom` against Rust `parse_tx`);
+- transaction authorization and its three children;
+- PoW and cumulative-work arithmetic, where it only checked the nBits exponent range.
+
+**Skipped:** none.
+
+**Issues filed in `issues/plausible/`:** none. Nothing new under `missing.md`.
+
+**Findings outside the batch, none filed:**
+- **Capacity class:** the production fold lets the prover choose the class freely, though the spec requires the smallest one that fits. It changes no verdict or post-state; the capacity-class dispatch should look at it.
+- **Fee test build:** the `SPECIE_FEE_TEST_NODE` build sets a regtest base-fee target of 2048, which no proof can derive. It only reaches a test target, so it wasn't filed.
+- **Stale formal doc:** the NativeChecks inventory (entry 3) says the formatVersion check is a minimum, but the code checks for an exact match.
+
+**Decision for you:** the circuit checks expiry, fee ceiling and signatures on the trace the prover used, not on the body that payloadRoot commits to.
+- **Scenario:** someone who signs two versions of a transaction could get a valid aggregate for a header whose committed body the node rejects.
+- **Why it wasn't filed:** the spec says outright that aggregates don't establish payloadRoot and native validation is still required, and the node never activates such a block.
+- **The choice:** if you read the property as requiring the proof alone to imply the node accepts the committed body, this should go to a design-auditor dispatch on the coverage and payloadRoot spec statements. I would have asked you this if I could.
+
+**Proposed list additions, not applied as you instructed.** They are recorded in the run log only, with a coordinator note added:
+- three new children, one each under A, B and C;
+- three failure modes: a base-fee target that differs from the circuit's constant, a proved trace that differs from the committed body, and a class selector the prover can choose;
+- four code locations: `RequiredBaseFee`/`DeriveV9Transition`, `build_cyclic_ivc_canonicity_classed`, `parse_block_body` and `BaseFeeNext`.
+
+Next, run `/audit-execute native-circuit` again for the next batch. With nothing filed yet, `/audit-validate` and `/audit-variant-sweep` have nothing to act on. I didn't dispatch blindspot hunting; the trace-versus-committed-body question is the main candidate to raise there.
+
+Run log: `audits/native-circuit/runs/sub-properties/header-basefee-body-validtx-parents.md`
+exit 0

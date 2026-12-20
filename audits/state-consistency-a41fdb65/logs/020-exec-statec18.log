@@ -1,0 +1,33 @@
+I ran the one batch the operator set: the first four unticked items at the top level of the sub-property list. One auditor covered all four, and I ticked those four items. Nothing was deferred or skipped. 84 items are still unticked.
+
+**Covered**
+- **A – Header acceptance does not condemn:** holds. No receive-header path marks a block failed; a rejection returns before any index entry is created. A child header is refused only when its parent is already marked failed. The cases where a parent ends up wrongly marked failed trace to issues earlier runs already filed, so the auditor referenced them instead of filing duplicates.
+- **B – Candidate set completeness:** one gap found and filed (Low). When the tip moves down after a failed reorg or a restart, the node only re-offers the old tip, the current tip or branch leaves as candidates. If that leaf can't be selected (damaged body record, deferred, or not covered by the aggregate proofs), the eligible, heavier blocks below it are never offered, and the node stays on a lower-work tip such as the fork point. The "no failed block in the set" half holds. The "no unconnectable block" half is deliberately relaxed by the node spec, which lets such blocks in but never selects them.
+- **C – Fork-choice rule:** strictly-more-work, sticking with the current tip on equal work, the finality floor, and independence from arrival order all hold. "Most work over connectable blocks" has the same gap as B (same issue file).
+- **D – Engine tracks tip:** holds. The in-memory tip moves only after the coin-state commit succeeds, and the coin-state root is checked against the parent before each block is applied. Bridge state is checked when restored. History is updated after every activation, asynchronously by design. The remaining gaps are already filed.
+
+All verdicts come from reading the code; nothing was built or run, since the container has no compilers. To confirm the B/C gap: write a unit test with a stub commit sink that returns "torn" for the old tip and rejects the bad block. It should leave the tip at the fork point instead of the heavier interior block. With the block-index consistency check on, the stall assertion should fire on the interior blocks.
+
+**Issue filed in `issues/plausible/`**
+- `interior-blocks-not-reoffered-when-tip-retreats-below-skipped-leaf.md` (Low)
+
+**Out-of-batch findings (not filed)**
+- The fork-choice rule says a block above height 2^24−2 cannot become the tip, but the node's header and connect code doesn't check this. It is reachable only on regtest with aggregate proofs turned off (`-aggproof=0`).
+- `SubmitBlock` can cache a reject from its parent-relative checks before the header check refuses a child of a failed block. This is harmless because the child is refused anyway.
+- `SetSuppressActivationForTest` is compiled into production builds, but nothing in production calls it.
+- When the best-candidate search drops a branch blocked by a bodyless block, it re-links only that block's first child, not later descendants. The auditor found no production path that creates this situation.
+
+**Proposed list additions:** written to the run log only, as the operator asked; none were applied.
+- Sub-properties: re-offer every block that becomes eligible when the tip moves down; equal-work tie-break reproducible across restart.
+- Failure modes: a skipped leaf hiding eligible ancestors; restart re-numbering the first-seen order so equal-work ties resolve differently.
+- Code locations: four entries.
+- Spec statements: the node spec's sentence on re-seeding candidates from leaves after restart, and the fork-choice sentences on connectable prefixes, strictly greater work and the height limit.
+
+**Missing from targets:** nothing new. The auditor compared candidate seeding with upstream Bitcoin Core from memory, because the upstream v32.1 source is not in the tree (already recorded in `missing.md`).
+
+**Questions I would have asked:**
+- The property paragraph says operator-driven state must be identical across restart. The spec lets equal-work ties go to the first-seen block, but after a restart that order becomes block-hash order. A later invalidation could then pick a different equal-work branch than on a node that didn't restart. Should that count as a violation?
+- Item B's wording ("no unconnectable block is in the set") conflicts with the node spec, which lets such blocks in. The auditor read it as "never selected". Should the item be reworded?
+
+The run log is `runs/sub-properties/header-accept-candidates-forkchoice-engine-tip.md`. Next steps are more `/audit-execute state-consistency` runs for the remaining items, then `/audit-validate state-consistency`.
+exit 0

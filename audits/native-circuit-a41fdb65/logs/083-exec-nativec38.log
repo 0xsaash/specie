@@ -1,0 +1,32 @@
+I ran one batch: the first four unticked items at the shallowest open depth of `security-properties.md`, all sent to a single sub-property-auditor. All four were audited, and three of the claims hold. The fourth has a gap that is filed at Info. Nothing was built or run, because this container has no toolchain; every conclusion comes from reading the code.
+
+**Results for the four items** (the auditor's labels matched my dispatch, and I ticked exactly these four):
+- **A. Preprocessed commitment pinned on every verify path:** holds. Every path that decides a block or release checks against a fixed commitment the prover can't choose:
+  - The node's aggregate verifier, in-process and daemon, uses the compiled-in fold verifying key.
+  - The fold requires each class's wrap commitment to equal a baked constant (`canonicity.rs:837-847`).
+  - The bridge aggregate and the native release screen pin their release commitments.
+- **B. Ambient context is scoped per block and per thread:** gap, filed at Info. The signing domain and slots are cleaned up automatically on every exit. The header base fee and parent values are reset only by a hand-written `restore()`, which is skipped on 21 early returns in `prove.rs:1011-1123` and on any panic, so one block's values stay on that thread for the next block.
+  - Nothing goes wrong today: every production reader sets both values before reading them, and the constraints tie them to the header.
+  - The auditor found no case of these values being read on a thread other than the one that set them.
+- **C. Canonical bit-decomposition gadgets:** holds. Every 31-bit decomposition rejects the `x + p` alias, including in the fold's band checks, the vendored wrap and plonky2 gadgets, and the AIR word and bridge checks. Every other split is narrower.
+- **D. Outer BLAKE3 agreement:** holds. The in-circuit BLAKE3 matches the standard function on the fixed 348-byte header input. It hashes the same bytes in the same order as the node's `PowHash` and Rust's `pow_hash`.
+
+**Deferred or skipped:** none.
+
+**Issue filed:** `issues/plausible/trace-base-fee-parent-thread-locals-not-restored-on-early-return-or-panic.md` (Info, item B).
+
+**Out-of-batch findings (not filed):**
+- `FoldCore.work_proofs` is a `RefCell`, so two `specie_fold_prove_bundle` calls on one prover handle at the same time would race. The auditor did not check whether the node ever does this; it is the one worth following up.
+- The production fold still carries ring and work verifying keys, and a ring commitment pin, that its circuit never uses.
+- Debug messages in `abi.rs` print stale header offsets; the code itself uses the correct ones.
+- The known pending rebake (checked-in fold keys and verifier profile predate the 23/59/62 raise) is recorded once in the run log, as you asked.
+
+**Missing from targets:** I added one entry to `missing.md`: a cargo/cmake toolchain to run a BLAKE3 known-answer comparison across the C, Rust and circuit versions, and to run the two leak tests described in the issue. The `blake3` 1.8.5 sources the auditor also wanted were already listed.
+
+**Proposed list additions (left in the run log, not applied, per your instructions):**
+- Two for `security-properties.md`: require automatic cleanup for all trace context; and check each class's commitment directly against the committed preprocessed trace, not only through the sample proof it is baked from today.
+- Two for `failure-modes.md`: a manual restore skipped on early returns, not only on panics; and pins carried for components the circuit no longer verifies.
+- Four for `code-locations.md`.
+
+Run log: `runs/sub-properties/prepin-ambient-bitcanon-blake3-children.md`. As you directed, I stopped after this one batch. After the remaining items are done, the next step is `/audit-validate native-circuit`.
+exit 0

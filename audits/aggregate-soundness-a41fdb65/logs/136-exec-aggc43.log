@@ -1,0 +1,36 @@
+I audited one batch of four items, and all four are now ticked. The auditor filed one new issue, rated Info. It could not build or run anything here, so every verdict comes from reading the code and decoding the pinned key files.
+
+**Ticked** in `security-properties.md` (lines 122–124 and 154). The auditor's labels and descriptions matched what I sent, and it deferred or skipped nothing.
+- **A, Pinned-artifact freshness:** holds for shipped releases. The release-gated `fold_vk_pin` re-derivation and the pre-launch `check_vk_fresh.sh` catch a stale key. All pinned files agree with each other, so they form one old set. The pending 23/59/62 rebake is recorded once as known and was not filed. It found one gap, filed below.
+- **B, Bake-input integrity:** holds wherever a baked key is used. The node's own verifiers never use baked data. The daemon's key is compared byte-for-byte with the pin, by `CheckVerifyVk` on every connect and by `PreflightVkDigest` at startup. The library-side check depends on an environment variable and a pin being present; that is already filed (`daemon-production-fold-bake-skips-pin-anchor-without-cache-dir-or-pin`) and was not re-filed.
+- **C, Circuit-change key rotation:** holds for changes to circuits, gate lists, recursion settings and in-circuit constants. Remaining gap: the key encoding leaves out some build-time gate settings (the subextension gates' inner extension degree and the Poseidon2/MDS constant tables). Old pinned bytes would therefore take on new gate behaviour without the digest moving until a rebake, which `fold_vk_pin` catches at release. No new issue.
+- **D, Verify-to-commit re-check:** holds for aggregates. Their verification inputs depend only on the block, the commit re-checks the stored bytes under `cs_main`, and adoption reads the live tip. It does not hold for release batches: a verdict computed at the snapshot height can be committed at a moved tip. That is already filed (`release-admission-commits-snapshot-height-verdict-on-stale-tip`); the auditor re-confirmed it and did not re-file.
+
+**New issue:** `issues/plausible/stale-fold-vk-pin-accepted-at-startup-refusal-only-via-release-pin.md` (Info), with key-decoder scripts under `poc/` of the same name.
+- The auditor decoded every pinned fold key: 21 challenges, 54 outer queries, 57 inner. The source is at 23/59/62.
+- The only startup check on the fold key compares the embedded bytes with a digest taken from the same files, so it can never detect staleness.
+- Today a verify-only node refuses to start on mainnet and testnet only because the release-common pin went stale in the same rebake.
+- A later change that leaves only the fold key stale would let a verify-only node start and accept proofs under the old settings. Prover nodes are protected because the daemon's freshly baked key won't match the pin.
+- To confirm: refresh only the release profile, leave the fold key stale, and check that the node starts and accepts a 21-challenge test aggregate.
+
+**Observations outside the batch (not filed):**
+- `LatestAggregateTip` verifies outside the lock and never re-checks that the chosen block is still on the active chain. After a reorg it can name a valid aggregate for a block no longer on the active chain. This is a light-serving concern.
+- Release admission verifies records without their placement while connect verifies them placed. Connect re-verifies, so admission can only be too permissive about what it pools; the auditor did not trace this further.
+- On a cache hit the prover pairs the pinned circuit with class data built from current source. With today's stale keys that makes proving fail, which affects liveness only.
+
+**Proposed list additions:** recorded in the run log only, as you instructed, and not applied:
+- **Property:** a runtime check that the pinned key's settings match the linked library's profile.
+- **Failure modes:**
+  - a stale pin that only fails closed because an unrelated pin went stale at the same time;
+  - key encodings that leave out gate settings or constant tables;
+  - a freshness check made circular by running against a cache keyed only by the pin.
+- **Code locations:** the subextension gates' `serialize`, plonky2's common-data writers, `CheckFoldVkDigest`, and `sample_cache::decode`.
+
+**`missing.md`:** I added one entry: the `nightly-2026-10-08` cargo toolchain and a CMake/GCC build, needed for the four confirming checks.
+
+**Wording question:** D's text ("tip unchanged, otherwise discard") is stricter than the relayer spec, which allows committing a passing verdict at a moved tip after cheap re-checks. The auditor judged against every input the verdict depended on; this is what I would have asked you.
+
+**Next:** one depth-6 item is still unticked, Verifier-state publication ordering (line 155). The next `/audit-execute aggregate-soundness` run picks it up. After that, run `/audit-validate aggregate-soundness`.
+
+The run log is `runs/sub-properties/depth6-freshness-bakeinput-keyrotation-verifycommit-A-B-C-D.md`.
+exit 0

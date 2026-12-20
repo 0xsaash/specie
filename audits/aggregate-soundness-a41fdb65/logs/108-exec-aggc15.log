@@ -1,0 +1,35 @@
+I ran one batch: the first four unticked depth-4 items in `security-properties.md`, sent to one sub-property-auditor. It audited three of them and deferred one. I ticked only the three it confirmed by label, and each readback description matched what I sent. Nothing was built or run; every conclusion comes from reading the code.
+
+**Audited and ticked:**
+- **A, documented-divergence completeness (line 49): the claim fails.** `PATCHES.md` says the edits to the plonky2 recursion code are "type instances only". `VENDOR-README.md` calls the same edits "NHO=8 cyclic-recursion fixes", and the code contains no KoalaBear type instances. The edits sit at three places: both copies of `from_slice` and `cyclic_base_proof`. The existing issue `plonky2-recursion-core-edits-recorded-as-type-instances` cites only the first two, so `cyclic_base_proof` is new here. The auditor did not re-file. The current logic at all three places is consistent. Checking for changes beyond what is recorded needs the original upstream sources, which are not in the container.
+- **C, cyclic verifier-data binding (line 53): holds for every production verifier.** These all compare the fold's verifier data against the pinned key:
+  - the C-ABI aggregate verifier;
+  - history receipt verification;
+  - both prover-daemon verify loops, after the node checks the daemon key's digest;
+  - the prover's own check after proving.
+
+  Inside the circuit, the predecessor's circuit digest and full cap are tied to the current circuit's in both branches. There is one gap, filed at Info: the public `FoldProver::verify` (`prove.rs:487-491`) skips the verifier-data check. No production code calls it, but six test files rely on it to judge aggregates valid, so none of them tests the pin.
+- **D, base-case / recursive-branch selection (line 54): holds.** The selector is constrained to 0 or 1. The constraint `height = cond*h_prev + 1` is tied to the public height and range-checked below 2^24. So the genesis branch can only produce height 1, and the other branch produces height ≥ 2 on top of a verified predecessor. Every predecessor value read on the genesis branch is gated or pinned separately, except R_genesis, which is already filed (`genesis-state-root-not-pinned-in-fold-circuit`).
+
+**Deferred and left unticked:**
+- **B, upstream advisory coverage (line 50).** All six advisories in the repo's own table hold against the code: GHSA-m23j, -3g92, -hj49, -vrmm, -f69f and -vj64. The auditor also checked six further kinds of upstream fix from its own knowledge; each is present, matches upstream, or can't be reached. Without network access, though, it can't show that every *published* advisory is covered: there is no advisory export and no `ADVISORIES.md` in the container. It needs another dispatch once that material is under `targets/`.
+
+**Issue filed (`issues/plausible/`):**
+- `fold-prover-verify-api-omits-cyclic-vd-check.md` (Info). It is a separate variant of the existing `native-cyclic-vd-pin-check-has-no-negative-evidence` and references it.
+
+**Findings outside the batch:**
+- The node accepts the prover daemon's verify result after checking only the digest of the key the daemon reports. That is fine for a local daemon the operator runs. If the daemon can be remote, it belongs to the prover-daemon client item (line 141).
+- Older cyclic circuit builders with weaker height constraints are still public in the shipped library. No pinned key comes from them.
+- The pinned keys predate the 23/59/62 recursion-profile raise. This is the known pending rebake, recorded once.
+
+**List additions:** not applied in this run, as instructed; they are recorded in the run log only. They are:
+- a sub-property that the circuit settings hard-coded into the fold's predecessor check must equal the pinned key's;
+- two failure modes: a convenience verify method that skips the verifier-data check, and a delegated verifier trusted after only a key-digest handshake;
+- code locations: `FoldProver::verify`, `cyclic_base_proof`, `ProverClient::CheckVerifyVk` and `ProverClient::Verify`, and `gen_fold_vk.rs`.
+
+**Missing from targets:** nothing new. The advisory export and the original GoldiBear @ 3244adf7 source the auditor needed are already in `missing.md`.
+
+**What I would have asked:** whether to put an advisory export and the original fork bases under `targets/specie/deps/` before B is sent out again. B is now the only unticked child of vendored fork integrity, and work on this property has now been deferred five times for lack of that material.
+
+The run log is at `runs/sub-properties/depth2-forkint-children-cyclic-vd-basecase-A-B-C-D.md`. The next run starts at line 50 (B, if it is sent out again) and then lines 55, 57 and 58. When the remaining batches are done, run `/audit-validate aggregate-soundness`.
+exit 0

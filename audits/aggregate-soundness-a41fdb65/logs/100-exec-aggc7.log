@@ -1,0 +1,42 @@
+I dispatched one sub-property-auditor on the batch the operator specified: the first four unticked items at depth 1 of `security-properties.md`. It finished three of the four, filed three new issues (all Info), and deferred the fourth. That was the one batch for this run, and I've stopped. No code was built or run, because the container has no cargo or compilers. Every verdict comes from reading the code, and each issue names the test or code change that would confirm it.
+
+**Audited and ticked** (the run log's labels and descriptions matched what I dispatched):
+- **B, Verifier reproducibility and designation consistency:** two gaps found.
+  - Nothing ties the fold library the node actually links to the designated verifier profile. A prebuilt library supplied through `SPECIE_FOLD_PREBUILT` is accepted without a hash check, and the release record only checks that `fold_lib_sha256` is valid hex.
+  - A release record built with `--allow-dirty` can still report `COMPLETE` and pass validation.
+  - Apart from the known stale 23/59/62 values, the spec, profile and code agree on every acceptance-affecting value checked.
+- **C, Soundness regression guards fail closed:** one gap. The release-time checks do fail closed. But `check_cyclic_proof_verifier_data` (`abi.rs:128`), the native check that cyclic-fold soundness rests on, has no test that expects it to reject. Deleting it would pass every gate and release lane.
+- **D, Wire-format canonicity and parsing:** no gap. Every untrusted object is size-checked first and accepted only if decoding and re-encoding reproduce the exact input bytes. Trailing bytes and non-canonical values are rejected.
+
+**Deferred, left unticked:**
+- **A, Vendored proof-system fork integrity:** deferred for the fourth time. The pristine upstream bases and an advisory list still aren't in the container.
+  - What the tree does settle: every Plonky3 and plonky2 crate is a path dependency, so the vendored code is what gets linked. The vendored CHANGELOG puts the fork's upstream base at plonky2 0.2.2.
+  - It can't be completed until those sources are placed under `targets/specie/deps/`. Re-dispatching it as it stands will just defer again.
+
+**Skipped:** none.
+
+**Issues filed in `issues/plausible/`** (all by the sub-property-auditor):
+- `linked-fold-verifier-not-bound-to-designated-profile.md`
+- `release-record-allow-dirty-yields-complete-verdict.md`
+- `native-cyclic-vd-pin-check-has-no-negative-evidence.md`
+
+**Out-of-batch observations** (the auditor did not file these):
+- The prover daemon's verify-request parser ignores trailing bytes and `rules_version`. Its only client is the node, over a local socket.
+- The block-body release section accepts zero-length proof and key bytes. Empty proofs are always rejected later.
+- `aggregate_kats.rs` returns early on a rulesVersion mismatch, which cargo counts as a pass. This can't trigger today.
+- The gate skips the production-mode arm of `release_accept_kats`. The node's own release test does cover it in production mode.
+- `rebake_land.sh` runs the spec-artifacts check with `|| true`, so a crash counts as passing. It isn't on the release path.
+- An empty regtest verifying key passes the startup digest self-check.
+- The known stale fold VKs, verifier profile, wrap-matrix pin and fixtures were recorded once as known.
+
+**Proposed list additions**, recorded in the run log only, as instructed:
+- **Security properties:** "Linked-verifier artifact identity" and "Native aggregate-verifier check isolation".
+- **Failure modes:** a test that prints SKIP and returns, which cargo counts as a pass; a native check that has only positive tests; an `--allow-dirty` run the verdict logic doesn't count.
+- **Code locations:** about ten entries, including the canonical decoders, the plonky2 shape validation and `fold_vk_pin.rs`.
+
+**Added to `missing.md`:**
+- Polygon plonky2 history from 0.2.2 onward and an exported advisory list, needed for item A.
+- The `nightly-2026-10-08` toolchain, needed to run the proposed test for the cyclic-check issue and to hash a built fold library against the profile.
+
+Next, run `/audit-validate aggregate-soundness`. For any finding confirmed at Critical or High, follow up with `/audit-variant-sweep aggregate-soundness <issue-file>`.
+exit 0

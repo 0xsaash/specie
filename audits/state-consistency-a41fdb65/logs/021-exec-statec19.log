@@ -1,0 +1,24 @@
+The batch is done and all four items are ticked in `security-properties.md`. The auditor reported all four as audited, each label matched what I dispatched, and nothing was deferred or skipped. It filed no new issues; every gap it found traces to an issue already filed. Nothing was built or run, since this container has no toolchain. Everything was settled by reading the code.
+
+| Item | Verdict |
+|---|---|
+| **A** Best-header tracking | **Holds within a session.** Across a restart it holds only apart from two existing issues: `operator-invalidation-of-unconnected-side-branch-block-lost-on-restart` and `reconsider-leaves-sibling-subtree-failed-in-ram-only-restart-unfails-it`. The shim's own best-header copy is covered by `shim-best-header-stale-after-invalidate-reconsider`. The auditor also found a second way to hit the first issue without an operator action (`MarkHeaderFailedOnStructuralReject`); it's worth a variant sweep. |
+| **B** Mutators re-activate | **Holds** for every eligibility-changing event. A floor raise needs no re-activation. The only gap is the existing `store-scan-coverage-without-cursor-advance-not-reconsidered`, and the auditor added two angles to it. One: the spec's retry rule (R9 in PROOF-HANDLING) names a new best header and a block-body arrival as triggers, and neither calls `ReconsiderCoverage`. Two: the result `AggproofVerdict` gets back from `NoteAggregateAdopted` is thrown away. |
+| **C** Single layout per shared type | **Holds** for every type that crosses the shell/Specie boundary in the production build. File positions are 32-bit throughout with 128 MiB file rotation, work stays 256-bit, and heights use checked casts. The only gap is the existing `duplicate-cblockheader-gethash-definitions-odr`. The auditor found the same double-definition pattern for `CBlockIndex`, `FlatFilePos` and `CBlock`, which currently resolves by include order. |
+| **D** Shell assertions and flag meanings respected | **Holds**, with no issue. |
+
+**Out-of-batch observations (not filed):**
+- **Floor raise can be held back.** `RaiseFinalityFloorLocked` (`node_context.cpp` lines 1357–1362) waits whenever the best header has more work than the tip. That best header can sit on a branch that can never be connected, so a miner with real proof of work could keep the floor from rising. This is a liveness problem for the node-liveness audit, not a state divergence.
+- **Best-header tie-break depends on arrival order.** On equal work, the incremental path keeps the first-seen header, but a full recompute picks the lowest hash. Tip and floor decisions aren't affected because they compare work strictly. It does change which branch the node fetches or keeps aggregates for.
+- **Unused vendored code is still compiled in.** `chainstate/vendor/vendored_chainstate.cpp` and `block_manager_adapter.cpp` contain assertions that abort in release builds. Nothing calls them today, and no CI check guards them.
+
+**Left open by the auditor:**
+- It couldn't tell whether the R9 trigger list is meant as a hard requirement.
+- It couldn't confirm that `init.cpp` resolves `<chain.h>` to the Specie header. Settling that needs a build log, `compile_commands.json`, or link maps.
+
+**Missing from targets:** nothing new. Upstream Bitcoin Core v32.1 is already listed in `missing.md`. The link-map gap comes from having no build, not from a missing source, so I didn't add it.
+
+The auditor proposed additions to the four lists. As the operator instructed, I didn't apply them; they're recorded in the run log, `runs/sub-properties/best-header-reactivate-shared-layout-shell-flags.md`. `issues/plausible/` still holds 36 files.
+
+I stopped after this one batch as the operator instructed. Run `/audit-execute state-consistency` again for the next batch, then `/audit-validate state-consistency` once execution is complete.
+exit 0

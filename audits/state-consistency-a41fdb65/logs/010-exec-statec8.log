@@ -1,0 +1,28 @@
+I ran the one batch the operator scoped: the first four unticked items at depth 1 of `security-properties.md`, all under "Per-block transition exactness". I sent them to a single `sub-property-auditor` labelled A–D. It audited all four and found that each claim holds. Its labels matched my dispatch, so I ticked exactly those four lines (21, 23, 24, 25) and nothing else.
+
+Nothing was compiled or run (there are no compilers in this container). Every conclusion comes from reading the code, and the tests the auditor names as confirmation were not executed.
+
+**Covered:**
+- **A – Coin state tree and auxiliary maps:** the node builds the block's operations in the spec's order, and the coin-state engine and the Rust oracle apply them in that same order. The resulting root is checked against the header's state root before anything is written to disk. Allocator state that no root covers ends up the same whatever the operation order, because spent slots only become reusable at the block boundary. If the allocator ever disagrees with the tree, the node stops.
+- **B – Coinbase maturity ring:** the ring is never stored. It is rebuilt from the parent chain for each block and checked against the header's ring root, which ties the matured coins to the parent ring.
+- **C – Bridge registry, nullifier set and reserves:** registrations made earlier in the same block are visible to later checks, and the operations are applied in order against the running state. The bridge root is checked before the coin state is touched. This answers the question an earlier run had left open.
+- **D – History frontier and MMR append:** after block h the archive holds h + 1 leaves. Any failed or partial update clears the node's "ready" flag and forces a full rebuild before anything is served.
+
+**Deferred or skipped:** none.
+
+**Issues filed under `issues/plausible/`:** none. The directory still holds the 21 files from earlier runs.
+
+**Out-of-batch observations** (none breaks the property; none filed):
+- `ledger.hpp::apply_block` applies operations in a different order from the spec. It has no production caller and reaches the same final state.
+- Both ring derivations silently skip an ancestor coinbase whose commitment fails to compute. This is safe only because body decoding rejects such inputs.
+- When the registry is full (2^30 registrations), the node halts on a local fault where the spec says to reject the block. This cannot happen in practice.
+- The wording of the grandchild "Archive RAM-store coherence" overstates the code: it says the whole prefix is re-checked, but the code checks only the last leaf. The auditor still found that the claim holds.
+
+**Proposed list additions:** these are recorded in the run log only and were not applied, per the operator's instructions. They cover two properties about order-independence and the allocator halt, two failure modes, code locations in `node_context.cpp` and `indexed_tree_w24.rs`, and one spec statement.
+
+**Not ticked:** the two grandchildren under these items, "Deferred slot reuse at the block boundary" and "Archive RAM-store coherence". The auditor argued both as part of their parents and both hold, but they need their own labelled dispatch before they can be ticked.
+
+Nothing new for `missing.md`, and the known verifying-key mismatch (23/59/62) did not come up on these paths.
+
+The run log is at `audits/state-consistency/runs/sub-properties/per-block-exactness-coinstate-maturity-bridge-history.md`. The next step is another `/audit-execute state-consistency` batch for the remaining unticked depth-1 items. Once auditing is complete, run `/audit-validate state-consistency` on the existing plausible issues.
+exit 0

@@ -1,0 +1,34 @@
+I ran the one batch the operator scoped: the first four unticked child items in `security-properties.md`, sent to a single sub-property-auditor. It audited all four and returned labels that match the dispatch, so all four are ticked and 22 items remain unticked. Everything was settled by reading code only; with no toolchain here, no tests were run.
+
+**Items audited (ticked):**
+- **A — Untrusted proof shape bounded before use:** holds.
+  - Almost every count the proof reader uses comes from pinned verifier data. The three that come from the proof bytes are each bounded: the public-input count, Merkle-proof lengths (at most 255, then shape-checked), and the release key's cap height (must equal the canonical value).
+  - Input sizes are capped at 512 KiB for proofs and 256 KiB for verifying keys.
+  - Every decode and verify runs under a panic catch, and every verify path checks proof shape before accepting.
+- **B — Configuration independence:** holds on mainnet and testnet.
+  - Flags that could change a verdict are either forced on or refused at startup, and the checkpoint gate is a shipped chain parameter (currently 0).
+  - The only flag-dependent difference is the prover-daemon return-code remap, which an earlier run already filed (`daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs`).
+- **C — Host independence:** holds except for one gap, filed at Info.
+  - The node's C++ BLAKE3 is built portable-only, and its SHA-256 code is safe at either integer width.
+  - Verifier constants computed at runtime with SIMD arithmetic are checked against pinned values at startup, and the node stops if they differ.
+  - The gap is in the linked fold verifier: it recomputes the tip header id with the Rust `blake3` crate built with `features=["pure"]`. The auditor believes that still picks SSE or AVX code at run time on x86_64, despite the in-tree comment calling it the "portable backend". It could not read the crate source to confirm this.
+- **D — Soundness premises are discharged by production:** 20 of the 21 premises the Lean soundness proof assumes are real checks in the production node on the same values.
+  - The exception is `size`, which is only enforced when a block is submitted, not at connect; already filed (`rule-bodysize-enforced-only-at-submit-gate-not-at-connect`).
+  - The `difficulty` premise doesn't hold on regtest, where the node uses minimum difficulty at every height. Regtest carries no value, so this was noted, not filed.
+
+**Deferred / skipped:** none.
+
+**Issues filed in `issues/plausible/`:**
+- `fold-blake3-pure-feature-keeps-runtime-simd-dispatch-on-verify-path.md` (Info)
+
+**Out-of-batch notes:**
+- The known pending verifying-key rebake also affects the startup pins that A and C rely on. Until it lands those checks fail closed, so nodes stop rather than disagree.
+- On regtest, release verification is skipped unless `-prove` or `-aggproof` is set.
+- The sibling item "Native and recursive proof-shape agreement" says the release verifier reads degree bits from the proof. The code takes them from the pinned common data, so that wording may be out of date. I left the list entry unchanged.
+
+**Missing from targets:** I added one entry to `missing.md`. Confirming or closing the Info issue needs the crates.io `blake3` 1.8.5 source and a header-id known-answer test on several x86_64 CPU profiles (qemu64, AVX2, AVX-512).
+
+**List additions:** per the operator's instruction, none were applied. The auditor proposed two host-independence leaves, two failure modes and eight code locations; they are in its run log at `runs/sub-properties/proofshape-config-host-soundpremise-children.md`.
+
+Next steps: re-run `/audit-execute native-circuit` for the next batch (the next four unticked items are under "Lean model and premise inventory" and "Verifier profile and key designation"), then `/audit-validate native-circuit` on the plausible issues.
+exit 0

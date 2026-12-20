@@ -1,0 +1,42 @@
+I ran one batch: four sub-properties went to a single sub-property-auditor. All four came back as audited, the readback labels matched the dispatch, and I ticked exactly those four items in `security-properties.md`. The work was static reading only: nothing was built or run here, so the new finding has a test outline but no reproduction.
+
+| Label | Item | Result |
+|---|---|---|
+| A | Uncommitted bridge data | Holds. Every restore path checks registration words against the root-committed `chain_id` (each entry, registry membership and completeness), or rebuilds them by a root-checked replay. |
+| B | Snapshot generation shortcut soundness | Holds. Every bridge mutation, including the wholesale replacements, bumps the generation before anything can observe it. The counter only increases and `Reset` never rewinds it. |
+| C | Store-derived, branch-current coverage | Gap, filed as a new Low issue (below). |
+| D | Only verified aggregates stored and adopted | Holds for the peer path, the gate's store scan and the startup restore. The local producer path is the already-filed gap `producer-commit-stores-unverified-aggregate-counted-as-coverage`. |
+
+Nothing was deferred or skipped.
+
+**New issue:** `issues/plausible/adopted-aggregate-above-tip-or-on-side-branch-loses-coverage-on-restart.md` (Low).
+- **Cause:** when a verified aggregate sits above the active tip or on a side branch, the coverage it gives the blocks below it is held only in RAM pointers (`m_agg_active` and `m_agg_acquiring`).
+- **Restart behaviour:** startup rebuilds the cursor only by walking down from the active tip, and never restores `m_agg_acquiring`.
+- **Effect:** after a restart with the same store, those blocks are no longer covered, and the node stalls until a peer resends the aggregate.
+- **Spec:** this contradicts the persistence rule in PROOF-HANDLING §1 and its I16 test, which only checks an aggregate at the tip.
+
+**Existing issue, one sub-case to add:** the auditor's reading confirms `producer-commit-stores-unverified-aggregate-counted-as-coverage` and adds this: when a bad, unverified producer file exists, a valid relayed aggregate is answered with `AGG_ALREADY_HELD`. It cannot replace the bad file until the gate's scan erases it. The validator can append this to that issue.
+
+**Out-of-batch findings (not filed):**
+- `NodeProducerEnv::Assemble` reads the previous aggregate from the store without checking that it was verified, which FOLD-PRODUCER §1b forbids. This belongs to the unticked "Fold producer inputs" item; the likely effect is a failed fold, not a wrong aggregate.
+- `m_producer_cursor_height` is a mutable coverage-height value, which FOLD-PRODUCER §1b says the node must not keep. After a reorg it can name a height on the abandoned branch. Only mining waits and logs read it, so the coverage gate is unaffected.
+- `BridgeState::Persist` and `AggregateStore::Write` ignore the result of `DirectoryCommit`. An earlier run already noted this, and restart re-derivation heals both.
+
+**Missing from targets:** nothing new.
+
+**Proposed list additions:** as you instructed, I did not apply these; they are recorded in the run log only.
+- **`security-properties.md`:**
+  - "Descendant coverage survives restart"
+  - "Registration-word completeness holds on every restore path"
+- **`failure-modes.md`:**
+  - A cursor restored by walking down from the tip cannot recover a cursor above the tip or on another branch.
+  - A re-adopt path that checks only the held copy blocks a valid relayed replacement.
+- **`code-locations.md`:** `NoteProducerCoveredIfActive`, `WaitForProducerHeight`, `MineTo`, `NodeProducerEnv::Assemble`, `bridge_release.hpp::apply_releases`, `RegParamsChainId`.
+- **`spec-statements.md`:** the PROOF-HANDLING I16 row, and FOLD-PRODUCER §1b "no mutable coverage-height scalar".
+
+Next, run `/audit-execute state-consistency` again for the next batch. It would start with "Cursor durability and monotonicity", "Coverage gate consistency", "Fold producer inputs" and "Aggregate identity keying". After that, `/audit-validate state-consistency` will triage the new issue.
+
+Files are in `audits/state-consistency/`:
+- runs/sub-properties/bridge-uncommitted-genshortcut-coverage-store-verified.md
+- issues/plausible/adopted-aggregate-above-tip-or-on-side-branch-loses-coverage-on-restart.md
+exit 0

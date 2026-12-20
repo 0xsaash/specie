@@ -1,0 +1,37 @@
+I ran one batch: the first four unticked depth-4 items in `security-properties.md`, sent together to one sub-property-auditor. Three of the four are audited and ticked, one is deferred again, and no new issues were filed.
+
+**Audited and ticked:**
+- **B, Network-id derivation from genesis (l.91): holds.**
+  - On every fold step, `c_pin_network_from_genesis` (`canonicity.rs:56-97`) matches the fold's starting genesis id against the baked genesis table and sets the network id from that row. Both values are carried unchanged from step to step.
+  - The network id is tied to each block's network public input. In the block AIR, the network and fork id are looked up by height and go into every signature digest.
+  - The node's verifier checks both the genesis id and `network == network_of_genesis(gid)` (`abi.rs:144-176`).
+  - The child item l.92 (network and signing-domain binding) was argued as part of B but is not ticked, since it didn't have its own label.
+- **C, Ring-depth / key correspondence (l.93): holds on every in-tree verifier path.**
+  - `FoldVkFor` picks the key from the node's configured ring depth and the header's `rulesVersion`. Nothing in the proof affects the choice.
+  - If no key exists for that depth and ruleset, every path rejects.
+  - The one gap was already filed as `fold-genesis-table-not-filtered-by-ring-depth`, so it was not re-filed.
+- **D, Bridge branch selector derivation (l.95): holds.**
+  - `bridge_sel` is computed in the circuit as "the block's bridge-op digest is not all zero" (`gadgets.rs:175`). The prover does not supply it.
+  - That digest can only change on rows picked by a fixed column (`sc1`), and the same per-operation hash also feeds the header's executionRoot.
+  - On the no-op branch the registry and nullifier roots pass through unchanged, and production builds the fold with the bridge step included.
+
+**Deferred: A, Upstream advisory coverage (l.50).** It stays unticked, as in every earlier run that included it.
+- The six advisory decisions recorded in `prover/validity/vendor/PATCHES.md` are still consistent with the code.
+- The claim covers *every* published advisory, and that can't be checked without the advisory lists and the pristine upstream bases. None of these are in the container and there is no network.
+- I added an entry to `missing.md` listing those artifacts. Re-dispatching A will not help until they are placed under `targets/upstream/` or `targets/specie/deps/`. Otherwise it should be moved to `dropped.md`.
+- I would have asked you which of those two you prefer.
+
+**Issues created under `issues/plausible/`:** none. There were no unanchored findings.
+
+**Out-of-batch findings (noted, not filed):**
+- The prover daemon's verify handler ignores the request's `rules_version` (`server.rs:137, 282`). This is harmless while the circuit pins `rulesVersion = 1`.
+- The C ABI's "VK failed to decode" code has the same value as `VK_UNAVAILABLE`. Both still reject.
+- The checked-in `fold_vk.json` is still at the old 21/54/22 profile. That is the pending rebake you already know about, recorded once.
+
+**Proposed list additions:** recorded only in the run log, not applied, as instructed.
+- Two sub-properties: each baked key records the ring depth it was built at, and the genesis-table selection applies on every step.
+- Two failure modes.
+- Code locations: `chainparams`, `node_context.cpp` (`ClassifyAggCoverage` / `AggproofAccept`), and `ci/check_vk_fresh.sh` with `ci/rebake.sh`.
+
+The run log is `runs/sub-properties/depth4-advisory-netid-ringdepth-bridgesel-A-B-C-D.md`. When the remaining items are done, the next step is `/audit-validate aggregate-soundness`.
+exit 0

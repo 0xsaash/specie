@@ -1,0 +1,136 @@
+# Sub-property Audit Run: fork-integrity children + cyclic VD binding + base-case selection
+
+**Batch**: `security-properties.md` l.49, l.50 (children of `#proof-system-soundness/vendored-proof-system-fork-integrity`), l.53, l.54 (children of `#aggregate-statement-binding/cyclic-ivc-fold-soundness`). Four depth-4 leaves. I argued each one directly from code. None rests on its parent's verdict.
+
+```
+Items audited:
+- A (Documented-divergence completeness): the argument does not close; the claim fails on in-tree evidence. The recursion core carries NHO-generalised verifier-data slicing at three sites (both `from_slice` copies and `cyclic_base_proof`). VENDOR-README calls these "NHO=8 cyclic-recursion fixes", while PATCHES.md records them as "type instances only", and the code contains no KoalaBear instance. Already filed (plonky2-recursion-core-edits-recorded-as-type-instances); not re-filed. The current logic of all three sites is consistent with the registration order. Divergence beyond the records cannot be settled without the pristine bases.
+- C (Cyclic verifier-data binding): argument closes for every production consumer (C-ABI aggregate verify, history receipt, both daemon OP_VERIFY loops behind the node's VK-digest check, prover self-check). In-circuit, the digest and full cap are equated unconditionally. Gap filed at Info: the public `FoldProver::verify` API omits the native VD check (fold-prover-verify-api-omits-cyclic-vd-check).
+- D (Base-case / recursive-branch selection): argument closes. `condition` is `assert_bool`-constrained. `height = cond*h_prev + 1` is connected to the PI and canonically range-checked below 2^24, so cond = 0 forces height 1 and cond = 1 forces height = verified predecessor height + 1 >= 2. Every inner PI read at cond = 0 is gated or separately pinned, except R_genesis (already filed).
+Items deferred:
+- B (Upstream advisory coverage): partly argued and not closable here. All six recorded dispositions (GHSA-m23j, -3g92, -hj49, -vrmm, -f69f, -vj64) hold against the code. Six further fix classes from my own knowledge are present or not applicable. Completeness over the set of *published* advisories cannot be established without an advisory export (no network; operator's ADVISORIES.md absent). Re-dispatch once targets/ holds a GHSA export for Plonky3/Plonky3, 0xPolygonZero/plonky2 and the two Telos forks.
+Items skipped:
+- none
+```
+
+**Items audited** (readback):
+- A (Documented-divergence completeness): gap is the existing issue `plonky2-recursion-core-edits-recorded-as-type-instances`. Negative verdict, not re-filed.
+- C (Cyclic verifier-data binding): argument closes for production consumers. New Info issue `fold-prover-verify-api-omits-cyclic-vd-check`.
+- D (Base-case / recursive-branch selection): argument closes.
+
+**Items deferred**:
+- B (Upstream advisory coverage): reason above. The partial argument is recorded below so the re-dispatch starts from it.
+
+**Items skipped with reason**: none.
+
+**Sub-leaves identified**:
+- Inside C: `Native VD pin on every consumer`. Holds for production paths (Step C1). The public `FoldProver::verify` omits it (filed, Info).
+- Inside C: `In-circuit digest/cap equation`. Holds (Step C2).
+- Inside C: `Cyclic common-data agreement`. The in-circuit predecessor verifier's hard-coded common data equals the pinned VK's common data. Holds by the fixed-point loop in `vk.rs` (Step C3). The circuit digest does not commit to gates or FRI parameters, so this agreement is load-bearing.
+- Inside C: `VD-tail position`. No public input is registered after `add_verifier_data_public_inputs`, and the registration order (digest, then cap[0..16]) matches both `from_slice` copies and `cyclic_base_proof`. Holds (Step C4).
+- Inside D: `Selector booleanity`. Holds.
+- Inside D: `Height recurrence and range`. Holds.
+- Inside D: `Dummy-branch PI containment`. Holds except R_genesis (already filed).
+- Inside B: `Recorded-disposition fidelity`. Holds.
+- Inside B: `Published-advisory enumeration`. Not settleable.
+
+**Context loaded**: docs (AUDIT-PROCESS, AUDIT-GUIDE, AVOIDING-FALSE-POSITIVES first half, SECURITY-ISSUE-TEMPLATE); `security-properties.md` (full); TARGET.md; research.md; missing.md. Prior runs, read as research input: `depth2-vendored-fork-integrity-A.md`, and the cyclic sections of `depth1-A-B-C-D.md`, `depth1-continuity-pow-genesis-fork-A-B-C-D.md` and `roots-A-B-C-D-composition.md`. Issues: `plonky2-recursion-core-edits-recorded-as-type-instances`, `native-cyclic-vd-pin-check-has-no-negative-evidence`. Spec statements (grep plus read): `#chainagg-public-input-layout` (PIs 451..587 = digest + cap), `#chainagg-pi-count-and-vk-pin`, `#chainagg-base-case-pins`, `#fpi-consumers-pin-fold-vk`, `#sa-app-hypotheses-cyclic-vd`, `#phs-gate-and-ramp`. Failure modes: l.126-128 (conditional verification), l.149 (recursion-core records), l.164 (VD-tail position), l.171-181 (cyclic IVC group), l.305-319 (VK selection, common data from key bytes, key-mux). Code read:
+- plonky2 fork: `recursion/cyclic_recursion.rs` (all non-test), `recursion/conditional_recursive_verifier.rs` (select logic), `recursion/dummy_circuit.rs` 1-200, `recursion/recursive_verifier.rs` 25-190, `plonk/circuit_builder.rs` 432-480 and 1335-1400, `plonk/verifier.rs` 15-45, `plonk/validate_shape.rs` 1-30, `plonk/circuit_data.rs` verify, `hash/merkle_proofs.rs` connect_*, `hash/hash_types.rs` from_partial, `gadgets/range_check.rs` assert_bool, `gadgets/random_access.rs`.
+- specie-fold: `canonicity.rs` 676-720 and 955-1206; `vk.rs` 285-352; `abi.rs` 55-300; `server.rs` 100-330; `prove.rs` 470-500; `fold_core.rs` 515-612 and 640-680; `encoding.rs` decode; `gadgets.rs` 387-450; `Cargo.toml` features.
+- node: `consensus/fold/{aggregate_verifier_fold.cpp, fold_vk.hpp, history_receipt_verifier_fold.cpp, history_receipt_verifier.hpp 85-140, prover_client.cpp 730-880}`, `node/node_context.cpp` 5238-5290, grep of `rpc/light_serve.cpp`.
+- Records: fold `vendor/{FORK_COMMIT, VENDOR-README.md, PATCHES.md}`, validity `vendor/PATCHES.md` advisory table; p3 `fri/src/verifier.rs` 25-70; `p3-uni-stark/src/verifier.rs` observe sites.
+
+## Argument summary
+
+### C: Cyclic verifier-data binding
+
+**Claim (strongest reading).** Adversary: any prover choosing every witness of the fold, including `condition`, the inner proof, the dummy proof and the dummy VD, and the VD public inputs. Two things must hold. (i) Every path that accepts fold-proof bytes from an untrusted party requires the 8+128 VD public inputs (PI[451..587]) to equal the digest and cap of the pinned fold VK. (ii) The fold circuit equates the predecessor's digest and cap PIs with its own VD PIs, and verifies the predecessor (at cond = 1) under those VD PIs and under common data equal to the pinned VK's common data. Together: an accepted fold at height H whose cond = 1 verified a predecessor that is an accepting proof of the pinned circuit, with the pinned VD tail.
+
+**C1. Native pin on every consumer.**
+- `verify_aggregate_impl` (`abi.rs:104-135`) decodes the VK from the caller's bytes. It decodes the proof canonically (`encoding.rs:42-72`: re-encode must equal the input; panics are caught). It then requires `check_cyclic_proof_verifier_data(&proof, &vk.verifier_only, &vk.common)` AND `vk.verify(proof)`. `check_cyclic_proof_verifier_data` (`cyclic_recursion.rs:211-232`) reads the last `NHO + NHO*cap_len` = 8 + 8·16 PIs and compares the full cap and digest. `vk.verify` → `validate_proof_with_pis_shape` enforces `public_inputs.len() == common.num_public_inputs` (`validate_shape.rs:22-25`), so the "last 136" are the registered VD slots and no prefix padding is possible. The pin is only as good as the VK bytes the caller passes, so I traced each caller:
+  - Node consensus verify: `FoldVerifier::Verify` (`aggregate_verifier_fold.cpp`) passes `FoldVkFor(rules_version, ring_depth)`, the embedded `FOLD_VK` / `FOLD_VK_REGTEST`, and returns `VK_UNAVAILABLE` (fail closed) when none is pinned.
+  - History receipts: `VerifyHistoryReceiptForTip` (`node_context.cpp:5262`) passes `FoldVkFor(...)` to `CheckHistoryReceipt` → `specie_verify_history_receipt` → `verify_aggregate_impl` (`abi.rs:269`).
+  - Prover-daemon delegated verify: `ProverClient::Verify` sends the request to the daemon. The daemon's `serve_verify` and main-loop `OP_VERIFY` (`server.rs:153`, `:298`) call `specie_verify_aggregate` with the daemon's own VK bytes, the same bytes that `OP_VK` returns. The node accepts the verify socket only if `CheckVerifyVk` finds sha256(daemon VK) == sha256(pinned `FoldVkFor`) (`prover_client.cpp:805-818`). This runs on connect and on every reconnect (`:404`, `:618`). Verdicts outside 0..5 map to `VERIFIER_UNAVAILABLE`. The daemon is a local, operator-run process; given that trust, the VD comparison runs against bytes whose digest equals the pin.
+  - Prover self-check: `fold_core.rs:661-662`.
+  - Light-serve (`rpc/light_serve.cpp`) forwards to `getaggregatebytes`. It verifies nothing itself, so it is not a consumer for this leaf; whether what it serves was verified is the separate leaf l.143.
+  - No other circuit verifies fold proofs in-circuit. Every `verify_proof::<C>` in `specie-fold/src` (canonicity.rs, wrap.rs, pipeline.rs) has a wrapper, work, ring, bridge or stage proof as its inner proof, under constant or common-data-seeded VD.
+  - **Gap (filed, Info):** `FoldProver::verify` (`prove.rs:487-491`), the public "Verifies a fold proof under this circuit" method, calls only `cyc.verify`. No production path calls it, but six test files use it as their acceptance oracle.
+- **C2. In-circuit equation.** `conditionally_verify_cyclic_proof` (`cyclic_recursion.rs:142-175`) reads `inner_cyclic_pis` from the inner proof's PI tail and calls `connect_hashes` / `connect_merkle_caps`. These are copy constraints over all 8 elements and all 16 cap hashes (`merkle_proofs.rs:158-176`), and they are unconditional. The circuit then verifies `select_proof_with_pis(cond, inner, dummy)` under `VerifierCircuitTarget{select_cap(cond, own.cap, dummy.cap), select_hash(cond, own.digest, dummy.digest)}`. At cond = 1 the selected PIs, proof and VD are exactly the inner proof's and this circuit's own VD PIs. The in-circuit verifier absorbs the selected digest into the transcript (`recursive_verifier.rs:36-41`) and uses the selected cap as the first FRI oracle (`:120-125`). With C1, the own VD PIs equal the pin. So the predecessor is verified under the pinned digest and cap, and through the connect its own VD tail also equals the pin. That is exactly what a native consumer would require of it.
+- **C3. Common-data agreement.** The circuit digest is `H(cap ‖ domain_separator_digest ‖ degree_bits)` (`circuit_builder.rs:1346-1354`; upstream TODO: it does not commit to gate constraints). So the in-circuit predecessor verifier's hard-coded `common`, which fixes gates, FRI parameters, challenge counts and PI count, must equal the pinned VK's common data. Otherwise the predecessor would be verified under a different relation with the same cap. `build_cyclic_ivc_canonicity_classed` uses `common = input_common` (with `num_public_inputs` overwritten at `canonicity.rs:1026`). The plonky2 build only warns on a goal mismatch (`circuit_builder.rs:1371-1377`), and the caller discards the success flag (`canonicity.rs:1188`, `_s`). But `derive_fold_fixed_point_classed` (`vk.rs:326-344`) loops until `data.common == common` (derived `PartialEq` over all fields) and panics after 12 iterations. `gen_fold_vk.rs:86` serialises the fixed point's `verifier_data()`, and the node pins sha256 over the full bytes, common data included. So the pinned common equals the in-circuit goal common. Native decoding of common from VK bytes (failure mode l.317) is safe because those bytes are the pinned constant, not prover-supplied. Holds.
+- **C4. Tail position.** In the classed builder, `add_verifier_data_public_inputs` (`canonicity.rs:1025`) comes after the last PI registration (network at 1013, history anchor and peaks at ~1017-1022). Nothing is registered after it. A violation would also break the fixed point via `num_public_inputs`. Registration order (`circuit_builder.rs:465-480`) is the digest (NHO), then cap[i] for i in 0..num_cap_elements. `VerifierOnlyCircuitData::from_slice`, `VerifierCircuitTarget::from_slice` (`cyclic_recursion.rs:27-110`) and `cyclic_base_proof` (`dummy_circuit.rs:47-56`) all index digest = `[len-NHO-NHO·cap, len-NHO·cap)` and cap i = `len-NHO·(cap-i)`. Consistent at NHO = 8 and cap 16 (PIs 451..459 and 459..587, matching `#chainagg-public-input-layout`).
+- **Failure-mode cross-check.** l.164 (tail position): holds. l.173 (not equated / not checked natively): holds for production; the `FoldProver::verify` variant is filed. l.177 (fixed point not checked): compensated by `vk.rs`. l.305/l.317: the VK is the pinned constant on every production path. l.128 (unselected branch consumed): see D3.
+- **Known (operator), recorded once:** the embedded fold VKs predate the 23/59/62 recursion-profile raise. This does not affect C's logic, because the pinned artifact is internally a fixed point.
+- **Confirm/refute:** (a) fault injection: drop `check_cyclic_proof_verifier_data` from `abi.rs` and present a base-step proof with a foreign VD tail; it should flip from rc 4 to accepted. This is already proposed in `native-cyclic-vd-pin-check-has-no-negative-evidence`. (b) Replace `connect_hashes` with nothing in `conditionally_verify_cyclic_proof`, re-bake, and prove a cond = 1 step over a foreign-VD predecessor; native verify should still reject at the outer proof, which shows the in-circuit connect is what carries the pin to depth > 1. (c) The filed issue's `prover.verify` vs `specie_verify_aggregate` test.
+
+### D: Base-case / recursive-branch selection
+
+**Claim.** Against a prover choosing every witness: (i) `condition` ∈ {0,1}; (ii) cond = 0 implies the fold's height PI = 1; (iii) cond = 1 implies height = h_prev + 1, where h_prev is the height PI of an accepting proof of the same pinned circuit (C), so height ≥ 2 and the predecessor is not fabricated; (iv) at cond = 0 no free inner-proof PI reaches a carried value; (v) no step skips a block.
+
+- **D1. Booleanity.** `condition = add_virtual_bool_target_safe()` (`canonicity.rs:1028`) → `assert_bool`, i.e. `b·b − b = 0` (`range_check.rs:91-95`). The same target is used by `select`, the `mul_add` gates and `conditionally_verify_cyclic_proof`. Holds.
+- **D2. Height.** `new_height = mul_add(cond, inner_height, 1)` connected to the `height` PI (`canonicity.rs:1084-1085`, PI 72). Range: `c_hist_height_bits(new_height)` (`gadgets.rs:420-423`) runs `split_le(·,31)`, then `c_assert_lt_p_band` (excludes the aliased band hi7 = 1111111 with low24 ≠ 0), then asserts bits 24..30 zero. So height is a canonical integer < 2^24. The `history` feature is a default feature and `cmake/Rust.cmake` does not disable defaults. `c_canonical_msg_word(new_height)` (`:387-393`) re-derives canonical bits that `c_bind_height_limbs` ties to the block AIR's height limbs. cond = 0 ⇒ height = 1 exactly. cond = 1 ⇒ by C, inner_height is the height PI of an accepted proof of the same circuit, so by its own constraints inner_height ∈ [1, 2^24). Then height = inner_height + 1 ∈ [2, 2^24], with no field wrap because 2^24 < p, and this step's own range check forces < 2^24. Induction on accepted proofs: height 1 ⇔ base branch. The base branch is unreachable above height 1, and the recursive branch cannot produce height 1. Natively, `verify_aggregate_impl` compares PI 72 with the node's `A->nHeight` (`abi.rs:159-161`). Holds.
+- **D3. Dummy-branch containment.** At cond = 0, the inner proof is not verified, and the dummy is verified under a free VD (`dummy_circuit.rs:147-156`: `add_virtual_verifier_data`, filled by a generator but prover-overridable). So every inner PI is free. Reads of inner PIs in the classed builder: `inner_latest` (×cond, 1043); `inner_q_latest` (×cond, 1050); `inner_id_latest` (×cond, 1057); `inner_cum` (`mul(cond,·)`, 1074); `inner_height` (×cond, 1084); `inner_peaks` (`c_select12(cond, …, F_1(id_initial))`, ~1096); `inner_bf/pl/load` (`select(cond, …, genesis/0)`, 1170-1173); `inner_reg/null_latest` (`c_bridge_fold_weld` with `cond`). The unconditional `connect`s of initial values (initial_root, q_initial, id_initial, network, reg/null_initial) make the fold's own initial PIs equal free inner PIs at cond = 0. Each is pinned separately: q_initial = `q_genesis_at` constant (981-986); id_initial through `c_pin_network_from_genesis` against the pinned table; network through the same and the block's PI_NETWORK; reg/null initial against the seeded constants in `c_bridge_fold_weld`. The exception is initial_root (R_genesis), which is checked only natively (`abi.rs:142`). That is already filed as `genesis-state-root-not-pinned-in-fold-circuit`; it bears on genesis pins, not on branch selection. The VD-tail connect at cond = 0 constrains only witness equality (C2). Holds.
+- **D4. No skip or fabricated predecessor.** cond = 1 ⇒ predecessor accepted under the pinned circuit (C). Height +1 exactly (D2). `id_in = inner_id_latest` is equated to the header's hashPrev limbs (1054-1058), and `id_latest` is the in-circuit identifier of this header, so the predecessor is this block's parent. Holds.
+- **Prover-side sanity (not load-bearing):** `prove_step` (`fold_core.rs:540-605`) sets cond = 0 only with `prev = None` and a `cyclic_base_proof` carrying genesis PIs, and cond = 1 with the previous aggregate. `BaseFoldMismatch` rejects mixed inputs.
+- **Non-production builders:** `build_cyclic_ivc_transition_n12`, `_bridge_n12`, `transition2_n12` and `canonicity_direct` (`canonicity.rs:133-611`) have weaker height constraints (e.g. no 2^24 bound in the transition builders). No pinned VK is derived from them (`FoldVkFor` returns only the classed fold VK; `gen_fold_vk.rs` uses `derive_fold_fixed_point_classed`), so they are not reachable by a verifier. Noted as hygiene only.
+- **Confirm/refute:** (a) a negative test proving cond = 0 with height witness 2 (should be unprovable: the `connect(height, new_height)` fails). (b) A mutation replacing `add_virtual_bool_target_safe` with `add_virtual_bool_target_unsafe`, then proving cond = 2 with inner_height h to get height 2h+1. This should become provable, which shows the assert is load-bearing. (c) A mutation dropping `builder.mul(condition.target, inner_cum[g])` (existing proposal from the earlier run).
+- **Ambiguity:** "cannot claim a fabricated predecessor" rests on recursive knowledge extraction through up to 2^24 levels. That is the standard IVC heuristic assumption, which the soundness paper (`#sa-app-hypotheses-cyclic-vd`) states only for a two-block bound. I flag it, but it is a design assumption, not a code gap.
+
+### A: Documented-divergence completeness
+
+**Claim.** Every soundness-relevant edit in `prover/validity/vendor/{plonky3,p3-uni-stark}` and `prover/fold/vendor/plonky2_goldibear` relative to Telos Plonky3 @ cf7bd91 / GoldiBear @ 3244adf7 is recorded, and every record that calls an edit a type instance matches the code.
+
+- **A1. Recursion-core records vs code.** This fails, on in-tree evidence. `PATCHES.md` (category A) says `cyclic_recursion.rs` and `dummy_circuit.rs` carry "KoalaBear type-parameter instances … not changes to the recursion algorithm", and its Soundness note repeats this. `VENDOR-README.md` says the import includes "the NHO=8 cyclic-recursion fixes in `recursion/`". The three files contain no KoalaBear identifiers. The NHO-dependent sites are logic: `VerifierOnlyCircuitData::from_slice` (`cyclic_recursion.rs:27-59`), `VerifierCircuitTarget::from_slice` (`:80-110`) and `cyclic_base_proof`'s `start_vk_pis` and cap offsets (`dummy_circuit.rs:47-56`). Upstream plonky2 hard-codes 4 at these sites, as I recall; I could not diff against GoldiBear, which may already have generalised them. The existing issue cites the two `from_slice` copies. `cyclic_base_proof` is a third site of the same record gap, a prover-side witness layout with no soundness effect of its own. Not re-filed. The current logic at all three is consistent (C4).
+- **A2. Other recursion-core behaviour I checked against upstream from memory** (this cannot clear anything without a diff): `conditionally_verify_cyclic_proof` (unconditional connects, goal-common assert, `add_gate_to_gate_set` loop), `conditionally_verify_proof` select logic, `dummy_circuit` noop count and `assert_eq!(circuit.common, common_data)`, `try_build_with_options` goal-mismatch warn, `add_virtual_proof`'s `num_quotient_polys() > 0` conditional (I believe upstream has this too), and `random_access` returning `v[0]` for a singleton vector (upstream behaviour). I saw no unrecorded behavioural departure.
+- **A3. Beyond the records.** Not settleable. There are no pristine bases, and the Telos-vs-Polygon divergence is explicitly undocumented (`validity/vendor/PATCHES.md` Baseline). There is also no content pin (filed earlier, `vendored-proof-system-forks-have-no-content-pin`).
+- **Verdict:** audited, negative. The gap is the existing issue.
+
+### B: Upstream advisory coverage (deferred; partial argument)
+
+Live research was not possible (no WebFetch/WebSearch). `targets/upstream/` and the operator's `ADVISORIES.md` are absent (checked; no file matching *advisor* in the container). I checked these advisories:
+- The six recorded in `prover/validity/vendor/PATCHES.md` "Advisory dispositions":
+  - GHSA-m23j-cj9m-ppg9 (FRI per-query counts): patched; `fri/src/verifier.rs:35-40` checks query-proof count and per-query commit-opening count before any `zip`.
+  - GHSA-3g92-f9ch-qjcm (padding-free sponge on variable-length rows): unreachable; width checks are in the PCS and MMCS (prior run; not re-read in full).
+  - GHSA-hj49-h7fq-px5h (plonky2 lookup zero padding): unreachable. No `add_lookup*` or lookup-table registration in `specie-fold/src`; only the serializer names `LookupTableGate`. The earlier run decoded the pinned VK as `luts = 0`.
+  - GHSA-vrmm-4mm5-38vm (PCS claimed evaluations absorbed before alpha): patched (#7; prior run verified prover, verifier and wrap replay).
+  - GHSA-f69f-5fx9-w9r9 (mixed-height reduced openings): patched (#11; native and `native.rs`).
+  - GHSA-vj64-rjf3-w3v7 (`MultiField32Challenger`): N/A; no `MultiField32Challenger` or `SerializingChallenger` in `validity/src` or `specie-fold/src`.
+- Fix classes from my own knowledge, without confirmed GHSA identifiers, checked locally:
+  - uni-stark transcript absorbs `degree_bits`, trace, preprocessed, public values and quotient commitments before their challenges (`p3-uni-stark/src/verifier.rs:147-158`): present.
+  - FRI final polynomial observed before the PoW and query sampling (`fri/src/verifier.rs:50`): present.
+  - `sample_bits` bias or overflow for large bit counts: unreachable (≤ 24 bits).
+  - plonky2 vacuous canonical-bit check for small fields: fixed locally (#7).
+  - plonky2 `random_access` singleton index unconstrained: upstream behaviour; the fold's key mux uses `select`, not `random_access`.
+  - circle-PCS and hiding-PCS advisories: unreachable (not instantiated).
+- Not closable: whether there are other published GHSAs, especially plonky2 ones after 3244adf7's Polygon base (CHANGELOG ends at 0.2.2, 2024-03-21) and Plonky3 ones after cf7bd91. The disposition table has no "reviewed as of" date, so even its completeness at the time it was written cannot be judged. This is the reason for deferral. I did not file it as a new issue, because it is the same evidence gap recorded in `missing.md` four times.
+
+## Issues filed
+- `/workspace/audits/aggregate-soundness/issues/plausible/fold-prover-verify-api-omits-cyclic-vd-check.md` (Info; `#cyclic-ivc-fold-soundness/cyclic-verifier-data-binding`). A distinct variant of, and references, `native-cyclic-vd-pin-check-has-no-negative-evidence.md`.
+
+Relied on, not re-filed: `plonky2-recursion-core-edits-recorded-as-type-instances.md` (A), `genesis-state-root-not-pinned-in-fold-circuit.md` (D3), `vendored-proof-system-forks-have-no-content-pin.md` (A3), `native-cyclic-vd-pin-check-has-no-negative-evidence.md` (C1 assurance).
+
+## Unanchored findings
+None.
+
+## Out-of-batch findings
+- Known (operator), recorded once: the pinned fold VKs and `verifier-profile.json` predate the 23/59/62 recursion-profile raise.
+- Daemon-delegated verification trusts the daemon process to run `specie_verify_aggregate` honestly; the node checks only the digest of the VK the daemon reports. This is fine for a local operator-run daemon, but it belongs to leaf l.141 (prover-daemon client verification) if the daemon can be remote or shared.
+- `ProverClient::Verify` dumps verify inputs to a directory when `SPECIE_FOLD_DUMP3` is set (diagnostic, env-gated). No acceptance impact.
+
+## Out-of-scope observations (not filed)
+- Non-production cyclic builders (`build_cyclic_ivc_transition_*`, `canonicity_direct`) remain `pub` in the shipped library with weaker height constraints. Hygiene only while no VK is derived from them.
+
+## Items to add to enumeration lists
+- **To `security-properties.md`** (under cyclic-verifier-data-binding): `Cyclic common-data agreement: the common data hard-coded into the fold's in-circuit predecessor verifier equals the pinned VK's common data (fixed point checked at VK generation), since the circuit digest does not commit to gates or FRI parameters.`
+- **To `failure-modes.md`**: `Public convenience verify method on the prover type (or in tests) that calls only the outer verify and omits check_cyclic_proof_verifier_data, which then gets used as an aggregate verifier or as the tests' acceptance oracle.`
+- **To `failure-modes.md`**: `Remote/delegated verifier whose verdict is trusted after only a VK-digest handshake, so a compromised or different-version daemon can return accept.` (bears on l.141)
+- **To `code-locations.md`**: `prover/fold/specie-fold/src/prove.rs FoldProver::verify (487-491)`; `prover/fold/vendor/plonky2_goldibear/plonky2/src/recursion/dummy_circuit.rs cyclic_base_proof (47-56)` (third NHO-offset site); `node/src/consensus/fold/prover_client.cpp CheckVerifyVk (805-818), Verify (737-803)`; `prover/fold/specie-fold/src/bin/gen_fold_vk.rs` (VK from the classed fixed point).
+- **To `spec-statements.md`**: none new.
+
+## Missing from targets
+- A GHSA export, with publication dates, for Plonky3/Plonky3, 0xPolygonZero/plonky2, telosnetwork/plonky2_goldibear and the Telos Plonky3 fork, plus the operator's `ADVISORIES.md`. Needed to close B. Already in `missing.md`; still absent (checked: no `targets/upstream/`, no advisory file anywhere).
+- Pristine GoldiBear @ 3244adf7 `plonky2/src/recursion/`, needed to settle whether the NHO generalisation at the three sites is a local edit (A). Already in `missing.md`.
+
+## Ambiguities / uncertainties
+- B is reported as deferred, not audited. The six recorded dispositions hold, but the claim quantifies over all published advisories, and I could not enumerate them.
+- My upstream comparisons (A2, the "upstream hard-codes 4" recollection) come from memory, not a diff.
+- D's "no fabricated predecessor" uses the standard recursive-extraction assumption for IVC depth up to 2^24.

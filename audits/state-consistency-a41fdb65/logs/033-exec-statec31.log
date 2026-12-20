@@ -1,0 +1,38 @@
+I ran one batch of four sub-property items, as instructed, and stopped. The auditor reported all four as audited, with matching readback labels, so I ticked them in `security-properties.md`. 32 items remain unticked. Nothing was compiled or run; every conclusion comes from reading the code.
+
+| Label | Item | Result |
+|---|---|---|
+| A | Served data re-bound and faults surfaced | **Gap found, filed at Info** |
+| B | Path independence | Holds for coin state and bridge state; other cases already have issues |
+| C | Build-profile parity for linked Rust code | Holds |
+| D | Height and lag arithmetic | Holds |
+
+**A.** Two problems:
+- **No re-check at serve time:** P2P `getdata`, `getblock`, `getblockstats` and `getrawtransaction` never check a body against the block header's payload root before serving it. The storage checksum only shows the record is intact, not that it belongs to that block. Today the write order prevents a substituted body, so this is fragile rather than exploitable.
+- **Read errors look like absence:** if reading a body fails, `getrawtransaction` answers "No such transaction". Its help text says that answer means the transaction was reorged away.
+
+**B.** On the production engines, coin state and bridge state come out the same whether reached by forward connect, reorg, restart or rebuild. The remaining ways state can differ by path (aggregate cursor, SPV tip, `bridge.dat` binding, transaction index, trailing replicas) are already covered by earlier issues.
+
+**C.** The release and test builds use different Rust profiles. The fold library's manifest has no release-profile section, so overflow checks and debug assertions are off in release and on in tests. Even so, no value the node takes from the library depends on that difference.
+
+**D.** Every site checked uses signed values, clamps, or checks before subtracting: aggregate lag gate, follower lag, ring window, finality floor, anchor depth gate, history count, SPV checkpoint offsets, ASERT, and the Rust frontier/receipt code.
+
+**Deferred / skipped:** none.
+
+**Issue created:** `issues/plausible/served-block-bodies-not-rebound-to-payload-root-and-read-faults-reported-as-absent.md` (Info)
+
+**Out-of-batch findings (not filed):**
+- **Build environment can change Rust panic handling:** `cmake/Rust.cmake` clears `RUSTFLAGS` but not `CARGO_PROFILE_RELEASE_*`. A build host with `CARGO_PROFILE_RELEASE_PANIC=abort` set would ship a node that aborts on a malformed peer aggregate instead of catching the panic. That is a liveness problem (node-liveness audit), not state divergence.
+- **Ancestor bodies read without the payload-root check:** `ComputeRingTransition` does this. It is already covered by `receipt-time-root-check-condemns-on-unauthenticated-ancestor-bodies`; the auditor suggests a variant sweep over body reads that skip the check.
+
+**Proposed list additions:** per your instructions, these are recorded only in the run log (`runs/sub-properties/served-rebind-path-independence-rust-profile-height-arith.md`) and not applied. There are two sub-properties, three failure modes and five code locations; examples are the read-error-versus-absence leaf, pinning the Rust release profile, and `GetBlockBody`/`ReadRawBlock`.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+**Known fold-key/profile mismatch (23/59/62):** not encountered.
+
+**Next:**
+- To finish the list, run `/audit-execute state-consistency` again. The next shallowest unticked items are "Counters and epochs never alias", "Invalid-input sentinels never enter state", "Opt-in checks are not the only detection" and "Runtime checks rather than assertions".
+- After that, run `/audit-validate state-consistency`.
+- Consider `/audit-find-blindspots` for the proposed additions.
+exit 0

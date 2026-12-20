@@ -1,0 +1,28 @@
+I audited one batch for `native-circuit`, as the operator scoped it, and then stopped. The batch was the first four unticked depth-2 items in `security-properties.md`, lines 53–56, all children of "Block body interpretation agreement". I sent all four to one sub-property-auditor under labels A–D. Its run-log labels and descriptions matched the dispatch, so I ticked exactly lines 53–56 and nothing else. The auditor worked by reading code only; there is no toolchain in the container, so nothing was built or run.
+
+**Audited (all four argued through; none deferred or skipped)**
+- **A (Exact, canonical body parse):** holds for every body that can affect a verdict. The C++ parsers and the fold's Rust parser agree on section order, counts, amount bounds, canonical Words and trailing bytes, and accepted bodies re-serialize byte-exactly. Read literally, it fails on one point: only the C++ side caps the transaction count at 0xFFFF. That difference can't change a verdict because every valid transaction needs a signed input. Filed at Info.
+- **B (Relayed and producer framings map to the same block):** holds. The counts `payloadRoot` doesn't commit (transaction count, release count, batch count, length prefixes) are fully fixed by strict parsing plus the payload leaves. Witness bytes only affect whether release proofs verify, and they are hashed into each release leaf.
+- **C (Transaction wire decode agreement):** holds. C++ `ReadTxFrom` and Rust `parse_tx` accept the same bytes field for field, including the v2/v3 fields and the signature decoders.
+- **D (Coinbase wire-total agreement):** holds. The `emission` field must equal the coinbase sum on both sides and has no other effect. The sum must equal emission(h) plus the security and release fees, both natively and in the circuit. The circuit side relies on the pinned class key fixing segment 0 as the coinbase and on the emission era being bound to height. The auditor cited both but argued neither.
+
+**Issues filed in `issues/plausible/` (both Info)**
+- `formal-body-decoder-correspondence-targets-legacy-net-release-decoder.md`: the Lean, Kani and differential checks all target a legacy decoder, not `deserialize_producer_body_batch_v2`, which is the one the fold actually runs.
+- `producer-body-tx-count-bound-only-in-cpp-parser.md`: the 0xFFFF transaction-count cap exists only in C++.
+
+**Out-of-batch findings (not filed; they belong to sibling items)**
+- **Line 57 (body committed by the header is the body proved):** `BlockWireByHash` serializes the stored body without re-checking `payloadRoot`. Separately, transactions with no inputs and no outputs add nothing to the circuit, so the aggregate can't tell apart bodies that differ only by such transactions. The node rejects them, but any path that trusts the proof alone would accept the header. This is the strongest lead for the next run.
+- **Line 61 (transaction shape):** both parsers accept transactions with zero inputs or zero outputs, and only native validation rejects them. Whether the circuit rejects them or just can't see them is still open.
+- **Signing digest:** the fold signs over a thread-local signing domain rather than an explicit (network, height) pair.
+
+**Proposed list additions:** recorded in the run log only, as instructed; I did not apply them.
+- One `security-properties.md` child: the formal and differential mirrors must target the decoder the fold runs.
+- Three failure modes: proofs run against a legacy decoder, a count bound enforced by only one codec, and telling transaction leaves from release leaves by signature validity rather than length.
+- Several code locations: the formal wire files, `decodeBody`, the legacy decoder, the `submitblock` prefix stripping, and the block AIR coinbase constraints.
+
+Nothing new was reported missing from the targets.
+
+Next steps: about 89 depth-2 items remain unticked, and a later `/audit-execute` run will take the next four, starting at line 57. After that, run `/audit-validate native-circuit`.
+
+Run log: `audits/native-circuit/runs/sub-properties/body-parse-framing-txwire-coinbase-children.md`
+exit 0

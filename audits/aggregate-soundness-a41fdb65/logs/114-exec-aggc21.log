@@ -1,0 +1,45 @@
+I ran one batch of four depth-2 sub-properties through a single sub-property auditor. It audited three of them, deferred one, and filed no new issues. Everything was settled by reading the code; nothing was built or tested, since there is no toolchain in this container.
+
+**Ticked in `security-properties.md`** (the auditor's labels matched the dispatch):
+- **B – Version and rules binding (line 75):** holds.
+  - The fold circuit pins both 16-bit limbs of `formatVersion` and `rulesVersion` to 1 in every folded header (`canonicity.rs:901-909`). Because each header is linked to the next through `hashPrevBlock`, that pin covers the whole chain.
+  - The node rejects any other version before a header is indexed (`validation.cpp:21-40`).
+  - The node's key lookup returns no key for any ruleset other than 1 (`fold_vk.hpp:52-61`), so verification fails closed.
+  - Negative tests exist (`fold_step_weld_negatives.rs:104-107`).
+- **C – Root equality to header claims (line 76):** holds.
+  - The circuit ties the header's state, ring, execution and bridge roots to the values it computes (`canonicity.rs:910-917, 1134-1142`; `gadgets.rs:144-208`).
+  - The external verifier also compares `stateRoot` directly (`abi.rs:144-153`).
+  - Negative tests flip each of the four roots (`fold_step_weld_negatives.rs:99-113`).
+- **D – Documented non-binding of payloadRoot (line 77):** holds for block activation and for every RPC and light-serve path.
+  - The difficulty (ASERT), median-time-past and future-time rules run before a header is indexed, and every aggregate verification takes its header from that index.
+  - `payloadRoot` is checked unconditionally when a block is submitted, admitted and connected.
+  - The one gap is aggregate ingestion and serving, which ignores the block's native verdict. That gap is already filed as `aggregate-acceptance-ignores-native-block-verdict`, so it was not filed again.
+
+**Deferred:**
+- **A – Upstream advisory coverage (line 50):** deferred for the seventh time and left unticked.
+  - `targets/upstream/` doesn't exist and there is no network, so there's no way to show that the list of published advisories is complete.
+  - The auditor spot-checked two of the six recorded advisory dispositions (GHSA-vj64 and GHSA-hj49), and the code matches them.
+  - It should not be dispatched again until the missing inputs (advisory exports and pristine upstream bases) are placed under `targets/specie/deps/`. I would have asked whether those can be supplied.
+
+**Skipped:** none.
+
+**Issues created under `issues/plausible/`:** none.
+
+**Out-of-batch observations** (no issues filed):
+- The prover daemon's verify call ignores its `rules_version` argument (`server.rs:137, 285`). This is harmless because the circuit pins the version, so a mismatch can only cause a rejection.
+- The auditor suggests the existing issue `aggregate-acceptance-ignores-native-block-verdict` (filed under line 71) fits line 77 better; that's a re-anchoring call for the validator.
+
+**Proposed list additions:** these are recorded in the run log only, not applied, as the operator instructed.
+- One sub-property: every verifier path selects its key by the header's ruleset.
+- Two failure modes:
+  - a version pinned only by consistency with a carried value, or on only one limb;
+  - a native header rule enforced when a block is submitted but not when headers enter the index that aggregate verification reads.
+- Five code locations, including `CheckBlockHeaderFields`, `FoldVkFor` and `c_pin_header_limb`.
+- Two spec statements (spec.tex lines 2005-2009 and 1090-1098).
+
+**`missing.md`:** I added one entry, an advisory export for the Telos plonky2_goldibear fork itself. The other inputs the auditor named were already listed.
+
+Next, run `/audit-validate aggregate-soundness`. I stopped after this one batch as instructed; continuing means re-running `/audit-execute aggregate-soundness`.
+
+The run log is at `audits/aggregate-soundness/runs/sub-properties/depth2-advisory-version-roots-payloadroot-A-B-C-D.md`.
+exit 0

@@ -1,0 +1,36 @@
+I ran one batch: the first four unticked depth-2 items in `security-properties.md`, sent to one sub-property-auditor. It audited all four by label, and its descriptions matched what I sent, so I ticked those four lines (141, 142, 143, 145) and nothing else. Nothing was compiled or run; every conclusion comes from reading the code.
+
+**What the auditor found:**
+- **A (Scratch copies never write through):** what the item means holds, but its wording is wrong for the coin state.
+  - Bridge and history projections work on real copies, and mempool admission and template placement only read.
+  - The coin-state projection is not a copy. It applies the block to the live engine and then undoes it. The undo is exact, root-checked, and nothing else can see the state in between.
+  - A storage fault on that path is quietly fixed by reopening the store, without the fatal latch. That gap is already filed as `template-projection-absorbs-coin-state-faults-via-reopen-without-latch`.
+- **B (Trailing followers stay bound to the active chain):** forward replay and restart reconciliation hold. Two gaps:
+  - Reverts are never checked against the parent header's root. This is already filed as `trailing-replica-revert-not-checked-against-parent-header-root`.
+  - **New:** the fold producer's trailing replica ignores a failed store open and reuses an allocator that was never recovered, which then feeds witness building. Filed as Info; the impact is failed or stalled fold production, and no consensus-state divergence was found.
+- **C (Exclusive store ownership):** holds.
+  - The node takes a lock on the data directory before any store exists, and each store directory has exactly one owner.
+  - Every reopen or rebuild closes the old handle first.
+  - The aggregate store has no lock of its own and is safe only because every writer currently holds the chain lock (`cs_main`).
+- **D (Single-acquisition consistent reads):** holds apart from one known gap.
+  - `getmembershipproof` takes the proof and the block hash under separate locks, so the two can come from different branches. This is already filed as `membership-proof-and-blockhash-read-under-separate-locks-mix-branches`.
+  - `getfinalityinfo` also reads under separate locks. It was not filed, because the floor only rises and the answer cannot contradict itself.
+
+Nothing was deferred or skipped.
+
+**Issue created in `issues/plausible/`:** `producer-trailing-replica-ignores-failedopen-reuses-unrecovered-allocator.md` (Info).
+
+**Run log:** `runs/sub-properties/scratch-trailing-exclusive-store-single-acquisition.md`
+
+**Findings outside this batch (not filed):**
+- For "Background results bound to their tip": the producer's coverage calculation (`NodeProducerEnv::Cov()`) reads the height and tip under separate locks, so a reorg partway through could mix branches. Everything that uses the result re-checks by hash, so it looks harmless, but that item's own audit should confirm it.
+- When the engine rejects a block, its self-undo is never root-checked, on either the connect path or the projection path. The undo is exact by construction, but this is fragile.
+- For node-liveness, which is out of scope here: `PruneUnappliableBridgeTxs` evicts only 4 cached failures per tip change, so a transaction that later becomes valid can be left out of templates for a long time.
+
+**Proposed list additions**, recorded only in the run log and not applied, as instructed:
+- **Security properties:** reword A, or add "live-engine projections are exactly reverted and unobservable, and faults on that path latch"; under B, "trailing replicas honour their store's open verdict"; under D, "serving labels come from the serving instance".
+- **Failure modes:** two new patterns — a replica reused after a failed open because its root matches, and a file store with several writers and no lock of its own that is safe only while every writer holds the chain lock.
+- **Code locations:** five new entries — `BuildProducerEnv`, `BuildStateWitnesses` / `AssembleWitnessBundle`, `AppInitLockDataDirectory`, `AggregateStore::Write`, and the `getfinalityinfo` handler.
+
+The auditor reported nothing missing from the targets, so `missing.md` is unchanged. Next, run `/audit-execute state-consistency` again for the next batch (the next unticked item is "Background results bound to their tip"), then `/audit-validate state-consistency`.
+exit 0

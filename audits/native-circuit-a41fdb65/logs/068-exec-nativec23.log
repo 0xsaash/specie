@@ -1,0 +1,25 @@
+I audited one batch of four sub-properties and ticked all four in `security-properties.md`. One sub-property-auditor took them as labels A to D: the first four unticked items at the shallowest unticked depth. Its readback matched the dispatch for every label, and it deferred and skipped nothing. All conclusions come from reading the code, since nothing could be built or run in this container.
+
+**Audited:**
+- **A. Only verified aggregates count as coverage:** holds. Every path that grants coverage needs a successful verification of the exact stored bytes, using inputs the node derives from its own chain. That includes the coverage cursors, cached-verified ancestors, relay ingest, the local producer, startup restore and the reorg re-seat. Locally produced aggregates come in marked unverified, and the presence-only `CoverageHeight` never reaches the coverage gate.
+- **B. History leaf, node and bag agreement:** holds. The hashing layout, the 12-limb truncation, the domain tags and the 16-bit little-endian id split are the same in the native header (`history_w24.hpp`), the Rust `history_w24.rs` and the fold's in-circuit history functions. This rests on a separate list item (Poseidon2 constant agreement), which still needs its own audit.
+- **C. History append and occupancy agreement:** holds. The carry step, the occupancy derived from the count and the high-to-low bagging are the same on all three sides. Both sides stop appending at the same height, 2^24−2. The genesis leaf and the `F_1` anchor are checked natively on every verify. The missing native cap at `HIST_MAX_HEIGHT` was already filed (`node-has-no-native-cap-at-hist-max-height-aggregate-does.md`).
+- **D. Signing-domain pair agreement:** holds on testnet and regtest. The digest and the release screen both use the block's own network id and the fork id at that block's height. The circuit ties both to its network and height public inputs, and the node checks those. Mainnet fails closed, which was already filed (`mainnet-genesis-pinned-natively-but-absent-from-fold-network-table.md`).
+
+**New issue filed:** `issues/plausible/agg-verifier-swap-keeps-coverage-cursors-and-latches.md` (Info, item A). Changing the aggregate verifier clears the cache of verified ancestors but keeps the coverage cursors and latches. After a swap, an aggregate the new verifier would reject could keep covering up to `AGG_LAG` blocks. Today nothing triggers this, because the verifier is installed before `Startup()`. A `node_context_tests` case that swaps in a stub verifier that rejects would confirm it.
+
+**Out-of-batch observations (not filed):**
+- On recovery, `SeedCandidatesAfterRecovery` marks the whole on-disk active chain as covered without re-verifying any aggregate. The auditor treated this as restart consistency, outside this audit. A separate item may be warranted if "restored" in item A was meant to include restored coverage latches.
+- Held aggregates are served to peers and RPC by presence alone, so an unverified local fold can be served. Peers verify what they receive, so at most this affects liveness or peer scoring.
+- The C++ `fork_schedule_of` maps an unknown network id to the regtest schedule, where Rust rejects it. Both C++ callers reject unknown ids first, so this can't be reached today.
+- The known pending rebake of the verifying keys (23/59/62) did not affect any of these items.
+
+**Proposed list additions:** these are recorded only in the run log, as instructed, not applied.
+- One new sub-property: changing the verifier should invalidate coverage state.
+- Three failure modes: coverage state left stale after a verifier change, a check-then-use race between verification and adoption, and an undesignated network id mapped to a default.
+- Four code locations: `SeedCandidatesAfterRecovery`, the bridge wrap public-input layout, `TraceDomainGuard` and `entering_height`.
+
+Nothing new was missing from the targets, so `missing.md` is unchanged. The run log is `runs/sub-properties/coverage-verified-history-leaf-append-signing-domain-children.md`.
+
+Per the operator's scope I stopped after this one batch. 28 sub-properties at this depth are still unticked, starting with "Network binding in proofs". When the audit is complete, run `/audit-validate native-circuit`.
+exit 0

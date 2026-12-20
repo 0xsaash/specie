@@ -1,0 +1,43 @@
+I audited one batch of three items, ticked all three, and filed one Low-severity issue. Everything was settled by reading the code, because this container has no cargo, cmake or Lean.
+
+**Batch.** Only three items were still unticked at the shallowest level (indent 4), so the batch had three items, not four. They are the children of "Build-configuration agreement", lines 211–213 of `security-properties.md`. One sub-property-auditor took them as A, B and C. Each label it reported back matched what I sent, so I ticked exactly those three and nothing else.
+
+**What the auditor found:**
+- **A (Production builds exclude test seams): holds.**
+  - **C++:** none of the 17 `SPECIE_TEST_SEAMS` sites gates a check, and that flag is off unless testing is built (`BUILD_TESTING` defaults to OFF). The two test-only defines are set only on test targets. Every hook that could change a verdict (mock verifier, PoW skip and so on) refuses to work outside regtest.
+  - **Rust:** with their features off, the Rust test-seam switches fall back to the same defaults. Only dev-dependencies turn those features on, and the shipped build doesn't use dev-dependencies.
+- **B (Release-profile semantics agreement): holds.**
+  - **Verdict paths:** no Rust path that produces a node verdict relies on a debug assertion or on overflow checks to reject an input.
+  - **`debug_assert` sites:** the auditor classified all 79 sites in fold and validity. Each is on the prover side, only used to generate test vectors, or already covered by an existing issue.
+  - **Test profile:** the gate tests run with `--release`, so they test the shipped settings.
+- **C (Build-configuration independence of consensus checks): gap found and filed.**
+  - **Already handled:** a build with NDEBUG set and a fold library built without default features are both blocked.
+  - **The gap is the panic strategy.** Node verdicts depend on Rust panics being caught and turned into rejects. Nothing pins that behaviour in the shipped fold library and prover daemon. The cmake wrapper clears `RUSTFLAGS` but not `CARGO_PROFILE_RELEASE_PANIC` or a cargo config file. If either sets abort, a crafted aggregate or release verifying key crashes that node where a correctly built node rejects it.
+  - **Why tests miss it:** the `panic_unwind_pinned` test can never fail, because `cargo test` always builds with unwind whatever the profile says.
+
+**Issue filed:** `issues/plausible/fold-panic-strategy-unpinned-on-shipped-cdylib-runtime-pin-test-is-vacuous.md` (Low, since it needs the operator's build environment to set abort). To confirm it, with cargo available:
+- run `CARGO_PROFILE_RELEASE_PANIC=abort cargo test --release --test panic_unwind_pinned` and check that it passes anyway;
+- feed an abort-built fold library an aggregate that makes the proof reader panic, and check that the node crashes instead of returning a reject.
+
+**Deferred or skipped:** none. No findings fell outside the existing lists.
+
+**Out-of-batch observations (not filed):**
+- Several public `*ForTest` setters, such as `SetRequireReleaseVerifyForTest`, sit unguarded on production classes. Nothing in production calls them today.
+- The `debug_assert!` at `abi.rs:107` is outside the panic catch. It would only fire in a debug build on an all-zero genesis, which the node never passes.
+- The `exec_root.rs` op-word helpers silently truncate in release builds. Only the test-vector generator calls them.
+- `testkit.rs` and `work_inline_lab.rs` are documented as test-only but are used to build production circuits. This is the same kind of drift as the existing `state-machine-rs-declares-test-only…` issue.
+- The project ships source, not binaries, so the shipped configuration is whatever each operator's environment builds.
+
+**Proposed list additions (in the run log only, not applied, as the operator asked):**
+- **`security-properties.md`:** a new leaf under line 213: the build settings of the linked library and daemon are pinned against environment overrides and checked at node startup.
+- **`failure-modes.md`:**
+  - a runtime self-test cannot see a shipped build setting that `cargo test` overrides;
+  - the build wrapper clears `RUSTFLAGS` but not `CARGO_PROFILE_*` or cargo config files.
+- **`code-locations.md`:** `ci/check_panic_unwind.sh`, both `panic_unwind_pinned.rs` tests, `class_cache_build_id` in `specie-fold/build.rs`, the `SPECIE_FEE_TEST_NODE` sites in `init.cpp`, and plonky2's `fri/validate_shape.rs`.
+
+**Missing from targets:** I added one line to `missing.md`. The confirming experiments above need the pinned nightly cargo and cmake toolchain, which this container doesn't have.
+
+**Next:** three items are still unticked in `security-properties.md`, all at indent 6 (lines 103–105, the release verifier agreement leaves). As the operator instructed, I stopped after this one batch.
+
+Run log: `audits/native-circuit/runs/sub-properties/build-config-test-seams-release-profile-config-independence-children.md`
+exit 0

@@ -1,0 +1,31 @@
+The auditor is now working on four items: Upstream advisory coverage, Work-wrap cache binding, Genesis base-case pins and Network genesis pin table completeness. When it reports back, I'll tick only the items it confirms by label and then report the results.
+
+I ran the one batch the operator scoped. The auditor confirmed three of the four items as audited, and I ticked only those three; the fourth was deferred. It filed no new issues. Everything here was static reading; nothing was built or run.
+
+**Ticked** in `security-properties.md` (each confirmed by its own label, and each label matched what I dispatched):
+- **B, Work-wrap cache binding (l.86):** holds. The cache keyed by nBits (`work_proof_for`) is never called. Each fold step builds its proof-of-work check from the header's own nBits, and in the circuit that decoded target is tied bit for bit to the work statement (`canonicity.rs` 929-935). A work proof for a different nBits value cannot pass.
+- **C, Genesis base-case pins (l.88):** holds for every genesis value except one. `R_genesis` is not a circuit constant; only the external verifier pins it. That gap is the existing issue `genesis-state-root-not-pinned-in-fold-circuit.md`, so it was not filed again.
+- **D, Network genesis pin table completeness (l.90):** holds. The node can only run testnet and regtest; mainnet is refused at startup. Both networks have their genesis header and id, MAX_TARGET, ring depth and a digest-checked key pinned. Every verifier entry point rejects when a pin is missing: the node's fold verifier, the C-ABI, the prover-daemon client and history receipts. Two related gaps are already filed: `fold-nbits-decode-omits-max-target-bound` and `fold-genesis-table-not-filtered-by-ring-depth`.
+
+**Deferred, left unticked:**
+- **A, Upstream advisory coverage (l.50):** the six advisory decisions recorded in `prover/validity/vendor/PATCHES.md` still match the code. The claim covers every published advisory, though, and that can't be shown without the advisory lists, the upstream history after the fork points and network access, none of which this container has. A has now been deferred in every batch it has been dispatched in, for the same reason. It should only be re-dispatched, on its own, once those materials are under `targets/specie/deps/`.
+
+**Not ticked:** the child of C, "Genesis constant correctness" (l.89). The auditor argued it as part of C, but it had no label of its own.
+
+**Skipped:** none.
+
+**Out-of-batch findings (not filed):**
+- The FOLD-PRODUCER spec row (`spec-statements.md` l.859) still says work proofs are "cached by nBits", but the code now does the work check inline for each block. Leftovers in the code: `work_proof_for` is dead, `ClassSet.work_wrap_vd` is filled in but never read, and `FoldCore::new` still builds a work wrap that is used only for row bounds and dummy candidates.
+- `docs/spec/network-parameters.json` holds a single max_target value and a dummy genesis. Testnet and regtest are defined only in code (and partly in `verifier-profile.json`). Regtest's MAX_TARGET (0x207fffff) appears in no normative document.
+
+**Missing from targets:** nothing new. The advisory lists, upstream history and the `nightly-2026-10-08` toolchain are already listed in `missing.md`.
+
+**Proposed list additions:** per the operator's instructions these were not applied; they are in the run log only.
+- Two failure-mode variants:
+  - a component-proof cache whose key covers fewer parameters than the circuit depends on (a variant of l.247);
+  - a base-case value fixed only by `select(...)` rather than asserted as a constant at every step (a variant of l.175-176).
+- Mark the stale spec row at l.859 as out of date, or extract a statement for the inline work check.
+- Add a code location: the second `NodeContext::Create` caller in `node/src/node/node_run_main.cpp` l.71, which is hard-coded to regtest.
+
+The run log is `runs/sub-properties/depth4-advisory-workwrap-genesispins-pintable-A-B-C-D.md`. `issues/plausible/` still holds 21 issues, all from earlier runs. Next steps are `/audit-execute aggregate-soundness` for the remaining batches, then `/audit-validate aggregate-soundness`.
+exit 0

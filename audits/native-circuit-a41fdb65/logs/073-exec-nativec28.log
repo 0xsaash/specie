@@ -1,0 +1,29 @@
+I ran one batch of four sub-properties for the `native-circuit` audit and stopped, as the operator asked. All four were audited, I ticked those four items in `security-properties.md`, and no new issues were filed.
+
+**What was covered.** These were the first four unticked items at the shallowest level with open items, given to one `sub-property-auditor` as labels A–D. The auditor reported each label back with a description matching what I sent. Its log is `runs/sub-properties/precheck-heightrange-fork-statecap-children.md`.
+
+- **A (Prover-side pre-checks are neither sole enforcement nor stricter than the node):** the argument holds on the production fold path the node uses to prove blocks. Every prover pre-check has a matching circuit constraint, so none is the only enforcement. Each one is also implied by a rule the node checks when connecting a block, so none can reject a block the node accepts. One part was read only in outline: the pre-screen on the block-template path, used when this node builds its own blocks. It can only affect which blocks this node builds, not its verdict on blocks it receives. I still ticked A, since the auditor reports A as audited.
+- **B (Height-range agreement):** holds for heights 1 to 2^24 − 2. Every height-dependent schedule in the circuit is at least that wide. Above that height the only gap is the already-filed `node-has-no-native-cap-at-hist-max-height-aggregate-does`, which was not filed again.
+- **C (Fork-activation agreement):** holds. The C++ lookup, the Rust lookup and the circuit all pick the last fork entry activated at or below the height. The only rule keyed on fork id is the signing domain. Every production network runs only fork 0, so a non-zero fork has only been exercised on a test schedule.
+- **D (State-capacity premise):** the node and circuit agree. Both use a tree capacity of 2^30, apply the same slot checks, and would reject the same way if the tree filled up. The capacity bound holds by the auditor's own numbers, but the spec's argument for it is incomplete (next section).
+
+**Nothing deferred or skipped.** No issues created under `issues/plausible/`, no unanchored findings, nothing new for `missing.md`.
+
+**Observations recorded but not filed** (out of scope for this audit):
+- **Capacity derivation gap.** The spec's capacity bound (INV-STATE-CAPACITY) assumes every live non-coinbase coin holds at least FLOOR. Transactions with one output are exempt from that floor, so coin values can be drained below it while the coins stay live. By the auditor's hand estimate, correcting for this adds up to about 1.9 × 10^7 coins. That still fits the stated margin but uses roughly half of it. It is a liveness question for the `node-liveness` audit.
+- **Fork-table guard.** The C++ and Rust fork tables are kept in sync only by a CI test that compares source text with regular expressions.
+- **Network expiry.** The network-expiry mechanism exists but is turned off on every network; if turned on, it would be a rule checked only by the node.
+- The known pending rebake of the fold verifying keys and verifier profile was noted once and not pursued.
+
+**Proposed list additions are in the run log only, not applied.** They are:
+- two new sub-properties: the capacity bound must account for coins below FLOOR, and the fork tables should come from one source;
+- two matching failure-mode patterns;
+- four code locations: `specie_fold_prove_bundle`, `spend_at`/`create_at`, the CI fork-table test, and the floor exemption in `validate_inner`;
+- two spec statements: the one-output floor exemption in rule:validtx(3), and the coin-count sentence in INV-STATE-CAPACITY.
+
+**What would confirm the arguments** (nothing could be run here):
+- For A: run the fold on node-built boundary blocks, then remove each pre-check and confirm the circuit still rejects the matching invalid body.
+- For C: a mock-prover run with a non-zero fork at heights 999, 1000 and 1001, comparing digests byte for byte with the C++ side.
+
+**Next:** run `/audit-execute native-circuit` again for the next batch. Once the lists are done, run `/audit-validate native-circuit`, and consider `/audit-find-blindspots`.
+exit 0

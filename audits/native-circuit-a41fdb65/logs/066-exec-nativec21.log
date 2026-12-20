@@ -1,0 +1,33 @@
+The auditor covered all four items in this batch and I ticked them. It filed one new plausible issue, at Info, and nothing was deferred or skipped. 96 items in `security-properties.md` are still unticked.
+
+**Items audited and ticked** (readback labels matched my dispatch):
+- **A. Class set and selection agreement** (line 117): holds, except one point.
+  - Every source uses the same class set {128, 256, 512}: the node's hand-written and generated constants, the prover's `state_machine` and fold, the baked wrappers, and the pinned `fold_vk.json`.
+  - The node's class test and the fold's fit test use the same terms, so any block the node accepts fits a class the fold can prove.
+  - The gap: nothing in the circuit forces the selected class to be the *smallest* one that fits, though `def:capclass` says it MUST be. No public input the fold consumes depends on the class today, so this has no consensus effect yet.
+- **B. Class bounds support circuit arithmetic** (line 118): holds.
+  - Each class is capped at 8c−1 segments and c signatures (at most 4,095 segments), so no sum in a proof the circuit accepts can wrap the field.
+  - Every block the node accepts fits inside each range: the coinbase carry needs only [−546, 1] of its exact [−2048, 2047] range, and the 13-, 14- and 29-bit decompositions all have room.
+- **C. External verifier bindings** (line 120): holds on testnet and regtest.
+  - Every verify path takes its expected values from the node's own index, and the public-input offsets match the spec.
+  - The verifier data embedded in the proof is checked against the pinned key before verification runs.
+  - The in-circuit header serialization matches `Header::serialize`.
+  - Mainnet and the `-prove` daemon path depend on two issues already filed (`mainnet-genesis-pinned-natively-but-absent-from-fold-network-table`, `daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs`). The auditor referenced them and did not file them again.
+- **D. Step-linkage bindings** (line 121): holds. The state, ring, registry and nullifier roots and the parent identifier are each carried from the previous step or, at the first step, pinned to genesis values that match the node's.
+
+**Issue filed:** `issues/plausible/fold-class-selector-not-bound-to-smallest-fitting-class.md` (Info), the point under A.
+
+**Out-of-batch findings:** none new. "Missing from targets" was empty, so `missing.md` is unchanged. The auditor noted the known pending rebake (fold keys and verifier profile predate 23/59/62) once in the run log and did not examine it further.
+
+**Proposed list additions:** these are in the run log only (`runs/sub-properties/capclass-select-bounds-aggpi-external-steplink-children.md`); none were applied, as you instructed.
+- **`security-properties.md`:**
+  - Reword A so it no longer requires the smallest class, only a baked class that fits, with no consumed public input depending on which one.
+  - Add a child under C: the in-circuit header serialization equals the native header encoding.
+- **`failure-modes.md`:**
+  - A consumed public input comes to depend on the class or its padding count.
+  - The node's two class tables drift apart (`ledger.hpp` and `consensus_constants.h`), which no static check ties together.
+- **`code-locations.md`:** `lab_selected_block_key` and the preprocessed-commitment pin in `canonicity.rs`, `BlockSegParams`, `RingGenesisRoot`, `work_from_target`.
+- **`spec-statements.md`:** mark the "MUST be the smallest" rule in `#def-capclass-selection` as enforced by neither side.
+
+The next batch would be the remaining aggregate public-input children, starting at line 122 (header-to-transition binding). As instructed, I dispatched no other batch.
+exit 0

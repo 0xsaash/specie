@@ -1,0 +1,41 @@
+I ran one batch: the first four unticked depth-1 children in `security-properties.md`, all given to one sub-property-auditor. It audited all four and created no new issue files. I ticked the four items and nothing else. Everything was settled by reading the code; nothing was compiled or run, because this container has no build tools.
+
+**What the auditor concluded:**
+- **A — Shim views track the live manager: gap, already filed.** The shim reads the chain view, block lookups, the initial-sync flag and the global pointers from live state. The one stored copy, `m_best_header`, is refreshed only by shim calls and tip-change signals. So it goes stale whenever the live best header changes without the tip moving. That is the existing issue `shim-best-header-stale-after-invalidate-reconsider`. The auditor found more ways to trigger it:
+  - RPC `submitblock` and mining submissions that don't connect;
+  - coverage- or aggregate-driven activation that marks a block failed without moving the tip;
+  - a failed reorg that ends back on the starting tip;
+  - the startup window before the signal sink is registered.
+
+  The stale copy only feeds peer sync heuristics, so no chain-derived state diverges.
+- **B — Shell-originated mutation goes through the node lifecycle: holds, apart from an existing issue.** Peer threads reach block submission and activation only through `NodeContext::SubmitBlock` and `NodeContext::ActivateBestChain`, under cs_main and followed by `UpdateForReorg`. Signal handlers either do nothing or re-check the live chain before acting. The one exception is header acceptance, which is serialized but skips the fatal-error latch; that is the existing issue `shim-header-acceptance-bypasses-fatal-latch`.
+- **C — Verdict polarity preserved across the shim: holds.**
+  - Both outcome mappings cover every case and have no default branch.
+  - Storage and system errors never produce a result that punishes a peer.
+  - "Too far in the future", missing-parent, coverage-pending, deferred and low-work outcomes are never reported as consensus-invalid.
+  - The shell keeps no verdict cache of its own and never writes block status flags.
+- **D — Snapshot binding and invalidation: holds.**
+  - Snapshots are keyed by the full block hash. They are added in only two places: `OnConnect`, which removes the snapshot if the commit fails, and the priming step in `RebuildBridgeTo`.
+  - They are used in only two places: disconnecting that exact block, and the witness builder. Both check the result against the parent's bridge root and fall back to a verified rebuild.
+  - Every rebuild or restart clears the snapshot store. A snapshot for an abandoned branch can only be found under that block's own hash.
+
+**Deferred or skipped:** none. **Missing from targets:** none, so `missing.md` is unchanged.
+
+**Observations outside the batch (not filed; peer scoring, liveness or shutdown concerns):**
+- The peer manager's tip height and time are never set at startup, so the node advertises height -1 until the first tip change.
+- Block bodies are re-read from disk under cs_main only to feed handlers that do nothing, and read failures are ignored.
+- `SubmitBlock` reports CONNECTED for a block that was stored but not connected. It reports INVALID for a child whose ancestor failed in the same activation, which blames the child's sender.
+- Any peer can force a full activation pass with `getdata`.
+- `PeerStack::Stop` clears the signal sink without holding cs_main.
+
+**Proposed list additions:** recorded in the run log only, as you instructed, and not applied:
+- one new security property under A;
+- two failure modes;
+- four code locations.
+
+**Something I would have asked you:** item A, as written, is technically broken by copies that only feed peer heuristics. You could narrow A to copies whose use can affect derived state. Or you could run `/audit-variant-sweep state-consistency shim-best-header-stale-after-invalidate-reconsider.md` to fold the extra triggers into the existing issue.
+
+The next batch at this depth would be "Uncommitted bridge data", "Snapshot generation shortcut soundness", "Store-derived, branch-current coverage" and "Only verified aggregates stored and adopted". Once the audit is complete, run `/audit-validate state-consistency`.
+
+Run log: `audits/state-consistency/runs/sub-properties/shim-views-lifecycle-polarity-snapshot-binding.md`, with a coordinator note appended.
+exit 0

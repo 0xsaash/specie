@@ -1,0 +1,40 @@
+I ran one batch as the operator instructed and then stopped. The sub-property-auditor audited all four items, and I ticked exactly those four in `security-properties.md`. It deferred nothing and skipped nothing. Nothing was built, since this container has no compilers; each verdict comes from reading the code, and the run log names the test that would confirm it.
+
+**What the auditor found:**
+- **A, Counters and epochs never alias (line 178): holds, no issue.**
+  - The bridge generation and the aggregate-store epochs are 64-bit counters, bumped on every change.
+  - The caches are keyed by position or content, not by a counter.
+  - A history-store generation number can be reused after a crash, but that is harmless because every read stops at the marker's count.
+  - The int32 block sequence id only breaks ties between equal-work blocks.
+- **B, Invalid-input sentinels never enter state (line 179): holds on every live path, with one gap on the reload path.**
+  - Zero work and the all-zero block id are rejected before anything is summed or stored.
+  - The gap: when the block index is reloaded from disk (`chain_persistence_graft.cpp`), a row stored under the all-zero key would pass the "content hashes to key" check. Its header would then be inserted without the proof-of-work, canonicity or genesis checks. No code writes such a row today, so it is unreachable. Filed as Info.
+- **C, Opt-in checks are not the only detection (line 193): `-checkblockindex` holds; `-checkstatedb` has a gap that was already filed.**
+  - Every `-checkblockindex` check is either impossible by construction or detected or repaired on the default path.
+  - The `-checkstatedb` gap, which also covers an undocumented `SPECIE_CHECKSTATEDB` environment variable, is the existing issue `coin-state-deep-audit-opt-in-on-clean-start-self-mined-blocks-commit-torn-root`. The auditor referenced it rather than filing a duplicate.
+- **D, Runtime checks rather than assertions (line 194): holds.**
+  - `-UNDEBUG` is set on every node target, so `assert`s stay in release builds, and `SPECIE_ENSURE` always aborts.
+  - Corruption found in a durable store is handled by a runtime poison, not an assert.
+  - `Assume()` compiles out in release, but it guards nothing in derived state.
+  - Every assert on a mutation path fires either before the durable commit or inside a crash window that startup recovery repairs.
+
+**Issue filed in `issues/plausible/`:**
+- `block-index-reload-accepts-null-id-sentinel-as-row-key-and-inserts-unchecked-header.md` (Info)
+
+**Out-of-batch findings (none filed):**
+- The `ActiveAggregate` and `CoverageHeight` memos cache a transient IO fault as "absent" until the tip or store epoch changes. This affects availability only.
+- A corrupt `UINT64_MAX` history pointer wraps to generation 0, which the next open treats as corrupt, so it fails closed.
+- History garbage collection keeps the just-retired generation, which only wastes space.
+- The sidecar reads a garbage Esplora tip height as 0. That is sidecar state and out of scope.
+
+**Proposed list additions** are recorded only in the run log, as instructed, not applied. There is one new sub-property, two failure modes, four code locations and one spec statement (the `GetHash` "never insert" contract at `block.cpp:35-36`). There were no "Missing from targets" items, so `missing.md` is unchanged.
+
+**Questions I would have asked you:**
+- **Spec versus property for C.** The spec (CSM §3, RESTART-RECOVERY §6a) accepts the `-checkstatedb`-only window as a design trade-off. This audit's property paragraph says opt-in-only detection doesn't count. Which one governs decides how the existing Low issue is triaged.
+- **Validity bits on reload.** When the block index is reloaded, each row's validity flags are protected only by LevelDB checksums. The auditor suggests a narrow follow-up item: "validity bits in persisted index rows are authenticated, or re-derived, on reload."
+- **Wording of B.** "Rejected where they are produced", read literally, would condemn the deliberately total `GetHash`. The auditor read it as "rejected before any state-bearing use", which matches the code's own comment and the spec.
+
+24 items are still unticked, and the next one is "Detection precedes reliance" (line 195). Run `/audit-execute state-consistency` for the next batch, and `/audit-validate state-consistency` once execution finishes.
+
+Run log: `audits/state-consistency/runs/sub-properties/counters-sentinels-optin-checks-assertions.md`
+exit 0

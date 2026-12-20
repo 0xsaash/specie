@@ -1,0 +1,37 @@
+I ran one batch: the first four unticked depth-2 items in `security-properties.md`. Three were audited and ticked, one was deferred again, and no issues were filed. Everything was settled by reading the code; nothing was compiled or run, since the container has no toolchain.
+
+**Audited and ticked** (line 103 was label B, 104 C, 105 D; the auditor's readback matched each description):
+- **B, history anchor re-derivation (line 103):** holds. Every fold step recomputes the genesis history root from the genesis identifier, and that identifier is pinned to the genesis table (`canonicity.rs:1086-1105`). The external verifier recomputes and compares it too (`abi.rs:178-192`). This check adds no protection beyond the identifier comparison at `abi.rs:148`.
+- **C, receipt verification (line 104):** holds. Both the Rust ABI (`history_w24.rs:111`) and the native `HistFrontier::verify_leaf_at` (`history_w24.hpp:127`) require exactly k siblings themselves; they don't rely on the C++ precondition gate. They also derive the peak and path orientation from the claimed height and an authenticated count, recompute the identifier from all 292 header bytes, and re-verify the tip's aggregate in the same call.
+- **D, persisted frontier and archive authentication (line 105):** holds. On restart the node always serves the archive it rebuilds from the header chain; the copy on disk is only compared against it and rewritten. The history worker does start early, but it drives nothing until reconciliation has finished, and serving is refused until its first successful drive.
+
+**Deferred: A, upstream advisory coverage (line 50).** This has now been deferred in every run that included it. The advisory exports, the unmodified upstream sources at the two fork points (cf7bd91 and 3244adf7) and the upstream history after them are not in the container, and there is no network. The auditor re-checked three of the six advisory dispositions recorded in the tree (GHSA-vrmm, GHSA-hj49, GHSA-vj64) against the code, and all three hold. This item can't close until that material is placed under `targets/specie/deps/` or `targets/upstream/`. After that, it should be dispatched on its own.
+
+**Questions I would have asked:**
+- **How strictly to read D.** The item says a restored archive is re-checked against a verified aggregate. The design only checks it against the rebuilt header chain. Also, `gethistoryproof`, called with an explicit tip that has no stored aggregate, returns a receipt without checking any aggregate, flagged `agg_available=false`. The auditor counted this as no violation because the node attests nothing and the client must verify the aggregate. If the intended reading is "the node never serves an unverified receipt", D should be re-argued under line 143.
+- **Whether to drop A to `dropped.md`.** It cannot close in this container. Either drop it, citing the missing upstream material, or keep it unticked until the material arrives.
+
+**Out-of-batch findings** (recorded in the run log, not filed):
+- **Line 143 (light serving):** receipts are accepted against a tip on any branch, not only the active chain.
+- **Line 146 (proof-only consumers):** `gethistoryproof` returns `hist_root`, a root built from headers that no aggregate attests. A client that checked against it alone would be fooled; the RPC help text does say to use the aggregate's frontier instead.
+- **Line 138 (C-ABI buffer length):** the receipt ABI reads `48·path_len` bytes without being given a buffer length. It is safe today only because the single caller packs exactly that many.
+- The state-consistency audit's issue that the archive root check compares the archive with itself was not re-filed.
+
+**Missing from targets:** I added two entries to `missing.md`:
+- receipt verifiers outside the node (bridge consumers, light clients), probably in a separate repo;
+- the cargo toolchain, for two negative tests that would confirm C: paths of k+1 and k−1 siblings, both expected to be rejected with rc 8.
+
+The upstream advisory material was already listed there, so I didn't add it again.
+
+**Proposed list additions:** recorded in the run log only, not applied, per the operator's instructions:
+- **`security-properties.md`:** a child under line 105 for gating when the history worker starts.
+- **`failure-modes.md`:**
+  - an early tip notification at startup driving the archive against a chain that isn't reconciled yet;
+  - a receipt verified against a tip off the active chain and returned without saying so;
+  - a header-built root served next to a receipt as if an aggregate attested it.
+- **`code-locations.md`:** `CBlockIndexAncestry`, `NotifyHistory`/`m_history_target`, `HeightOfBlockHex`/`AncestorHashHex`, and `Header::pow_hash`.
+
+55 items in `security-properties.md` remain unticked. Next, run `/audit-execute aggregate-soundness` for the next batch, or `/audit-validate aggregate-soundness` to triage the 21 plausible issues filed so far.
+
+Run log: `audits/aggregate-soundness/runs/sub-properties/depth2-advisory-histanchor-receipt-persisted-A-B-C-D.md`
+exit 0

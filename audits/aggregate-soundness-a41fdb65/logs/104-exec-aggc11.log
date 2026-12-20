@@ -1,0 +1,31 @@
+The batch is done. The auditor audited all four of the remaining inner block STARK checks, A to D, and reported back under the right labels. I ticked those four lines (29–32 of `security-properties.md`) and nothing else. Nothing was compiled or run; every conclusion comes from reading the code.
+
+**Items audited (all four arguments close):**
+- **A, constraint and quotient identity check:** holds. The wrap circuit (`wrap.rs` 583-657) recomputes the selectors, the zerofier inverse, the quotient-chunk recombination and the constraint fold term for term as the native verifier does (`verifier.rs` 208-265 and `domain.rs`). The public inputs it uses are the ones already absorbed into the transcript before the challenge is drawn.
+- **B, PCS opening batching soundness:** holds. The batching challenge is drawn only after every claimed value has been absorbed (`two_adic_pcs.rs` 401-413, `wrap.rs` 288-297). Its powers run continuously across all five openings. All polynomials sit at one height, so there is no unrandomized lower-height roll-in.
+- **C, FRI verification correctness:** holds. Natively the fold count must equal the largest committed domain, and each folding challenge is drawn after its commitment. Query indices come from canonical samples; in-circuit, `low_bits` has a correct canonicity check for KoalaBear. The arity-2 fold matches the native one at bit-reversed points. In the circuit the fold count is a baked constant, which an earlier issue already covers.
+- **D, Merkle/MMCS opening binding:** holds. Natively, row widths are tied to the AIR and checked before any hashing; path length equals tree height; sibling order follows the transcript index. In-circuit, widths and path lengths are constants of the baked circuit, and leaf hashing matches the native sponge.
+
+**Deferred or skipped:** none.
+
+**Which path matters:** no production path runs the native Plonky3 verifier on someone else's proof; every native call is the prover checking its own proof, or test code. An untrusted inner proof only ever reaches acceptance as the witness inside the wrap circuit, under the pinned class verifier data. So the wrap circuit is the real security boundary, and the auditor argued it as the primary side.
+
+**Issue filed (1, by the sub-property auditor):**
+- `issues/plausible/wrap-builder-omits-native-row-width-and-quotient-chunk-checks.md` (Info). The wrap-circuit builder never checks two things the native verifier does: that authenticated row widths equal the claimed widths, and that the quotient-chunk count equals the AIR's quotient degree. Today only the class verifier-data pin covers this, and no concrete forgery was found. It has the same root cause as the earlier `wrap-builder-emits-vacuous-fri-for-zero-round-inner-proof` (the builder trusts the sample's shape), so validation may merge the two.
+
+**Out-of-batch observations (not filed, no production impact found):**
+- For component AIRs without preprocessed columns, the native verifier does not pin the trace height, so a prover could choose it natively. In-circuit it is fixed. This bears on the Component STARK node.
+- The native verifier never checks the number of public values against the AIR. This bears on the Block AIR public-input interface node.
+- The known fold-key and verifier-profile mismatch (pending rebake for 23/59/62) does not affect this batch.
+
+**Missing from targets:** nothing new.
+
+**Proposed list additions:** these are recorded only in the run log `runs/sub-properties/inner-stark-children-quotient-pcs-fri-mmcs-A-B-C-D.md`; as instructed, none were applied.
+- Two sub-properties: in-circuit quotient-chunk count and widths fixed to the AIR, and in-circuit leaf width matching the claimed width.
+- Three failure modes.
+- Five code locations: `range_check.rs`, `reducing.rs`, `extension_mmcs.rs`, `monty-31/src/extension.rs` and `tests/wrap_verifier_negatives.rs`.
+
+**What would confirm this:** the run log describes four fault injections to run once a toolchain is available, for example changing the transition selector or moving the next-row opening in a copy of `wrap.rs`. The existing wrap negative tests use a toy AIR and do not target these formulas directly.
+
+**Next:** the next run should take the eight unticked recursive-verifier children (lines 35–42) four at a time. Once batches are done, run `/audit-validate aggregate-soundness` to triage the plausible issues.
+exit 0

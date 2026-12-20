@@ -1,0 +1,36 @@
+I audited and ticked four items this run. The auditor filed no new issues: every gap it found is already covered by an existing issue. Nothing was compiled or run (the container has no toolchain), so every verdict comes from reading the code.
+
+**Ticked in `security-properties.md`** (the auditor's labels matched my dispatch):
+- **A. Position identified by block identity.** Ticked, but the leaf as written does not hold. `RecoverCoinState` (`state_recovery.cpp:81`, `:102-111`) decides "in sync" and "behind" by comparing roots before it reads the pending-connect marker. That is already filed as Info in `coin-state-recovery-classifies-behind-by-root-before-consulting-marker`. What the leaf protects against does hold:
+  - Equal roots across one block mean the whole coin store is equal.
+  - The one cross-case is caught by the allocator-journal match check (`coin_state.cpp:586`): it either replays to exactly the tip state or stops with a LAST_RESORT failure.
+  
+  If you read the leaf strictly, that existing issue is the finding; the auditor did not file a duplicate.
+- **B. Side-branch and unconnected block rows.** Half holds:
+  - **Holds:** every saved index row that marks a body as present points to a body that was fsynced first. The one exception is already filed: `body-store-new-blk-file-directory-entry-not-checked-before-index-commit`.
+  - **Contradicts the design:** the leaf says these rows survive restart, but the node spec (CSM §6/§6a) says unconnected headers and bodies get no row and do not survive. The consequence that matters, an operator invalidation lost on restart, is already filed: `operator-invalidation-of-unconnected-side-branch-block-lost-on-restart`.
+- **C. Validity levels neither gained nor lost.** Holds. Its remaining gaps are three existing reconsider and reload issues. The "fallback-loaded rows" clause holds only because `ReloadFailedBlocks` can never load a row the main walk missed. If it ever did, it would skip failure propagation to descendants; the auditor recorded that in the run log rather than filing it.
+- **D. Ancestor links rebuilt for loaded entries.** Holds. Every loaded entry goes through `BlockManager::AddToBlockIndex`, which requires the parent first and computes the skip pointer and chain work, and startup holds `cs_main` throughout.
+
+**Deferred or skipped:** none.
+
+**Issues created under `issues/plausible/`:** none (still 61).
+
+**Out-of-batch findings (not filed):**
+- After restart, only leaf blocks that are not marked failed are re-added as tip candidates. A reconsider can leave a header-only row as the leaf above a side-branch block that has its body, so that block is never a candidate again. This bears on whether the candidate set is complete, and nobody has followed it up yet.
+- The vendored `FindMostWorkChain` asserts on header-only candidates, but Specie uses its own selection loop and never reaches it.
+
+**Proposed list additions** (recorded in the run log only, not applied, as instructed):
+- **`failure-modes.md`:**
+  - The "in sync" verdict depends on two engine rules: freed slots are promoted within the block that freed them, and zero commitments are rejected. Changing either would let a block with an unchanged root alter allocator state without being noticed.
+  - Backup loaders that can never run, and that would skip the main loader's steps if they ever did.
+- **`security-properties.md`:**
+  - Reword B to its durable-body half ("rows for unconnected blocks reference only durable bodies").
+  - Add a sub-leaf under A: "root equality across one block implies full coin-store equality".
+
+**Missing from targets:** none.
+
+Five items remain unticked at this depth (Fail-closed outcomes preserve recovery evidence; Fresh versus lost store distinction; Startup re-activation; Complete store sets in repair instructions; Partial or mixed datadirs detected). As instructed, I stopped after this one batch.
+
+Run log: `audits/state-consistency/runs/sub-properties/coinroll-position-identity-and-index-rebuild-rows-validity-ancestry.md`
+exit 0

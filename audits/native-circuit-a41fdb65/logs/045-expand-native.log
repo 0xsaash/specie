@@ -1,0 +1,45 @@
+The expansion finished: all 3 rounds ran (the cap) and then the finalize pass. The four lists in `audits/native-circuit/` are ready for you to read and hand-edit before running `/audit-execute native-circuit`.
+
+**Final counts**
+
+| List | After round 1 | After round 2 | After round 3 | After finalize |
+|---|---|---|---|---|
+| security-properties | 115 | 149 | 177 | 176 |
+| failure-modes | 334 | 406 | 468 | 462 |
+| spec-statements | 364 | 445 | 494 | 464 |
+| code-locations (files / sub-items) | 304 / 2010 | 415 / 2236 | 470 / 2365 | 406 / 2108 |
+
+New items per round fell from about 3,100 to 524 to 294, but never got near the stop threshold of 3. Every list kept growing through round 3, so none looks stuck.
+
+**Blindspot pass:** it applied 2 property revisions and 16 list additions. The report is at `audits/native-circuit/blindspots/2026-12-19-1725.md`, and it ends with a section listing exactly what was applied. Review it before running `/audit-execute`.
+- **Adversary line:** now names the bridge registrant who chooses the release verifying key, and the external spend layer or relayer. It also brings inputs whose handling depends on the build profile or the host into scope, and adds SHA-256 to the hashes assumed unbreakable.
+- **Proof-system exclusion:** narrowed, so that vendored code deciding which circuit is checked (commitment pins, field constructors, bit-decomposition and range gadgets) stays in scope.
+
+**Finalize moved about 300 items to `dropped.md`, and some of those calls are debatable.** Please look at these:
+- **Spec statements:** it dropped the soundness-paper and Plonky3 entries on proof-size ceilings and on native vs recursive row widths. Two kept sub-properties rely on them: "Proof-system ceilings cover node limits" and "Native and recursive proof-shape agreement".
+- **Code locations:** it dropped the mempool and release-pool admission files. That leaves nothing to audit for the sub-property "rules enforced at block connect, not only in mempool or relay". It also dropped three `verify_inner` blocks that the blindspot pass had added, and the history-receipt code.
+- **Code locations:** it dropped the CI evidence scripts, but the failure modes about verification evidence going stale or silently not running were kept.
+
+**`missing.md` now exists** with two entries:
+- the upstream Bitcoin Core v32.1, Plonky3 @ cf7bd91 and plonky2 GoldiBear @ 3244adf7 sources, needed to diff the vendored copies;
+- the pinned crates.io dependencies.
+
+Neither was fetched, per your constraints. Nothing was built.
+
+**Leads raised during enumeration, not yet audited (as reported by the enumerators):**
+- **Bridge operations per block:** the documents disagree on whether the limit is 1 or 32, and on whether a lock can fund a release in the same block.
+- **Release fee:** the spec makes it proportional to the amount, while `reject-reasons.md` and `bridge-fold-bindings.md` use a flat `F_FEE`.
+- **Release public-input count:** most sources say 57, but `registration_kats.json`, `consensus_constants.json` and `ENV_RELEASE_NUM_PIS` say 84.
+- **Releases at heights up to `AGG_LAG`:** they are handled three ways. The node rejects them, the Rust and C++ mirrors silently skip them, and the fold treats them as a retry.
+- **Bit-decomposition checks:** the fold's 31-bit splits do not call `assert_canonical_bits`.
+- **Height width:** the block circuit uses 29 bits for height, and there is no matching limit in the node.
+- **Field constructors:** `from_canonical_u32/u64` only check `< p` in debug builds. Release builds reduce the value, and the u64 version truncates it.
+- **Stale formal checks:** six of the Verus suites pin source hashes that no longer match, so those checks currently fail at their first step.
+- **Known item:** the pending rebake (stale fold verifying keys and verifier profile, 23/59/62) is recorded once, as instructed.
+
+**Questions I would have asked:**
+- Should the history-receipt and mempool-admission code stay dropped?
+- Should the vendored recursion-gate items be audited here or left to `aggregate-soundness`? For example, "Custom-gate evaluation agreement" was dropped while the related failure modes were kept.
+
+Run `/audit-find-blindspots` if you want another pass at what's missing.
+exit 0

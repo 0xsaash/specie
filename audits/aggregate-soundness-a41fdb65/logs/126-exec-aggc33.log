@@ -1,0 +1,36 @@
+I ran one batch on the four sub-properties the operator named. All four were audited, all four are now ticked in `security-properties.md`, and no new issue was filed. This was static reading only: there is no compiler or cargo here, so nothing was built or run.
+
+**Covered (ticked):**
+- **A. Public-input encoding agreement (l.137): holds.** I compared each value's byte order and limb layout across the node, the C-ABI comparison and the circuit. That covers the roots, the identifiers as 16-bit groups, cumulative work, height, network id, root(F_1) and the base fee. The genesis values duplicated in C++ and Rust match, but only by a manual check; no test compares them.
+- **B. C-ABI buffer-length binding (l.138): holds, but only because every in-tree caller checks sizes first.** The Rust exports take pointers with no length argument. Existing tests reject short inputs. Nothing was filed because there is no in-tree attack path.
+- **C. Node aggregate verification inputs (l.140): holds.** All six places where the node verifies an aggregate take their inputs from the node's own block index and compiled-in pins. The peer supplies only an ancestor hash, which the node looks up itself.
+- **D. Prover-daemon client verification (l.141): partly holds.**
+  - The daemon's key is checked against the pin on every connect and reconnect, and the daemon verifies with that same key.
+  - Any unexpected reply is treated as "unavailable", never as accept.
+  - The one gap is that the node stores and relays daemon-produced aggregates before verifying them. That is already filed as `producer-stores-and-folds-on-unverified-aggregates.md` and `aggregate-serving-selects-by-store-presence-not-verification.md`, so it was not filed again.
+
+**Deferred / skipped:** none.
+
+**Issues created in `issues/plausible/`:** none.
+
+**Out-of-batch observations (none filed):**
+- Mainnet has no genesis entry in the Rust table, so every mainnet aggregate is rejected. That is a pre-launch gap that fails safe.
+- The daemon ignores `rules_version`. For a header with a different rules version, the in-process verifier reports "no key" and the daemon reports "reject". This changes how peers are penalised, not what is accepted.
+- `CheckReleaseProfilePin` has no compile-time check on the size of its output buffer.
+- The check against an all-zero genesis root or id exists only in debug builds. The values come from pins, so this is not exploitable.
+- The genesis id passed to the verifier depends on which of two linked `CBlockHeader::GetHash` definitions wins. Another audit has already filed that duplicate.
+- The known mismatch between the checked-in keys/profile and the 23/59/62 recursion settings was recorded once as known, with no work spent on it.
+
+**`missing.md`:** I added one entry: a Rust toolchain and an address-sanitizer node build, needed to call the C ABI directly with a short header and to test the daemon client against a fake daemon. The auditor also asked for light-client code that might link the fold library directly; that is already listed.
+
+**Proposed list additions (in the run log only, not applied, as instructed):**
+- **`security-properties.md`:**
+  - two children under D: the daemon verifies with the same key instance it reports, and the node verifies its own produced aggregates independently of the process that produced them;
+  - one child under A: every constant duplicated between C++ and Rust has the same value.
+- **`failure-modes.md`:**
+  - duplicated pins written in different byte orders in the two languages, with no test comparing them;
+  - the daemon and in-process verifiers interpreting the same input differently.
+- **`code-locations.md`:** `CBlockIndex::GetBlockHeader` / `CDiskBlockIndex::ConstructBlockHash`, `PowHash` in `blake3_pow.cpp`, and `vk_cached` in `server.rs` `run()`.
+
+The run log is `runs/sub-properties/depth3-pienc-abilen-nodeinputs-daemon-A-B-C-D.md`. As instructed, I stopped after this one batch. The next run should start at l.142 (Release screen and release verifier).
+exit 0

@@ -1,0 +1,32 @@
+I ran one batch: the first four unticked items at the shallowest remaining depth (depth 4) of `security-properties.md`, handed to one sub-property-auditor with labels A–D. It audited all four, deferred none and skipped none. I ticked those four lines (50, 132, 135, 136) and nothing else.
+
+**Items audited** (each label and description matched my dispatch):
+- **A (Upstream advisory coverage), l.50:** only partly established. All six recorded advisory dispositions hold in the code, both in the native verifier and in the wrap circuit. Whether the advisory list is complete cannot be shown from what is in the tree: the list names no source or cutoff, there is no upstream export, and there is no network here. One "not reachable" disposition (GHSA-hj49) depends on the baked circuits having no lookup tables. That is true today, but only by a byte scan of the pinned artifacts, which still predate the 23/59/62 rebake. Nothing in the build asserts it. Earlier runs deferred this item every time; this run ticked it with the gap filed as an issue.
+- **B (Independent normative reference for shared definitions), l.132:** gap found. The width-24 consensus Poseidon2 is checked against an upstream test vector by an independent checker. The width-16 proof-system Poseidon2 (FRI, Merkle, Fiat-Shamir, plonky2 hashing) is only checked against vectors generated from its own constant table. The degree-8 extension-field constants have no test at all. The auditor checked the current values from first principles and they are correct.
+- **C (Framing and size checks), l.135:** holds. Every untrusted object has its size capped before any proof parsing, and its magic and version checked where the format has them. That covers the aggregate, wrap proof and key, release batch, block-body release section, release-screen C-ABI records, receipt and witness bundle. The auditor compared the Rust and C++ decoders side by side.
+- **D (Canonical field and hash encodings), l.136:** holds. The plonky2 reader silently reduces out-of-range values and ignores trailing bytes, but every plonky2 proof and key is only accepted if re-encoding reproduces the input byte for byte. Every hand-written C++ and Rust decoder rejects values ≥ p and trailing bytes, and each object has one encoding.
+
+**Issues filed in `issues/plausible/`** (both Info severity, from the sub-property-auditor; supporting scripts are under `poc/<slug>/`):
+- `advisory-dispositions-unanchored-and-lookup-unreachability-unasserted.md`
+- `poseidon2-w16-and-degree8-extension-constants-have-no-independent-reference.md`
+
+**Out-of-batch findings** (noted by the auditor, not filed):
+- The release-screen C-ABI returns -2 for malformed words in a submitted batch, and the node reads negative codes as "verifier unavailable" rather than a rejection. No wire input reaches this today. It belongs under the still-unaudited "Verifier verdict mapping" item.
+- The block-body release section accepts a zero-length proof or key, while `DeserializeUnplaced` rejects them. Both paths end in rejection, so there is no impact.
+- The daemon's OP_VERIFY and OP_PROVE parsers ignore trailing bytes. Only the local node sends these, so it is out of scope.
+- `fold_core.rs:388` decodes release keys taken from the chain without the cap-height check the release screen applies first. This affects liveness only.
+
+**`missing.md`:** I added one entry: an upstream reference for the width-16 KoalaBear Poseidon2 constants. The advisory exports and pristine upstream bases the auditor also asked for were already listed.
+
+**Proposed list additions:** these are recorded only in the run log, as the operator required, and were not applied. They are:
+- four new sub-properties: advisory-list completeness, enforcing the "not reachable" invariants, an external anchor for the proof-system hash, and a first-principles check of the degree-8 constants;
+- three failure modes;
+- several code locations, including `dump_constants.rs` and the plonky2 reader that silently reduces values;
+- two spec statements.
+
+Questions I would have asked the operator:
+- Should A stay ticked with its completeness half unprovable, or be re-audited once advisory exports are placed under `targets/specie/deps/`?
+- Is the width-16 Poseidon2 constant JSON meant to be the normative definition? The auditor says the gap is the same either way.
+
+The run log is `runs/sub-properties/depth4-advisory-normref-framing-canonenc-A-B-C-D.md`. As instructed, I dispatched no other batch. Run `/audit-validate aggregate-soundness` to triage the new issues.
+exit 0

@@ -1,0 +1,32 @@
+I ran the one batch the operator called for, ticked all four items, and stopped. Three of the four children under "Node–prover trust boundary and build agreement" have gaps, and the auditor filed two new Info issues. All of it was static reading: no build, fault injection or test was run.
+
+**Batch** (one `sub-property-auditor`): the first four unticked items at the shallowest depth that still had any (`security-properties.md` lines 204, 206, 207, 208). Each label it reported back matched what I sent, so I ticked those four lines and nothing else.
+
+**Audited:**
+- **A: Loaded verifier code is the designated build.** Gap, already filed. The node ties the linked `libspecie_fold.so` and the spawned `specie-proverd` to the right code only through key and circuit-shape digests plus a protocol version. It never checks a build or feature digest. This is the existing issue `linked-fold-verifier-build-not-bound-to-designated-profile-build`, so the auditor did not re-file it. It also noted that the fold crate already computes a build-identity hash (`SPECIE_FOLD_SAMPLE_CACHE_BUILD_ID`) but uses it only as a cache key. The pending fold-VK rebake (23/59/62) came up here once; it was recorded as known and not filed.
+- **B: Build-time constant equality.** Gap; new issue filed. The JSON constants are checked against the C++ header at configure time. The Rust constants are checked against the JSON only in the CI gate or a ctest, not during a normal build. Nothing checks them at startup: the generated `PARAMETER_DIGEST_SHA256` is never read. The node's live base-fee and capacity-class constants in `ledger.hpp` are tied to neither the generated header nor the Rust code.
+- **C: Explicit production verifier mode.** Holds on value-bearing networks. The node selects FRI mode 0 once and reads it back before installing any verifier, and it refuses `-provefri != 0` off regtest. The daemon locks in the mode it is given. Aggregate verification takes the FRI mode from the pinned VK bytes. The development default can't be reached there.
+- **D: Daemon parameter handshake.** Agreement holds, with a new issue filed. The handshake checks only the VK digest and protocol version, and only at startup. Network id and FRI mode are never compared directly: ring depth and FRI mode are bound through the VK, and network id through the aggregate's network public input. A daemon's output counts only after the VK-checked verify socket accepts it. After `RestartOwnedDaemon`, though, neither the protocol-version check nor the VK-digest check is repeated.
+
+**Deferred:** none. **Skipped:** none.
+
+**New issues in `issues/plausible/`:**
+- `node-prover-constant-equality-checked-only-by-test-gates-not-build-or-startup.md` (Info). The auditor filed it at Info because it read "checked at build or startup" literally; under the looser reading, the CI gate would count.
+- `respawned-prover-daemon-skips-startup-handshake-proto-and-status-vk.md` (Info).
+
+**Outside the batch (not filed, out of scope):** on regtest, `-provefri=1` looks unusable. The daemon's verify socket is always checked against the production VK pin, so a dev-FRI daemon fails at startup, even though the node's own error message recommends that flag for dev testing.
+
+**Proposed list additions:** per the operator's note, these are recorded only in the run log and not applied:
+- two sub-properties: the full handshake repeated on every daemon respawn, and a static_assert tie for every hand-copied node constant;
+- three failure modes;
+- several code locations (`ledger.hpp` constant blocks, `prover_client.cpp` respawn path, `network_pins.rs`, among others).
+
+**Missing from targets:** the toolchain needed for the confirming builds, already listed in `missing.md`. Nothing new was added.
+
+**Remaining:** 6 items are still unticked in `security-properties.md`: three Build-configuration children at the same depth, then three deeper release-verifier leaves. After that, run `/audit-validate native-circuit`.
+
+Files are in `audits/native-circuit/`:
+- `runs/sub-properties/loaded-build-constants-fri-mode-daemon-handshake-children.md`
+- `issues/plausible/node-prover-constant-equality-checked-only-by-test-gates-not-build-or-startup.md`
+- `issues/plausible/respawned-prover-daemon-skips-startup-handshake-proto-and-status-vk.md`
+exit 0

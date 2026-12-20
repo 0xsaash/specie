@@ -1,0 +1,62 @@
+I ran one batch of four sub-properties. The auditor covered all four and found no live disagreement between the node and the circuit in the production build. It filed four new low-severity (Info) issues about gaps in the evidence and about things that are correct today only by luck. Everything was settled by reading the code: nothing was built or run.
+
+**What was audited.** These were the first four unticked items at the shallowest level of `security-properties.md`. The auditor's labels matched my dispatch descriptions, so I ticked exactly these four lines and nothing above or below them:
+
+| Label | Line | Item | Outcome |
+|---|---|---|---|
+| A | 198 | Agreement evidence is current and gating | Gap found, issue filed |
+| B | 199 | Evidence targets the production artifact | Gap found, issue filed |
+| C | 202 | Single implementation per ABI symbol | Holds for `specied` and `specie-proverd`; one fragility filed |
+| D | 203 | ABI failure semantics preserve verdicts | Holds for block verdicts; one producer-side issue filed |
+
+Nothing was deferred or skipped. 10 unticked items remain in the file.
+
+**Issues filed in `issues/plausible/`:**
+- `cpp-connect-path-changes-skip-their-conformance-kat-consumers.md`: the per-change check (`ci/change.sh`) picks tests by path prefix. An edit to C++ connect-path code under `node/src/chainstate`, `node/src/ledger` or `node/src/tx` therefore never runs the test-vector suites in `unit/consensus` that check it. The full release gate would still run them.
+- `verus-bridge-release-model-targets-apply-releases-12-no-production-path-calls.md`: the Verus model and its differential test check `apply_releases_12`. Nothing in production calls that function, but the model's README says `tx_wire` and `screen` do.
+- `fold-cdylib-exports-consensus-symbols-also-defined-in-cpp-resolved-by-elf-preemption.md`: `libspecie_fold.so` exports `specie_tx_digest`, `specie_sig_verify`, `specie_xmss_*` and several other consensus functions. The C++ code also defines the same names, with different checks and return codes. In a binary that links both, the C++ copy wins, which is the opposite of what the code comment says. Some integration tests link both today; `specied` does not.
+- `fold-prove-bundle-caught-panic-maps-to-permanent-halt-node-spec-says-transient.md`: when proof production panics and the panic is caught, it becomes code 15 and the node halts its producer. The node's producer spec says a caught panic is temporary and should be retried.
+
+The auditor checked issues already on file and did not file them again: the stale Verus/CBMC pins, the differential harnesses that never gate, and the prover daemon's code remapping and ignored `rulesVersion`.
+
+**Other things the auditor noticed outside the batch (not filed):**
+- `derust_fuzz.sh` exits 0 when it cannot build, and no gate runs it.
+- A caught panic in the history-receipt ABI maps to code 9, a positive reject. This only affects light-client serving.
+- The `specie_fold.h` header describes the library as a `.a`, but it is a shared object.
+- In the wallet code, the C++ `specie_xmss_sig_bytes` returns `uint32_t` while the Rust one returns `usize`.
+- Two unreachable local-fault return conventions differ between the wrappers.
+- The pending verifying-key and verifier-profile rebake came up once, as expected.
+
+**Proposed list additions.** As instructed, I did not apply these; they are recorded in the run log only:
+- Properties:
+  - Per-change routing reaches every implementation that consumes the changed file.
+  - The fold library exports no consensus symbol that C++ also defines.
+  - A panic has one verdict class per entry point, whether it is caught or kills the daemon.
+- Failure modes:
+  - Prefix routing misses the conformance tests that check the edited file.
+  - A library export is shadowed by its C++ twin.
+  - A model's README names production callers that don't exist.
+- Code locations:
+  - `ci/test_map.txt`
+  - `ci/change_plan.py`
+  - `cdylib_boundary.sh`
+  - the C++ twin files
+  - `wallet_abi.rs`
+  - `stateless_fold.hpp`
+  - `producer_driver.cpp`
+  - the `node-gate.sh` skip policy
+- Spec statements:
+  - producer spec §3
+  - prover interface doc §6.1
+  - `docs/changes.md`
+
+**Added to `missing.md`:**
+- A cargo/cmake toolchain to run `nm` on the built library and node.
+- Git history, to run `ci/change_plan.py --explain` on a real commit.
+
+**Two judgement calls by the auditor you may want to confirm:**
+- For A, it read "gate on every consensus change" as the per-change check. If you mean only the release gate, the routing gap is closed before release.
+- For C, the claim that the library re-exports these symbols relies on documented rustc behaviour. It was not confirmed with `nm`.
+
+The run log is `runs/sub-properties/evidence-gating-production-abi-symbol-failure-leaves.md`. Next, run `/audit-execute native-circuit` for the next batch, which will be lines 204, 206, 207 and 208. When the list is done, run `/audit-validate native-circuit`.
+exit 0

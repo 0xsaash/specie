@@ -1,0 +1,30 @@
+I ran the one batch the operator scoped and stopped there. The batch was the first four unticked children of "Bridge operation agreement" in `security-properties.md`, all at the shallowest unticked depth. One sub-property-auditor argued each child on its own terms, reading the C++ node and the circuit side by side. It audited all four and deferred or skipped none. Everything was settled by reading the code: nothing was compiled or run.
+
+**Ticked** (the auditor's readback labels and descriptions matched the dispatch; parents and siblings left alone):
+- **A. Bridge transaction position and count agreement:** holds. Both sides allow at most 32 bridge operations in total and 1 to 4 release batches. Both also forbid a v1 transaction after a v2/v3 one. The circuit can prove a completely full block (32 operations, 4 batches) at the AIR and wrap level. Despite its name, `fold_bridge_k32.rs` only folds 3+1 operations end to end.
+- **B. Sequential bridge execution agreement:** holds. Both sides apply locks and registrations in transaction order, then releases, each against the running registry and nullifier roots. In the circuit, the bridge-op digest forces that order. Same-block combinations (register then lock, lock then register, register, lock and release on one chain, repeated locks) get the same verdict on both sides.
+- **C. Registration agreement:** holds. `chain_id` is derived the same way on both sides, the envelope version must be 1, and the 210000 fee is taken exactly. Duplicates are rejected against the running registry, and the new registry entry is identical.
+- **D. Lock agreement:** all the lock effects agree on both sides. They are chain membership, the amount bounds, the mint commitment, the single change output and its floor, the credited amount and the registry update. One gap was filed (below).
+
+**Issue filed:**
+- `issues/plausible/block-air-lock-digest-chain-word-not-equated-to-credited-chain.md` (Info). The circuit never checks that the chain named in the signed v2 digest is the chain in the mint commitment or the chain whose reserve is credited, which the spec requires (§sec:bridgebind B3(2)). The node can never accept such a mismatch, because it takes both values from the one `chain_id` on the wire. Only the key owner could sign one, and the resulting post-state is the same as a correctly signed lock, so there is no value impact.
+
+**Out-of-batch observations** (none filed):
+- If a reserve balance overflows, the node aborts while the circuit simply rejects. This can't happen because total supply is below 2^45.
+- A zero `chain_id` or a full registry (2^30 entries) halts the node instead of rejecting the block. Both cases are also unreachable.
+- With no bridge state attached, the node reports locks as invalid before it reports "unavailable". This is only a local-configuration difference; production always attaches the bridge state.
+
+**Proposed list additions:** as the operator instructed, these are recorded in the run log only and none were applied.
+- `security-properties.md`: a child for the lock chain-word binding, and a child for the precondition that the circuit's suffix check needs every transaction to have at least one input.
+- `failure-modes.md`: a signed digest field that is never tied to the effect it describes.
+- `code-locations.md`: the `block_commit.cpp` line ranges are stale (`Connect` is now at lines 66–200). New entries for `bridge_block24.rs`, `block_tx24.rs` and the fold and node bridge-witness functions.
+- `spec-statements.md`: `rule:transition` item 3, and the `def:blockproof` sentence on position and count limits.
+
+**Missing from targets:** nothing in the target was missing. The auditor only noted that confirming its findings with mock-prover tests needs a cargo toolchain, which this container lacks. That isn't a target gap, so I didn't add it to `missing.md`.
+
+**Questions I'd have asked:**
+- The suffix argument depends on every transaction having at least one input. Should that precondition get its own sub-property now rather than waiting for a later run?
+- Should a bounded `fold_bridge_k32` end-to-end test be added? Today it folds only 3+1 operations, not the full 32.
+
+The full run log is `runs/sub-properties/bridge-position-sequential-register-lock-children.md`. Next, run `/audit-execute native-circuit` again for the next batch: the remaining bridge children (Release agreement, tree insertion, root composition) and the capacity children. After that, run `/audit-validate native-circuit` to triage the new Info issue.
+exit 0

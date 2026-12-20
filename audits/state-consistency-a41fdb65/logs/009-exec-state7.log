@@ -1,0 +1,32 @@
+I ran one batch as scoped. Only three top-level sub-properties were still unticked, so the batch was those three, labelled A, B and C and sent to one sub-property auditor. Its readback matched the dispatch for all three, so I ticked exactly those. No child items were ticked, and no top-level sub-property in `security-properties.md` is still unticked. Everything was settled by reading the code; nothing was built or run here.
+
+**What the auditor covered**
+- **A (Determinism and replay equivalence of derived state):** holds. The open question from earlier runs was bridge state that the bridge root does not cover. It comes out the same whether the node reaches a tip by normal block connects, by restoring a snapshot, by rebuilding, or by loading `bridge.dat`. No node setting changes consensus-derived state: there is no pruning option, and the risky Bitcoin-anchor options are refused outside regtest. One assumption was not re-checked: that the hash of each leaf in the bridge's Merkle trees covers the leaf's next-pointer fields. A known-answer test would settle it.
+- **B (State-bearing arithmetic and capacity boundaries):** holds.
+  - Every height, lag and count subtraction on a path that feeds state is signed or guarded against going below zero.
+  - Counters and epochs either cannot repeat, or repeat without harm.
+  - The all-zero block id is rejected in C++ before it is used. In Rust, the function that returns it is only called from test fixtures.
+- **C (Fail-closed detection runs in the default configuration before use):** two gaps, filed as issues below. The rest holds: assertions stay on in release builds, and the startup checks finish before networking and RPC start.
+
+**Deferred and skipped:** nothing was deferred or skipped. One thing was not re-proved on its own: the invariants checked by the opt-in `-checkblockindex` flag (child C.1). The auditor instead tied them to parent items already ticked. If C.1 gets its own dispatch, it should be limited to `chainstate_manager.cpp:244-382`.
+
+**Issues filed in `issues/plausible/`** (both Low, both found by the sub-property auditor):
+- `coin-state-deep-self-check-memoized-for-process-lifetime-before-condemn.md`: before marking a block invalid, the node deep-checks its own coin state. Once that check passes, the result is kept for the life of the process. Local corruption that appears later can then get a valid block durably marked failed instead of halting the node.
+- `coin-state-deep-audit-opt-in-on-clean-start-self-mined-blocks-commit-torn-root.md`: on a clean start, the deep coin-state check only runs with the opt-in `-checkstatedb` flag. A store whose root matches the tip but whose inner tree is damaged is used as-is. A block the node mines over the damaged part passes its own check, and every honest node rejects it.
+
+**Out-of-batch notes:** recorded in the run log, none filed:
+- An assert in `ConnectTip` fires on a block with no body before the code can halt cleanly, so the node crash-loops. This affects liveness only.
+- History-store cleanup leaves orphaned nodes from a crashed rewrite on disk (a storage leak).
+- The producer restart pointer accepts files longer than 40 bytes.
+
+The pending fold verifying-key rebake was recorded once as known. Nothing new was added to `missing.md`.
+
+**Proposed list additions (not applied, per your scope):** these are recorded in the run log, with a coordinator note saying they are pending.
+- Two new sub-properties under C: cached self-check results must apply only to the state they checked, and blocks the node produces must be checked independently of the engine that produced them.
+- Two failure modes: a soundness check cached per process rather than per state, and the miner and validator sharing one read path to the stored state.
+- Six code locations.
+
+There were no unanchored findings, so a `/audit-find-blindspots` pass isn't needed for this batch. Next, run `/audit-validate state-consistency`. Then run `/audit-variant-sweep` for any finding confirmed at Critical or High.
+
+Run log: `audits/state-consistency/runs/sub-properties/determinism-arithmetic-failclosed-parents.md`
+exit 0

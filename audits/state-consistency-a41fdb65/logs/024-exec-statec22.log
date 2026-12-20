@@ -1,0 +1,41 @@
+I ran one batch as instructed and then stopped. The auditor covered all four items, and I ticked exactly those four in `security-properties.md` (lines 124–127). This batch was the first four unticked items at the top child level: four of the five children under "Coverage cursors and aggregate storage". All four readback labels matched the dispatch. Everything was settled by reading the code; nothing was built or run here, so neither new issue has been reproduced.
+
+**Audited:**
+- **A. Cursor durability and monotonicity:** holds except for one gap (filed). The cursor is never written to disk. At startup it is rebuilt by re-verifying stored aggregates, and after a reorg it is re-derived. The gap is that the aggregate store's write can report success when the directory sync failed, so the cursor can move ahead on an aggregate that a power loss would erase. The auditor also recorded, without filing, that a failed producer write can pull the cursor back and leave it there; this fixes itself when the gate re-checks.
+- **B. Coverage gate consistency:** holds. The same coverage check runs at admission, selection and connect, all under one lock. Blocks on the shared prefix are never re-gated. The one difference across a restart is already covered by `adopted-aggregate-above-tip-or-on-side-branch-loses-coverage-on-restart`.
+- **C. Fold producer inputs:** the branch and staleness binding holds: every input is read by one captured block hash, and the producer's copy of the coin state must match the parent's state root. There is one gap (filed): the parent aggregate is read from the store without checking that it was verified.
+- **D. Aggregate identity keying:** holds. Aggregates are stored and looked up by the hash of the exact block they attest. The verifier ties each one to that block's hash, height and cumulative work, so a file stored under the wrong key cannot verify.
+
+Nothing was deferred or skipped.
+
+**New issues in `issues/plausible/` (both Info):**
+- `aggregate-store-write-reports-durable-before-directory-entry-is-committed.md`: a write is reported durable even if the directory sync fails, so after a crash coverage can drop below what the node already acted on. The auditor suggests the validator may merge this with other stores that ignore the directory sync.
+- `producer-folds-on-unverified-prev-aggregate-read-from-store.md`: a bad stored parent aggregate stops local production at that height for good, and a peer's valid copy is turned away. No wrong or mixed-branch aggregate gets stored.
+
+**Out-of-batch observations (liveness only, not filed):**
+- The producer's coverage count is cached against a tip read before its walk, so it can stay stuck after a reorg that returns to that same tip.
+- Producer coverage counts only an unbroken run from genesis, so a new producer re-folds all of history; this conflicts with the spec's "adopt, don't re-fold" rule.
+- When a stored copy fails verification, a newly verified copy from a peer is still discarded.
+- A temporary verifier error on the newest candidate aggregate stops the gate instead of letting it try older ones.
+
+**Proposed list additions (in the run log only, not applied, per your instructions):**
+- Three security properties:
+  - The parent aggregate is verified, and a bad copy is deleted and re-fetched.
+  - A store write reports success only once the directory entry is durable.
+  - A producer overwrite does not pull the cursor back.
+- Four failure modes:
+  - A write is treated as durable once the rename succeeds, with the directory sync ignored.
+  - The producer's coin-state copy is checked by state root only, while the slot allocator it builds witnesses from sits outside that root.
+  - A cached walk is keyed to a tip read before the walk.
+  - An already-held copy beats a newly verified one.
+- Code locations: `fs_helpers.cpp::DirectoryCommit` and `abi.rs::specie_fold_prove_bundle`.
+- The auditor also flagged an existing entry for correction: the `AggregateStore::Write` line range should be 36–82. I did not edit it, since existing entries are append-only.
+
+**Questions recorded for you in the run log:**
+- The spec defines producer coverage as an unbroken run from genesis (FOLD-PRODUCER §1a) but also says not to re-fold heights the store already covers (I8). Should a producer start from the highest verified stored aggregate instead?
+- As instructed, the auditor did not pursue the known mismatch with the old fold verifying keys.
+
+Nothing was reported missing from the tree, so `missing.md` is unchanged. The run log is `runs/sub-properties/coverage-cursor-gate-producer-keying.md`.
+
+The next item at this level is "In-flight fold results bound to their target" (line 128). When the remaining batches are done, run `/audit-validate state-consistency`.
+exit 0

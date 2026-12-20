@@ -1,0 +1,27 @@
+The auditor checked all four items, and I ticked them in `security-properties.md` (lines 146–149). It filed one new issue, rated Low. The operator limited this run to one batch, so I stopped there.
+
+The batch was the first four unticked items at the shallowest level that still has any, all under "Commit-path serialization and consistent snapshots". The auditor's labels and descriptions matched what I sent, and it deferred or skipped nothing. As with the whole run, nothing was built or run; every conclusion comes from reading the code.
+
+**What it found per item**
+- **A, Background results bound to their tip:** holds. The history service, fold producer, frontier follower and release admission each tie what they publish to the tip or block hash they computed against, rather than re-checking the live tip.
+- **B, Stable references in off-lock work:** holds, but only because of a rule nothing writes down. The history worker follows raw block-index pointers outside the chain lock. That is safe only because block-index entries are never erased and their ancestry fields are written once, before the pointer is shared. All other off-lock work carries hashes or copies.
+- **C, No re-entrant mutation from callbacks:** no callback re-enters block activation. However, the coverage-gate callback does change coverage state during connect, which contradicts the item's "never mutates state" wording. That gap is covered by the issue under D.
+- **D, No observation of intermediate state:** holds for the coin-state engine and for every reader outside the chain lock. The gap is a reader inside the lock: the coverage gate, which acts on the half-finished tip during a reorg.
+
+**Issue filed**
+- `issues/plausible/coverage-gate-mid-reorg-adoption-clobbers-active-aggregate-after-failed-reorg.md` (Low). During a reorg, the coverage gate can replace the active aggregate pointer, even with a lower aggregate. If the reorg then fails and the node returns to its original tip, nothing puts the pointer back. A node catching up behind an aggregate above its tip then treats its next blocks as uncovered until a newer aggregate arrives. Confirming test: on regtest with `-aggproof=1`, give the node an active aggregate above its tip and submit a heavier side branch of three or more blocks whose third is invalid. Then check whether the active aggregate pointer (`m_agg_active`) changed.
+
+The auditor cited seven existing issues instead of re-filing them. It reported no unanchored findings and nothing new for `missing.md`.
+
+**Out-of-batch notes (not filed)**
+- **Release admission, out of scope:** two node-liveness races, both affecting only the mempool:
+  - A reject verdict is written to its cache after the lock is released, so a stale reject can survive one tip change.
+  - A batch can be admitted after the tip moves, using a proof checked at the older tip's height.
+- **Producer coverage memo:** it can go stale after a reorg that leaves and then returns to a tip while the producer is walking. This only affects which heights it folds next.
+- **Producer top-aggregate adoption:** it marks an aggregate verified without re-checking the stored bytes, unlike the path that handles peer aggregates. It is safe today only because nothing overwrites a stored aggregate.
+- **Frontier follower:** during a reorg it is moved in two steps, so a reader in between sees it at the fork height. This belongs to the next unticked sibling, "Coherence across separate mutexes".
+
+**Proposed list additions:** recorded only in the run log, as instructed, and not applied. There are three sub-properties, four failure modes and five code locations. The run log is at `runs/sub-properties/commit-path-tip-binding-offlock-callbacks-intermediate.md`.
+
+**Next:** the next batch begins with "Coherence across separate mutexes" (line 150), followed by the light-client serving children. After execution finishes, run `/audit-validate state-consistency`.
+exit 0

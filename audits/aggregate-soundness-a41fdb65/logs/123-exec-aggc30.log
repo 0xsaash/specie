@@ -1,0 +1,36 @@
+I ran one batch: the first four unticked depth‑2 items in `security-properties.md`, sent to one sub-property-auditor. It audited three of them and deferred one. Nothing was built or run, because this container has no toolchain, so every conclusion comes from reading the code.
+
+**Ticked** (each label's readback matched the dispatch description):
+- **B, Verifier configuration fixation (l.117):** holds for the verifiers that actually run. The aggregate, daemon and history-receipt verifiers take all their settings from the pinned key, which is checked against its digest. The release screen depends on the process FRI mode, and both `specied` and `specie-proverd` set that mode before first use and refuse to start on a conflict. One Info issue filed.
+- **C, Pinned-artifact provenance (l.121):** holds. Every cached or runtime-baked input must hash to the pinned fold key. Regenerating the pin with the wrong settings is caught by the full-tier `fold_vk_pin` test, which a complete release record requires. The 23/59/62 rebake mismatch was recorded once as known and not filed.
+- **D, Release-record binding (l.127):** gap found. A record with required lanes removed still comes out COMPLETE, and `validate` never recomputes or checks the verdict. The repository's own selftest asserts COMPLETE for a record with empty steps. One Info issue filed.
+
+Only those three boxes were ticked. Their children (l.118–120 and l.122–124) are still unticked and need their own dispatches.
+
+**Deferred:**
+- **A, Upstream advisory coverage (l.50):** stays unticked; this item has now been deferred in every run that included it. Closing it needs three things that aren't in the container:
+  - GHSA and RustSec advisory exports for Plonky3, plonky2 and both Telos forks;
+  - the original upstream sources of both forks, at the commits they branched from (`cf7bd91`, `3244adf7`);
+  - upstream history after those commits.
+
+  Once those are under `targets/`, it is a straight mapping of each advisory to a patched or unreachable site. This is the main thing I would have asked you about.
+
+**Issues filed** in `issues/plausible/` (both by the sub-property-auditor):
+- `release-screen-abi-runs-under-process-fri-mode-defaulting-to-dev.md` (Info, B): the library's exported release screen falls back to the development FRI parameters when no caller has set the mode, even with the mainnet network id.
+- `release-record-verdict-counts-absent-lanes-as-passed.md` (Info, D).
+
+**Findings outside the batch** (not filed):
+- If someone runs `fold_vk_pin` by hand with `SPECIE_FOLD_CACHE_DIR` set, it can pass on stale source code, because the cache it loads was checked only against the pin it is testing. The release gate avoids this by unsetting that variable first. Bears on l.129/l.130.
+- The single-release `D_RELEASE` value has no startup pin. Its screen isn't reachable through the C interface today. Bears on l.115.
+- `specie-proverd` accepts dev FRI mode together with mainnet on its command line. The node's key checks catch the result, so it fails closed.
+
+**Proposed list additions:** these are recorded in the run log only, not applied, as you instructed.
+- Two sub-properties: fail-closed defaults for exported verifier entry points, and verdict completeness over the required lane set.
+- Three failure modes.
+- Four code locations, including `fold_vk_pin.rs`, `gen_fold_vk.rs` and `ci/release_scope.py`.
+- One spec statement: the "Verifying a release" procedure in `RELEASING.md`.
+
+**Missing from targets:** I added one entry to `missing.md`. The cargo toolchain and a runnable `release_record.py` are needed for three confirming tests: the release screen called without the mode setter, `fold_vk_pin` against a stale cache, and a record with a required lane deleted.
+
+The run log is `runs/sub-properties/depth2-advisory-cfgfix-provenance-releaserecord-A-B-C-D.md`. Next steps are `/audit-validate aggregate-soundness`, and later dispatches for the remaining depth‑2 and depth‑3 items.
+exit 0

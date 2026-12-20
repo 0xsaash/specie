@@ -1,0 +1,468 @@
+# Failure Modes
+
+- [ ] Proof-system layers accept proofs of false statements, or fall short of the claimed soundness.
+  - [ ] Fiat-Shamir challenge drawn before the values it must bind (commitments, claimed openings, public inputs, row widths, domain parameters) are observed by the transcript, in the native verifier, the wrap circuit, or the fold circuit.
+    - [ ] Inner STARK (Plonky3) transcript incomplete or misordered.
+      - [ ] Inner STARK commitments, openings or grinding witness absorbed or checked out of order.
+        - [ ] Inner STARK prefix incomplete: degree_bits, trace commitment, preprocessed commitment or public values not observed before the constraint-combination challenge alpha.
+        - [ ] Quotient commitment observed after zeta is sampled, or zeta sampled from a state that does not include it.
+        - [ ] Claimed opening evaluations not absorbed (or absorbed in a different round/matrix/point/column order) before the PCS batching challenge, natively or in the wrap replay (GHSA-vrmm class).
+        - [ ] FRI commit-phase commitment observed after its folding challenge is drawn, or final polynomial not observed before grinding and query sampling.
+        - [ ] Grinding witness observed after query indices are sampled, or query indices sampled from a state that does not include the grinding witness.
+        - [ ] Grinding check result computed but discarded, or the grinding check skipped on one of the native, in-circuit or replay paths.
+      - [ ] Inner STARK absorption ambiguous: no length or fixed position, no AIR identifier, or partial extension coordinates.
+        - [ ] Public-value vector absorbed without a length or fixed position, so two public-input vectors of different length produce the same transcript (no length prefix in observe_slice).
+        - [ ] No AIR or circuit identifier absorbed into the inner transcript, so a proof for one AIR of the same shape is replayable as a proof for another AIR under the same verifier.
+        - [ ] Extension-field element observed by only some of its base coordinates, or sampled as fewer coordinates than the extension degree.
+        - [ ] Field-to-integer conversion of absorbed scalars (degree_bits, counts) wraps or is non-injective, so distinct prover claims absorb identically.
+    - [ ] Recursive (plonky2) transcript incomplete or misordered.
+      - [ ] Recursive (plonky2) transcript seeded with a prover-supplied or unpinned circuit digest, or the public-input hash not observed before the permutation challenges.
+      - [ ] Recursive transcript draws betas/gammas before the wire cap, alphas before the Z/partial-product cap, or zeta before the quotient cap is observed.
+      - [ ] Recursive FRI transcript: openings not observed before FRI alpha, commit-phase caps observed after their betas, or the PoW witness not observed before the PoW response is derived.
+    - [ ] Challenger state or in-circuit challenger replay diverges from the native transcript.
+      - [ ] In-circuit challenger diverges from the native challenger (overwrite vs add absorption, buffer clear-on-observe, output popped from the wrong end, duplex trigger on rate fill, sampling after pending input without duplex).
+      - [ ] Challenger initialised from a non-fresh or shared state (cloned config challenger carrying prior absorptions, domain separator differing between prover, native verifier and wrap).
+      - [ ] Wrap circuit observes a value frozen at build time (constant degree_bits, commit-phase count, shape) while the native verifier observes the proof's value, so the two transcripts diverge for proofs of another shape.
+      - [ ] In-circuit challenge outputs not connected to the values the circuit later uses (query index, grinding sample, alpha) because those are taken from natively computed witnesses.
+    - [ ] Fiat-Shamir transcript of a lower layer (bridge-block, release batch, work, ring) omits a statement element that the upper layer later relies on.
+  - [ ] Native verifier omits shape checks on prover-supplied lists (rounds, openings, commit-phase data, query proofs), so a zip or iterator over mismatched lengths silently skips checks.
+    - [ ] Prover-supplied list counts and widths not checked against the AIR, PCS or circuit parameters.
+      - [ ] Query-proof count not required to equal the configured number of queries (fewer queries accepted).
+      - [ ] Per-query commit-phase openings not required to equal the number of commit-phase commitments.
+      - [ ] Opened trace, preprocessed or quotient rows not checked against the AIR width, preprocessed width, quotient-chunk count or extension degree.
+      - [ ] Public-value count not checked against the AIR's or circuit's expected count (surplus values observed but unconstrained, or a lower-bound `>=` check where equality is required).
+      - [ ] Reduced openings not required to be single-height, strictly descending and fully consumed.
+      - [ ] Merkle path length not checked against the tree height, or index bits above the tree height left unchecked.
+      - [ ] Number of FRI commit-phase caps not checked against the reduction-arity schedule (excess caps absorbed, shortage indexed).
+      - [ ] Empty PCS rounds, empty batches or zero-matrix batches accepted.
+    - [ ] Shape validation bypassed by in-circuit allocation, compressed proofs, truncating helpers or debug-only checks.
+      - [ ] In-circuit verifier shape fixed by virtual-target allocation from sample or inner common data, with query count or final-polynomial length only debug-asserted, so a different-shape proof is silently reinterpreted.
+      - [ ] Compressed-proof verification path skips shape validation of the decompressed proof.
+      - [ ] Native helper used to generate witnesses for an in-circuit check iterates with `zip` and silently truncates, so the circuit is built over a shortened statement.
+  - [ ] Challenge entropy below the claimed soundness target: challenges drawn from the base field or too few repetitions (PLONK permutation/lookup challenges, extension degree, FRI query count, grinding bits) relative to the stated bits of security.
+    - [ ] Challenge field degree or repetition count too low for its error term.
+      - [ ] Inner challenge field of lower degree than documented and budgeted (e.g. degree-4 extension in the deployed config where degree 8 is claimed).
+      - [ ] Number of permutation challenge pairs in the deployed recursion config lower than the number the soundness budget assumes.
+      - [ ] Gate-combination challenges drawn from the base field with too few repetitions for the circuit's combination degree.
+      - [ ] Lookup challenge coins reusing permutation betas/gammas, or drawn in too few repetitions.
+      - [ ] Extension-field modulus not irreducible or extension constants wrong, so the challenge "field" has zero divisors or smaller effective size.
+      - [ ] Base-field challenge used where an extension-field challenge is required (zeta, FRI betas, batching alpha), or extension challenge truncated to a subfield.
+    - [ ] FRI query, blowup and grinding parameters or sampling weaker than budgeted.
+      - [ ] Deployed FRI query count, blowup or grinding bits below the budgeted values for some layer (inner, block wrapper, aggregate, release).
+      - [ ] Query-index sampling biased (bits requested at or above the field bit length, modular reduction of a field element into a non-power-of-two domain, range guard only a debug assertion).
+      - [ ] Grinding check weaker than budgeted (low-bits vs leading-zero test, threshold computed for a 64-bit field, bits parameter not enforced).
+      - [ ] Trace or circuit size at verification larger than the size at which the soundness terms were computed (wrapper rows above the bound, degree_bits not bounded at verify time).
+      - [ ] Build-time security assertions use the conjectured `queries*rate + pow` formula and pass for parameters that miss the proven bound.
+  - [ ] Inner STARK verifier accepts a proof that is not a proof of a satisfying trace for the designated block AIR.
+    - [ ] Preprocessed (selector) commitment not pinned to the canonical commitment of the designated AIR, natively or in-circuit, so the prover supplies its own fixed columns.
+      - [ ] Native verifier derives the preprocessed pin from the caller's AIR instance and ignores any supplied verifier key, so a caller passing the wrong AIR pins the wrong table.
+      - [ ] Wrap circuit exposes the preprocessed commitment as a public input but the consumer (fold, bridge stage, release slot) fails to equate it with the pinned value.
+      - [ ] Canonical preprocessed commitment baked from a sample proof or AIR instance whose shape parameters (ops, segments, height, transaction count, ring depth) differ from those the production proof is checked against.
+      - [ ] Preprocessed table of an AIR without fixed columns (dummy zero column) pinned at the wrong height or width, so another table matches.
+    - [ ] Trace-degree and FRI-domain bounds taken from the prover.
+      - [ ] Untrusted degree_bits has no lower bound, so a height-1 trace with zero FRI commit phases yields a vacuous low-degree test (prover-side refusal only).
+      - [ ] Untrusted degree_bits has no upper bound below the field's two-adicity, or the bound is applied after it is used in a shift or allocation.
+      - [ ] FRI fold count taken from the prover's commit-phase count instead of being derived from the largest committed domain.
+    - [ ] Constraint, quotient and opening-point identity checked incorrectly.
+      - [ ] Quotient degree under-computed (symbolic degree tracking of selectors, products or public values wrong), so too few quotient chunks are opened and a high-degree constraint polynomial passes.
+      - [ ] Quotient chunk recombination uses wrong vanishing ratios, shifts or extension monomials, so the reconstructed quotient differs from the committed one.
+      - [ ] Row selectors (first, last, transition) or the inverse zerofier evaluated on the wrong domain or shift, turning boundary or transition constraints off.
+      - [ ] Constraint folding order or count differs between the verifier folder and the symbolic constraint list the wrap replays.
+      - [ ] Opening points assigned to the wrong polynomials (zeta*g omitted for the trace or preprocessed matrices, or applied to the quotient), leaving transition constraints unchecked.
+      - [ ] Out-of-domain identity check bypassed by a test perturbation flag or corruption parameter compiled into the production function.
+    - [ ] FRI fold and final-polynomial checks incorrect.
+      - [ ] Lower-height polynomial rolled into the FRI fold without fresh randomness (mixed-height reduced openings, GHSA-f69f class).
+      - [ ] Terminal query index not required to be inside the blowup domain, or final polynomial degree larger than designated.
+      - [ ] FRI arity-2 fold interpolation (fold_row) inconsistent with the prover's fold_matrix or the in-circuit replay at bit-reversed coset points.
+    - [ ] Panic or error during verification mapped to anything other than rejection, or a verification variant without panic containment reachable with untrusted bytes.
+    - [ ] Public values that the AIR never reads (surplus) accepted, so the statement carries unconstrained elements that downstream layers treat as proven.
+    - [ ] Multiple inner STARK configurations (production, non-production, degree-4 and degree-8 challenge fields) compiled side by side, and a verifier or wrap instantiated with the wrong one.
+    - [ ] Component inner proofs (bridge-block, release batch, work, ring) verified with a weaker transcript, shape check or preprocessed-commitment pin than the block proof, because hardening was applied only on the block AIR path.
+  - [ ] Merkle/MMCS opening binding broken.
+    - [ ] Opened row length not checked against the matrix width before hashing, so the padding-free sponge hashes variable-length input and rows alias (GHSA-3g92 class).
+    - [ ] Matrix widths taken from the proof (claimed values) rather than from the verifier's AIR/PCS parameters, so width checks compare two prover-chosen numbers.
+    - [ ] Leaf hashing and node compression not domain-separated, so a leaf of digest-sized width can be presented as an internal node.
+    - [ ] Shorter matrices injected at the wrong tree level or with the wrong reduced index.
+    - [ ] Path orientation driven by index bits that are not the authenticated query index bits.
+    - [ ] Merkle cap index derived from unconstrained or non-canonical high bits of the query index.
+    - [ ] Plonky2 `hash_or_noop` leaves of width at most the digest width stored unhashed, so leaf and digest encodings collide.
+    - [ ] Initial-tree leaves authenticated against the wrong cap (oracle order mismatch between proof, verifier and FRI instance).
+  - [ ] Wrap circuit (in-circuit replay of the inner verifier) checks a weaker or different relation than the native verifier.
+    - [ ] Prover values or natively computed schedules not bound by in-circuit constraints.
+      - [ ] Prover-supplied proof values witnessed as free targets (commitments, opened values, siblings, PoW witness) and not later bound by a hash, Merkle or connect constraint.
+      - [ ] Natively computed schedule (roll-in layer descriptors, log_max_height, reduced-opening ranges, index witnesses) used to build the circuit without an in-circuit constraint tying it to the proof.
+      - [ ] Wrap shape frozen from a sample proof (degree_bits, commit-phase count, path lengths), so the circuit binds the sample's shape while the native verifier would accept another.
+      - [ ] Final folded value connected to a final-polynomial target that is itself unconstrained.
+    - [ ] Wrapped relation differs from the designated block AIR.
+      - [ ] Symbolic constraint translation diverges from the inner AIR (dropped window offsets, unsupported entry kinds, constants, public-value indexing).
+      - [ ] Wrapper instantiated with the wrong AIR (legacy or toy membership/transition relation, compact-lane or other experimental layout, economics, derive_emission or other constraint groups disabled by AIR parameters, fixed op pattern or height that the real block differs from).
+    - [ ] In-circuit arithmetic, bit decomposition or FRI replay differs from the native verifier.
+      - [ ] Subextension division with a possibly-zero denominator leaves the quotient unconstrained (`y*q = x` with `x = y = 0`).
+      - [ ] Subextension or extension arithmetic gate whose native and in-circuit evaluations disagree, or whose base-field lifting is inexact.
+      - [ ] Query index or grinding sample decomposed into bits non-canonically (alias `x + p` accepted), so the circuit tests bits other than the challenge's.
+      - [ ] Grinding check in-circuit tests a different bit window or bit count than the native challenger.
+      - [ ] Reduced opening recomputed with wrong alpha powers, wrong denominators (x - zeta vs x - zeta*g) or wrong batch ranges.
+  - [ ] Recursive (plonky2_goldibear) PLONK/FRI verification accepts a proof without a satisfying witness for the keyed circuit.
+    - [ ] Permutation argument or copy constraints unsound.
+      - [ ] Permutation argument unsound: missing `L_0(x)(Z(x)-1)` boundary, wrong partial-product chain, wrong k_i coset shifts, or sigma polynomials built from a wrong wire partition.
+      - [ ] Copy constraint applied to a non-routed wire, or a `connect` silently dropped by constant folding or memoization special cases.
+    - [ ] Gate evaluation, selector or gate-semantics errors.
+      - [ ] Custom gate whose native `eval_unfiltered` and in-circuit `eval_unfiltered_circuit` compute different constraint vectors (KoalaBear Poseidon2, ApplyMat4, subextension arithmetic/multiplication, coset interpolation, reducing gates).
+      - [ ] Gate's declared `num_constraints` differs from the length of its evaluation vector, so constraints are combined positionally against the wrong alphas or dropped.
+      - [ ] Gate advice wires (S-box intermediates, deltas, interpolation partials) constrained only partially, leaving freedom in the outputs.
+      - [ ] Selector filtering wrong: `UNUSED_SELECTOR` reduced mod p equals a real gate index, the selector prefix stripped inconsistently natively vs in-circuit, or two gate ids collide in the selector index.
+      - [ ] Gate semantics read from key bytes on deserialization (barycentric weights, num_ops, limb counts, LUT contents) rather than recomputed, so a supplied key alters what a gate checks.
+    - [ ] Witness values left unconstrained or non-canonical.
+      - [ ] Boolean targets created without a booleanity constraint (`new_unsafe`, unsafe virtual bools) feeding select, and/or/not, exponentiation or bit recomposition.
+      - [ ] Witness-only helpers (`inverse_or_zero`, quotient generators, dummy-proof generators, random-value generators) relied on as if constrained.
+      - [ ] Bit decomposition of 31 or more bits over KoalaBear (`split_le`, `range_check(31)`, `exp` bits) admits a second decomposition of the same field element, and the caller does not add a canonicity check.
+      - [ ] Canonical-bits assertion vacuous or early-returning for the widths actually used (sign error in the high-bit sum, widths at or below EXP1 skipped).
+      - [ ] Goldilocks-oriented gadgets (`assert_leading_zeros`, 64-bit thresholds, `are_noncanonical_indices_ok` probability heuristic) reached on the 31-bit field where their bound does not hold.
+    - [ ] Recursive FRI or quotient checks incorrect.
+      - [ ] FRI proof-of-work response check uses a threshold computed for the wrong field width or the non-canonical representative.
+      - [ ] Recursive FRI query index decomposed non-canonically or with the cap index taken from bits that are not range-bound.
+      - [ ] Final polynomial evaluated at the wrong point or with wrong length, or the coset-interpolation fold step uses a wrong shift.
+      - [ ] Quotient recombination `Z_H(zeta) * sum zeta^(n i) t_i` per challenge mis-indexed, or only some of the `num_challenges` vanishing values checked.
+    - [ ] Public inputs or conditionally verified proofs not bound.
+      - [ ] Public inputs bound to the witness only through the public-input hash gate, and that hash computed in-circuit over a different set or order than the verifier hashes.
+      - [ ] Conditional verification verifies only the selected proof while the unselected branch's public inputs or verifier data are still consumed downstream.
+    - [ ] Lookup argument active in a pinned key (LUTs present) with unsound zero padding or reused challenges (GHSA-hj49 class).
+    - [ ] Circuit construction or verifier data weakened.
+      - [ ] Circuit build-time assertions (FRI arity, zeta soundness, challenge soundness, goal common data mismatch) downgraded to warnings or skipped.
+      - [ ] Mock or partially built circuit data (no sigma commitment) usable as verifier data.
+  - [ ] In-circuit hash and field arithmetic disagree with the native definitions they stand for.
+    - [ ] In-circuit width-16 Poseidon2 (round constants, internal diagonal, external MDS, round counts, S-box) differs from the native permutation used by the inner STARK.
+    - [ ] In-circuit width-24 consensus Poseidon2 (constants, layers, rounds, truncation) differs from the native C++ and Rust implementations used for headers, roots and history.
+    - [ ] In-circuit Blake3 diverges from BLAKE3 (u32 addition assuming boolean inputs, XOR over unconstrained bits, wrong IV/flags/counter/block length, multi-block chunk handling).
+    - [ ] Native implementations derived from a single source (constants "truth" file generated from one implementation), so a shared constant error is not detected by cross-checks.
+    - [ ] SIMD/packed or CPU-profile-specific permutation or field arithmetic differs from the scalar version on some inputs.
+    - [ ] Extension-field multiplication (binomial reduction constant W, Frobenius inverse) wrong for degree 8 in native or in-circuit form.
+    - [ ] Field-identity tricks (29-bit slack decompositions, limb sums without carry) relied on for integer comparison beyond the range where they are exact.
+  - [ ] Claimed soundness bound does not cover the deployed verifier.
+    - [ ] Soundness calculator omits error terms present in the protocol (gate-combination challenges, lookup challenges, opening-batch proximity for the two-point zeta/zeta*g reduction, Merkle/vector-commitment errors, round-by-round knowledge error).
+    - [ ] Multi-layer recursive composition and extraction cost/error across chain depth not bounded, so per-layer figures are presented as the aggregate's bound.
+    - [ ] Calculator evaluated at row counts, routed-wire counts or extension degrees other than those of the baked keys.
+    - [ ] Error model uses a conjectured formula, a list-size constant (M) or a multiplicity outside the regime where the cited theorem applies.
+    - [ ] Grinding contribution modelled with the recursive (leading-zero) factor where the inner challenger uses a low-bits test, or credited to terms other than the query term.
+    - [ ] Commitment-hash collision bound (8-element digest) below the headline target while the headline claims more.
+  - [ ] Vendored proof-system fork diverges from its upstream base without a marker, or misses an upstream soundness fix released after the base (for example mixed-height roll-in randomness, sponge-input length aliasing with row widths).
+    - [ ] Logic change in the recursion core (cyclic recursion, dummy circuit, conditional verifier) recorded as "type instances only".
+    - [ ] Advisory fixed in the native verifier but not in the in-circuit replay (or in one fork but not the other copy of the same logic).
+    - [ ] Advisory disposition "not reachable" relying on a configuration invariant (no lookup tables, single-height openings, fixed row widths, unused challenger type) that a production path violates.
+    - [ ] Patch inventory or modification record describes a check that the code does not perform, or performs at a different place.
+    - [ ] Intermediate fork's own divergence from its upstream (Telos vs Polygon) undocumented and unreviewed.
+    - [ ] Gate or gadget fix that changes the circuit (canonical-bit check, subextension gates) applied in source but the pinned keys baked before it.
+    - [ ] Upstream fix to a native-only check not mirrored in Specie's hand-written native replay used for witness generation or pre-checks.
+- [ ] Aggregate statement differs from the covered chain of valid blocks on the pinned chain.
+  - [ ] Public inputs not bound end to end: a header field, height, cumulative work, genesis root or id, or ring depth is not tied consistently between the block proof, the wrap, the fold and the node's comparison against the header chain.
+    - [ ] Public-input layout or encoding differs between circuit, verifier and node.
+      - [ ] Public-input offsets hard-coded in a verifier for one circuit lane or layout, independent of the supplied key, so another layout's values are read at those offsets.
+      - [ ] Public-input layout drift between the spec table, circuit registration order, C-ABI offset constants, node readers and fixtures.
+      - [ ] Limb-order or endianness mismatch in the encoding of cumulative work, identifiers, height, base fee or network id between circuit, native verifier and node.
+      - [ ] Public-input value read with a lossy conversion (canonical u32 to u64, field value vs integer, truncation of height or work) before comparison.
+        - [ ] 12-limb Word truncated to fewer limbs (8-limb buffers, 32-byte hash types, limb loops bounded by 8) in a native copy, so a comparison or hash covers only part of a root.
+      - [ ] Verifier-data tail of the cyclic public inputs not at the position the cyclic-recursion helper expects (public inputs registered after it), so a different slice is treated as verifier data.
+    - [ ] External public-input comparison incomplete or fed from untrusted sources.
+      - [ ] External verifier compares only a subset of the aggregate's public inputs and leaves others (ring root, base fee, registry/nullifier roots, history peaks) to in-circuit binding that is not actually present.
+      - [ ] Verifier input derived from the proof or the peer instead of from the node's own header chain and pins (genesis id from the index of an attacker-influenced chain, tip header from the request).
+      - [ ] Length-less C-ABI pointers (header, work, genesis) read at fixed sizes without the caller guaranteeing buffer lengths, so adjacent memory supplies part of the statement.
+      - [ ] Optional public-input block (history, bridge) checked only under a feature flag or when present, and silently skipped otherwise.
+    - [ ] Public input registered but never constrained to the value it is labelled as (exposed free witness).
+  - [ ] Cyclic IVC fold accepts a step without an accepting predecessor (or genuine base case) and valid component proofs.
+    - [ ] Predecessor verification or base-case selection unsound.
+      - [ ] Cyclic verifier data carried in public inputs not equated in-circuit with the current circuit's digest and constants/sigmas cap, or not checked natively (`check_cyclic_proof_verifier_data`) by every path that accepts fold proofs.
+      - [ ] Base-case/recursive selector (condition) not constrained boolean or not tied to height, so the genesis branch is reachable above height 1 or the recursive branch at height 1.
+      - [ ] Dummy proof and dummy verifier data on the base branch are free witnesses, and some output of that branch (public inputs, roots, work, history) is not overridden by pinned genesis constants.
+      - [ ] Base-case values (R_genesis, Q_genesis, sentinel registry/nullifier roots, genesis base fee and occupancy, id_genesis, network) supplied as witness instead of circuit constants or genesis-table-checked values.
+      - [ ] Cyclic common-data fixed point not reached or not checked, so the predecessor is verified under common data that differs from the circuit's own.
+    - [ ] Carried values or height not taken from the verified predecessor.
+      - [ ] Carried value (state, ring, registry, nullifier roots, initial values, cumulative work, base fee, occupancy, payload length, load, network, history frontier) read from a free witness instead of the verified predecessor's public inputs.
+      - [ ] Initial (genesis) public inputs not required to equal the predecessor's initial public inputs at every step.
+      - [ ] Height not advanced by exactly one, or computed as `condition*h_prev + 1` with a non-boolean condition, or not canonically decomposed and bounded below 2^24.
+      - [ ] Height bounds differ across layers (circuit 2^24, fork-domain model 2^29, HIST_MAX_HEIGHT 2^24-2, u32 truncation in salt derivation), so a value valid in one layer is interpreted differently in another.
+    - [ ] Component proofs or capacity classes not bound to pinned keys.
+      - [ ] Component proof (block wrapper, work, ring, bridge aggregate, release batches) verified under a key the prover can choose (witnessed virtual verifier data rather than constants), or verified under a constant key whose public inputs are not welded.
+      - [ ] Capacity-class selectors not one-hot, class public inputs read as a selector-weighted sum across class slots that may hold different proofs, or class common data assumed identical without a check.
+      - [ ] Per-class preprocessed commitment not equated with the selected class's canonical commitment.
+      - [ ] Class filler or sample proofs usable in place of the real block proof for the selected class.
+      - [ ] Inline component (work24 inlined as single-row constraints, ring Merkle update) translated incompletely (selector or next-row constraints dropped by the emitter).
+      - [ ] Capacity-class selection boundary off by one, or automatic inserts (matured coinbase) excluded from the class count, so a block's real segments or signatures exceed the class trace and the excess is truncated or padded rather than rejected.
+      - [ ] Class wrapper key does not bind the trace layout (signature rows, hash-step rows), so a trace with signatures or segments at other positions satisfies the class circuit.
+    - [ ] Component public-input welds incomplete or gateable.
+      - [ ] Public-input weld completeness: some component public input neither welded, exposed nor deliberately waived; or the weld gate counts any copy constraint (including one inside the verifier gadget or to a free target) as a weld; or waivers are broader than justified.
+      - [ ] Weld conditions enforced by `connect`/`split_le` calls that the formal extractor does not read, with only marker tests guarding them.
+      - [ ] Gated welds (conditional on a selector such as bridge_sel or a batch active flag) where the gate can be zeroed by the prover.
+    - [ ] Fold circuit degree or wrapper row bound asserted only at build or bake time, not reflected in the pinned key.
+    - [ ] Fold state witnesses from the untrusted witness bundle not authenticated, or assembled from a view other than the predecessor's committed state.
+      - [ ] Coin-state paths, ring slot openings, coinbase preimages or registry and nullifier splices from the witness bundle taken as given rather than verified in-circuit against the predecessor's carried roots, so a stale, fabricated or other-branch bundle yields a different proven transition instead of a proving failure.
+      - [ ] Producer pinned view taken as a snapshot of the live tip rather than the state as of the parent's root, or the staleness check compares the block identity at the target height rather than requiring the view root to equal the parent's committed root, so a FOLD is issued on a stale bundle and the daemon-side weld is the only defense.
+      - [ ] Producer state replica's catch-up, revert or reorg step reported successful without comparing the replica root with the target or parent header stateRoot (comparison skipped when the header root is unreadable, revert trusted to journal replay).
+      - [ ] FOLD result classification maps a produce/verify disagreement (permanent, rc > 0) to success or to a retriable outcome that still retains, stores or relays the produced aggregate.
+  - [ ] Block statement exposed to the aggregate differs from the block AIR's actual statement.
+    - [ ] Block AIR public-input count, order or encoding differs between the AIR, the native PI builder, the wrapper exposure and the fold's reads, or extra wrap public inputs (preprocessed commitment) overlap statement positions.
+    - [ ] Block height not the aggregate-authenticated height.
+      - [ ] Height public input range-checked only on rows where certain constraint groups are active, so blocks without transactions or releases leave height limbs unbounded.
+      - [ ] Height bound to the fold height through a field reconstruction (`hi*2^16 + lo == h`) without limb range checks.
+      - [ ] Height-dependent checks (expiry, emission era, fee schedule, ring slot, coinbase salt, fork-id selection, release eligibility) use a height not equal to the aggregate-authenticated height.
+      - [ ] Ring slot not derived from the low ring_depth bits of the authenticated height, or ring depth in-circuit differs from the network's ring depth.
+    - [ ] Network, signing-domain or base-fee chaining not bound.
+      - [ ] Signing-domain (network, fork_id) pair selected by a schedule the prover can influence, or the network public input not equated with the network of the bound genesis.
+      - [ ] Unknown network id falls back to a default schedule or network instead of failing.
+      - [ ] Parent base fee and occupancy used by the block AIR not equated with the predecessor aggregate's carried values (or genesis values at the base step), or upper base-fee limbs not forced zero.
+    - [ ] Aggregate equalities between block AIR outputs and carried state missing or weakened.
+      - [ ] Matured-coinbase opening, presence bits and second-commitment flags not bound, so the popped ring leaf opens to commitments other than those inserted.
+      - [ ] Segment boundaries (consecutive proved segments) not chained, or first/last segment roots not tied to the parent and header roots.
+      - [ ] executionRoot weld compares a different accumulator (legacy Merkle helper, op digest variant) than the header's executionRoot definition.
+      - [ ] Height-dependent variant of a consensus computation (pre- or post-ramp execution digest that skips or folds releases at heights at or below the aggregation lag) selected differently by the node, the fold witness builder and the circuit, or a test-only variant reachable at connect.
+      - [ ] Execution digest omits operation slot numbers, kinds or ordering, so two different operation lists produce the same executionRoot.
+    - [ ] Padded rows beyond the real prefix not constrained inert, or the real-prefix length not bound, so padding contributes operations or real operations fall into the padded region.
+  - [ ] Header fields not bound in-circuit to the identifier's preimage.
+    - [ ] Header limbs (scalars, digests, nonces) not range-checked to 16 bits, or root limbs not checked canonical, so the in-circuit limb stream aliases a different header byte string.
+    - [ ] A header limb or the domain tag excluded from the hashed stream (loop starting at the wrong index, tail limbs not forced zero).
+    - [ ] Identifier computed in-circuit with a lane that is documented as non-production (single-compression Blake3 of the digest only) instead of the consensus hashPow.
+    - [ ] Header root fields (stateRoot, ringRoot, executionRoot, bridgeRoot) not equated with the circuit-computed roots, or bridgeRoot forced to a constant in a lane where bridges are possible.
+    - [ ] formatVersion and rulesVersion not pinned to the values the selected key designates.
+    - [ ] baseFee header field not equated with the block AIR's derived fee.
+    - [ ] Non-canonical header mapped to a sentinel identifier (all-zero or null id) that collides with a legitimate value elsewhere (genesis parent id, empty frontier).
+    - [ ] Native check of a field the aggregate does not bind (payloadRoot, ASERT target, MTP time) missing on an acceptance path that relies on the aggregate, or a verifier presenting the aggregate as attesting it.
+    - [ ] Proof bytes verified in-circuit differ from those committed in the block body, because the aggregate does not bind payloadRoot and the fold consumes a separately supplied witness.
+      - [ ] Fold block wire built from a body read that checks only a storage frame hash or a cache entry, not the header's payloadRoot.
+      - [ ] Producer body handed to the fold is a lossy re-encoding of the relayed body (fields such as coinbase salts dropped, sections reordered), so the folded content is not uniquely determined by the payloadRoot-committed body.
+      - [ ] Producer body or bridge witness drawn for a block not on the active branch, or from a staged pending body that has not yet passed the payloadRoot check.
+      - [ ] Release payload leaf commits to a digest of the batch witness computed over a re-serialized or differently framed encoding than the proof and VK bytes the verifier consumes.
+    - [ ] Parent link: hashPrevBlock not equated with the predecessor's id_latest (or the genesis id at the base step).
+  - [ ] Native premises of block validity not enforced on every acceptance path, or native pre-checks standing in for missing circuit ties.
+    - [ ] Native premises the block-validity theorem assumes (height, prev, version, pow, difficulty, time, parses, payload, size, capacity, ring and execution roots, release acceptance) not all enforced on every acceptance path (submit, admission, connect, reorg reconnect, restart rebuild).
+      - [ ] Native height for a submitted block derived from the active tip instead of its own parent, so height-dependent native checks evaluate at a different height from the one the aggregate authenticates.
+      - [ ] Correspondence between a body transaction and the trace row at the same index assumed rather than checked, so the native signature, expiry or fee check validates a different transaction than the one the proof executes.
+      - [ ] Block re-connected on reorg or after restart with effects reconstructed from a consumed cache, a default empty payload or an unchecked body, rather than the payloadRoot-checked durable body.
+    - [ ] Native pre-checks (prover-side header canonicity, parent links, bridge sequencing, release screen; balances, anchors or nullifiers read from an untrusted bundle) treated as the enforcing check for a property the circuit does not constrain, or relied on because a circuit tie that was supposed to make them safe is missing.
+    - [ ] Circuit tie described as "must not be removed" (parent root from previous aggregate, new roots computed not supplied) absent in some lane or capacity class.
+  - [ ] Proof of work or cumulative work not exactly enforced.
+    - [ ] In-circuit compact-target decode omits a native rejection rule (sign bit, exponent above 32, exponent 0, zero mantissa, decoded zero target, target above MAX_TARGET), or shifts differently for small exponents.
+    - [ ] Native compact-target decode returns zero or a default for invalid nBits instead of rejecting, so native work and in-circuit work disagree for some nBits.
+    - [ ] hashPow-to-target comparison with wrong byte order, wrong bit order, strict vs non-strict inequality, or over a value other than the full 256-bit hash.
+    - [ ] Per-block work not computed as floor(2^256/(T+1)) exactly (remainder bound, carries, final overflow column), or a zero target yielding a valid-looking work value.
+    - [ ] Cumulative work accumulated in limbs whose carries are not range-checked or whose final carry is not asserted zero, or native cumulative work wrapping modulo 2^256.
+    - [ ] Cached work proofs keyed by nBits reused for a block whose nBits differ, or the work statement not bound to the header's nBits.
+    - [ ] Native expected cumulative work computed with a different convention or over a different chain segment than the aggregate proves (genesis work included vs excluded, tip vs covered ancestor, invalid nBits contributing zero).
+    - [ ] Each block's PoW checked only natively, with the aggregate attesting cumulative work over headers that need not satisfy PoW.
+  - [ ] Chain identity and genesis pinning broken.
+    - [ ] Network with no genesis pin (mainnet) handled by falling back to another network's pin, a default id or a dummy publication value instead of failing closed.
+    - [ ] Genesis/network table malformed (duplicate ids, two networks sharing a genesis, missing networks) and checked only in CI or at test time.
+    - [ ] Pinned genesis values duplicated across languages (C++ chain params, Rust network pins, generated constants) and allowed to drift.
+    - [ ] Hex or constant parser for pinned values accepts invalid characters or wrong lengths without error.
+    - [ ] Genesis root or genesis id checked against all-zero or default values only by a debug assertion.
+    - [ ] Network id derived from chain type with a default for unknown types, rather than from the bound genesis.
+    - [ ] Node's own genesis identity check (only parentless header must equal the pinned genesis hash) bypassable, so the node's derived genesis id is attacker-chosen.
+    - [ ] Genesis header itself not required to satisfy header rules including PoW, or its roots differ from the base-case constants.
+    - [ ] Ring depth of a network not matched to the key and ring-genesis root used for that network.
+    - [ ] Pinned genesis value derived with different parameters in different generators or copies (state-tree depth, ring depth, sentinel choice in the conformance generator vs the fold base case vs the node), so each copy matches its own vector but not the network's genesis.
+    - [ ] Empty-tree zero ladder applied at the wrong level (z_d vs z_{d+1}, ring depth without the slot-leaf level), so a genesis root pins an empty tree of another depth.
+    - [ ] Same pinned constant held in different byte or limb orders in different copies (display hex vs per-limb little-endian wire bytes), reconciled only by a conversion convention, so a convention error yields copies that each pass their own check while disagreeing on the value.
+  - [ ] Bridge and release proof composition in the aggregate unsound.
+    - [ ] Bridge-op branch selection, digest binding or sequencing unsound.
+      - [ ] Bridge branch selector chosen by the prover or computed from a value other than the block's bridgeOpDigest, or the no-op branch not forcing registry and nullifier roots unchanged.
+      - [ ] Identity/dummy bridge aggregate accepted for a block with bridge operations, or its domain and height binding skipped while its outputs are still consumed.
+      - [ ] Bridge-block proof's leaf digest not equated with the block's bridgeOpDigest, or bridgeRoot not recomputed from the output roots and digest and compared with the header.
+      - [ ] Bridge operations not chained sequentially (first entering roots equal parent, each exiting equals next entering, last exiting equals header-committed roots).
+    - [ ] In-circuit release-batch verification not fully bound.
+      - [ ] Release batch slot verified under witnessed verifier data whose in-circuit commitment is not equated with the registered release VK commitment.
+      - [ ] Release batch public inputs not fully bound: count other than 57, D_release suffix not pinned, statement elements (chain id, anchor, burn contract, batch digest, count) not equated with the block's release section.
+      - [ ] Equalities gated by an "active" flag that the prover controls, or a dummy batch proof accepted in an active slot.
+      - [ ] Release VK commitment computed over a non-canonical encoding, without the cap length, or over a subset of the verifier-only data.
+    - [ ] Native release verification paths or envelope pinning weakened.
+      - [ ] Release verification path that takes the VK commitment or burn contract from the witness's own parameter words (self-certification) without comparing to the registration record.
+      - [ ] Supplied release VK or proof bytes able to replace the frozen common data or verifier parameters.
+      - [ ] Release verified at a different height or signing domain than the one at which it is applied (fixed post-ramp height, snapshot vs admit height).
+      - [ ] Legacy or relay-only release verification functions (no commitment check, lower-bound PI count) public in the production library and reachable from an acceptance path.
+      - [ ] Envelope verifier minimum constants (PI count, queries, blowup, grinding) inconsistent with the frozen release profile.
+      - [ ] Release configuration word with a free limb or unpinned envelope version admitted.
+      - [ ] Release at or below the ramp height (AGG_LAG) skipping proof verification while still being applied.
+      - [ ] Release verifier absence or "unavailable" result treated as success when a require-verify flag is off, and that flag settable in production.
+      - [ ] Registration words or live anchor missing for a registered chain replaced by zero words, defaults or witness-supplied values instead of failing closed, or the anchor public input compared against a historical anchor instead of being pinned to the live one.
+  - [ ] History accumulator or receipt verification unsound.
+    - [ ] Frontier append or history anchor incorrect.
+      - [ ] Peak occupancy derived from peak values rather than the count bits, or carry beyond the last peak not rejected.
+      - [ ] Height bits above the frontier width not forced zero before driving the append schedule.
+      - [ ] root(F_1) not re-derived from the genesis identifier at every step, or not checked by the external verifier.
+      - [ ] Frontier reconstructed from aggregate public inputs without checking that unoccupied peak slots are zero or that the count matches the height.
+      - [ ] History leaf, node and bag hashes not domain-separated, or the bag seed not binding the count.
+      - [ ] Native history archive and in-circuit append disagree in leaf encoding (identifier group order) or merge order.
+    - [ ] Receipt verification accepts unauthenticated positions, values or tips.
+      - [ ] Receipt verifier accepting prover-chosen peak, interval or path orientation, or a path length other than the peak height k.
+      - [ ] Receipt path siblings or header roots not checked canonical.
+      - [ ] Receipt identifier taken from the receipt instead of recomputed from the supplied full header.
+      - [ ] Receipt checked against a tip aggregate that is not verified, not on the active chain, or not the tip named by the client.
+    - [ ] Persisted history archive or frontier used for receipts after restart without re-authenticating every stored node against the header ancestry (marker-only check, partial-prefix acceptance), or served before reconciliation completes.
+    - [ ] History archive updated on connect or reorg from an ancestry other than the one the served tip names, or served while partially updated, so a receipt is built against a frontier that no verified aggregate attests.
+  - [ ] Truncated-permutation compression (bare h2) applied to a free-form, variable-position or untagged preimage, where collisions are constructible by inverting the permutation.
+    - [ ] Chain of bare compressions over a variable-length list (execution digest, chain-id fold over registration words) with no length, count or position encoding, so lists of different length or with shifted boundaries collide.
+    - [ ] Leaf preimages of different trees or roles sharing one shape with no per-tree domain tag (nullifier leaf vs registry pointer word, slot leaf vs internal node), so a value of one kind is presentable as another.
+    - [ ] Reserved sentinel or empty value (zero key, EMPTY commitment, successor value zero meaning +infinity) accepted as a real key or present commitment, so an occupied slot or leaf encodes the same as an empty one or the sentinel.
+    - [ ] Tree position derived from limbs not checked canonical (check only an assertion), so native and prover-side trees place the same value at different paths.
+- [ ] Production verifiers not built, keyed or configured as designated, or a soundness regression not caught.
+  - [ ] Verifier key or parameters selectable by the prover: unpinned or prover-supplied VK, cyclic verifier data not checked against the pin, a missing genesis/network pin, or a verifier check that passes when nothing is pinned.
+    - [ ] Native key-pin checks missing, weak or applied to a different copy of the key.
+      - [ ] C-ABI or library verifier accepts VK bytes from its caller with no comparison to a pinned digest, so any caller path that passes unpinned bytes verifies under an arbitrary key.
+      - [ ] Pinned digest checked once at startup against embedded bytes while a different copy (daemon-reported, cached, reloaded, regenerated) is the one actually used to verify.
+      - [ ] Pin comparison against a self-reported key from an untrusted process rather than against the key that process verifies with.
+      - [ ] Verifier entry point ignores its VK or selector argument and uses an internal default.
+      - [ ] Empty or zero-length pin treated as matching (empty regtest key passes the digest check, empty digest string).
+      - [ ] Generated pin header emits key bytes and digest from separate sources without checking that the digest is the hash of the bytes.
+      - [ ] On-disk cache (fold bake, class samples, wrap circuits) supplies pinned values or circuit constants and is anchored to the pin only when an environment variable or mode is set.
+      - [ ] Daemon or server operation ignores the ruleset/version field of a request and verifies under whatever key it baked.
+    - [ ] Key selection, key encoding or in-circuit key muxing controllable by the prover.
+      - [ ] Key selection keyed by ruleset and ring depth but not by network, so networks sharing a depth share a key and chain identity rests on other bindings.
+      - [ ] Common circuit data decoded from untrusted or key-supplied bytes, letting the prover choose gates, selectors, FRI parameters, challenge counts or public-input count (circuit digest does not commit to common data).
+      - [ ] Circuit digest not recomputed from the constants/sigmas cap, so a key pairing a pinned digest with a different cap (or vice versa) is accepted when only one is checked.
+      - [ ] Key muxing among pinned keys with selectors that are not one-hot or boolean, or with a random-access index left unconstrained for a single-entry table.
+      - [ ] Serializer used to decode keys differs from the one used to encode them (positional gate-tag tables), so the same bytes decode to a different circuit.
+  - [ ] Verifier runtime parameters not fixed to the designated profile.
+    - [ ] Runtime FRI mode or configuration selectable outside the designated profile.
+      - [ ] Process FRI mode defaults to the development mode unless an environment variable is set or an explicit setter is called before first use.
+      - [ ] FRI mode frozen implicitly by a first use that happens before the production setter runs, so the setter fails or is ignored.
+      - [ ] FRI mode, ring depth or network accepted from argv or environment by a daemon without refusing development modes on value-bearing networks.
+      - [ ] Profile pin checks (release common data, D_release, fold VK) performed only in production mode or only when another flag is set.
+      - [ ] Non-production config constructors (reference profile, upstream standard recursion config, development or test FRI parameter triple, explicit-blowup configs) public and reachable from, or used by, a production verifier path.
+      - [ ] Process-global memoized circuit data, common data, dummy proofs or derived pins (static OnceLock caches) keyed by fewer parameters than they depend on (FRI mode, ring depth, network, capacity class, inner proof shape), so a later verification or in-circuit verifier reuses data derived under other parameters.
+    - [ ] Parameters or artifacts inconsistent with the designated profile.
+      - [ ] Parameter values disagree among source constants, verifier profile, conformance pins, generated headers, soundness calculator, documentation and papers (query counts, challenge counts, extension degree, row counts), so reviewers sign off on a configuration the code does not use.
+        - [ ] Consensus constants (aggregation lag, capacity classes, segment-per-signature ratio) hand-copied into a native source outside the generated header, so the drift check comparing the generated header with the export never sees the copy actually used.
+      - [ ] Pinned verifying keys, verifier profile and derived fixtures predate the current circuit source and recursion profile (known, pending rebake: 23/59/62).
+      - [ ] Designated reference verifier binary, prebuilt library or daemon binary linked or spawned from a path with no hash or profile check.
+      - [ ] Build features or toolchain of the linked verifier differ from those the profile designates (features unified by another crate, extra SIMD/GPU features, different lockfile).
+  - [ ] Test, mock or forge code reachable in a production build.
+    - [ ] Mock or null verifier selectable in a production build.
+      - [ ] Mock aggregate or release verifier compiled into every build and excluded only by a runtime network check (chain type) rather than a compile-time gate.
+      - [ ] Feature macro that selects the real, null or mock verifier defined only for some build targets, so translation units in shared libraries compile the null or mock branch into the shipped node.
+      - [ ] Null verifier installed by default when no fold library is linked, and the network refusal for that configuration checked only at one startup site.
+    - [ ] Test seams, forge features and test-only code compiled into shipped artifacts.
+      - [ ] Test kits, lab circuits, forged-table AIRs and `*_for_test` helpers declared as unconditional public modules of the shipped verifier library.
+      - [ ] Forge seams (final-polynomial delta, forged heights, forged preprocessed cells, forged fork tables, ignored caps) enabled through Cargo feature unification or a dev-dependency in a build that produces a shipped artifact.
+      - [ ] C++ test seams enabled for every target (including the node binary) when tests are built, and the shipped node built with tests enabled.
+      - [ ] Runtime test switches (skip PoW, skip contextual checks, force out of IBD, disable required release verification) compiled into production and guarded only by a chain-type check.
+      - [ ] Seam-gating CI check matches only certain name patterns, so differently named seams (corrupt flags, testkit functions, unchecked-high-bits gadget variants) escape it.
+      - [ ] Weaker gadget variants documented as test-only (high-bit-unchecked height bits, field-only height binding) compiled into production and callable from production circuit builders.
+      - [ ] Storage fault-injection setters (fail writes, fail journal or index reads, plant malformed keys) compiled into production storage classes outside any test macro and callable from non-test code.
+    - [ ] Shipped build differs from the tested build in soundness-relevant behaviour.
+      - [ ] Release builds compiled without assertions where soundness checks are written as `assert`/`debug_assert`.
+        - [ ] Shape check performed in debug builds only (`debug_assert`) and absent in release builds.
+        - [ ] Vendored fix enforced only by `debug_assert` and therefore absent in release builds.
+      - [ ] Features that make prover randomness deterministic or swap in GPU-computed Merkle layers without recomputation enabled in a production prover whose output is later trusted without full re-verification.
+  - [ ] Assurance mechanisms that would catch a soundness regression are weaker than presented.
+    - [ ] Gating checks not run, skipped or reported as passing.
+      - [ ] Freshness and consistency checks (VK freshness, spec/profile agreement, weld faithfulness, genesis pin agreement, seam gating) run only in CI and not at build or startup, or report `not_run` as passing.
+      - [ ] Test or check that cannot run in the gate's environment (missing production-mode variable, heavy-test flag, absent feature) returns early with a SKIP message and is counted as passed.
+      - [ ] Checker invoked with its errors suppressed (`|| true`, success inferred from the absence of a specific output string, empty hash on import failure), so a crashing checker passes.
+      - [ ] Checker scripts, self-tests or conformance maps that exist but are not invoked by any gate, or run only in non-gating, prelaunch or full tiers while routine circuit changes take a lighter tier.
+      - [ ] Change-routing table decides which edits go through the circuit/rebake flow, and an unmapped soundness-relevant path skips it.
+      - [ ] Soundness-relevant paths (block AIR and its components, native consensus core) mapped to a non-circuit test tier, so a change that alters the wrapped relation or a native expected value lands without a rebake, key rotation or cross-implementation check.
+    - [ ] Checks that cannot detect the weakening they guard against (circular, textual or incomplete coverage).
+      - [ ] Pinned artifact and the generator that checks it changed in lockstep, so regeneration-based freshness checks pass for a weakened circuit.
+      - [ ] Native/in-circuit agreement of a gate or hash guarded only by a unit test that compares against the same source of constants.
+      - [ ] Integrity or pin manifests whose covered file set omits soundness-critical directories (in-circuit verifier sources, verifier glue, generated pin headers).
+      - [ ] Grep or marker lints accepted as evidence that a constraint or test exists (string present in a comment, textual field reference without a constraint, token anywhere in a test file).
+      - [ ] Completeness lints with waivers or "closed by analysis" rows that exempt exactly the bindings the property depends on, or that report missing evidence without failing.
+      - [ ] Assurance check scoped to one language, build system or fixed file list (assertion policy over C++ translation units only, panic-unwind check over a fixed list of Cargo.toml files, thread-safety analysis over cs_main state only) while the same soundness-relevant construct exists outside its scope (Rust debug_assert in release profiles, RUSTFLAGS or workspace-profile overrides, Rust process-global state), so the guarantee holds for only part of the shipped binary.
+    - [ ] Negative evidence missing or not exercising the real verifier and production parameters.
+      - [ ] Known-answer and acceptance vectors exercise only cases the verifier is expected to accept or a handful of corruptions, leaving whole check classes without a negative test.
+      - [ ] Negative and gate tests run only against mock or null verifiers, so the real verifier's rejection path is never exercised.
+      - [ ] Negative-control harness counts any non-zero exit (including a crash) as the expected failure, or probes only a few of the checkers.
+      - [ ] Production-parameter arm of a test (production FRI profile, production keys) not exercised by the gate, so only development parameters are tested.
+    - [ ] Release record does not bind the shipped artifact.
+      - [ ] Build configuration in the record (features, production mode, ring depths, toolchain) parsed from manifest text, hard-coded or taken from the recording environment rather than from the artifact actually built.
+      - [ ] Release-trees hash omits directories whose contents are compiled into the verifier or feed generated pins (verifier profile, release common data embedded by include_bytes).
+      - [ ] Dirty working tree recorded but not counted against a COMPLETE verdict, or allowed by an override flag in a record presented as release evidence.
+      - [ ] Record validation re-checks only that step logs are unchanged and contain required marker strings, not that the steps ran against the recorded commit and artifact.
+- [ ] Verifier inputs, verdicts or node acceptance decisions not tied to what was verified.
+  - [ ] Aggregate, wrap or release-batch deserialization accepts a malformed proof or more than one encoding of the same proof (non-canonical field elements, trailing bytes, length prefixes, optional fields).
+    - [ ] Non-canonical or ambiguous encodings accepted.
+      - [ ] Field-element decoder silently reduces values at or above p (range check only a debug assertion), and the caller does not re-check canonicity by re-encoding.
+      - [ ] Decode-then-re-encode canonicity check applied on one path (aggregate) but missing on another (release proof, release VK, receipt path words, inner STARK proof, bundle).
+      - [ ] Trailing bytes after a proof, key, record or envelope accepted.
+      - [ ] Inner STARK proof decoded through a generic serde format (CBOR) that admits multiple encodings of the same proof (integer width, map ordering, indefinite lengths) or non-canonical field elements.
+      - [ ] Optional or conditional field (history block, bridge flag, presence bits) admitting two encodings of the same object.
+    - [ ] Framing, element-count and format-variant checks missing.
+      - [ ] Element counts read from the stream (public-input count, Merkle path length, vector lengths, cap height) not compared against the expected shape.
+      - [ ] Compressed-proof format decodable on a production path, with wrong element-size assumptions when inferring counts.
+      - [ ] Size, magic or version check applied after parsing, or a different magic/version accepted.
+      - [ ] Gate serializer able to decode gate types that the baked circuits never use (lookup, BabyBear/Goldilocks Poseidon, unused internal-permutation gate), widening what a supplied key can describe.
+      - [ ] Decoder panic caught and mapped to a code that a caller treats as acceptance or as "skip".
+      - [ ] Body section counts (releases vs batch witnesses, per-batch counts summing to the release count, zero-count sections) not cross-checked before commitment or verification, so a release without a covering proof is committed over an empty or default witness instead of being rejected.
+  - [ ] Verifier result misinterpreted by its caller.
+    - [ ] Error, unavailable or unknown verifier results mapped to acceptance.
+      - [ ] "Verifier unavailable", "no key pinned" or transport-failure results treated as acceptance or as "skip and continue" on a path that then activates, stores or serves.
+      - [ ] Return-code ranges overlap (no-pin code equal to a decode-error code, local fault vs reject), so a caller's sign test misclassifies.
+      - [ ] Daemon or socket verify response carries the verdict in a data field while the caller reads only the operation status.
+      - [ ] Unknown or out-of-range verdict codes mapped to acceptance.
+      - [ ] Typed error enum variants not all mapped to rejection (a new variant falls into a default success arm).
+      - [ ] Failure codes with the wrong sign polarity (decode errors positive, statement disagreements negative), so a retry/skip path is taken for a real rejection.
+    - [ ] Cached or reused verdicts applied beyond the verifier, key, chain view or input they were computed for.
+      - [ ] Cached verified-ancestor set or verdict survives a change of verifier, key or active chain.
+      - [ ] Verdict computed over a projection of the input that omits fields the caller later relies on (placement slot, height, chain id, anchor), and reused for an input that differs in those fields.
+  - [ ] External aggregate verifiers do not apply the full check set under pinned keys.
+    - [ ] Prover-daemon verification trusted without the node re-checking the key the daemon actually uses, or without the node supplying its own pinned genesis values.
+    - [ ] Producer path stores or relays its own (or a daemon-produced) aggregate before verifying it with node-derived inputs, and that unverified aggregate counts as coverage or as a fold input.
+    - [ ] Previous aggregate used as a fold input only decoded, not verified, so a fold extends an invalid predecessor.
+    - [ ] Light-serving or RPC returns stored aggregate or receipt bytes, or attests coverage, without full re-verification on the current active chain.
+    - [ ] Release screen verdicts differ between entry points (C-ABI, admission worker, connect-time, fold self-cert, daemon pre-check), or a documented entry point does not exist and callers assume it does.
+    - [ ] Verification inputs derived for the wrong block (ancestor looked up on any branch, replied ancestor differing from the requested one).
+    - [ ] Served aggregate, receipt or light-serve response omits or substitutes a value a proof-only client needs to bind it (tip header bytes, height, cumulative work, genesis id, verifying-key digest), so the client must take the server's word for which chain, tip or key the proof is for.
+  - [ ] Binding and anchoring gaps across copies of the same value.
+    - [ ] Values checked equal to each other but never to the authoritative pinned or header-derived value (e.g. class copies equal, carried value equal to a witness copy).
+    - [ ] Check performed on one copy of a key, proof, header or aggregate while another copy is used (startup check on embedded key vs daemon key, verify-then-reread from disk, decoded-then-reencoded bytes).
+    - [ ] Commitment or digest computed over a different encoding than the one relied on (release VK commit over parsed vs supplied bytes, header id over canonicalised vs raw roots).
+    - [ ] Storage integrity check authenticates data against a digest stored alongside it (frame hash, store marker) rather than the authoritative header or aggregate commitment, while production-compiled test hooks or a writer can replace a record with a correctly framed one.
+    - [ ] Two definitions of the same type, function or constant (adapted shell copy and Specie fork under one include guard, or the same constant in two crates) resolved per build target by include-path or dependency order, so translation units linked into one binary disagree on a layout (block-index field offsets such as nChainWork) or on a native consensus computation the aggregate comparison relies on.
+  - [ ] Node activates blocks or counts coverage without a verified same-branch aggregate.
+    - [ ] Coverage gate disabled, latched or exempted beyond the spec.
+      - [ ] Coverage gate not installed or installed as always-true when enforcement is off, and enforcement configurable off on value-bearing networks.
+      - [ ] Coverage latch or other per-block covered marker (set on connect or seeded at recovery) not cleared on disconnect, reorg, invalidate, reconsider, verifier/key change or body mismatch, so a reconnected, replacement or re-entering block inherits stale coverage.
+      - [ ] Exemptions (ramp heights, IBD, best-header comparisons) broader than the spec allows, or the ramp clamp computed so that `none` coverage passes.
+        - [ ] IBD exemption criterion (tip age, minimum chain work set to zero, best-header comparison) influenced by attacker-supplied timestamps or headers, so blocks at or below the best header connect ungated outside initial sync.
+        - [ ] Ramp short-circuit missing or applied after the floor is computed, so a non-positive floor lets `none` coverage satisfy the gate, or the ramp threshold differs between gate, fork choice and release eligibility.
+      - [ ] Coverage latch seeded for the whole restored active chain at restart, or for genesis/recovered leaves, without re-verifying any aggregate, so restart converts unverified state into permanent coverage.
+      - [ ] Gate outcome memoized per block (latched coverage counted as "covered" in best-chain ranking or candidate selection) where the spec requires a fresh evaluation each pass.
+      - [ ] Candidate re-add paths (old-tip re-add on reorg, recovery leaf scan, parent after invalidate or failed-tip rollback) bypass the candidate-admission door, so the coverage and body checks rest solely on later fork-choice re-checks that may also be skipped for latched blocks.
+    - [ ] Coverage evidence not re-verified or not on the evaluated branch.
+      - [ ] Stored or persisted coverage evidence used without re-verification.
+        - [ ] Recovery or restart path adopting a persisted cursor or stored aggregate without re-verification.
+        - [ ] Store or file presence (`Has()`, size) used as evidence of verified coverage.
+        - [ ] Already-held aggregate re-adopted on a success code without re-verifying that the stored bytes are unchanged.
+        - [ ] Time-of-check/time-of-use gap between verifying aggregate bytes and reading them again from disk for serving, folding or coverage.
+      - [ ] Coverage evidence taken from a different branch, chain view or attested block.
+        - [ ] Coverage cursor used as a fast path without checking that its block is on the evaluated branch.
+        - [ ] Coverage counted from an aggregate for a block sharing only a common ancestor with the evaluated block.
+        - [ ] Aggregate verified against inputs derived from one chain view while the coverage decision applies to a different (reorged) view.
+        - [ ] Acquiring (side-branch) aggregate counted as active-chain coverage, served, used as a fold input, or promoted to the active aggregate at a switch to a branch other than the one it was verified for.
+        - [ ] Aggregate store keyed by a value that does not uniquely identify the attested block and chain (height, ancestor id without network or ruleset), so an aggregate verified for one branch, network or key is read as coverage for another.
+        - [ ] Aggregate committed after an in-flight fold completes across a reorg without re-checking that it was verified against the block it is keyed by.
+        - [ ] Adoption decision compares the aggregate height against the active cursor rather than the coverage of the aggregate's own branch, or verifies against inputs for the peer-named ancestor rather than the requested target.
+      - [ ] Coverage height or coverage source derived inconsistently between consumers.
+        - [ ] Coverage height kept as a cached scalar, adjusted arithmetically on reorg (decrement, min with fork height) or seeded from the producer cursor, rather than re-derived from verified store entries along the evaluated branch.
+        - [ ] Connect gate and fork-choice connectable-prefix computation read coverage from different sources (one consults only the acquiring object, the raw cursor or the latch), so a branch becomes an activation candidate on coverage the gate would not accept, or vice versa.
+    - [ ] Native body-to-header admission verdict (payloadRoot, ring, execution root, base fee) fails open or goes stale.
+      - [ ] Memoizer, forwarder or interface default in front of the admission classifier returns MATCH when no sink, hook or verifier is wired.
+      - [ ] Memoized MATCH verdict never invalidated on disconnect, reorg, invalidate, reconsider, body replacement or restart.
+      - [ ] Same verdict decided independently at more than one site (submit, admission, connect, reconstruction) with differing rules, so a path that consults the weaker site admits a block the classifier would reject.
+      - [ ] DEFER, TORN or unavailable verdicts (missing or unreadable ancestor bodies) mapped to MATCH or to "skip", or the check deferred at submit (parent body not counted) to a later stage that does not run it.
+      - [ ] Admission check covers the block itself but not the maturity-window ancestors whose bodies feed its ring and fee derivation.
+  - [ ] Concurrent execution lets a verdict, coverage decision or served object combine state from different moments.
+    - [ ] Verifier inputs (tip or ancestor header, height, cumulative work, genesis id, registration words) gathered under one lock acquisition, or none, and the verdict applied under another, so a reorg, disconnect or restart in between applies it to a different branch, block or tip.
+    - [ ] Background or parallel workers (history worker, producer/fold driver, prover-daemon client, light-serve HTTP workers, release-verify worker) read the active aggregate, coverage cursor, aggregate store or history archive while connect or disconnect mutate them, so they verify, fold or serve a mixture of two chain views.
+    - [ ] Lock-free or relaxed-atomic flags (enforcement switch, verifier-installed marker, FRI mode, latch or verdict bits) published before, or read without ordering against, the verifier, key or data they guard, including process-global verifier state initialized lazily by whichever thread verifies first.
+    - [ ] Verifier replaced by a sequence not atomic with invalidating its cached verdicts (verified set cleared under the lock, pointer swapped after release), so a verification in flight under the old verifier repopulates the cache for the new one, or a worker keeps using a raw pointer to the replaced verifier.
+    - [ ] Verify-to-commit re-check after asynchronous verification compares only some verification inputs (tip hash, anchor) and not others (next height, signing domain, registration words, chain registration), or re-runs cheap checks at the live tip while keeping a proof verdict computed at the snapshot height.
+    - [ ] More than one verification worker or commit path (reorg resubmission, local RPC queue, P2P queue) commits asynchronously verified objects, reintroducing the worker-vs-worker races a single-worker design excludes.
+    - [ ] Pooled verified objects (release mempool entries) retained across connect and disconnect on a revalidation that neither re-runs the proof nor compares every input its verdict depended on, then included, relayed or served as verified.
+    - [ ] State engine or coin state read outside the single chain lock (mempool oracle, producer, RPC, workers), or a block-acceptance path other than the single submit entry that does not hold the chain lock across the whole connect.
+  - [ ] Crash or restart leaves separately written stores inconsistent with the committed tip, and the node verifies, counts coverage or serves before reconciling them.
+    - [ ] Committed store (tip pointer missing or unreadable, empty tree without metadata, index entries present) re-initialised as genesis instead of recovered or refused.
+    - [ ] Recovery replays a stored journal and checks the result against a root in the store's own tip record rather than the tip header's stateRoot, or reads the journal without authentication.
+    - [ ] Body-store repair or index scan identifies committed records from index entries (entries not checked to hash to their key) instead of authenticating bodies against header payloadRoots.
+    - [ ] Side stores written outside the committing batch (bridge state, aggregate store, history archive) accepted at startup on a stored binding to the tip height and hash rather than by recomputing their committed roots.
+    - [ ] Background workers (history worker, producer, release worker, light-serve) started before reconciliation, block-index rebuild and re-activation complete, so they drive, verify or serve against an unreconciled chain view.
+    - [ ] Active aggregate or coverage state restored from the pre-recovery tip's ancestry and not re-derived after startup re-activation moves the tip.
+    - [ ] Process-lifetime memo of a passing consistency check (deep coin-state check before condemnation) trusted after the state may have changed, or an interface default for the consistency check returning Ok without checking.
+    - [ ] Startup consistency check cheap by default (deep check only after a repair or by option), so corruption the cheap check cannot see survives into verification inputs and served state.

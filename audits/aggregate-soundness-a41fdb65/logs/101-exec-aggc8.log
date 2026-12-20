@@ -1,0 +1,37 @@
+I ran one batch: the first four unticked items at the shallowest level with any left, which were the four depth-1 parents in `security-properties.md`. The auditor audited three of them, deferred one, and filed one new low-severity issue. No new way to get a false aggregate accepted turned up. All of it was settled by reading the code; nothing was compiled or run.
+
+**Ticked** (each auditor report matched the label and description I sent):
+- **B, External aggregate verifier binding (line 139):** the claim holds. All verification goes through one core in `abi.rs`, whether in-process, through the prover daemon or through history receipts. Each path compares the proof's public inputs against values the node takes from its own header index and built-in pins, not from the proof or the peer. The release screen ties its inputs to the node's own bridge registry, network and height. The one gap was already filed: serving hands out whatever is in the store (`aggregate-serving-selects-by-store-presence-not-verification`).
+- **C, Check-use identity across copies (line 147):** holds where blocks are accepted. The bytes that are verified are the bytes that are used, the "verified" flag is cleared on every store write, and the key checked against the pin is the one used to verify. Two copies are not checked: the one served to others (already filed) and the producer's input to the next fold (the new issue below).
+- **D, Node acceptance gating on verified aggregates (line 158):** holds for activating blocks and counting coverage. Connecting a block and choosing the best chain go through the same gate, every read checks the aggregate is on the same branch, and a missing verdict rejects. The step that fails is that the input to the next fold is raw store bytes rather than a verified aggregate. Soundness still holds because the fold circuit checks its predecessor itself.
+
+**Deferred, left unticked:**
+- **A, Vendored proof-system fork integrity (line 48):** deferred for the fifth time, because the original upstream Plonky3 and plonky2 code and an advisory list are not in the container. What it could check from the tree held:
+  - All proof-system crates are local path dependencies, so the copies in the repo are what gets linked.
+  - The patch records and their advisory entries are unchanged.
+  - The vendored STARK verifier absorbs every commitment before drawing challenges.
+  - No fold circuit uses lookup tables, so that plonky2 advisory can't be reached.
+
+  To re-run it, place the upstream code and an advisory export under `targets/specie/deps/`, then audit A's two children separately, starting with a `diff -r` of the recursion, FRI and Merkle code.
+
+**Skipped:** none.
+
+**New issue:** `issues/plausible/producer-stores-and-folds-on-unverified-aggregates.md` (Info). The producer stores the daemon's aggregates before verifying them and builds the next fold on the stored bytes, which the node's own spec forbids. Because it treats any stored height as covered, it never redoes a bad one. The likely effect is that the node stalls at the gate and refuses a peer's valid aggregate as "already held", not that a false aggregate is accepted.
+
+**Out-of-batch findings (not filed):**
+- With `-prove`, the daemon ignores the header's rules version but the in-process verifier does not, so the two builds penalise peers differently. This is a liveness issue, not soundness.
+- A comment in `aggregate_verifier.hpp` saying callers "log and skip, never reject" is out of date; the gate does reject.
+- Two `CBlockIndex` classes share one include guard, which may break C++'s one-definition rule. This bears on the unaudited child at line 145.
+- The node specs disagree on whether gate results may be remembered per block. The latch is sound, but it survives a key change across a restart.
+
+As you noted, the old fold keys from before the 23/59/62 rebake would make every stored aggregate fail re-verification on restart. The auditor recorded this once.
+
+**Other notes:**
+- **List additions:** following your instruction I applied none. The auditor's proposals are in its run log: one sub-property on matching verdicts across verifier entry points, two failure modes, three code locations, and no spec statements.
+- **`missing.md`:** no new entries. Everything the auditor needed is already listed there.
+- **Questions I'd have asked:** none for this batch.
+
+**Issues so far:** 11 in `issues/plausible/`, all from the sub-property auditor; this run added 1. Next, run `/audit-validate aggregate-soundness`, then `/audit-variant-sweep aggregate-soundness <issue-file>` for any finding confirmed at Critical or High.
+
+Run log: `audits/aggregate-soundness/runs/sub-properties/depth1-forkint-extbind-checkuse-gating-A-B-C-D.md`
+exit 0

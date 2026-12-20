@@ -1,0 +1,28 @@
+I ran one batch as instructed and stopped. The auditor covered all four items and I ticked exactly those four in `security-properties.md`, after checking that each label it reported back matched what I sent.
+
+**What was audited** (one `sub-property-auditor`; everything was settled by reading the code, since nothing can be built here):
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Coherence across separate mutexes | **Holds.** The history service, membership follower, anchor-conflict list and fold producer each keep their in-memory state and their store under a single lock. The aggregate store has no lock of its own, but every write to it and every cursor update happens under the chain lock (`cs_main`). The only remaining disagreements appear after a restart and were already filed. |
+| B | History receipts against header-rebuilt roots | **Holds today, but not through the check named for it.** The "expected root" a receipt is checked against comes from the same in-memory archive that built the receipt, so the comparison can never fail. Correctness depends on an unchecked rule: every prefix of the archive must be the ancestry of its last leaf. Only the private `Drive` dispatcher keeps that rule. The public `OnConnect`/`OnReorg` entry points can break it, but only tests call them today. **Filed at Info.** |
+| C | Membership and confirmation data | **Confirmations hold:** a transaction or block is reported as confirmed only if it is on the active chain, checked in one chain-lock acquisition. Membership proofs have two gaps, both already filed: the block hash is read under a separate lock, and the follower can serve a reverted height that was never checked. |
+| D | Serve only the active aggregate | **Holds for branch selection:** every serving path walks back from the active tip under the chain lock and never reads the stored cursors. The node can still serve an aggregate that was never verified. That falls under the existing issue `producer-commit-stores-unverified-aggregate-counted-as-coverage`, so it was not filed again. |
+
+- **Deferred or skipped:** none.
+- **Issue filed in `issues/plausible/`:** `history-receipt-root-check-is-self-referential-archive-ancestry-invariant-unchecked.md` (Info, against B). No other new issues.
+- **Unanchored findings:** none.
+- **Missing from targets:** none, so `missing.md` is unchanged.
+
+**Out-of-batch observations** (noted but not filed; neither is a derived-state divergence):
+- When the selected stored aggregate can't be read, the light-client `/aggregate` route returns NOTFOUND. The P2P route instead keeps walking back to a lower readable one. This is a liveness gap.
+- The producer's coverage counter (`NodeProducerEnv::Cov()`) can pick up another branch's covered prefix if the chain reorgs away and back during one walk. It is only a hint to the producer, which re-checks its inputs by block hash afterwards.
+
+**Proposed list additions** (left in the run log only, as instructed):
+- **Sub-properties:** each receipt must be checked against a root computed independently of the archive that produced it, and no public entry point may extend the archive with blocks that don't descend from its last leaf.
+- **Failure modes:** a proof checked against a root taken from the same structure that produced it; an extend entry point that trusts its caller.
+- **Code locations:** `history_service.hpp` `OnConnect`/`OnReorg`, `node_producer_env.hpp` `Cov()`, `chainstate_manager.cpp` `DispatchNotifications`, and `abi.rs` `specie_verify_history_receipt`.
+- **Spec statements:** none proposed. The auditor found no node-side rule saying which root a served receipt must be checked against.
+
+The full log is at `runs/sub-properties/mutex-coherence-receipts-membership-active-aggregate.md`. There are 48 unticked sub-properties left; the next shallowest is "Served data re-bound and faults surfaced" (line 155). When the audit finishes, run `/audit-validate state-consistency`, then `/audit-find-blindspots` to pick up the proposed additions.
+exit 0

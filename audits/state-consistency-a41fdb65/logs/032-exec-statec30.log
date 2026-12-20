@@ -1,0 +1,34 @@
+I ran one batch on `audits/state-consistency/` and stopped, as you instructed. All four items are now ticked in `security-properties.md`, and the auditor found one new low-severity issue. Everything was settled by reading the code; nothing was built or run.
+
+**Batch:** the first four unticked items at the shallowest depth still open (lines 59, 60, 62, 63), sent to one sub-property auditor. Its report uses labels A–D with descriptions that match what I sent, so I ticked exactly those four.
+
+| Item | Verdict |
+|---|---|
+| A — Validity status durability | **Holds.** Validity is saved in the same synced write as the tip. A failed mark is saved together with its index row before the tip moves, and a write failure halts the node. If reconsider crashes partway, restart treats the block as un-failed. The vendored Bitcoin shell only reads these flags. |
+| B — Auxiliary writes after tip | **Partly holds.** Aggregates, the fold producer's restart pointer and the frontier follower's checkpoint are checked against the chain at startup, so a stale copy is harmless. Stale transaction locations are not harmless; that gap was already filed (`tx-location-index-first-write-wins-never-rebuilt-hides-confirmed-tx`). |
+| C — Durability primitives honoured | **Holds, apart from known gaps.** Writes that recovery relies on are synced, and a sync error stops the write. Every write-then-rename writer checks its file sync. The history store only deletes an old generation after switching to the new one. Already filed: directory syncs whose errors are ignored (aggregates and block files), and history writes that can be lost when LevelDB starts a new log file. |
+| D — Paired records written atomically | **Holds for five of six pairs.** The new gap is the floor and its Bitcoin backing record (below). |
+
+Deferred: none. Skipped: none.
+
+**New issue in `issues/plausible/`**
+- `startup-checkpoint-floor-raise-persists-bare-record-dropping-backing-metadata-ram-keeps.md` (Info): when a release ships a checkpoint above the stored floor, startup saves the new floor height alone and erases the stored Bitcoin anchor, while memory keeps the old one. The reported floor backing and its warning then differ after the next restart. Floor height, fork choice and block validity are not affected.
+
+**Noticed outside the batch (not filed)**
+- When the fold producer's state is inconsistent at startup, the result of deleting it is not checked (`node_context.cpp:4036-4038`).
+- A crash during history cleanup can leave an old generation behind; this only wastes disk.
+- The vendored LevelDB does not sync the directory when it creates a new log file. This comes from upstream and is safe in practice on ext4 and xfs.
+- Worth a look: a reconsider covering several blocks un-fails them one at a time, so a crash partway restarts with only some un-failed. The command never returned and re-running it fixes the state, so the auditor didn't file it. A stricter reading of the still-open "Operator marks durable and restart-reproducible" item might call for an issue.
+
+**Proposed list additions:** these are in the run log only and were not applied, per your notes.
+- Two sub-properties: every writer of a multi-field record writes all the paired fields; rows written from memory record only levels and body positions that are already durable.
+- Two failure modes: a partial-record writer that resets fields memory keeps; a multi-block reconsider written one block at a time.
+- Four code locations: `BlockDB::WriteFinalityFloor`, `Startup` lines 667–777, `BlockCommit::MarkFailed`, `BuildProducerEnv`.
+- One spec statement: the contract in the `producer_pointer.hpp` header.
+
+Nothing new for `missing.md`. Unanchored findings: none.
+
+Run log: `audits/state-consistency/runs/sub-properties/validity-durability-aux-writes-primitives-paired-records.md`
+
+Next, the following `/audit-execute state-consistency` run takes the next four items at this depth, starting with "Relied-upon writes not silently dropped". When the audit is complete, run `/audit-validate state-consistency`.
+exit 0

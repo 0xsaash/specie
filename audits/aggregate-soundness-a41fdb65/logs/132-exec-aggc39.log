@@ -1,0 +1,31 @@
+I ran this audit's one batch and stopped, as the operator notes asked. The batch was the only unticked item left at the shallowest open depth (`security-properties.md:166`, *Crash-consistent restart reconciliation*), so it held one item rather than four. The sub-property-auditor's readback for that label matched my dispatch, and I ticked only that item. Nothing was built or run; the result comes from reading the code.
+
+**Result for A.** The item mostly holds:
+- **Reconcile before verify, coverage or serving:** this holds for coin state, block index and bodies, bridge state, the history archive and the aggregate store. Startup checks each one against the committed tip, and P2P, RPC, light-serve and the producer start only after that.
+- **Never re-initialise a committed store as genesis:** this holds. Genesis is set up only when there is no tip key, no index entries and the coin state is at the genesis root.
+- **Restore no status that wasn't re-established:** this has one gap. The coverage latch is re-seeded at restart without re-verification. That gap is already filed as `coverage-latch-restored-at-restart-without-reverification.md`, so the auditor did not file it again.
+
+**Issue filed in `issues/plausible/`:**
+- `restart-aggregate-reconciliation-has-no-negative-or-crash-evidence.md` (Info, verification gap). Restart re-verification is tested only with a verifier that accepts everything, so removing the check would fail no test. No crash-injection point covers aggregate-store writes or the window between the producer storing an aggregate and verifying it. The aggregate and history writers are also missing from the durable-write spec and its CI manifest. The issue lists the crash points and the negative test to add.
+
+**Duplicates noted, not re-filed:** `aggregate-serving-selects-by-store-presence-not-verification` and `producer-stores-and-folds-on-unverified-aggregates`. What restart adds to both: an aggregate that fails re-verification is skipped but not erased. Coverage height, serving and the producer decide by whether an aggregate is in the store, so they keep treating it as held.
+
+**Spec conflict to decide (would have asked):** `CSM-STATE-MACHINE` §1b requires seeding the coverage latch at recovery. Under that spec, the item's "restores no unearned status" clause cannot hold, so either the property or the node spec has to give way.
+
+**Out-of-batch notes (not filed):**
+- The coin-state consistency check is cheap by default. It affects only native ledger state, which belongs to supply-integrity.
+- Some startup refusal messages leave `aggregates` and `history` out of the list of stores to delete.
+- The history worker walks block-index ancestry without the chain lock. That belongs to the unticked sibling *Verify-to-commit re-check* / concurrency items.
+
+**Proposed list additions:** these are in the run log only; per the operator notes I did not apply them.
+- **Sub-property:** an aggregate that fails re-verification at restart is erased or marked.
+- **Failure modes:**
+  - rejected aggregates are kept in the store after restart;
+  - a derived replica (frontier, history) reports itself servable before its first reconciliation, and is safe only because of startup order.
+- **Code locations:** `frontier_follower.cpp`, `frontier_state.hpp`, `RegParamsChainId`, `aggproof_retain_tests.cpp:932`, `producer_driver.cpp:62-77`.
+- **Spec statements:** NODE-ORCHESTRATION §2 steps 1–10, and the genesis checkpoint-before-pointer rule.
+
+**Other:** no unanchored findings, nothing new for `missing.md`, and nothing deferred or skipped.
+
+The run log is `runs/sub-properties/depth3-crash-restart-reconciliation-A.md`. The next batch would be the first four unticked depth-4 items, starting at line 56 (*Cross-layer height-domain agreement*). Run `/audit-validate aggregate-soundness` once the audit is complete.
+exit 0

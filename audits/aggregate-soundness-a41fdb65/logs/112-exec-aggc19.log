@@ -1,0 +1,41 @@
+I ran one batch: the first four unticked depth-4 items in `security-properties.md`. One sub-property-auditor handled them. It fully audited three and deferred the fourth. It filed no issues.
+
+**Run log:** `runs/sub-properties/depth4-advisory-authheight-basefee-nativepremise-A-B-C-D.md`
+
+**Audited and ticked** (each auditor label matched what I dispatched):
+- **B (Authenticated height use, l.68):** the argument holds. Every height-dependent check reads the block circuit's height input, and the fold ties that input to its own authenticated height (`canonicity.rs:1106-1120`). That covers expiry, emission era, fee rates, coinbase salt, the fork-id/network pair, release eligibility and ring slot. The era and fork-pair selectors are tied to height on every row, not just on one gated row. The node also checks the fold height against its own index height (`abi.rs:161`).
+- **C (Base-fee and occupancy chaining, l.69):** the argument holds. The parent base fee and occupancy come from the verified previous aggregate (public inputs 145..148), or from the constants (2, 0, 0) at the first block (`canonicity.rs:1157-1176`). The derived fee is connected to the header's `baseFee` and carried forward to the next fold.
+- **D (Native-premise enforcement completeness, l.70):** the argument holds for every path that makes a block active. `ConnectTip` needs both aggregate coverage and a full native connect, and header premises are checked when the header is accepted.
+  - One leftover: the light-serve endpoint returns a stored aggregate for any known block hash, including blocks that failed or never ran native checks. The auditor treated this as a further impact of the existing issue `aggregate-serving-selects-by-store-presence-not-verification.md` and did not file it separately.
+  - This verdict depends on reading "accepts a block on the strength of the aggregate" as including serving to light clients. If D means only node activation, it holds with nothing left over. I would have asked which reading you intend.
+
+**Deferred, left unticked:**
+- **A (Upstream advisory coverage, l.50):** deferred for the fifth time. The six recorded advisory fixes still match the code. Showing they cover *every* published advisory needs material that isn't in the container, and there is no network. That material is:
+  - the advisory lists for Plonky3, telosnetwork/plonky3 and plonky2;
+  - the Plonky3 history after cf7bd91 and the plonky2 history after 0.2.2;
+  - the unmodified upstream bases.
+
+  These are already listed in `missing.md`, so I added nothing there. Because the batch rule takes the first unticked items in order, every future run will pick A again and defer it again. Either supply those inputs under `targets/specie/deps/`, or move A to `dropped.md` with the missing inputs as the reason.
+
+**Skipped:** none.
+
+**Issues filed in `issues/plausible/`:** none. **Unanchored findings:** none.
+
+**Out-of-batch observations** (none filed, none on the production path):
+- `vk::verify_and_apply_wrap_release` applies releases at a fixed height and uses a flat fee; only tests call it.
+- `formal/docs/nativechecks-inventory.md` §3 says the format-version check is only a minimum, but the code now requires an exact match.
+- A `SPECIE_FEE_TEST_NODE` build changes the regtest base-fee target, while the circuit hard-codes the real one.
+- A test-only compact block circuit turns the coinbase-salt check on or off with a witness flag.
+
+**Proposed list additions** (recorded in the run log only, not applied, as you instructed):
+- **`security-properties.md`:** a "Per-row schedule uniqueness" child under Authenticated height use.
+- **`failure-modes.md`:**
+  - a height selector tied to height only on a gated row;
+  - an aggregate served by block hash for a block that failed or never ran native checks.
+- **`code-locations.md`:**
+  - `block_tx24.rs` constraint regions (era and fee schedule, fork domain, release lag, base-fee update, salt, expiry, occupancy);
+  - `canonicity.rs` 1157-1182;
+  - `vk.rs` `verify_and_apply_wrap_release`.
+
+**Next:** the next batch at this depth starts with A (l.50) again, then Reject-rule correspondence (l.71), Padding inertness (l.72) and Header identifier derivation (l.74). After the list is finished, run `/audit-validate aggregate-soundness`.
+exit 0

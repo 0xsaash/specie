@@ -1,0 +1,37 @@
+This run audited one batch of four top-level sub-properties. The auditor argued all four, deferred and skipped nothing, and filed two Low-severity issues. Its conclusions come from reading the code only; nothing was compiled or run.
+
+**Ticked in `security-properties.md`** (the four parents only, no children; each readback label matched what I dispatched):
+- **A, finality floor:** holds. There is one production disconnect primitive, and every production caller checks it against the floor. The floor only rises, and only after a synced write. At startup, a malformed record or one that doesn't match the recovered chain stops the node.
+- **B, scratch and auxiliary state copies:** holds. Coin-state projection isn't actually a copy: it applies to the live engine and then reverts exactly, under `cs_main`, falling back to `Reopen` and then a fatal error. Both trailing followers check their root against the header at their height. Each durable store has one owner.
+- **C, commit-path serialization:** holds, except for `getmembershipproof` (issue 1).
+- **D, light-client served state:** holds for headers, aggregates and history receipts. Membership proofs break during deep reorgs (same issue as C).
+
+**Issues filed in `issues/plausible/`:**
+1. `membership-proof-and-blockhash-read-under-separate-locks-mix-branches.md` (Low). The proof comes from the membership follower. The block hash is then looked up by height on the active chain in a separate `cs_main` acquisition (`node_rpc.cpp:3484-3485`). During a reorg deeper than 6 blocks, the RPC can return one block's proof labelled with another block's hash. A "not present" answer, which the client can't check, would then be wrong for the block it names. To confirm: a unit test that serves a membership proof, invalidates the block two below it, mines a replacement branch, then looks up the hash at the original height.
+2. `anchor-conflict-latch-held-in-ram-when-persist-fails-lost-on-restart.md` (Low). `RecordAnchorConflict` updates memory before writing to disk and only logs a failed write. Its duplicate check stops any retry, so the conflict alert is gone after a restart. `ClearAnchorConflict` does it the right way round (disk first). To confirm: force the write to fail with the existing `BlockDB::m_test_fail_writes` seam, then restart.
+
+**Out-of-batch observations** (the auditor did not file these):
+- `ReconsiderBlock` has no finality-floor check. Activation still refuses the reorg, so nothing is disconnected, but the child leaf "Operator marks bounded by the floor" should test this when it is dispatched.
+- Anchor conflicts are capped at 256 and later ones are dropped silently, which anyone could use to bury a real alert. That belongs to node-liveness, not this audit.
+- `TestDisconnectToHeightNoReactivate` and `TestPersistFailedNoDisconnect` are compiled into production builds and skip the floor check. Nothing in production calls them; this is relevant to the unticked "Production builds exclude test… paths" item.
+- At startup, writing the checkpoint floor replaces the full floor record with a height-only one. No network sets a checkpoint height, so this can't trigger today.
+
+**Proposed list additions:** as instructed, these are recorded in the run log and not applied to the lists.
+- Reword the "Scratch copies never write through" leaf, since coin-state projection works on the live engine and reverts rather than using a copy.
+- A new leaf saying a replica that serves data reports its own block identity instead of the caller looking it up by height.
+- Two failure modes:
+  - a replica's result is labelled with a block looked up later by height;
+  - a latch is set in memory before it is written to disk, and duplicate suppression prevents any retry.
+- Four code locations: `getmembershipproof`, `RecordAnchorConflict`/`ClearAnchorConflict`, `ProjectPlacedStateRoot` and `bridge_state.cpp` `ProjectionScratch`.
+
+Nothing new was missing from targets. The run log is `runs/sub-properties/finality-floor-isolation-serialization-light-client.md`. As the operator asked, I stopped after this one batch.
+
+**Remaining:**
+- Six top-level sub-properties are still unticked (Determinism and replay equivalence onward), and every child under A–D is still unticked.
+- `issues/plausible/` now holds 14 issues, 2 of them from this run.
+- Next steps:
+  - Continue `/audit-execute state-consistency`.
+  - Run `/audit-find-blindspots` to pick up the out-of-batch observations above.
+  - Run `/audit-validate state-consistency`.
+  - Run `/audit-variant-sweep` for any finding confirmed at Critical or High.
+exit 0

@@ -1,0 +1,31 @@
+I ran one batch: the first four unticked depth-4 sub-properties under "Bridge operation agreement → Release agreement". One `sub-property-auditor` covered all four and argued that each holds; it filed no new issues. Everything was settled by reading the code, since nothing can be built or run in this container. I've stopped after this batch as instructed.
+
+**Covered and ticked.** The auditor's labels matched what I dispatched, and I ticked only lines 106–109 of `security-properties.md`:
+- **A (Release domain agreement):** holds. The node recomputes `batch_digest` from the signing-domain pair scheduled at the release height (`vk.rs:213-221`). The circuit starts each batch digest from the same fork schedule (`bridge_block24.rs:1420-1440, 2075-2134`), and `c_bind_bridge_domain` ties it to the block's own network and height (`gadgets.rs:209-233`). The activation height counts as active on both sides.
+- **B (Release nullifier agreement):** holds. The chain-separated nullifier key is derived identically in C++ (`nullifier_tree.hpp:50`), the Rust mirror and the circuit. Both sides insert into one running nullifier tree across all batches, so a repeat in a later batch of the same block is rejected on both. One caveat: the auditor took the circuit comparator's internal correctness from an earlier run rather than re-deriving it.
+- **C (Release reserve agreement):** holds. Both sides debit the gross amount after every lock in the block. The node checks each chain's total once and the circuit checks each release in order; these give the same verdict only because releases only debit and come last in the block body. The circuit leaves other chains and anchors untouched.
+- **D (Release fee and amount agreement):** holds wherever either side accepts.
+  - The circuit proves the fee is exactly `floor(2·bps(h)·G/10^4)`, that net = gross − fee, that net ≥ FLOOR and gross ≤ MAX (both bounds inclusive, as on the node), and that the coinbase equals emission plus security fees plus release fees.
+  - The circuit drops the node's `max(F_FEE, ·)` clamp. That never changes a verdict: `net ≥ FLOOR` forces the fee to at least 16, above `F_FEE` = 2, and a build-time assertion enforces this (`block_tx24.rs:293-309`).
+
+**Deferred or skipped:** none.
+
+**New issue files in `issues/plausible/`:** none. The one weak point it saw is the node's hand-copied `SEC_FEE_BPS` fee-rate table, which has no compile-time check against the generated constants. That is already covered by `state-machine-rs-declares-test-only-but-feeds-air-and-node-release-screen.md`, so it was not refiled.
+
+**Out-of-batch observations (not filed):**
+- A batch signed for the wrong domain is rejected by the node as a bad release proof, never with the spec's `BridgeReleaseDomainMismatch` reason. Both sides reject, so only the reject label differs.
+- On regtest the node can run without a release verifier (`NullReleaseVerifier`). It then skips the domain and proof checks and can accept a release the aggregate cannot prove. This is deliberate for a test network and earlier runs already discussed it.
+- The Rust and C++ helpers give different reject labels for an out-of-range gross amount. No verdict changes, because the parser rejects these earlier.
+
+**Proposed list additions:** these are recorded in the run log only; I applied none.
+- **`failure-modes.md`, three entries:**
+  - The fee-clamp safety condition: the node and circuit agree only while `2·min(SEC_FEE_BPS)·FLOOR/10^4 ≥ F_FEE`.
+  - The per-chain versus per-release reserve checks stay equivalent only while no lock can come between two releases on the same chain.
+  - The domain is checked only by recomputing the digest, so any node path that skips release verification skips the domain check too.
+- **`code-locations.md`:** several sub-items, including `bridge_block24.rs:2075-2134`, `gadgets.rs:209-233`, `block_tx24.rs:4420-4491` and `fork_domain_model.rs:283-292`.
+- **`security-properties.md`:** three optional child claims matching the three failure modes above.
+
+**Missing from targets:** none, so `missing.md` is unchanged.
+
+The run log is at `audits/native-circuit/runs/sub-properties/release-domain-nullifier-reserve-fee-children.md`. The next batch at this depth would be lines 110–112 (released coin, batch partition, release verification outcome classification) plus line 146 (component public-input weld completeness).
+exit 0

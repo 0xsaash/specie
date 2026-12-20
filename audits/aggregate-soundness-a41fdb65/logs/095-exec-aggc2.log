@@ -1,0 +1,38 @@
+I ran the one batch the operator asked for. The auditor argued all four items against the code and I ticked them (A–D). It filed one new issue (Info). Nothing was compiled or run except the soundness calculator, so every verdict comes from reading the code.
+
+**Ticked in `security-properties.md`** (labels and descriptions in the run log match the dispatch; parents and children are unchanged):
+- **A, Inner block STARK verification soundness:** the argument holds. The wrap circuit's in-circuit check (`wrap.rs` `verify_membership_block_proof_with_pi`) takes in the proof's values and draws its random challenges in the same order as the native verifier. Proof shape, trace size, FRI parameters and the block constraints are fixed by the pinned per-class keys. The fold pins the preprocessed commitment. The native Plonky3 verifier never sees proofs from untrusted parties.
+- **B, Component STARK verification soundness:** the argument holds. Work and ring are not separate proofs: they are computed directly inside the fold circuit, so their soundness depends on C. The bridge-block proof goes through the same wrap check as A, under a constant key. Release batches are checked natively and in-circuit, both against the registered key commitment, the full public-input vector and the D_release suffix.
+- **C, Recursive (plonky2_goldibear) verification soundness:** the argument holds for the verifier logic: challenge order, shape checks, the proof-of-work check and canonical query indices. It assumes two child items not yet audited: extension and subextension arithmetic correctness, and in-circuit Poseidon2 correctness. The auditor spot-checked one gate only.
+- **D, Soundness parameter adequacy:** gap filed. The parameters in the source match `soundness-calc.py` and the paper. But the deciding 137.74-bit term only holds if every recursive circuit is at most 2^19 rows. The check that enforces that bound (`assert_wrapper_rows_bounded`) skips the bridge stage-1 and stage-2 circuits, and the calculator doesn't model them. At 2^20 rows that term drops to 114.74 bits.
+
+**Deferred or skipped:** none.
+
+**New issue:** `issues/plausible/wrapper-row-bound-omits-bridge-stage-circuits.md` (Info). The auditor's rough estimate puts those circuits at 2^18–2^19 rows, so this may be a missing check rather than an actual shortfall. To settle it, run `SPECIE_FOLD_PROD=1 cargo test -p specie-fold --release --test bridge_block_wrap -- --nocapture` and read the printed degrees.
+
+**Known stale keys and profile:** recorded once, not filed. One effect to know about: `release-common.bin` (21 challenges, 54 queries) is compiled into the production release screen. The in-circuit release check uses freshly built data (23 challenges, 59 queries), so the two disagree until the rebake.
+
+**Out-of-batch observations (not filed):**
+- The native `p3_uni_stark` verifier has no lower bound on trace size and no check of the public-value count, and it ignores its `_vk` argument. None of this is reachable from an untrusted production path.
+- The cached wrap circuits reuse the circuit data from their first call; a mismatch would only make proving fail.
+- Where the pinned preprocessed commitments come from belongs to the bake-input-integrity item.
+- Documentation drift:
+  - PLONKY2-MODIFICATIONS #10 says the inner extension degree is 4; the code uses 8.
+  - The paper says the wrapper is 2^18 rows; the code says 2^19.
+
+**Missing from targets:** nothing new. The pristine upstream forks, soundcalc and the cited papers are already in `missing.md`.
+
+**Proposed list additions** (in the run log only; per your instructions I did not apply them):
+- Sub-properties:
+  - Every circuit in the recursion tree is checked against the row bound.
+  - The native release screen and the in-circuit release check use identical common data.
+- Failure modes:
+  - A size check applied only to the outermost circuit of a nested chain.
+  - Native and in-circuit verifiers loading common data from different sources.
+- Code locations: the `pipeline.rs` stage builders, `fold_core.rs` row check, `work_inline_lab.rs direct`, `challenger.rs`, and the plonky2 canonical-index helpers.
+- Spec statements: the paper's 137.32-bit rung-1 claim and its four-layer parameter table.
+
+Questions I would have asked: whether C should stay ticked while its two gate-level children are open (I ticked it because the auditor argued C's own claim), and whether you want the proposed additions applied in a later run.
+
+Run log: `audits/aggregate-soundness/runs/sub-properties/proof-system-children-A-B-C-D.md`. Next, run `/audit-validate aggregate-soundness`.
+exit 0

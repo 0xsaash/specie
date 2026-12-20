@@ -1,0 +1,464 @@
+# Failure Modes
+
+- [ ] Enforcement-channel gap: a consensus rule enforced on only one side — the native node checks it and the circuit has no matching constraint, or the reverse — on some path that relies on the proof (for example, a bridge-chain linkage rule with no circuit-side constraint).
+  - [ ] Native rule with no AIR or fold constraint, no VK-committed operation shape, and no native obligation on the path that consumes the proof (aggregate-only or light-client acceptance).
+  - [ ] Circuit constraint stricter than the native rule, so a node-valid block cannot be proven (completeness gap).
+  - [ ] Native rule stricter than the circuit, so a proof attests a block the node rejects (soundness gap relative to the node).
+  - [ ] Enforcement channel claimed by documentation (reject-reason channel table, NativeChecks inventory, binding-coverage table) that the code does not implement, or implements for a different predicate.
+  - [ ] Rule enforced at a layer outside both block connect and the circuit.
+    - [ ] Rule enforced only in mempool, relay or block-template policy and not at block connect, so a hand-built block passes native connect while the circuit rejects it, or the reverse.
+    - [ ] Rule enforced only in the prover's native pre-checks or release screen and not in the AIR or fold circuit, so a different prover's witness satisfies the circuit.
+  - [ ] Constraint present in the circuit source but absent or weakened in the production circuit configuration.
+    - [ ] Constraint enabled only under a mode flag (economics, derive-emission, feature gate, FRI mode) that is off for some production class wrapper or network.
+    - [ ] Constraint present in a standalone or reference AIR that is not composed into the production block, bridge or fold circuit.
+    - [ ] Constraint present in one trace layout (wide) but dropped, re-routed or weakened in another layout (compact, lane-shared) used in production.
+  - [ ] Native check present but its result ignored, overwritten or mapped to a non-reject outcome (logged and continued, treated as local fault, treated as retry).
+  - [ ] Check performed on one copy of a value (wire record, parsed struct, effects batch, witness bundle) while a different copy is used to compute post-state or public inputs.
+- [ ] Binding against a non-authoritative value: a check that values agree with each other but not with the value the other side relies on.
+  - [ ] Root, identifier or genesis value compared to a locally recomputed or caller-supplied value instead of the pinned or header-committed one.
+  - [ ] Pin compared to a compiled-in copy that is itself derived from the side being checked (circular pin).
+  - [ ] Signature, commitment or hash checked over a different encoding (wire vs parsed vs executed variant) than the one the other side relies on.
+  - [ ] Shared consensus constant (AGG_LAG, FLOOR, F_FEE, MIN_LOCK_AMOUNT, MAX_RELEASE_AMOUNT, REGISTRATION_FEE, VSIZE_REF, TOP_SIG_CLASS) hard-coded as a literal in one component instead of taken from the shared source.
+- [ ] Ordering or state-timing disagreement: the two sides evaluate a check against different intermediate states (parent-block state vs. state after earlier operations in the same block, or a different operation order).
+  - [ ] Verdict computed against state read at a different time than the state the circuit proves against (time-of-check vs time-of-use between projection, admission, connect and witness extraction).
+- [ ] Header-field rule disagreement: a header field (version, rules version, base fee, timestamp, difficulty) is validated natively but not constrained or bound in-circuit, or the reverse.
+  - [ ] Format or rules version disagreement between node and circuit.
+    - [ ] Version field acceptance differs: `formatVersion` checked exactly on one side and as a minimum on the other, or `rulesVersion` accepted-set differs.
+    - [ ] Version limbs pinned in-circuit to a constant while the node accepts another value, or the node pins a value the circuit leaves free.
+    - [ ] Verifying key or circuit not selected by `rulesVersion` (selected by another key such as ring depth only), so a block under one rules version is checked with another's key.
+    - [ ] Signed vs unsigned interpretation of a header scalar (nVersion as i32 natively and u32 in-circuit) changes the accepted set or the limb split.
+  - [ ] Header serialization or field-layout disagreement.
+    - [ ] Header byte offsets, field order or field widths differ between the generated node constants, the Rust header model and the in-circuit pow-word layout.
+    - [ ] Two native header serializations (fixed-offset and stream) disagree on byte order or field set, so the identifier the node checks differs from the bytes the circuit hashes.
+    - [ ] A header field included in the PoW limb stream on one side and omitted or placed differently on the other (extraNonce, baseFee, rulesVersion).
+    - [ ] Header deserializer accepts out-of-range or non-canonical field values that one side rejects later and the other never rejects.
+  - [ ] `baseFee` width mismatch: header carries a 64-bit value while the circuit binds only the low 32 bits (upper limbs forced zero or unconstrained), or BASE_FEE_MAX differs.
+  - [ ] Timestamp, MTP-11 or future-time rule enforced in-circuit in a way that rejects some node-valid timestamps, or a timestamp limb range check stricter than u32.
+    - [ ] Median-time-past computed with a different median index, window, or empty-history default between node, model and any in-circuit or proof-relying path.
+  - [ ] Height derivation or encoding disagreement.
+    - [ ] Native height taken from the active tip (or a cached index) instead of the block's own parent on some path, while the circuit uses the aggregate's counter.
+    - [ ] In-circuit height decomposed into fewer bits (16, 29, 31 or 32) than the native height range, with no matching native height limit, so large-height blocks are node-valid but unprovable or alias.
+    - [ ] Height limb split or truncation (u64 to u32, u32 to field element mod p) differs between the height public input, emission, salt, fee-era and domain schedules.
+    - [ ] Height public input zeroed, defaulted or overwritten after the trace is built, so the constrained height is not the authenticated one.
+    - [ ] Aggregate height counter (blocks aggregated) off by one relative to the block height used by the block AIR (base step at 0 vs 1).
+    - [ ] HIST_MAX_HEIGHT or network-expiry bound enforced natively but not in-circuit, or the reverse.
+    - [ ] Aggregate height counter computed modulo p, relying on a bound (height < 2^24) enforced only under an optional feature, so without it a predecessor at p-1 yields height 0.
+  - [ ] Parent linkage or identifier disagreement.
+    - [ ] `hashPrevBlock` compared to the parent identifier with different byte order or 16-bit grouping on the two sides (internal vs display order).
+    - [ ] Identifier derivation (outer BLAKE3 preimage tag, length prefix, PoW digest serialization) differs between node and circuit.
+    - [ ] Identifier of a non-canonical header mapped to a sentinel (null id or all-zero) on one side and rejected on the other, letting two headers share an identifier.
+  - [ ] Proof-of-work and work-arithmetic disagreement.
+    - [ ] Compact nBits decode differs: sign bit with zero mantissa, zero mantissa, exponent > 32, mantissa overflow, or size <= 3 right-shift handled differently.
+    - [ ] Decoded target of zero or above MAX_TARGET rejected natively but not in-circuit, or the reverse.
+    - [ ] PoW comparison boundary (`<=` vs `<`) or hash endianness (hash read as little-endian vs big-endian integer) differs.
+    - [ ] Per-block work formula edge cases differ (target zero, target = 2^256-1, floor vs ceil), or cumulative work carry width differs (wrap modulo 2^256 vs exact).
+    - [ ] Cumulative-work encoding passed to the verifier in a different byte or limb order than the circuit exposes.
+    - [ ] ASERT-prescribed nBits not enforced on some native path that relies on the aggregate (headers-only, light, or presync path), while the aggregate checks only PoW against the declared target.
+    - [ ] Network PoW limit or genesis nBits differs between node chain parameters and the circuit's pinned constants (per-network MAX_TARGET).
+  - [ ] Header roots not bound to computed post-state.
+    - [ ] A computed root (state, ring, execution, bridge) or base fee is never compared to the header field on the aggregate path, only on the native path, or the reverse.
+    - [ ] The aggregate binds header fields through the PoW limb stream but does not connect those limbs to the transition outputs (root computed and header root both present, never equated).
+    - [ ] Header root compared after a native pre-check rewrote, normalized or re-derived it from local state rather than the header bytes.
+    - [ ] `payloadRoot` deliberately not bound by the fold while some proof-relying path omits the native `payloadRoot` check.
+- [ ] Base-fee update disagreement.
+  - [ ] Base-fee input metric (B(h) or L(h)) computed differently.
+    - [ ] Byte metric B(h) computed differently: body framing constant, coinbase output vbytes, per-input vbytes (placement and signature length fields), version-specific extras, release vbytes, or whether the matured section counts.
+    - [ ] B(h) computed from serialized length on one side and from a count-determined formula on the other, so variable-length fields (signature length below the full size) diverge.
+    - [ ] Congestion load L(h) uses a different rounding (ceil vs floor+1), includes or excludes matured coins or releases, or is confused with the capacity load L_cap.
+    - [ ] A caller passes a placeholder (zero matured count, zero releases) to a load or occupancy function on one path.
+  - [ ] Base-fee update formula or base step differs.
+    - [ ] Occupancy-ratio selection differs: cross-multiplication operand order, tie resolution to bytes vs load, or comparison using overridable per-network targets on one side and fixed constants on the other.
+    - [ ] Step computation differs: max(1, ...) applied before or after clamping, intermediate width (128-bit vs 64-bit vs field), floor at F_FEE, clamp at BASE_FEE_MAX, or the unchanged case U = tau.
+    - [ ] Base step differs: genesis sentinel (F_FEE, 0, 0) vs genesis body measurements, or the first block after genesis treated as a special case on one side.
+  - [ ] Base-fee check skipped natively when the parent has no recorded body or transactions (no-witness edge), while the circuit enforces the update.
+  - [ ] Aggregate carries the parent fee and occupancy from the wrong public-input offset, the wrong block, or a lane-dependent offset.
+  - [ ] Parent occupancy measurements >= p wrap when exposed as field elements.
+  - [ ] Two native base-fee implementations (consensus kernel and node-side copy) diverge.
+  - [ ] Base fee used for realized fees and burns differs from the header `baseFee` on one side (trace base fee set from a different source, default genesis fee in a helper).
+- [ ] Block body interpretation disagreement.
+  - [ ] More than one body parser in use (node connect parser, producer-body parser, prover parser, legacy parser, formal decoder) with different accepted sets.
+    - [ ] Count bounds differ between parsers (transaction count, coinbase count, matured count, release count, batch count, per-batch count).
+    - [ ] Zero-input or zero-output transactions accepted by one parser and rejected by another.
+    - [ ] Variable signature length accepted by one parser while another requires the exact length.
+    - [ ] Zero-length release proof or VK accepted by one parser and rejected by another.
+    - [ ] Release gross amount range checked against MAX_RELEASE_AMOUNT by one parser and only A_MAX (or not at all) by another.
+    - [ ] Per-transaction length framing on one side vs self-delimiting decode on the other, letting bytes be assigned to different records.
+    - [ ] Section presence rules differ (absent release sections vs present with zero counts; witness section without releases).
+    - [ ] Coinbase total field checked against the prescribed coinbase total on one side and only against the sum of coinbase amounts on the other.
+    - [ ] Legacy net-amount release section format accepted by a parser still reachable in production.
+  - [ ] Relayed and producer framings carry different fields (emission total, length prefixes), and the mapping between them changes the records the fold consumes.
+  - [ ] Uncommitted counts, prunable witness bytes or framing bytes influence effects without being covered by `payloadRoot`.
+  - [ ] Accepted body does not re-serialize byte-exactly, so two byte strings map to the same records or one byte string to different records.
+  - [ ] `payloadRoot` item projection differs from the spec: release leaf with net vs gross, witness-to-release assignment clamped or defaulted for uncovered releases, matured leaf omitted when empty, coinbase leaf framing.
+  - [ ] The fold re-parses block bytes it receives separately from the body the node validated against `payloadRoot`, so the proved body and the committed body can differ.
+  - [ ] Body size limit computed over a different encoding (relayed vs producer, with or without witnesses) on the two sides.
+- [ ] Transaction validity disagreement (`rule:validtx`): the node and the composed block proof reach a different verdict or different effects for a transaction.
+  - [ ] Transaction shape or version disagreement.
+    - [ ] Supported version set, per-version output counts or version-specific field presence differ between C++ codec, Rust decoder and AIR.
+    - [ ] Version-specific rules applied by tx version on one side and by segment pattern on the other (lock detected by a lock segment, not the version byte).
+    - [ ] In-circuit transaction boundary grouping (runs of deletes followed by inserts) mis-splits or merges adjacent transactions that native parsing treats separately.
+    - [ ] Count caps hard-coded in-circuit (bit widths) differ from MAX_INPUTS / MAX_OUTPUTS constants.
+    - [ ] Bridge-version transactions interleaving among themselves (lock vs registration order) constrained differently on the two sides.
+  - [ ] Transaction authorization disagreement: the signature the node verifies and the signature the circuit verifies differ in digest, owner or the effects they authorize.
+    - [ ] Signing-digest disagreement.
+      - [ ] Fee ceiling or expiry bound into the digest only modulo 2^32 (16-bit limb split dropping high bits) while a parser admits larger values.
+      - [ ] Digest initial-Word layout differs (limb order of version, counts, fee, expiry, network and fork limbs).
+      - [ ] Last-output floating encoding differs (amount included, wrong tag, owner/salt order).
+      - [ ] Version suffix Words differ in order, content or derivation (mint commitment derived vs transmitted, chain_id from params vs wire).
+      - [ ] Circuit verifies signatures over an executed variant of the transaction (trace fee ceiling, expiry, lock chain word) that is not tied to the wire transaction the node verified.
+      - [ ] Digest computed under a default or thread-local signing domain rather than the block's authenticated (network, height) pair.
+    - [ ] Signature verification disagreement.
+      - [ ] WOTS+/XMSS algorithm disagreement.
+        - [ ] Message expansion differs: permutation input, lane selection, canonical-representative reading, 16-bit truncation, or digit order.
+        - [ ] WOTS digit or checksum derivation differs (bit pairing, lane-major order, checksum width, checksum digit order).
+        - [ ] Chain-step tweak (chain index, absolute step index, kp_seed placement) or chain-end compression differs.
+        - [ ] Per-leaf randomizer used from the signature on one side and re-derived from the tree key on the other.
+        - [ ] XMSS auth-path direction, level tweak index, parent-index computation or leaf-index bound differs.
+        - [ ] Owner compared to the XMSS root on one side and to a bare WOTS leaf key on the other.
+      - [ ] Signature cells constrained consistent with each other but never tied to the owner of the spent input or to the transaction's digest (signature attests a different owner or message).
+      - [ ] Padding or degenerate signatures (zero key, fixed pad key) accepted as attestations for real inputs, or real inputs counted as padding.
+      - [ ] Zero-input transactions pass signature verification trivially on one side.
+      - [ ] Signature length or parse failure treated as a verification failure on one side and as a parse (structure) failure on the other, with different block verdicts.
+    - [ ] Effect-summary binding gap.
+      - [ ] Input deletes or output inserts not matched to the signed commitments with multiplicity (duplicate commitments, omitted effect, extra effect).
+      - [ ] Lock or registration operation not tied to the version-specific signed fields (amount, chain id, mint commitment).
+      - [ ] Output amounts other than the floating last output not bound by the signature in-circuit.
+      - [ ] Witness cells for an operation consistent with the execution leaf but not copy-constrained to the cells that drive the state-tree update.
+  - [ ] Expiry disagreement.
+    - [ ] Expiry zero handled differently (rejected on one side, accepted as no-expiry on the other).
+    - [ ] Comparison boundary (`h <= expiry` vs `h < expiry`) differs.
+    - [ ] Expiry range above A_MAX or above the in-circuit height width handled differently.
+    - [ ] Expiry checked against a different height (tip+1, trace height, parent height).
+  - [ ] Realized-fee, security-fee and fee-ceiling disagreement.
+    - [ ] vsize definition differs (signature length counted as full size, placement fields, per-version extras, one vs two u32 fields per input).
+    - [ ] Realized-fee division: quotient width bound in-circuit (32-bit) smaller than the native range, remainder range off by one, or rounding differs.
+    - [ ] Security-fee era index off by one, era table length differs, era capped in-circuit below the native era range (late-era heights unprovable or mis-rated).
+    - [ ] Security fee computed over a different base (gross input sum, real inputs only, including lock amount).
+    - [ ] Fee ceiling compares a sum that overflows or wraps on one side, or excludes the security fee.
+  - [ ] Conservation arithmetic disagreement.
+    - [ ] Limb-wise sums with bounded carry in-circuit (carry range) cannot represent some node-valid transactions (completeness) or admit a wrap (soundness).
+    - [ ] Lock amount or registration fee placed on the wrong side of the equation, or applied to the wrong transaction.
+    - [ ] Witness builder splits totals differently from the constraint (sum then split vs split then sum), causing honest-prover failures.
+  - [ ] Output floor and amount-range disagreement.
+    - [ ] FLOOR applied to a different output set (multi-output only, v2 change, v3 output, adjacent-output detection in-circuit).
+    - [ ] Coinbase or released outputs floor-checked on one side only.
+    - [ ] Amount range rejected on one side and truncated (masked to 32 bits or two limbs) on the other.
+    - [ ] Nonempty-commitment rule (commitment != EMPTY) enforced for some insert kinds (transaction outputs, coinbase) but not others (matured, released, lock-derived).
+  - [ ] Parent-root independence disagreement.
+    - [ ] A coin created earlier in the same block (output, matured insert, released coin) spendable on one side.
+    - [ ] Spend checked by value (any live slot holding the commitment) on one side and by recorded slot on the other.
+    - [ ] Duplicate input slots across transactions detected natively but not in-circuit, or only within a transaction.
+- [ ] State-tree placement disagreement.
+  - [ ] Slot range bound differs (CAPACITY vs 2^30 by path bits vs unbounded 64-bit index in a witness record).
+  - [ ] Path index bits not equal to the recorded slot in the execution root, or index aliasing for depths above the key-encoding width.
+  - [ ] Insert slot freed earlier in the same block reusable on one side.
+  - [ ] Operation order differs between appliers (matured inserts first vs transaction deletes first; releases inside or outside the state apply).
+  - [ ] Two native appliers (durable and in-memory, or placed and allocator mode) accept different placed blocks or produce different roots.
+  - [ ] State-root computation differs: child order by path bit, zero ladder, leaf encoding (commitment vs hashed leaf), or tree depth.
+  - [ ] Producer placement or allocator policy treated as a validity rule on one side (P4 violated).
+  - [ ] Segment and padding non-neutrality.
+    - [ ] Padding segments not forced to zero amount, no signature and no state effect.
+    - [ ] Real flags not constrained to a prefix, allowing a real operation after padding or padding before a real operation.
+    - [ ] Terminal-row cells on an exactly filled class left unconstrained, letting the prover choose their values.
+    - [ ] Segment boundaries (entering and exiting roots) not chained between proved segments.
+- [ ] Coinbase and emission disagreement.
+  - [ ] Emission schedule differs: halving era count, era cap in-circuit vs native zero era, shift semantics beyond 64 halvings.
+  - [ ] Coinbase total equation omits or mis-states a term (release fees flat vs ad valorem, security fees, emission at wrong height).
+  - [ ] Coinbase total above A_MAX (up to MAXCB·A_MAX) unrepresentable on one side, or the signed carry bound too tight.
+  - [ ] Coinbase count bounds (1..MAXCB) checked on one side only, or presence bits allow a second output without the first.
+  - [ ] Coinbase salt derivation differs (height truncation before mod p, index encoding, salt taken from the body instead of derived).
+  - [ ] Coinbase commitments exposed as public inputs do not describe the actual coinbase list applied by the node (first-segment assumption, unconditional exposure).
+- [ ] Coinbase ring and maturity disagreement.
+  - [ ] Ring slot index (h mod 2^d) computed with a different depth or height on the two sides.
+  - [ ] Ring leaf encoding collides (one-coin slot vs [c0, 0] slot) or empty padding differs.
+  - [ ] Matured coins inserted are not exactly the popped ring entries (preimages sourced from the wrong block, wrong order, wrong slot pairing).
+  - [ ] Matured count checked natively against the popped count but supplied to the circuit from a witness, or the reverse.
+  - [ ] Empty-pop boundary (h <= 2^d) or first-spendable height off by one between sides.
+  - [ ] Ring depth per network differs among node parameters, coinbase-maturity parameter, witness bundle, circuit and verifying key.
+- [ ] Execution-root and bridge-op digest disagreement.
+  - [ ] Execution leaf layout differs: op tag values, transaction-index convention (zero-based vs one-based, release index n_tx vs n_tx+1), slot limbs zeroed for locks and registrations, release amount limbs (gross vs net, bits above 32 dropped).
+  - [ ] Releases excluded from the execution root at ramp heights on one side and included (or rejected) on the other.
+  - [ ] Fold seed, fold direction or absence of padding differs.
+  - [ ] The witnessed operation records that drive the state transition are not the ones folded into the execution root.
+  - [ ] Bridge-op digest folds a different subset of leaves or a different order than P5, or is not zero exactly when there are no bridge operations.
+  - [ ] Bridge branch selection (identity vs bridge aggregate) chosen by the prover rather than derived from the digest.
+- [ ] Bridge operation disagreement: a registration, lock or release is accepted by one side only, or with different registry, reserve or nullifier effects.
+  - [ ] Bridge transaction position and count disagreement.
+    - [ ] Bridge-operation limit differs between documents, node and circuit (one operation vs 32), or batch limit differs.
+    - [ ] Count limit counts a different set (locks, registrations, releases, batches) on the two sides.
+    - [ ] Contiguous-suffix rule checked differently (interleaving of locks and registrations, release section position).
+    - [ ] Producer reorders bridge transactions (registrations before locks) in a way the circuit requires but the node does not, or the reverse.
+  - [ ] Sequential bridge execution disagreement.
+    - [ ] Bridge operations validated against parent roots on one side and running roots on the other (same-block register then lock, lock then release).
+    - [ ] Per-chain aggregate reserve check (sum of releases vs balance) on one side vs per-release sequential check on the other.
+    - [ ] Iteration order over chains (map ordering by array comparison) differs from the protocol order (limb-11-first word ordering or block order).
+    - [ ] Bridge state rolled back on failure natively but the circuit's intermediate roots continue from the failed state.
+  - [ ] Registration disagreement.
+    - [ ] Envelope version or config-word checks differ (limb canonicity, reserved limbs zero, staleness window range).
+    - [ ] chain_id derivation differs (fold seed, Word order, config Word packing).
+    - [ ] Registration fee burn computed differently (derived from conservation surplus vs exact fee term; unchecked subtraction).
+    - [ ] Duplicate or zero chain_id handled differently (reject vs abort vs silent).
+    - [ ] Check precedence differs (envelope, duplicate, fee) in a way that changes whether the registry is updated.
+  - [ ] Lock disagreement.
+    - [ ] Minimum lock amount differs (MIN_LOCK_AMOUNT vs F_FEE + FLOOR) or is checked only at parse or mempool time.
+    - [ ] Reserve credit overflow rejected on one side and aborted or wrapped on the other.
+    - [ ] Mint commitment selector range or derivation differs, or the commitment is transmitted on one side and derived on the other.
+    - [ ] Wire routing key, digest chain word, mint-commitment chain id and credited registry key not all equated.
+    - [ ] Lock chain_id taken from the registry leaf in-circuit without being tied to the wire chain_id.
+  - [ ] Release disagreement.
+    - [ ] Release height ramp disagreement.
+      - [ ] Releases at heights <= AGG_LAG handled differently across components (rejected, silently ignored, classified as retry).
+      - [ ] Ramp comparison off by one or applied with an unauthenticated height.
+      - [ ] Ramp gate in-circuit relies on a bit decomposition that rejects some valid high heights.
+    - [ ] Release proof and public-input binding disagreement.
+      - [ ] Release public input or pin bound to a different source, or enforced on only some verify paths.
+        - [ ] D_release suffix pin enforced by one verifier path (native, aggregate, screen) but not another.
+        - [ ] VK commitment compared to a parameter Word from a source other than the bound opening (wire, registry, witness).
+        - [ ] Anchor, burn contract or chain_id read from a different source on each side (registry entry vs batch witness).
+        - [ ] Batch count or batch digest recomputed from different fields (net vs gross, domain from thread state).
+      - [ ] Native release verifier and the aggregate's in-circuit release verifier accept different proofs or keys.
+        - [ ] Release verifier profile (FRI mode, common data, envelope) on the node differs from the one embedded in the aggregate circuit.
+        - [ ] Registrant-chosen release verifying key (any verifier-only data matching the registered `vk_commit`) on which the native release verifier and the aggregate's in-circuit release verifier disagree: a native structural check (length, cap height, canonical decode) with no in-circuit counterpart, a circuit digest not tied to the cap, or a key for which one verifier panics or rejects while the other accepts or is merely unsatisfiable.
+        - [ ] Native verifier reads the proof shape (degree bits, row widths, opening counts, reduced-opening heights) from the proof while the in-circuit verifier fixes it at construction, so a shape is accepted natively and unverifiable in-circuit (completeness), or the reverse.
+        - [ ] Local patch to the native verifier (single-height reduced openings, opened-row width check, absorbing claimed evaluations before the batching challenge) without the mirrored change in the recursive verifier, or the reverse, so transcript order or accepted shapes differ.
+        - [ ] Grinding or query-index check interpreted differently natively (low bits of the canonical representative) and in-circuit (leading-zero test, bit decomposition), so the accepted proof-of-work witnesses or query indices differ.
+      - [ ] Release verification unavailable treated as pass on some path (skipped verifier, null verifier, mock verifier) while the other side verifies.
+    - [ ] Release domain disagreement.
+      - [ ] Batch domain compared to the pair at the release height natively but to a default or thread-local pair in-circuit.
+      - [ ] Domain limb packing (low limb first, network then fork) differs.
+    - [ ] Release nullifier disagreement.
+      - [ ] Nullifier key derivation (chain separation, tag placement) differs.
+      - [ ] Intra-block repeat detected on one side only, or detection keyed by raw nullifier vs chain-separated key.
+      - [ ] Non-canonical nullifier inputs reported as unspent on one side and rejected on the other.
+    - [ ] Release reserve and amount disagreement.
+      - [ ] Reserve debit uses net on one side and gross on the other.
+      - [ ] Release fee computed differently: ad valorem on one side and flat F_FEE on the other, or the rate derived from the security-fee schedule differently (2x rate hard-wired, rounding).
+      - [ ] Net floor or MAX_RELEASE_AMOUNT check present on one side only, or with a different comparison boundary.
+      - [ ] Debit cap or slack in-circuit narrower than native release limits.
+    - [ ] Released-coin disagreement.
+      - [ ] Released coin commits net vs gross, or salt derived from raw nullifier vs chain-separated key.
+      - [ ] Released coin destination slot, transaction index or execution leaf differs.
+      - [ ] Zero released commitment accepted on one side.
+    - [ ] Batch atomicity and partition disagreement.
+      - [ ] Batch partition of the release section not checked exactly (sum of counts, contiguity, order) on one side.
+      - [ ] Witness count clamped or defaulted when releases are not covered by a witness.
+      - [ ] Releases in one batch allowed to name different chains on one side.
+    - [ ] Release verification outcome misclassified between condemn and unavailable.
+      - [ ] Block-fixed failure (unbound public inputs, below-floor net, parameter mismatch, malformed or rejected proof, amount range) classified as local unavailability at connect, so the node parks rather than rejects the block, or accepts it on a configuration where unavailable is not enforced.
+      - [ ] Local fault (caught panic, missing verifier, registered chain with missing local metadata) classified as block-invalid, so the node condemns a release the aggregate accepts.
+      - [ ] Connect classification evaluated against tip-dependent state (live anchor, current tip height's fee) rather than the block's parent and height, so the verdict depends on the node's tip.
+      - [ ] Registration membership and local-metadata presence tested in the wrong order, so an unregistered chain is reported unavailable or a registered chain missing metadata is condemned.
+      - [ ] Return-code polarity and outcome tables differ between documentation, the C ABI and the node's connect mapping, or the outcome-matrix check verifies only that outcome names are listed, not their condemn or unavailable semantics.
+  - [ ] Bridge indexed-tree insertion disagreement.
+    - [ ] Allocation index not tied to the off-root next index or to the slot boundary openings (slot j empty, slot j-1 occupied).
+    - [ ] Predecessor membership, ordering comparison or successor update differs (word ordering, infinity sentinel).
+    - [ ] Capacity exhaustion handled differently.
+    - [ ] Reserved registry fields (anchor, monotonicity counter, last-advance height) not preserved across updates in-circuit because old and new leaves share columns or are unconstrained.
+  - [ ] Bridge root composition disagreement.
+    - [ ] Bridge root composition (tag placement, operand order) differs.
+    - [ ] Identity transition on blocks without bridge operations not enforced (registry or nullifier root changes without operations).
+    - [ ] Per-operation root chaining broken (operation i not authenticated against operation i-1's exit roots).
+    - [ ] Header bridge root pre-checked by the prover natively instead of constrained in-circuit.
+- [ ] Capacity-class disagreement.
+  - [ ] L_cap computed with a different formula or term set (matured coins, releases, locks, registrations, rounding).
+  - [ ] Class set or top class differs between node, documents, fold and verifying key (for example 1024 vs {128, 256, 512}).
+  - [ ] No-fitting-class handled as invalid on one side and as unprovable or retry on the other.
+  - [ ] Class selected by the prover not forced to be the smallest fitting class, or the class bound not sufficient for the circuit's no-wrap and segment-count assumptions.
+  - [ ] Bundle size or segment bound derived from a different top class than the one enforced.
+- [ ] Aggregate public-input binding disagreement.
+  - [ ] External verifier bindings incomplete or mis-encoded (genesis root or id, tip state root, identifier, height, cumulative work, network id, history anchor), so the node relies on tip values the verifier does not bind.
+    - [ ] Network id derived from the genesis identifier with an incomplete table (a network with no pinned genesis id), so binding fails or passes vacuously.
+    - [ ] Public-input count or cyclic verifier data not checked against the pinned key.
+  - [ ] Step linkage misses a root (ring, registry, nullifier) or the parent identifier, or the base case pins different genesis values than the node.
+  - [ ] Coverage window computed with different height semantics (aggregate count vs block height) or same-branch definition.
+  - [ ] Aggregate wire acceptance differs across verify paths (size cap before parsing, magic, version, canonical proof encoding).
+  - [ ] Proof bytes treated as reproducible (compared for equality, used as cache or dedup keys, re-proved and byte-compared) although honest proving is nondeterministic (parallel proof-of-work nonce search, re-randomized wires), so an honest proof is judged mismatched or a stored proof is reused for different public inputs.
+  - [ ] Aggregate counted as coverage without a valid verification.
+    - [ ] Aggregate verifier unavailable treated as pass (null verifier, skipped verify, mock verifier reachable outside test networks).
+    - [ ] Locally produced aggregate stored or served without verification, and later counted as coverage.
+  - [ ] Coverage granted before native validity.
+    - [ ] Aggregate counted as coverage for a block whose native connect (or ancestors' native checks) has not completed or has failed.
+    - [ ] Node treats a verified aggregate as attesting intermediate covered blocks' roots, bridge commitments or `payloadRoot`, while the aggregate binds only the tip values.
+- [ ] History accumulator disagreement.
+  - [ ] Leaf, node or bag hashing differs (domain tags, identifier limb split, permutation output lane, feed-forward).
+  - [ ] Peak occupancy derived from entry values on one side and from count bits on the other.
+  - [ ] Bagging order, count binding or genesis leaf handling differs.
+  - [ ] Append bound (HIST_MAX_HEIGHT) or height bit width differs.
+  - [ ] Frontier accepted from public inputs without checking unoccupied peaks are zero.
+- [ ] Network and fork domain-separation disagreement.
+  - [ ] Unknown network ids mapped to a default network's fork schedule or domain on one side and rejected on the other.
+  - [ ] Network id default (member initializer, thread-local default) used when the real id was not set.
+  - [ ] Fork-schedule height domain bounded in-circuit (bit width) below the native height range.
+  - [ ] Fork-schedule entry selection differs: list order vs sorted, greatest activation <= h vs last matching entry, default fork id when no entry applies vs panic or reject.
+  - [ ] Network pair in the aggregate bound to the genesis identifier but not to each wrapped block proof or bridge aggregate, or the reverse.
+  - [ ] Per-network parameters or constants (fee, network id, fork id, ring depth, genesis, MAX_TARGET, keys, payload targets) differ between node and circuit only on networks the tests do not exercise.
+  - [ ] Domain tag value or position differs between node, circuit and registry; a retired tag reused.
+- [ ] Completeness gap: a node-accepted block cannot be proven.
+  - [ ] Witness bundle construction or encoding defect.
+    - [ ] Witness bundle construction omits or mis-orders data the fold needs (parent-root paths, segment order, intermediate bridge roots, ring slot, matured preimages).
+    - [ ] Witness bundle built against the wrong state snapshot (live tip instead of the parent) or stale replica.
+    - [ ] Witness-bundle encoding (version, depth fields, op tags, bridge flag and counts) differs between the node emitter and the daemon decoder, or the bundle format parity with the production emitter is untested.
+  - [ ] Circuit limits (counts, sizes, classes, bridge operations, batches, proof and VK sizes, bundle size) tighter than node limits.
+  - [ ] Release proofs accepted natively under the verifier profile but rejected by in-circuit verification (degree, row count, PI count, profile mismatch).
+  - [ ] Edge values provable natively but not in-circuit: amount extremes, coinbase totals above A_MAX, limb-carry corners, exact-fill padding, first block, low heights, zero-matured and zero-bridge blocks.
+  - [ ] Prover-side native pre-checks reject node-valid blocks (stricter parse, stricter screen, placement re-check against different state).
+  - [ ] Fold or bundle failure on a node-valid block classified as block invalidity, or as a permanent halt where a retry would succeed.
+  - [ ] State tree runs out of free slots, or the free-slot premise is proven only up to a height horizon, while the node keeps accepting blocks whose inserts cannot be placed or proven.
+  - [ ] A proof-system ceiling (field two-adicity bound on trace height times blowup, verifier or common-data degree-bit cap, proof or common-data size cap, minimum trace-row refusal, recursion circuit size) is reached by a maximal or minimal node-valid block before any consensus limit, so the block cannot be proven.
+- [ ] Soundness gap: the circuit admits a block the node rejects.
+  - [ ] Under-constrained witness: a witness dimension influencing a consensus value consumed by the fold is not bound to any signature or root commitment.
+    - [ ] Witness cells constrained consistent with each other but never copy-constrained to their authoritative source (assigned by value).
+    - [ ] Bespoke gate or loop re-implementing a shared gadget (Merkle fold, comparator, range check, hash) drops the gadget's input anchoring.
+  - [ ] Public input not bound to the value the node relies on.
+    - [ ] Public input computed by the circuit but not consumed by the verifier or fold (unconsumed public input the node relies on).
+    - [ ] Public-input slot pinned only indirectly (by a prefix total, or by position between welded neighbours) rather than by a direct weld to the trace cell, so its individual value is free within the aggregate constraint.
+    - [ ] Component public-input weld check incomplete: it sees only one kind of copy constraint (explicit connects but not generated copies), runs only on a test or testkit composition rather than the production builder, or waives a value the node relies on.
+    - [ ] Component proof's public input welded to a consumer target that is itself never constrained onward, so the weld exists but binds nothing.
+  - [ ] Selector or op-class columns not pinned to preprocessed values on real rows, so the prover chooses operation kinds.
+    - [ ] Preprocessed (selector) commitment required on some verify paths only (native validity verifier, fold's native verifier, in-circuit recursive verifier), or checked for width only, so on the unchecked path the prover supplies its own selector table with matching openings.
+    - [ ] Expected preprocessed commitment derived from a different AIR, degree or configuration than the one verified, so the pin compares against a prover-influenced value.
+    - [ ] Trace height (degree bits) taken from the proof rather than fixed by the capacity class or verifying key, or the minimum row count enforced only by the honest prover and not the verifier, so the prover chooses the row count and with it which rows are padding, terminal or wrap-around rows.
+  - [ ] Thread-local or process-global trace context (slots, base fee, signing domain, parent triple, forge switches) influences constrained values without being bound.
+    - [ ] Ambient trace context crosses a thread or panic boundary: a value set on the calling thread is read on another thread (rayon worker, daemon or server thread) where it still holds its default (genesis base fee, default signing domain), or it is restored by explicit calls rather than a scope guard, so a panic caught at the C ABI or daemon boundary leaves one block's base fee, parent triple or slots in place for the next block built on that thread.
+  - [ ] Test seam, forge hook or test-only builder reachable in a production build changes witnesses or constraints.
+    - [ ] Test-seam macro or feature defined tree-wide by a general test switch (BUILD_TESTING), so a node binary built in a test-enabled tree compiles in seeding, snapshot-replace or mock seams.
+    - [ ] Test hooks, mock enablers and `*ForTest` setters declared in production classes outside any seam guard, changing chain state, verdicts or verifier selection when called.
+    - [ ] Seam detection by name pattern only, so a differently named seam, or a seam in a component the scanner does not cover, escapes the guard requirement.
+    - [ ] Test-only modules (testkits, labs) compiled into and re-exported from the production library, reachable through public symbols.
+  - [ ] Vendored recursion gate or gadget evaluates differently across its evaluation paths or decodes ambiguously.
+    - [ ] Locally added or modified gate whose native constraint evaluation, base-field evaluation and recursive in-circuit evaluation disagree, so a fold proof accepted by the native verifier is rejected by the next fold step's in-circuit verifier, or the reverse.
+    - [ ] Gate or generator identifier collision in serialization (copied id string, degree parameter omitted from the id), so a key or circuit decoded from a cache or the wire contains a different gate or generator than the one built.
+    - [ ] Gate serializer accepts gate types the designated circuits never use (lookup tables with known defects, disabled permutation gates), reachable through a registrant-chosen, cached or relayed verifying key.
+    - [ ] Gadget combinators that assume boolean or nonzero inputs (not, and, or, select, inverse, division with a free quotient) applied to targets not constrained boolean or nonzero.
+    - [ ] Witness generator panics on an edge value (zero denominator, exhausted re-randomization retries) although an honest witness exists, so a node-valid block cannot be proven.
+    - [ ] Extension-degree configuration invariant (subextension degree dividing the extension degree, challenge-field degree) checked only lazily or in tests, so a misconfigured circuit builds and verifies under different arithmetic than designated.
+- [ ] Rule conditioned on a rarely reached predicate (late halving era, high height, non-mainnet network, maximum counts, activation of a non-zero fork id) so the two sides diverge only outside the tested range.
+- [ ] Arithmetic and encoding primitive disagreement.
+  - [ ] Non-canonical encoding accepted by one side.
+    - [ ] Header Word root limbs not range- or canonicity-checked in-circuit while the node rejects them (or the reverse), so a root with a limb >= p is bound as its reduced value.
+    - [ ] Field element >= p silently reduced mod p by one decoder (unchecked parse helper, wallet or ABI helper) and rejected by another.
+    - [ ] Amount-word or limb0 helper reduces an operand mod p on one side and not the other (next_index limb, domain tag Words).
+    - [ ] Canonicity checked on some Words of a record but not all (signature fields, config word limbs, release fields, coinbase owners, matured preimages).
+    - [ ] Canonical-band check implemented in-circuit with an off-by-one in the KoalaBear top-bit pattern, admitting p..2^31-1.
+    - [ ] Proof or verifying-key bytes accepted in a non-canonical encoding (trailing data, limb >= p) by one verifier path but not another.
+    - [ ] In-circuit bit decomposition whose width reaches the field bit length (31 or more bits for KoalaBear) without a canonical-band check, so both x and x + p decompose and the prover chooses the bits a comparison, selector, path index, ramp gate or limb split consumes.
+      - [ ] Canonical-bit check gadget exists in the vendored library but consensus, wrap or fold gadgets call the raw bit split, or pass the flag that permits non-canonical decompositions, so only some call sites are protected.
+      - [ ] Canonical-bit check itself vacuous or mis-signed (high-bit popcount compared to the wrong constant, low-bit condition inverted, field-order exponents mis-set), or dependent on an unconstrained helper witness (inverse-or-zero) whose soundness rests on the caller's exact formula.
+      - [ ] Range-check or low/high split helper at a width at or above the field bit length implemented as a bare split recombined mod p, so the limbs it returns are prover-chosen between two decompositions.
+  - [ ] 16-bit limb split or range check missing or done with a different width or endianness.
+  - [ ] Integer-width disagreement: signed vs unsigned intermediates, 128-bit vs 64-bit products, 512-bit ASERT intermediates, truncating vs flooring division.
+  - [ ] Unchecked native integer overflow or wrap (conservation sums, fee sums, security or release fee totals, amounts, releases) where the circuit uses exact limb arithmetic, or the reverse.
+  - [ ] Poseidon2 parameters, width, round constants, compression truncation or Word-fold definition differ between node and circuit.
+    - [ ] Recursion-layer Poseidon2 (the permutation the fold uses for Merkle caps, transcript and public-input hashing) differs from the validity prover's native permutation in constants, linear layer, S-box or round count, so the fold's in-circuit verification of block proofs diverges from native verification.
+    - [ ] Poseidon2 gate configuration switches (internal-layer gate, external MDS gate, S-box exponent) select an in-circuit implementation whose constraints are not equivalent to the native permutation.
+    - [ ] Native permutation for a generic field reached through a lossy conversion (u64 round trip, reducing from-canonical constructor), so non-canonical lanes are reduced rather than rejected.
+    - [ ] Known-answer vectors or frozen constants cover only one hash width or one implementation copy (truth vector for the proof-system width only, consensus-width constants sourced from the Rust copy only), so drift in the C++ or in-circuit copy of the other width goes unchecked.
+  - [ ] Hash domain-separation gap lets two different operation lists or records produce the same digest.
+    - [ ] Execution or bridge-op leaves of different op types share a preimage shape without a distinguishing tag or limb.
+    - [ ] Bare two-to-one compression used at several sites without domain tags, so a value from one site is accepted at another (registration pair, release pair, ring leaf, tree node).
+    - [ ] Merkle-Damgard folds not bound to their length or count where the count is not otherwise committed.
+    - [ ] payloadRoot leaf framings of different item kinds (coinbase, matured, transaction, release) not mutually distinguishable.
+- [ ] Reject-reason and verdict-kind disagreement.
+  - [ ] Native and Rust reject enumerations differ in membership or ordinals, or a code maps to no enforced condition.
+    - [ ] Reject inventory checks compare names only (Rust enum vs document), not ordinals, C++ membership or enforcement.
+  - [ ] Diagnostic precedence or check order lets one side short-circuit to accept.
+  - [ ] Consensus-input violation (amount out of range, non-canonical Word, other malformed input) causes a process abort or assertion failure on one side and a reject on the other, so the verdicts differ in kind (crash vs invalid).
+    - [ ] Native panic or abort on a reachable consensus input (expect on overflow, panic on missing low leaf, panic above MAXCB) in a Rust mirror the node or prover calls, instead of a reject.
+    - [ ] Untrusted proof or key shape used before validation.
+      - [ ] Length, count or degree read from an untrusted proof or key (degree bits, public-input count, commit-phase cap count vs reduction-arity count, query count, opening counts, reduced-opening heights) used to index, shift or pair before it is checked, so a crafted proof panics or aborts instead of being rejected.
+      - [ ] Shape check present only as a debug assertion or panicking pairing (zip_eq), so release builds truncate or mis-pair openings or panic rather than rejecting.
+      - [ ] Shape validated against data the prover supplies rather than the designated common data, or validated on one verify path (aggregate) but not another (release, history receipt, daemon).
+      - [ ] Integer cast or shift of an untrusted length (u64 to usize, shift by at least the word width) wraps or is platform-dependent.
+  - [ ] Failure classified as local fault, unavailable or retry on one side and as block-invalid on the other.
+- [ ] Native entry points apply different rule sets.
+  - [ ] Submit, connect, reconstruct-from-durable-body, admission verdict and local mint paths apply different subsets of rules or derive height, base fee or bridge state differently.
+  - [ ] A path replays a recorded placed transition instead of re-validating, and its result is used as a verdict or for witness construction.
+  - [ ] Connect path skips a check when a local component (bridge state, verifier) is absent, treating the block as valid.
+  - [ ] Body lookup on some path returns bytes without re-checking `payloadRoot`.
+  - [ ] Admission or verdict cache defects.
+    - [ ] Memoized accept verdict (admission MATCH) never invalidated, or keyed by an in-memory pointer or identity that survives reorg, re-index, state rollback or pointer reuse, so a block is admitted without re-derivation against its actual parent state.
+    - [ ] Cache key omits an input the verdict depends on (parent state, body, network, rules version), so a cached verdict is reused for a different evaluation.
+    - [ ] Verdict chain defaults to accept when a sink, classifier, gate or verifier is unwired (no admission sink returns MATCH, no coverage gate passes every block).
+  - [ ] Native verdict depends on node-local configuration (optional checkpoint or anchor-floor gates, command-line flags, enabled subsystems), so nodes with different configuration reach different verdicts for a block the circuit treats uniformly.
+    - [ ] Native verdict or digest depends on the host: runtime CPU-feature dispatch (BLAKE3 or SHA-256 SIMD paths, AVX2/AVX-512 field packing, per-machine prover daemon profile), platform integer widths (`unsigned long` in vendored hash code, `size_t`) or byte order give some honest nodes a different value than the circuit for the same block.
+- [ ] Model or reference drift: a component that claims to mirror the node or the circuit (formal model, conformance vectors, generated constants, verifier profiles) computes a rule differently, so the agreement it is meant to establish is not actually established.
+  - [ ] Mirror drift: a native mirror of circuit logic, or a vendored circuit component, changes on one side without the matching change on the other (for example, ramp-release logic).
+  - [ ] Rust native mirror (state machine, release screen, base-fee model) differs from the C++ node or the AIR it claims to match.
+  - [ ] Differential harnesses compare only accept/reject, only one network, only canonical inputs, or a model rather than the committed AIR, leaving disagreements unexercised.
+    - [ ] Differential compares two copies of the same implementation (Rust production vs Rust twin) rather than node vs circuit, while being cited as cross-implementation evidence.
+    - [ ] Conformance-consumer or coverage checks establish only that a reader of each vector exists, not that it compares the values.
+  - [ ] Verification evidence silently stops running or goes stale.
+    - [ ] Source-hash pins of a verified copy become stale after a source edit, so the suite fails its binding step and is skipped, or is non-gating, while earlier evidence is still cited.
+    - [ ] Formal or verification lanes optional, non-gating, or absent from the change-routing map for consensus source changes (C++ node, Rust reference), so a regression in the proved code ships.
+    - [ ] Incremental build stamps reuse a previous stage result after a circuit or source change.
+    - [ ] A gate reports a passing verdict while a sub-stage (export, extraction) was not run.
+    - [ ] Evidence keyed by a parameter tuple rather than a code hash (verifier mutation matrix pinned by its FRI triple), so it is treated as current for changed verifier code with unchanged parameters.
+    - [ ] Rebake or stamp process records downstream gates (formal proofs, acceptance, extraction) as not run without failing.
+  - [ ] Conformance vectors, generated constants, documentation or normative artifacts diverge from the code.
+    - [ ] Conformance vectors or generated constants have more than one source of truth, or are generated from the side they are meant to check.
+    - [ ] Documentation tables disagree with spec or code on values that change accept/reject (bridge-proof limit, release fee, class set, minimum lock, version exactness, body framing).
+    - [ ] Security-advisory or patch dispositions declare a vendored defect unreachable on an invariant (no lookup tables registered, widths checked against AIR parameters) that a registrant-chosen key, cached key or other verify path does not uphold.
+    - [ ] Normative artifacts disagree with code on a value that changes verification.
+      - [ ] Release public-input count or layout differs between normative artifacts (conformance KATs, spec-artifact manifest, generated macros), the verifier profile and the code (statement vs wrapper count).
+      - [ ] Artifact pin checks verify file hashes only, not that the pinned values agree with the source.
+      - [ ] Generator embeds a digest copied from a manifest or JSON instead of recomputing it from the artifact bytes, so the startup digest check compares two copies of the same possibly wrong value.
+      - [ ] Constant or header generator silently skips keys missing from its source, leaving hand-written or stale values in place.
+      - [ ] Generated documentation constants carry one network's value (single ring depth) where the parameter is per-network.
+  - [ ] Formal verification does not establish agreement for the production node and circuit.
+    - [ ] Lean model or NativeChecks premise inventory does not correspond to the production node or circuit (assumed premises, extractor gaps, model-only fields).
+    - [ ] Formal model checks or binds less than production.
+      - [ ] Formal model of an acceptance predicate (aggregate acceptance, release acceptance) omits bindings production performs or relies on (network id, `root(F_1)`, public-input count), so proved properties say nothing about the omitted bindings.
+      - [ ] Circuit components never extracted into the model (recursive fold or aggregate circuit, wrapper, connect and split calls), so the model's claims about them are assumptions.
+      - [ ] Residual gates, owed fields or declared obligations left as hypotheses that nothing discharges, while the result is cited as soundness or completeness.
+      - [ ] Allow-lists or justification lists in determinacy and free-selector scans go stale, hiding a newly free witness column.
+      - [ ] Collision-exclusion hypotheses in a theorem cover structural non-injectivity (an encoding collision any prover can construct), not only cryptographic collisions.
+    - [ ] Formal model checks a different artifact than production.
+      - [ ] Machine-generated model artifacts (extracted gates, Aeneas translations, generated constants) committed and compared against their own committed copy rather than regenerated from the current source.
+      - [ ] Proof targets a hand-copied, restructured or probe twin of the production code, linked to production only by bounded checks at small sizes.
+      - [ ] Trusted hand-written models of external library behaviour (core Result, Option, opaque parsers treated as axioms) are wrong, so theorems describe code production does not run.
+      - [ ] Verification reads only the Rust reference (Verus suites, Lean constant pins, inline-constant scans), never the C++ node, so node-side drift is invisible.
+      - [ ] Small literal constants (MAXCB, ring depth, AGG_LAG) hard-coded in the model or circuit escape constant-drift scans that cover only large literals or named constants.
+    - [ ] Formal result narrower than the node's domain.
+      - [ ] Correspondence proved in one direction only (model accepts whatever Rust accepts, not the converse) or for a prefix of the grammar, with the tail assumed.
+      - [ ] Completeness theorem instantiated only on a sub-domain (fork id 0, one ring depth, coinbase-only bodies, regtest, a fixed height horizon).
+      - [ ] Verified model assumes caller-enforced bounds (release count, amount cap, ASERT time and height ranges) that production callees do not enforce, or enforce by panic.
+      - [ ] Verified model faithfully proves production behaviour that itself deviates from the spec rule (silent no-op where the spec rejects), giving assurance for the wrong rule.
+- [ ] Trust-boundary and linkage disagreement.
+  - [ ] C ABI linkage or failure-semantics disagreement.
+    - [ ] Duplicate C ABI symbols defined by both Rust and C++ (weak symbols) resolve to different implementations depending on link order.
+    - [ ] Panics or exceptions crossing the C ABI mapped to an outcome that changes the verdict.
+      - [ ] Panic or exception mapping inconsistent across ABI entry points: the same internal failure (decode panic, verifier panic) becomes a positive reject on one entry and a local fault, retry or unavailable code on another, so one path condemns what another only withholds.
+    - [ ] Return-code sign or meaning convention across a boundary (C ABI, daemon protocol) misinterpreted.
+    - [ ] Panic strategy or unwind policy changed for some build (panic = abort in a profile, dependency or link mode), so a verifier panic aborts the node instead of being caught and mapped to a verdict.
+  - [ ] Verifier mode, parameters or keys diverge between node and prover.
+    - [ ] Node and prover compiled with different constants (generated header vs Rust constants) without a build-time equality check.
+    - [ ] FRI or profile mode defaulting to a development setting when unset, so node and prover verify under different parameters.
+    - [ ] FRI parameters reconciled between a caller's configuration and the designated descriptor on only some fields (blowup, queries, proof-of-work bits but not arity, cap height or final-polynomial length).
+    - [ ] Two native verifiers of the same proof format (the tooling or conformance verifier and the verifier the node runs) carry different guard sets, so conformance or test evidence is produced by a verifier the node does not use.
+    - [ ] Process-global verifier configuration (FRI mode, profile selection) settable by one component after startup or not read back, so release screening, aggregate verification and proving run under different modes in the same process.
+    - [ ] Verifying key or verifier profile designation stale relative to the circuit source (known pending fold-VK rebake after the recursion-profile raise).
+      - [ ] Verifying-key freshness or rebake checks cover only a subset of networks or ring depths, so a stale key on an unchecked network goes unnoticed.
+      - [ ] Vendored proof-system change classified as VK-neutral (prover-only, serialization-only, test-only) that actually changes the circuit, proof or verification, landing without a lockstep re-pin of baked keys and conformance pins.
+      - [ ] Vendored-tree integrity checks do not cover the vendored proof-system sources, and re-derivation of the verifying key from current source runs only in an optional or full tier, so a key-changing vendored edit ships with stale pins.
+      - [ ] Verifying key loaded from a durable cache, rebuilt at startup or supplied to the daemon not compared to the designated pin for the network and rules version.
+  - [ ] Prover daemon or out-of-process verifier not bound to the node's parameters.
+    - [ ] Handshake checks only a protocol version, not the network id, ring depth, FRI mode, rules or circuit version, or key digest, so a daemon proving or verifying for another configuration is accepted.
+    - [ ] Daemon parameters passed independently (network id and ring depth as separate axes) without a check that the combination is the one the node's chain uses.
+    - [ ] Spawned daemon built from a different compilation (CPU-profile variant, feature set, target directory) than the verifier library linked into the node.
+  - [ ] Linked verifier library not the designated one.
+    - [ ] Prebuilt library path or dynamic-loader resolution (RPATH, library search path) selects a fold or validity library with no version, digest or source check, so agreement rests only on startup key-digest checks that do not cover verifier code.
+    - [ ] Designated reference verifier binary never compared to the library the node actually loads.
+    - [ ] Source or build pin covers a component the node does not link (validity archive, validity source tree) while the fold library and vendored proof-system trees the node links are unpinned.
+  - [ ] Build-feature and configuration divergence between tested and production builds.
+    - [ ] Shipped build configuration drops or weakens a consensus check.
+      - [ ] A consensus or binding check gated on a default-on Cargo feature (history-frontier check, height bound) is absent in a build that disables default features.
+      - [ ] Consensus check written as an assertion compiled out under NDEBUG on some source file or target that lacks the per-target assertion override, or kept as an abort where a reject is required.
+      - [ ] Cargo profile settings declared in a member crate ignored when it is built through another workspace, so the shipped artifact's overflow and assertion settings differ from what the crate's own build assumes.
+      - [ ] Check or bound written as a debug-only assertion, or integer arithmetic relying on overflow checks, in Rust code the node links or the prover runs (including vendored field constructors whose `< p` check is debug-only and whose u64 variant truncates to 32 bits), so tests built with debug assertions panic or reject while the `--release` build silently reduces, truncates, wraps or proceeds on a consensus value.
+    - [ ] Agreement gate builds and tests a different artifact than the one shipped (test seams defined tree-wide, dev-dependency features unified, only the baseline CPU profile, a library the node does not link), so the shipped configuration is unexercised.
+      - [ ] Test builds unify features (dev-dependencies enabling test seams or fixtures) differently from the production build, so the configuration exercised by tests is not the one shipped.
+    - [ ] Node and prover compile the same primitive or proof-system code differently.
+      - [ ] Same primitive compiled with different backends or dispatch (SIMD vs portable, C vs Rust BLAKE3) in node and prover, with a backend-specific bug or symbol collision on some input.
+      - [ ] Compile-time SIMD backend selection (target-cpu flags selecting packed field arithmetic, nightly AVX-512 features) gives each CPU profile its own compiled arithmetic for the same circuit, with packed-vs-scalar equality evidence produced only for profiles the CI host supports.
+      - [ ] Optional accelerated proving path (GPU Merkle construction, GPU DFT) installed through a process-global callback computes commitments differently from the CPU path, so proofs built with it fail verification or commit to different data.
+      - [ ] Path dependency resolves a component against a different copy of a proof-system crate (upstream member vs locally patched copy), so one prover or verifier lacks the local patches or uses a different proof encoding.

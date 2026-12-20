@@ -1,0 +1,36 @@
+I ran one batch, as the operator asked, and stopped there. All four items were audited and ticked; three new issues were filed, one of them a Low-severity soundness gap.
+
+**Batch:** the first four unticked items at the shallowest unticked depth. These are the children of "Soundness parameter adequacy" (`security-properties.md:44-47`), dispatched to one sub-property-auditor as A–D. The labels and descriptions it reported back matched the dispatch, so I ticked exactly these four and nothing else.
+
+**Results by item:**
+- **A (FRI parameter adequacy per layer):** holds. The inner layer (blowup 2^4, 62 queries, 16 PoW bits) and the wrapper, fold and release layers (rate 4, 59 queries, 22 PoW bits, arity 4, degree-8 extension) give 139.3–140.0 bits. The criterion is 137.32 bits, and this holds at every feasible row count up to 2^20.
+- **B (Challenge-entropy adequacy):** does not hold at 2^19 rows.
+  - The 23 permutation-challenge pairs (drawn from the base field) are budgeted without the list-size factor that the FRI terms' own error model applies to every challenge drawn before the out-of-domain point.
+  - With that factor, the best achievable is 132.84 bits, and only 120.3 at the calculator's chosen setting. At 2^18 rows and below it holds.
+- **C (Commitment-hash and composition budget):** holds as stated, apart from the omission in B. The digest-width cap (≈124 bits classical) is stated openly, and both papers declare multi-layer composition unproven.
+- **D (Calculator and documentation fidelity):** the calculator matches the source constants and the row caps the code enforces. Beyond the known rebake, the validity crate still labels an unused triple (blowup 2, 216 queries, 16 PoW bits) "production" and exports it as the `ENV_MIN_*` constants; that triple is worth about 123.9 bits.
+- **Known rebake (recorded once, not filed):** the baked `fold_vk.bin` and `release-common.bin` carry 21 challenges / 54 queries. The "≈63 bits quantum" figure in the whitepaper and the security paper is the pre-raise number.
+
+**Issues filed** (in `audits/aggregate-soundness/issues/plausible/`):
+- `permutation-term-omits-johnson-list-size-factor.md` (Low). Its proof of concept, under `poc/`, re-runs the target's calculator; it checks the error accounting, not the verifier code.
+- `plonky2-build-time-soundness-guards-below-documented-target.md` (Info). The plonky2 build-time checks use 100 bits and the conjectured FRI formula, so they would accept 2^20 rows or 8 challenges.
+- `validity-production-fri-triple-not-the-verified-inner-config.md` (Info), covering the D finding above.
+
+**Still open:**
+- Whether any production wrapper actually reaches 2^19 rows cannot be settled by reading the code: the paper measured 2^18, while the code cap and deployed figures use 2^19. Baking with `SPECIE_FOLD_DEBUG_ROWS=1` in production mode would show whether the B gap is live.
+- The list-size reasoning should be checked against Block et al. (ePrint 2023/1071), which is not in the tree.
+
+**Out-of-batch:** the spec gives the toolchain as `nightly-2026-08-16`, but the profile says `nightly-2026-10-08`. Not filed; it belongs to "Verifier designation and build integrity". There were no unanchored findings, and nothing was deferred or skipped.
+
+**`missing.md`:** two entries added: the Block et al. paper, and a record of measured production row counts per wrapper.
+
+**Proposed list additions (not applied, as instructed):** they are in the auditor's run log, with a coordinator note saying they were not applied. They are:
+- two sub-properties: consistent error model for challenges drawn before the out-of-domain point, and a key bake that refuses keys below target;
+- three failure modes;
+- five code locations, including `get_challenges.rs` and the fold's `MAX_DEGREE_BITS = 17` cap;
+- three spec statements.
+
+Run log: `runs/sub-properties/soundness-params-children-fri-challenge-composition-calc-A-B-C-D.md`.
+
+**Next:** the next batch at this depth starts with "Documented-divergence completeness" and "Upstream advisory coverage". Both depend on the upstream sources listed in `missing.md`, which are not in the container. After the remaining batches, run `/audit-validate aggregate-soundness`.
+exit 0

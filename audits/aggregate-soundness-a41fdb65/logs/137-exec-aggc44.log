@@ -1,0 +1,40 @@
+This run audited one item and filed one Info issue. Only one sub-property was still unticked in `security-properties.md`, so the batch was that single item: **A, Verifier-state publication ordering** (line 155).
+
+I sent it to one sub-property-auditor. Its readback matched the label and description I dispatched, so I ticked line 155 and nothing else. Every sub-property in the list is now ticked. Nothing was deferred or skipped.
+
+Everything was settled by reading the code. Nothing was compiled or run, because there is no toolchain here. The run log names the ThreadSanitizer (TSan) runs and thread-interleaving harnesses that would confirm each point.
+
+**What the auditor concluded:** the property holds for the node (`specied`) and the prover daemon (`specie-proverd`) as they are deployed.
+- **Node verifier pointers and enforcement switch:** they are written only on the main thread before `Startup()`. Every thread that reads them is created after that.
+- **FRI mode:** it is fixed by an atomic compare-and-swap at `init.cpp:428`, before any other call into the fold library.
+- **Lazily built data:** the release-screen caches are built after the FRI mode is fixed. The aggregate and history-receipt verifiers cache nothing on first use; they load the pinned key on every call. So it doesn't matter which thread verifies first.
+- **Verdict and latch bits:** each is read and written under the main lock, or is a standalone value that protects no other data.
+- **Prover daemon:** it builds its key before starting its verify threads. The node checks that key against its pin on every reconnect, and it is the same key the daemon verifies with.
+
+**Issue filed in `issues/plausible/`:**
+- **`verifier-pointers-and-enforce-switch-published-only-by-init-ordering.md` (Info, fragility):** the property holds only because of the order in which `init.cpp` makes its calls, and nothing states or enforces that order.
+  - The pointers and switch are ordinary members with public setters and no lock annotation.
+  - `SetAggregateVerifier` clears the verified-block cache under the lock, then swaps the pointer after releasing it.
+  - The `SetOwned*` setters free the old verifier before redirecting the pointer that workers read without the lock.
+  - If any setter ran after `Startup()`, workers would race on the pointer, a verification in flight could use a freed verifier, and blocks could be re-flagged as verified under the old verifier.
+  - It overlaps on the swap scenario with the existing issue `agg-verifier-swap-keeps-coverage-cursors-and-latches`; the validator may want to merge the two.
+
+**Known items, recorded but not re-filed:**
+- `release-screen-abi-runs-under-process-fri-mode-defaulting-to-dev`: any other process that embeds the library and never sets the FRI mode gets the dev mode.
+- The pending rebake shows up here as `num_queries` 57 in the profile against 62 in the code. It is recorded once, as known.
+
+**Out-of-batch observations (not filed, no soundness impact):**
+- `init.cpp` calls `setenv` while the log-scheduler thread is already running. That is undefined behaviour, but it only affects robustness.
+- The producer's reorg signal is a relaxed atomic, so the producer can miss a reorg for one pass. Its output is still verified and branch-checked before it counts, so this is liveness only.
+
+**Proposed list additions:** these are recorded only in the run log (`runs/sub-properties/depth6-verifierstate-publication-A.md`); I did not add them to the lists.
+- A sub-property: verifier selection and enforcement cannot change once the first worker thread exists, enforced in code rather than implied by call order.
+- Two failure modes:
+  - an owned verifier is freed before the pointer workers read is redirected;
+  - a verified flag is inserted after an unlocked verification without recording which verifier produced it.
+- Three code locations: `VerifyAggregateWithInputs` (`node_context.cpp:4380-4382`), the release worker's `get_verifier` lambda (`node_context.cpp` around line 873), and where the daemon hands its cached key to its verify threads (`server.rs:362-383`).
+
+Nothing new was added to `missing.md`, and the auditor reported no unanchored findings. I had no questions to raise.
+
+Next, run `/audit-validate aggregate-soundness`. For any finding confirmed at Critical or High, run `/audit-variant-sweep aggregate-soundness <issue-file>`.
+exit 0

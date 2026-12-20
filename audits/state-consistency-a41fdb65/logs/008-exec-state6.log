@@ -1,0 +1,40 @@
+I ran this batch: the first four unticked top-level sub-properties in `security-properties.md`, sent to one sub-property-auditor with labels A–D. It worked by static reading only. Its run log is `runs/sub-properties/determinism-arithmetic-encodings-checked-object.md`.
+
+**Ticked (17 items).** Each one was reported audited under its own label, and the descriptions match what I sent:
+- **C, "Canonical and unambiguous persisted encodings":** holds, except for the coin-state aux-blob gap an earlier run already filed.
+- **D, "The checked object is the object used":** holds on the paths that compute state. The gaps are either filed or point to existing issues.
+- **Children:** A.1, A.5, A.6, A.6.1–A.6.5, B.2, B.3, C.1, D.1, D.2, D.3, D.4.
+
+**Deferred (left unticked):**
+- **A, "Determinism and replay equivalence":** not finished because A.2 is incomplete.
+- **A.2, "Path independence":** the bridge state kept outside the root was not compared across the three paths that rebuild it: snapshot restore, `RebuildBridgeTo` and forward connect. That covers registration words, the nullifier key index and the generation counter. The auditor suggests a dispatch focused on just that.
+- **B, "State-bearing arithmetic":** not finished because B.1, B.4 and B.5 are only partly done.
+- **B.1:** needs a sweep of unsigned height subtractions.
+- **B.4:** three epochs were not checked: the history store's, the producer pointer's and the frontier cursor's.
+- **B.5:** the all-zero header identifier sentinel was not checked.
+
+Three top-level sub-properties are still unticked: A, B, and "Fail-closed detection runs in the default configuration".
+
+**Skipped:** none.
+
+**New issues in `issues/plausible/`** (all Info; none can be reached in the shipped node today):
+- `fold-prover-interface-doc-contradicts-bridge-op-ceiling-and-visibility.md`: a document that the code comments call normative says one bridge operation per block, checked against parent roots. The code and the node spec allow 32 operations on running roots, and the same document says 2..32 elsewhere.
+- `commit-sink-unwired-admission-and-bridge-root-verifiers-default-permissive.md`: if left unwired, the admission check reports MATCH, the bridge-soundness check returns true, and the snapshot root check at disconnect is skipped. Production does wire all three.
+- `trailing-replica-revert-not-checked-against-parent-header-root.md`: after a reorg, the frontier and producer replicas revert without comparing the result to the parent header's root. If the next forward apply is blocked, they can serve membership proofs from state nothing has authenticated, until a restart catches it.
+
+**Other things the auditor noticed (not filed):**
+- Ring derivation reads bodies through the in-memory body cache. This is safe today, but a future caller that put an unverified body in the cache would feed it in silently.
+- The coinbase salt truncates the height to 32 bits, so salts repeat at heights of about 2.1 billion and above. This cannot happen in practice.
+- It recorded the mismatch with the stale fold verifying keys once as known, as you asked.
+- Two of its arguments (A.6.2 and A.6.5) assume the C++ and Rust Poseidon2 and hash code agree, based on the conformance test vectors. Running those vectors against both builds would confirm it; nothing could be built here.
+
+**Unanchored findings:** none. **Missing from targets:** none, so `missing.md` is unchanged.
+
+**Proposed list additions:** these are recorded only in the run log and were not added to the lists.
+- **Properties:** a child under A.1 for binding the genesis bridge root explicitly at startup, and a child under D.2 requiring the trailing replicas to check every revert step.
+- **Failure modes:** a check result cached by block-index pointer while its inputs are re-read later, and a document the code calls normative that contradicts itself or the node spec.
+- **Code locations:** several line ranges.
+- **Spec statements:** the document's own "2..32" line.
+
+There are now 19 files in `issues/plausible/`. Next, run `/audit-validate state-consistency`. A later batch should cover A.2, B.1, B.4, B.5 and the fail-closed-detection sub-property.
+exit 0

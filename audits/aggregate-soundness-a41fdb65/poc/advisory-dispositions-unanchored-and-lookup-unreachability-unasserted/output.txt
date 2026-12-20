@@ -1,0 +1,3 @@
+docs/spec/verifier-profile/release-common.bin 765 [(621, 7, 10)]
+conformance/mainnet/fold_vk.bin 1525 [(1245, 7, 16)]
+conformance/regtest/fold_vk.bin 1525 [(1245, 7, 16)]

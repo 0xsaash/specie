@@ -1,0 +1,31 @@
+I audited this run's batch, the first four unticked items at the shallowest depth of `security-properties.md`, using one sub-property-auditor. Three of the four arguments hold and are ticked. The fourth was deferred, and no new issues were filed. Everything was settled by reading the code; nothing was built or run, since the container has no toolchain.
+
+**Items audited and ticked:**
+- **B (l.55) Height canonicity and bounds** — holds. The fold height is `condition*inner_height + 1`, where `condition` is constrained to 0 or 1 and `inner_height` comes from the verified predecessor. It is split into canonical bits and capped below 2^24, and the history-append check makes the top provable height exactly `HIST_MAX_HEIGHT = 2^24−2`. The auditor also argued the l.56 child, "Cross-layer height-domain agreement," as part of B and found it holds. I left l.56 unticked because it needs a dispatch with its own label.
+- **C (l.57) Predecessor public-input carry-forward** — holds. Every carried value comes from the verified predecessor's public inputs through the `condition` switch. On the genesis branch, where no predecessor proof is checked, each one is a circuit constant or a genesis-table value. The one exception is the genesis `initial_root`, which is already filed as `genesis-state-root-not-pinned-in-fold-circuit` and was not filed again.
+- **D (l.58) Component proof verification and key pinning** — holds, but the list wording is wrong in two places:
+  - **Release wrappers:** their key is supplied as a witness, not fixed by the circuit. That is by design: its in-circuit commitment must equal the registered `RELEASE_VK_COMMIT`.
+  - **Work and ring:** these are not verified as wrapped proofs. Their constraints are built directly into the fold circuit.
+  - **Block and bridge-block wrappers:** these use constant keys, as the item claims.
+
+**Deferred, left unticked:**
+- **A (l.50) Upstream advisory coverage** — the three advisory fixes the auditor spot-checked against the code (GHSA-f69f, -vj64, -hj49) are present. Whether every published advisory is covered can't be settled without an advisory export and the pristine upstream bases, and there is no network access here. This item has now been deferred more than once for the same reason. It should only be re-dispatched once those sources are under `targets/specie/deps/`. Both gaps are already in `missing.md`, so I added nothing there.
+
+**Issues filed:** none; `issues/plausible/` still has 19 files.
+
+**Out-of-batch observations (not filed):**
+- Several work and ring wrapper fields and the work-proof cache are unused in the production circuit. The module docs (`canonicity.rs:2`, `work24.rs:3`) still say the fold verifies work and ring proofs. This doesn't weaken soundness, but the soundness budget may be counting proof layers the circuit doesn't have.
+- The height bound and history checks exist only under the default `history` cargo feature. A build without that feature would produce a different verifying key, which the key pin rejects.
+- The known stale fold verifying keys and verifier profile (the pending 23/59/62 rebake) was recorded once and not filed.
+
+**Proposed list additions:** these are recorded in the run log only, as instructed, and not applied:
+- **Reword D (l.58)** to cover the witnessed release key and the inlined work and ring checks. This edits an existing entry, so it needs your decision.
+- **New sub-property:** "Base-branch inner public-input override."
+- **Two failure modes:** a circuit check that exists only under a cargo feature, and a component the soundness budget counts as a wrapped proof when it is inlined, or the reverse.
+- **Three code locations:** `work_inline_lab.rs`, `Work24Air::eval` in `work24.rs`, and `cyclic_recursion.rs` l.129–207.
+- **One spec statement:** `HIST_MAX_HEIGHT = 2^24−2` (SPEC-COMPANION.md:239).
+
+The next batch at this depth starts at l.59 (Capacity-class selection binding). Once the remaining runs finish, run `/audit-validate aggregate-soundness`.
+
+The run log, with my notes appended, is `audits/aggregate-soundness/runs/sub-properties/depth4-advisory-height-carryforward-keypin-A-B-C-D.md`.
+exit 0

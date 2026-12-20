@@ -1,0 +1,42 @@
+I ran one batch of four items, and the auditor argued all four to a conclusion. I ticked lines 162–165 of `security-properties.md` and stopped there, as the operator instructed. The batch was the first four unticked items at the shallowest depth that still had any, all under "Node acceptance gating on verified aggregates":
+
+- **A, Coverage cursor monotonicity and branch currency: holds for gating and fork choice.**
+  - All 11 places that set the active or acquiring cursor take a block whose aggregate was verified.
+  - On the active branch the cursor only moves up to a strictly higher verified aggregate. Its only other moves go back to a verified ancestor, which shrinks coverage.
+  - Every gate, fork-choice, pull and announcement read checks the cursor against the block being evaluated.
+  - Serving picks aggregates by store presence rather than verification. That is already filed as `aggregate-serving-selects-by-store-presence-not-verification`, so it was cited, not re-filed.
+- **B, Gate and fork-choice coverage agreement: holds.** Fork choice (`FindMostWorkCandidate`) and connect (`ConnectTip`) call the same gate function. If the gate's answer changes between the two checks, the block is held back, never connected.
+- **C, Single fail-closed verdict authority: gap, filed at Info.**
+  - Coverage and admission each have one classifier, and both reject by default.
+  - Five layers in front of them answer "covered" or MATCH when no verifier is wired. None of them fires in production, because of the startup wiring order and the checks that refuse to start in `init.cpp`.
+  - For coverage there is no second check behind them.
+  - The node spec (`CSM-STATE-MACHINE.md` §8) documents MATCH-when-unwired as intended, so the item and the spec contradict each other.
+- **D, Verdict and latch invalidation: holds if "scoped" means a verdict never outlives its inputs.**
+  - The verified-aggregate set and the admission memo are keyed by block-index entries whose inputs never change, and the branch is checked when they are read.
+  - Read literally, "invalidated on disconnect, reorg" fails: those sets are never cleared on reorg, by design.
+  - The one real exception is the coverage latch re-seeded at restart. That is already filed as `coverage-latch-restored-at-restart-without-reverification` (cited, not re-filed).
+
+This was static reading only, since there is no toolchain here. The run log names a confirming test for each item.
+
+**Issue filed (sub-property-auditor):**
+- `issues/plausible/coverage-and-admission-verdict-forwarders-default-to-covered-when-unwired.md` (Info)
+
+**Out-of-batch findings (not filed):**
+- `ProduceBundleUpTo` marks the top folded aggregate as verified without re-checking that the store still holds the bytes it verified. It is safe today only because a single producer thread writes unverified bytes. An earlier run log says this site re-checks the bytes; it does not, though that run's conclusion still holds.
+- Two cases where the cursor moves backwards, plus an acquiring slot that accepts more than the spec allows. These affect liveness or spec conformance, not soundness.
+
+**Proposed list additions:** recorded in the run log only and not applied, per the operator. They are:
+- one sub-property requiring verdict plumbing to fail closed;
+- a rewording of D;
+- two failure modes;
+- four code locations;
+- two spec statements.
+
+**Questions I would have asked:**
+- Should D be read literally? If so, it needs a fresh audit under that reading, or the auditor's proposed rewording applied.
+- Should C's issue be judged against the node spec, which intends the MATCH default?
+
+Nothing new went into `missing.md`, and nothing was deferred or skipped. One item remains at this depth, "Crash-consistent restart reconciliation", plus the deeper unticked items. Run `/audit-execute aggregate-soundness` to continue, then `/audit-validate aggregate-soundness`.
+
+Run log: `runs/sub-properties/depth4-cursor-forkchoice-verdictauth-latchinval-A-B-C-D.md`
+exit 0

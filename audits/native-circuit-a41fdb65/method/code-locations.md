@@ -1,0 +1,2539 @@
+# Code Locations
+
+## node
+
+- [ ] `node/src/chainstate/block.hpp`
+  - [ ] `CBlockHeader` fields and `OFF_*` constants — 13 header fields (nVersion i32, hashPrevBlock/payloadRoot 32 B, nTime/nBits/nNonce u32, stateRoot 48 B, rulesVersion u32, extraNonce u64, ringRoot/executionRoot/bridgeRoot 48 B, baseFee u64); offsets come from generated `specie::consensus::OFF_*` constants; static_asserts pin HEADER_BYTES == PREFIX_BYTES == 292, baseFee last, rulesVersion right after stateRoot, executionRoot right after ringRoot.
+  - [ ] `CBlockHeader::SERIALIZE_METHODS` — p2p/disk stream serialization in field order nVersion, prev, payload, nTime, nBits, nNonce, stateRoot, rulesVersion, extraNonce, ring, exec, bridge, baseFee (separate path from the fixed-offset `Serialize()`).
+  - [ ] `CBlockHeader::IsNull()` — null iff nTime, nBits, nNonce are 0 and hashPrevBlock is null (other fields ignored).
+- [ ] `node/src/chainstate/block.cpp`
+  - [ ] `CBlockHeader::GetHash()` — block id (def:hdrid) = `specie::crypto::PowHash(*this)` over all 292 bytes; a non-canonical header (PowHash returns nullopt) maps to the null uint256.
+  - [ ] `CBlockHeader::Serialize()` — writes each field little-endian (WriteLE32/LE64) or raw bytes at its generated offset into a 292-byte array; 32/48-byte roots copied in in-memory byte order.
+  - [ ] `CBlockHeader::SerializePrefix()` — returns the first PREFIX_SIZE (=292) bytes of Serialize(), i.e. the whole header is the PoW preimage.
+  - [ ] `CBlockHeader::Deserialize()` — requires size == 292 exactly; reads each field LE at its offset; no field-range or canonicity checks (any nVersion/rulesVersion/baseFee/root bytes accepted).
+  - [ ] `base_blob<384>::GetHex()` — 48-byte words printed byte-reversed (display only).
+- [ ] `node/src/chainstate/block_commit.hpp`
+  - [ ] `CommitResult` — Connect/Disconnect outcomes: block verdicts (STRUCTURE_FAIL, SIGNATURE_FAIL, VALUE_FAIL, EXPIRED_FAIL, STATE_MISMATCH, BRIDGE_MISMATCH) vs local faults that must halt and never mark the block failed (STATE_MISMATCH_POISONED, COINSTATE_ERR, COINSTATE_REJECTED, RELEASE_VERIFY_UNAVAILABLE, JOURNAL_MISSING, BODY/DB write/read).
+  - [ ] `ClassifyValueGateResult()` decl — ledger value-gate rc mapping (0 pass, >0 VALUE_FAIL, <0 COINSTATE_ERR).
+  - [ ] `BlockCommit::Connect()` signature — inputs are height, base_fee (header baseFee), block hash, expected state root (48 B despite the `32` name), expected bridge root 48, bridge_op_digest48, body, effects, sig_material (unused).
+  - [ ] `BlockCommit` setters `SetBridge`/`SetReleaseVerifier`/`SetRequireReleaseVerify`/`SetSigningNetworkId` — bridge state presence, release verifier and fail-closed flag, and signing network id (default member value 3) used by Connect.
+- [ ] `node/src/chainstate/block_commit.cpp`
+  - [ ] `LedgerIsLive()` — membership oracle for the ledger gate: returns 1/0 from `ICoinState::Contains(commitment48)`, -2 on exception.
+  - [ ] `ClassifyValueGateResult()` — rc==0 pass; rc<0 COINSTATE_ERR (local fault); rc>0 VALUE_FAIL.
+  - [ ] `BlockCommit::Connect()` lines 226-235 — rejects empty body / expected_state_root size != 48 / effects < 4 bytes as STRUCTURE_FAIL; parses body with `tx::DeserializeBlockBody` (STRUCTURE_FAIL) then `tx::VerifyBlockBodySignatures(parsed, m_signing_network_id, height)` (SIGNATURE_FAIL) before any value check.
+  - [ ] `BlockCommit::Connect()` lines 253-268 — `PrescreenBody(bb, height)` mapped: BridgeOps->STRUCTURE_FAIL, Expired->EXPIRED_FAIL, ReleaseHeight->VALUE_FAIL, RegisterEnvelope->BRIDGE_MISMATCH.
+  - [ ] `BlockCommit::Connect()` lines 270-284 — builds `LedgerBlockView` and calls `specie_ledger_check_block_view(view, height, base_fee, LedgerIsLive, state, &sub, bridge registry or null, TotalReleaseFees(bb,height))`; this is the value/fee/conservation gate (sub-reason discarded).
+  - [ ] `BlockCommit::Connect()` lines 286-299 — if no BridgeState attached and the block has releases, any tx with bridge ops, or a non-zero expected bridgeRoot, returns RELEASE_VERIFY_UNAVAILABLE (local fault, not a reject).
+  - [ ] `BlockCommit::Connect()` lines 301-335 — with bridge: expected bridge root must be 48 B; `BridgeState::ApplyBlock(bb, BurnedFeeAt(base_fee,height), height, verifier, require_verify, network_id)`; error mapping: VerifierUnavailable/LocalStateMissing/Internal->RELEASE_VERIFY_UNAVAILABLE, BadReleaseProof->VALUE_FAIL, NotRegistered->VALUE_FAIL if block has releases else BRIDGE_MISMATCH, envelope/duplicate/fee/inactive/reserve/nullifier/amount errors->BRIDGE_MISMATCH.
+  - [ ] `BlockCommit::Connect()` lines 336-345 — bridgeOpDigest: empty span => all-zero Word, else must be 48 B; post-bridge root = `BridgeRoot(bd)` compared bytewise to header bridgeRoot (BRIDGE_MISMATCH).
+  - [ ] `BlockCommit::Connect()` lines 348-381 — effects batch: LE u32 op_count, size must be 4+op_count*49; body_s_ops = releases + sum(inputs+outputs); n_matured = op_count - body_s_ops must be <= MAXCB and equal `bb.matured_slots.size()`; first n_matured ops must have tag 0x00 and supply the matured coinbase words; then `BuildBlockOps` + `BuildPlacedBlock` (all failures STRUCTURE_FAIL). Remaining effect ops beyond the matured prefix are not compared to the body-derived ops.
+  - [ ] `BlockCommit::Connect()` lines 389-402 — `ICoinState::ApplyPlaced(pblk)` computes the post state root; REJECTED->COINSTATE_REJECTED, other non-OK->COINSTATE_ERR; mismatch with header stateRoot (rule:join) -> revert and STATE_MISMATCH (or POISONED if revert fails).
+- [ ] `node/src/chainstate/block_transition.hpp`
+  - [ ] Header comment (lines 6-12) — declares the canonical op order that must match BlockAir: matured-coinbase inserts (tx_index 0), then per tx in order input deletes, output inserts, then the tx's own lock/register op (same tx_index), then trailing releases (tx_index = final tx count).
+  - [ ] `TransitionOp` — op record {op_type, commitment, mint_commitment (pair/nullifier), tx_index, index (slot), amount (release gross / lock amount)} feeding effects, executionRoot and bridgeOpDigest.
+  - [ ] `BridgeOpLeaf` — per-bridge-op {op_type, tx_index, index, pair=h2(commitment,mint), leaf=op_leaf, gross (release only)} exported for witness/relay use.
+- [ ] `node/src/chainstate/block_transition.cpp`
+  - [ ] `TouchesStateTree()` + static_asserts (lines 116-130) — state-tree ops are exactly OP_INPUT_DELETE(0), OP_OUTPUT_INSERT(1), OP_COINBASE_INSERT(2), OP_BRIDGE_RELEASE; lock and register are registry-only.
+  - [ ] `AppendBodyOps()` lines 137-150 — tx_index starts at 1 and increments per tx; per input `tx::Commitment(amount, owner, salt)` -> OP_INPUT_DELETE at `in.index`; per output -> OP_OUTPUT_INSERT at `o.index`; commitment failure returns false.
+  - [ ] `AppendBodyOps()` lines 154-164 — v-lock tx emits OP_BRIDGE_LOCK_RESERVE {LockWord(a_lock), derived_mint_commitment(), txi, index 0, amount a_lock}; v-register tx emits OP_BRIDGE_REGISTER {cid=RegParamsChainId(reg_params), mint=cid, txi}.
+  - [ ] `AppendBodyOps()` lines 166-174 — only when height > AGG_LAG: each release runs `consensus::CheckRelease(r, height, eff)` (failure -> false) and emits OP_BRIDGE_RELEASE {eff.coin, r.nf, txi = final tx count, r.index, r.gross}; releases at height <= AGG_LAG are silently dropped here (Connect's prescreen rejects them earlier).
+  - [ ] `BuildBlockOps()` — requires matured_cb.size() <= MAXCB and == bb.matured_slots.size(); prepends OP_COINBASE_INSERT(matured_cb[j], tx 0, slot matured_slots[j]) then AppendBodyOps with coin ops.
+  - [ ] `BuildBridgeOps()` — AppendBodyOps without coin ops (locks/registers/gated releases only), same tx_index numbering.
+  - [ ] `AssignPlacement()` — producer side: each input gets the first not-yet-used live slot of its commitment (twins get distinct slots, P2); create slots for matured + outputs + post-ramp releases taken in that order from `view.PeekCreates`.
+  - [ ] `BuildPlacedBlock()` — groups ops into PlacedBlock: coinbase inserts -> coinbase_matured; inputs/outputs grouped into a tx per contiguous tx_index; all releases appended as outputs of one extra trailing tx; lock/register ignored.
+  - [ ] `SerializeEffects()` — u32 LE count of state-tree ops then per op tag (0x01 for input delete, 0x00 for every insert incl. coinbase and release) + 48-B commitment.
+  - [ ] `SerializeEffectIndices()` — per state-tree op its slot index, parallel to SerializeEffects.
+  - [ ] `ComputeExecutionRoot()` — maps every op to `specie_exec::ExecOp` (commitment and mint as W12) and returns `specie_exec::execution_digest(eops, height)` (vendored authority shared with the prover; height-dependent).
+  - [ ] `ComputeBridgeOpDigest()` — folds only lock/release/register ops: index forced to 0 for lock and register, slot index for release; leaf = `op_leaf(e)`; digest = left fold `bd = h2(bd, leaf)` from zero; returns all-zero if no bridge ops.
+  - [ ] `BridgeOpDigestFromBody()` — parse body, BuildBridgeOps(height), ComputeBridgeOpDigest; false on parse/op failure.
+- [ ] `node/src/chainstate/block_prescreen.hpp`
+  - [ ] `Prescreen` enum — Ok, BridgeOps, Expired, ReleaseHeight, RegisterEnvelope.
+  - [ ] `PrescreenBody()` — in order: `BridgeOpsWithinCeiling(bb)` and `NoTxAfterBridgeOp(bb)` (rule:bridgeposition) -> BridgeOps; any tx with expiry_height == 0 or height > expiry_height -> Expired (def:txexpiry); any release with height <= AGG_LAG -> ReleaseHeight; any register tx failing `CheckRegistrationEnvelope` -> RegisterEnvelope.
+  - [ ] `TotalReleaseFees()` — sum of `specie_release_fee(height, r.gross)` over releases when height > AGG_LAG, else 0 (unchecked uint64 sum); passed to the ledger gate as the release fees the coinbase must fund.
+- [ ] `node/src/chainstate/block_submit_outcome.h`
+  - [ ] `BlockSubmitOutcome` / `DispositionOf()` — submit outcomes (CONNECTED, INVALID, ORPHAN, SYSTEM_ERROR, CACHED_INVALID, AGG_PENDING (rule:aggproof), TIME_FUTURE, ALREADY_HAVE, STORED, LOW_WORK) and their punish/relay disposition; AGG_PENDING maps to COVERAGE_PENDING (not invalid).
+- [ ] `node/src/chainstate/block_manager.cpp`
+  - [ ] `BlockManager::AddToBlockIndex()` — authenticated height = parent height + 1 (genesis 0) and nChainWork = parent work + GetBlockProof(nBits); the height later passed to BlockCommit::Connect.
+- [ ] `node/src/chainstate/chainstate_manager.hpp`
+  - [ ] `SetCoverageGate()` / `SetAnchorCheckpointGate()` (lines 123-125) / `coverage_gate_` / `m_admission_matched` (lines 273-281) — injection points for the coverage predicate and the admission MATCH memo (keyed by `CBlockIndex*`, never invalidated); with no gate installed every block passes coverage.
+  - [ ] test-seam declarations (lines 198-222) — `TestPersistFailedNoDisconnect`, `TestDisconnectToHeightNoReactivate`, `TestSetSkipPoWChecks`, `TestSetSkipContextualChecks`, `TestJumpOutOfIbd` declared without `#ifdef`, so linked into `specied`.
+- [ ] `node/src/chainstate/chainstate_manager.cpp`
+  - [ ] `IdxValidTree()` / `IdxRaiseTree()` / `IdxRaiseFullyValid()` / `IdxMarkFailed()` (lines 41-66) — block-index status helpers: tree-valid = not FAILED_VALID/CHILD and >= BLOCK_VALID_TREE; fully valid (BLOCK_VALID_SCRIPTS) raised only after a COMMITTED connect.
+  - [ ] `AcceptBlockHeader()` lines 82-106 — null PowHash id (non-canonical header) rejected as CONSENSUS "high-hash"; known-failed or pre-index-rejected hashes rejected as CACHED_INVALID "duplicate".
+  - [ ] `AcceptBlockHeader()` lines 108-123 — `CheckProofOfWork(header, VERIFY)` ("high-hash"); null hashPrevBlock only allowed for the configured genesis hash and never via this path ("bad-genesis"/"genesis-via-accept").
+  - [ ] `AcceptBlockHeader()` lines 125-154 — parent must be indexed (MISSING_PREV) and not failed ("bad-prevblk"); then `ContextualCheckBlockHeader(header, pindexPrev, params, now)` (skippable only by regtest test flag) and `CheckBlockHeader` (PoW + header fields; fields-only when regtest PoW-skip set).
+  - [ ] `AcceptBlockHeader()` lines 156-170 — adds to index (height = parent+1, chainwork computed by BlockManager), raises to VALID_TREE, updates best header by nChainWork.
+  - [ ] `IsNetworkExpired()` — once tip height >= nNetworkExpirationInterval (if nonzero) latches a fatal error and stops activation; a consensus-adjacent height cutoff.
+  - [ ] `MarkHeaderFailedOnStructuralReject()` / `RememberPreIndexReject()` — a structurally rejected block either gets InvalidBlockFound (if indexed) or its hash is cached (bounded FIFO) so the header is refused later.
+  - [ ] `InvalidBlockFound()` — marks block and all descendants BLOCK_FAILED_VALID, removes them from candidates, persists via `m_commit_sink->OnInvalidBlock` (latches fatal if not persisted).
+  - [ ] `PassesCoverageGate()` — rule:aggproof: a block is connectable only if no coverage gate is installed, it was previously latched, or `coverage_gate_(pindex)` (aggregate-proof coverage) returns true.
+  - [ ] `ConnectTip()` lines 762-777 — requires a connectable body (else FATAL halt, not reject); uncovered block (coverage gate false) -> ABORT_UNCOVERED (withheld, not invalid).
+  - [ ] `ConnectTip()` lines 778-783 — optional weak-subjectivity `anchor_checkpoint_gate_` failure -> INVALID.
+  - [ ] `ConnectTip()` lines 784-812 — `m_commit_sink->OnConnect(pindex)` (state-root/signature/body validation through the graft): COMMITTED -> raise to fully valid and latch coverage; REJECT_INVALID -> INVALID; ENGINE_POISONED -> FATAL; BODY_MISMATCH (stored body does not reproduce header) -> park in m_reconstruct_failed, not condemned.
+  - [ ] `TryAddBlockIndexCandidate()` — candidate requires tree-valid, nonzero chainwork, a connectable body, >= tip work, and passing the coverage gate (else recorded coverage-pending).
+  - [ ] `CheckProofOfWork()` / `CheckHeadersPoW()` / `CheckBlockHeaderWrapper()` / `ContextualCheckBlockHeaderWrapper()` (lines 1030-1050) — thin wrappers to `consensus::CheckProofOfWork(header, header.nBits, params, mode)`, `validation::CheckHeadersPoW`, `validation::CheckBlockHeader`/`CheckBlockHeaderFields` and `chainstate::ContextualCheckBlockHeader`; PoW skip honoured only when the regtest-only test flag is set.
+  - [ ] `TestSetSkipPoWChecks()` / `TestSetSkipContextualChecks()` (lines 1227-1243) — test seams compiled into production; throw unless chain type is REGTEST.
+  - [ ] `AdmissionVerdictFor()` — caches MATCH from `m_commit_sink->VerifyRootsForAdmission(pindex)`; non-MATCH defers the candidate branch in FindMostWorkCandidate.
+- [ ] `node/src/chainstate/coin_state_commit_sink_graft.hpp`
+  - [ ] `SetAdmissionVerifier()` / `AdmissionVerifier` member — hook the admission verdict delegates to; unwired means `VerifyRootsForAdmission` returns MATCH (the default-MATCH chain of CSM §8).
+  - [ ] `SetPendingVerifier()` / `SetPayloadReconstructor()` — hooks re-deriving effects from a staged or durable body; unwired, `GetPayload` fails closed (Unavailable, effects zeroed → BODY_MISMATCH park).
+  - [ ] `SetPendingPayloadLimitsForTest()` / `SetPendingClockForTest()` — production-compiled test hooks for pending-payload byte cap and TTL; affect availability (parking), not verdicts.
+- [ ] `node/src/chainstate/coin_state_commit_sink_graft.cpp`
+  - [ ] `CoinStateCommitSink::GetPayload()` — resolves (body, effects) for a block: a staged pending body is used only if `m_verify_pending` re-derives effects from it and returns Ok (caller-supplied pending effects are never trusted); otherwise `m_reconstruct` re-derives from the durable body; failure leaves body empty and outcome Mismatch/Unavailable/LocalIoFault. The header-vs-body checks (payloadRoot/executionRoot/ringRoot etc.) live in these injected hooks, not here.
+  - [ ] `CoinStateCommitSink::OnConnect()` lines 262-270 — payload outcome LocalIoFault -> ENGINE_POISONED; Mismatch/Unavailable -> BODY_MISMATCH (block parked, not condemned).
+  - [ ] `CoinStateCommitSink::OnConnect()` lines 272-295 — requires live coin-state root == parent header stateRoot before connecting (else ENGINE_POISONED halt).
+  - [ ] `CoinStateCommitSink::OnConnect()` lines 297-335 — height = index.nHeight; expected state root = header stateRoot, expected bridge root = header bridgeRoot, base_fee = header baseFee; bridgeOpDigest re-derived from the body via `BridgeOpDigestFromBody(body, height)` (parse failure -> BODY_MISMATCH); sig_material empty; calls `BlockCommit::Connect`.
+  - [ ] `CoinStateCommitSink::OnConnect()` lines 345-391 — verdict mapping: STRUCTURE/SIGNATURE/EXPIRED -> REJECT_INVALID; BRIDGE_MISMATCH -> REJECT_INVALID only if local bridge state matches parent bridgeRoot; VALUE_FAIL / STATE_MISMATCH / COINSTATE_REJECTED -> REJECT_INVALID only after local coin-state consistency self-check (and bridge check for VALUE_FAIL); otherwise ENGINE_POISONED (halt, not reject); RELEASE_VERIFY_UNAVAILABLE -> ENGINE_POISONED.
+  - [ ] `CoinStateCommitSink::OurStateProvenSoundBeforeCondemn()` / `OurBridgeProvenSoundBeforeCondemn()` — local-integrity checks (`ICoinState::CheckConsistency(true)`, `m_verify_bridge_root(parent)`) gating whether a value/root mismatch becomes a block reject or a local halt.
+  - [ ] `CoinStateCommitSink::VerifyRootsForAdmission()` — delegates to injected `m_verify_admission`; returns MATCH when no hook is wired.
+  - [ ] `CoinStateCommitSink::IsLive()` — coin membership 1/0, -1 on fault.
+  - [ ] `CoinStateCommitSink::ClassifyBody()` / `HasConnectableBody()` — Pending / Durable / CountedBodyless / Absent body resolution deciding connectability.
+- [ ] `node/src/chainstate/consensus_graft.cpp`
+  - [ ] `RequiredBitsForHeader()` — returns powLimit compact for parent_height < 0, REGTEST, or parent below nASERTAnchorHeight, or if anchor nBits decodes negative/overflow/zero/>powLimit; otherwise `consensus::CalculateASERT(anchorTarget, spacing, parent_time - anchor_time + spacing, parent_height - anchor_height, powLimit, halfLife).GetCompact()`.
+  - [ ] `CheckAsertPresyncDifficulty()` — headers-presync check that candidate nBits == RequiredBitsForHeader(candidate_height - 1, ...).
+  - [ ] `GetNextWorkRequired()` — powLimit for null parent, REGTEST or parent height < anchor; else ASERT from the ancestor at nASERTAnchorHeight (nBits, nTime) and parent (height, time).
+  - [ ] `ContextualCheckBlockHeader()` lines 140-144 — header.nBits must equal GetNextWorkRequired exactly ("bad-diffbits").
+  - [ ] `ContextualCheckBlockHeader()` lines 146-152 — nTime must be > parent MedianTimePast ("time-too-old").
+  - [ ] `ContextualCheckBlockHeader()` lines 154-166 — nTime <= adjusted_time + MAX_FUTURE_BLOCK_TIME and <= system time + MAX_FUTURE_BLOCK_TIME (rule:futuretime, TIME_FUTURE). Does not check nVersion, rulesVersion or baseFee.
+- [ ] `node/src/chainstate/bridge_state.hpp`
+  - [ ] `BridgeState::ApplyError` — bridge-apply reject reasons (EnvelopeViolation, Duplicate, FeeInsufficient, NotRegistered, BelowFee, InactivePool, ReserveUnderflow, ReplayedNullifier, AmountRange, AmountLimitExceeded) vs local faults (Internal, VerifierUnavailable, LocalStateMissing) and BadReleaseProof.
+  - [ ] `BridgeState::BurnedFeeAt()` — per-tx burn used for the registration fee test: max(0, sum(inputs) - (sum(outputs) + specie_realized_fee(base_fee, version, n_in, n_out) + specie_sec_fee(height, sum_in))); unchecked uint64 sums.
+  - [ ] `BridgeState::Registry()` / `Nullifier()` — parent-state registry/nullifier views passed to the ledger gate during connect.
+  - [ ] `SeedRegWordsForTest` / `SeedRegParamsForTest` / `ReplaceSnapshotForTest` — test seams compiled only under SPECIE_TEST_SEAMS.
+- [ ] `node/src/chainstate/bridge_state.cpp`
+  - [ ] `BridgeState::BridgeRoot()` — header bridgeRoot = `specie_core::bridge_root(registryRoot, nullifierRoot, bridgeOpDigest)` (vendored).
+  - [ ] `BridgeState::RegisterChain()` / `CreditReserve()` — pass-through to vendored `RegistryTree::register_chain` (fails on UINT64_MAX) and `credit` (fails if not Ok, e.g. unregistered chain).
+  - [ ] `BridgeState::IsNullifierSpent()` — non-canonical chain_id/nf words report "not spent"; otherwise looks up `NullifierTree::nf_key(chain_id, nf)` in a key index.
+  - [ ] `BridgeState::ApplyBlock()` lines 585-606 — in tx order: v-register runs `CheckRegistration(reg_params, fee_burned_for(t), IsRegistered(cid))` (EnvelopeViolation/Duplicate/FeeInsufficient), then RegisterChain(cid, anchor_genesis) and records reg-words; v-lock runs CreditReserve(t.chain_id, a_lock) (failure -> NotRegistered). No lock amount checks here.
+  - [ ] `BridgeState::ApplyBlock()` lines 608-627 — only when height > AGG_LAG and releases non-empty: witnesses count in [1, MAX_RELEASE_BATCHES], each b_cnt in [1, MAX_BRIDGE_PROOFS], sum(b_cnt) == releases.size() (else BadReleaseProof); no verifier with require_verify -> VerifierUnavailable.
+  - [ ] `BridgeState::ApplyBlock()` lines 633-703 — per witness batch: consecutive slice of b_cnt releases must share one chain_id; chain must be registered; if a verifier is present or required: proof/vk non-empty, params and release chain_id/dest/nf canonical words, reg-words and anchor present (else LocalStateMissing); `verifier->VerifyBatch(network_id, height, EncodePlacedAbiReleases(slice), proof, vk, params, vk_commit, burn_contract, anchor)`: rc>0 BadReleaseProof, rc<0 VerifierUnavailable unless rc==RELEASE_VERIFIER_UNAVAILABLE and not required (then accepted unverified). With no verifier and not required, no proof check is done.
+  - [ ] `BridgeState::ApplyBlock()` lines 705-725 — per release `consensus::CheckRelease(r, height, eff)` (BelowFee/AmountRange/AmountLimitExceeded) and builds `specie_core::Release{chain_id, eff.gross, nf}`.
+  - [ ] `BridgeState::ApplyBlock()` lines 728-759 — `specie_core::apply_releases(registry, nullifier, rs, height)` after all registrations/locks of the block (a same-block lock can fund a release); maps NotRegistered/InactivePool/ReserveUnderflow/ReplayedNullifier; inserts nullifier keys; any error reverts to the entry mark.
+  - [ ] `BridgeState::ProjectOnto()` / `ProjectedRootFor()` — producer-side projection: ApplyBlock without verifier on a scratch copy, returns BridgeRoot(digest) or nullopt.
+- [ ] `node/src/chainstate/coinbase_ring.hpp`
+  - [ ] `WordToW12()` / `W12ToWord()` — 48-byte word <-> 12 limbs (per-limb little-endian via ledger word_codec); the conversion used for executionRoot/bridgeOpDigest ops.
+  - [ ] `CoinbaseMaturityRing` ctor / `slot_of()` — slot count must be a power of two (assert); coinbase of height h goes to slot h mod N (N = maturity: 128 main/test, 8 regtest).
+  - [ ] `CoinbaseMaturityRing::leaf_of()` — slot leaf = h2(c0, c1) with missing lanes zero; >RING_SLOT_LANES (== MAXCB) coinbases fails via SPECIE_ENSURE.
+  - [ ] `CoinbaseMaturityRing::push()` / `pop()` — overwrite slot with a block's coinbase commitments / take and clear the matured slot.
+  - [ ] `CoinbaseMaturityRing::root()` — binary Merkle root (h2) over the N slot leaves; claims byte-identity with the vendored ring at N=128.
+  - [ ] `RingGenesisRoot()` — root of the all-empty ring of a given slot count.
+- [ ] `node/src/chainstate/pow.cpp`
+  - [ ] `CalculateASERT()` — aserti3-2d: exponent = ((timeDiff - spacing*(heightDiff+1))*65536)/halfLife; cubic 2^frac approximation factor; 512-bit refTarget*factor shifted by (exponent>>16) - 16 (overflow on left shift clamps to powLimit); clamps to [1, powLimit]; asserts refTarget in (0, powLimit] and heightDiff >= 0.
+  - [ ] `GetTargetFromBits()` — compact decode; returns 0 for negative, overflow or zero.
+  - [ ] `CheckProofOfWork()` lines 202-213 — nBits must decode non-negative, non-overflow, non-zero and target <= powLimit.
+  - [ ] `CheckProofOfWork()` lines 219-238 — recomputes `crypto::PowHash(block)` (nullopt for non-canonical root limbs -> fail) and requires UintToArith256(hash) <= target (uint256 interpreted little-endian per arith conversion).
+  - [ ] `GetDifficulty()` — display-only difficulty float.
+- [ ] `node/src/chainstate/blake3_pow.hpp`
+  - [ ] `POW_SLOTS` / `PowExtraNonceMidstate` — PoW limb-stream size (POW_WORDS*12) and miner midstate layout.
+- [ ] `node/src/chainstate/blake3_pow.cpp`
+  - [ ] `PowWords()` — canonical PoW limb stream (POW_WORDS=9 x 12 = 108 slots, zero-padded after 99 used): [POW_DOM], nVersion 2x16-bit LE limbs, hashPrevBlock and payloadRoot each 16 LE 16-bit limbs, nTime/nBits/nNonce 2 limbs each, stateRoot 12 field limbs, rulesVersion 2, extraNonce 4, ringRoot/executionRoot/bridgeRoot 12 limbs each, baseFee 4; any root limb >= p (0x7F000001) -> nullopt (header non-canonical).
+  - [ ] `PowDigest()` — left fold acc = word0, acc = hash_two_n12(acc, word_k) for k=1..8 (width-24 Poseidon2) giving the 12-limb pow_digest (def:powdigest).
+  - [ ] `PowHash()` — hashPow = Blake3(POW_DOM_OUTER as 4 BE bytes || LE32(292) || 292 header bytes || 48-byte pow_digest) (def:pow); used both as block id and as the PoW value.
+  - [ ] `PrepareExtraNonceMidstate()` / `HashWithExtraNonce()` — miner fast path: extraNonce is slot 55 (word 4, offset 7); recomputes fold from word 4 and outer Blake3 from the extraNonce offset; must equal PowHash (no canonicality re-check on the cached words).
+- [ ] `node/src/chainstate/arith_uint512.hpp`
+  - [ ] `WidenTo512()` / `NarrowTo256()` — 256<->512-bit conversions used as the ASERT intermediate width; NarrowTo256 truncates to the low 256 bits (callers clamp).
+- [ ] `node/src/chainstate/chainparams.hpp`
+  - [ ] `SigningNetworkId()` — signing-domain network id: MAIN 1, TESTNET 2, anything else (REGTEST) 3; the id BlockCommit/BridgeState pass to signature and release verification.
+  - [ ] `ConsensusParams` — powLimit, nPowTargetSpacing, nASERTHalfLife, nASERTAnchorHeight, hashGenesisBlock, nMinimumChainWork, network expiry, nCoinbaseMaturity (default 128), nRingDepth (default 7), nBaseFeeTargetPayload (default 16744448), nAnchorFloorHeight/anchorFloorRoot (weak-subjectivity checkpoint).
+- [ ] `node/src/chainstate/chainparams.cpp`
+  - [ ] `CreateGenesisBlock()` — genesis header: prev null, stateRoot = `RGenesisStateRootBytes()`, rulesVersion = RULES_VERSION, payloadRoot pinned hex 7e59e8..31b1, ringRoot = RingGenesisRoot(1 << ring_depth), executionRoot all-zero, bridgeRoot pinned non-zero empty-bridge root (sentinel-seeded trees), baseFee = 2, extraNonce 0.
+  - [ ] Pinned genesis hashes and PoW limits (lines 169-178) — MAINNET/TESTNET powLimit 0x00000100..., REGTEST powLimit 0x7fff...; constructors assert the computed genesis hash equals the pinned value.
+  - [ ] `ConsensusInvariantsHold()` — requires nRingDepth in [1,63) and nCoinbaseMaturity == 1 << nRingDepth (mismatch would make blocks unprovable at the ring weld).
+  - [ ] `CMainParams()` / `CTestNetParams()` — spacing BLOCK_INTERVAL_SECONDS, ASERT half-life ASERT_HALFLIFE_SECONDS, anchor height 1, maturity 128 / ring depth 7 (defaults), genesis nBits 0x1e010000, nMinimumChainWork 0, no network expiry.
+  - [ ] `CRegTestParams()` — maturity 8, ring depth 3, genesis nBits 0x207fffff, nBaseFeeTargetPayload = TARGET_PAYLOAD_BYTES; ASERT fields left default (regtest always uses powLimit).
+  - [ ] static_assert line 153 — nBaseFeeTargetPayload default 16744448 == consensus TARGET_PAYLOAD_BYTES.
+  - [ ] `GetNetworkMagic()` — p2p magic per chain (not the signing network id).
+- [ ] `node/src/chainstate/validation.hpp`
+  - [ ] `ValidationState::RejectClass` — CONSENSUS, CACHED_INVALID, TIME_FUTURE, MISSING_PREV, STORAGE (peer-treatment classes for header rejects).
+  - [ ] `MAX_FUTURE_BLOCK_TIME` / `MIN_BLOCK_VERSION` / `BLOCK_FORMAT_VERSION` — 2h future bound; header nVersion must be exactly 1.
+- [ ] `node/src/chainstate/validation.cpp`
+  - [ ] `CheckBlockHeaderFields()` — rejects nVersion < MIN_BLOCK_VERSION or != BLOCK_FORMAT_VERSION (1) ("bad-version"), and rulesVersion != consensus::RULES_VERSION ("bad-rulesversion"); no baseFee, nBits or root checks.
+  - [ ] `CheckBlockHeader()` — CheckBlockHeaderFields then `consensus::CheckProofOfWork(header, header.nBits, params, VERIFY)` ("high-hash"); does not check nBits is the required value.
+  - [ ] `CalculateHeadersWork()` — per-header work = ~target/(target+1)+1, skipping negative/overflow/zero targets; documented as not wired into production.
+  - [ ] `CheckHeadersPoW()` — every header's PoW must meet its own nBits.
+  - [ ] `CheckHeadersAreContinuous()` — headers[i].hashPrevBlock == GetHash(headers[i-1]).
+- [ ] `node/src/chainstate/ledger_block_view.hpp`
+  - [ ] `LedgerBlockView` — owns POD arrays and exposes `SpecieBlockView{coinbase, n_cb, txs, n_tx}` for `specie_ledger_check_block_view`.
+- [ ] `node/src/chainstate/ledger_block_view.cpp`
+  - [ ] `MakeOutView()` — copies amount, 48-B owner, 48-B salt and slot index into a SpecieOutputView.
+  - [ ] `BuildLedgerBlockView()` lines 64-66 — coinbase outputs mapped with salt = `tx::CoinbaseSalt(height, j)` (derived, not taken from the body) and index 0.
+  - [ ] `BuildLedgerBlockView()` lines 70-97 — per tx: inputs/outputs with their body-supplied index; SpecieTxView {version, fee_max, expiry_height, chain_id (= RegParamsChainId(reg_params) for v-register, else t.chain_id), a_lock, mint_selector, dest, nonce}; this is the only body->ledger-gate field mapping (reg_params other fields and release entries are not passed).
+- [ ] `node/src/chainstate/payload_outcome.h`
+  - [ ] `PayloadOutcome` / `CombinePayloadOutcome()` — Ok / Unavailable / Mismatch (body does not reproduce header roots) / LocalIoFault; LocalIoFault sticky, reconstruct Ok wins over pending Mismatch; drives park vs halt vs condemn in OnConnect.
+- [ ] `node/src/chainstate/state_commit_sink.hpp`
+  - [ ] `AdmissionVerdict` — MATCH, TORN, LIE, DEFER verdict on a block's parent-relative roots before connect.
+  - [ ] `IStateCommitSink::Result` — COMMITTED, REJECT_INVALID, ENGINE_POISONED, BODY_MISMATCH (parked, not condemned); default VerifyRootsForAdmission returns MATCH.
+- [ ] `node/src/chainstate/aggregate_relay.h`
+  - [ ] `AGG_STORAGE_ERROR` / `AGG_ALREADY_HELD` / `AGG_UNKNOWN_ANCESTOR` and `IAggregateRelay::VerifyAndStoreAggregate()` — aggregate verify return codes (0 ok, positive reject incl. VK_UNAVAILABLE=2 local gap, negatives local/never punished) and the interface that gates coverage.
+- [ ] `node/src/chainstate/bridge_abi.h`
+  - [ ] `specie_mint_commitment()` decl — mint commitment = h2(h2(token_word(selector, chain_id), dest), nonce) (def:mintcommit); -1 on mint_selector >= P or non-canonical limbs.
+- [ ] `node/src/chainstate/pow_c_abi.cpp`
+  - [ ] `specie_pow_hash()` / `specie_pow_digest()` — C ABI: deserialize a 292-byte header and return PowHash (32 B) / PowDigest (48 B); rc 0 ok, 1 non-canonical root, 2 parse error.
+- [ ] `node/src/chainstate/chain.h`
+  - [ ] `CBlockIndex` header fields / `GetBlockHeader()` — index copies every header field (incl. stateRoot, ringRoot, executionRoot, bridgeRoot, baseFee) that OnConnect uses as the expected values; hashPrevBlock rebuilt from pprev.
+- [ ] `node/src/chainstate/chain.cpp`
+  - [ ] `GetBitsProof()` lines 112-120 — per-block work: SetCompact with negative/overflow flags; returns 0 if negative, overflow or zero target, else `(~target / (target+1)) + 1`; feeds nChainWork and the aggregate `cum_work` input.
+- [ ] `node/src/ledger/coin_state.hpp`
+  - [ ] `CoinState` constructors (lines 32-36) — default tree depth is consensus `TREE_DEPTH` (30).
+- [ ] `node/src/ledger/coin_state.cpp`
+  - [ ] `IncImpl::apply_placed()` (lines 287-291) — durable path: forwards the PlacedLedgerBlock (coinbase_matured + per-tx inputs/outputs at recorded slot indices) unchanged to the vendored `specie_core::IncIndexedState::apply_block_placed`; the node adds no placement rule of its own, so the post-state root is whatever the vendored engine computes.
+  - [ ] `MemImpl::apply_placed()` (lines 375-381) — in-memory path: uses a different vendored entry point (`specie_core::ledger_apply_block_placed` over `LedgerState`) than the durable path, with no allocator journal; the two engines must produce identical roots/accept verdicts for the same placed block.
+  - [ ] `IncImpl::forward_placed()` / `MemImpl::forward_placed()` (lines 299-314, 391-408) — recovery roll-forward replays each journal entry via `create_at_placed`/`spend_at_placed` (or `placed_detail::create_at/spend_at`) then `finish_block`/`commit_frees`; independent re-implementation of apply ordering from the journal rather than the block.
+  - [ ] `IncImpl::peek_creates()` / `MemImpl::peek_creates()` (lines 260-274, 346-359) — returns the next n slot indices the allocator would hand out by running `LedgerAllocator::allocate` on a scratch copy; used by producers/witness builders to predict P-rule placement of new outputs.
+  - [ ] `IncImpl::prove()` / `prove_index()` (lines 163-258) — builds a state-tree membership/authentication path by walking the compressed sparse tree on key `idx_w8(index)`, filling default `tree.zero[l]` siblings and `tree.extend()` for compressed nodes; `prove()` refuses if the leaf at the mapped index is a different commitment.
+  - [ ] `CoinState::ApplyPlaced()` (lines 494-531) — converts 48-byte LE Words to W12 limbs with no canonicality check (`RdW12`) and preserves coinbase_matured-then-tx order; any non-Ok `LedgerReject` maps to `REJECTED`, returns post-apply root and the revert record.
+  - [ ] `CoinState::ApplyPlacedRecordForward()` (lines 568-599) — rejects journal commitments with any limb >= KoalaBear P, replays, and requires the regenerated placed and allocator journals to equal the recorded ones exactly.
+  - [ ] `OpenDurableInto()` lines 461-475 — a durable store with no metadata is accepted only if its root equals `RGenesisStateRootBytes()` (the empty-tree genesis state root).
+  - [ ] `LiveSlots()` / `IncImpl::live_slots()` — returns all live slot indices for a commitment (multimap semantics, def:placement P2: equal commitments in distinct slots).
+- [ ] `node/src/ledger/ledger_abi.h`
+  - [ ] `SpecieOutputView` / `SpecieTxView` / `SpecieBlockView` (lines 25-55) — C ABI block view passed to vendored validate_block: outputs carry amount, owner, salt, placement index; txs carry version (u32), fee_max, expiry, chain_id, a_lock, mint_selector, dest, nonce; v3 RegParams are not carried in the view.
+  - [ ] `specie_ledger_check_block_view()` declaration (lines 58-65) — value-rule entry point taking height, base_fee, is_live oracle (parent state), registry pointer and total_release_fees.
+- [ ] `node/src/ledger/ledger_abi.cpp`
+  - [ ] static_asserts lines 17-33 — pin node constants AGG_LAG, F_FEE_UNITS, FLOOR_UNITS, VSIZE_REF, REGISTRATION_FEE_UNITS, MIN_LOCK_AMOUNT_UNITS, MAX_RELEASE_AMOUNT_UNITS, RELEASE_VBYTES to the vendored specie_core values.
+  - [ ] `LEDGER_TREE_DEPTH = 372` (line 44) — depth of the scratch value-keyed `StateTree` used only as a liveness set during validation; independent of the node's `TREE_DEPTH` index-keyed tree.
+  - [ ] `ValidateAssembled()` (lines 54-98) — seeds a scratch StateTree with every coinbase/input/output commitment the `is_live` oracle reports live in the confirmed (parent) state (rule:indep: all txs validate against R_prev, not a block-walked state), returns -2 on oracle error, then calls vendored `specie_core::validate_block(coinbase, txs, st, Params{F_FEE,FLOOR}, FeeCtx{base_fee,height}, &sub, registry, total_release_fees)` and returns its BlockReject plus sub-reject.
+  - [ ] `OutputFromView()` (lines 100-107) — copies amount, owner, salt (raw LE limbs, no canonicality check) and placement `index` into a vendored Output.
+  - [ ] `specie_ledger_check_block_view()` (lines 110-154) — marshals the C view into vendored Tx structs: rejects (-1) version > 0xFF and, only for version 2, `mint_selector >= P`; copies fee_max, expiry_height, chain_id, a_lock, dest, nonce, inputs, outputs without other checks.
+  - [ ] `specie_realized_fee()` — burned fee = `specie_core::realized_fee(base_fee, vsize(version,n_in,n_out))`.
+  - [ ] `specie_base_fee_next()` — forwards to vendored `base_fee_next(b, payload_len, load)` (rule:basefee).
+  - [ ] `specie_sec_fee()` / `specie_release_fee_bps()` / `specie_release_fee()` / `specie_release_net()` — forward to vendored security-fee, release-fee rate (2x sec rate), release fee max(F_FEE, rate*gross) and net/FLOOR check.
+  - [ ] `specie_block_capacity_class()` — computes `block_capacity_load(n_cb, ins, outs, n_v2, n_v3, n_matured, n_releases)` then `block_capacity_class`; this load includes n_matured, unlike `specie_block_load`.
+  - [ ] `specie_block_load()` / `specie_block_segment_count()` — forward to vendored load/segment count over (n_cb, ins, outs, n_v2, n_v3, n_releases) (no matured term); load feeds base-fee update.
+  - [ ] `specie_tx_vsize()` / `specie_payload_vbytes()` — forward to vendored def:vsize and count-determined payload vbytes (n_cb, sum vsize, n_release) used by base-fee update instead of serialized length.
+  - [ ] `specie_emission()` — forwards to vendored flat-halving emission(height).
+- [ ] `node/src/ledger/payload_root.hpp`
+  - [ ] declarations (lines 21-27) — `ComputePayloadRoot`, `ReleaseLeaf`, `MaturedLeaf`; leaf layout pinned to conformance/payload_kats.json body_vector / body_vector_release.
+- [ ] `node/src/ledger/payload_root.cpp`
+  - [ ] `ReleaseLeaf()` (lines 31-40) — def:releaseleaf: `specie_payload::release_leaf(chain_id, gross, dest, nf, index, H_w)` where H_w = `batch_witness_digest(b_cnt, proof, vk, params)` over the batch witness.
+  - [ ] `MaturedLeaf()` (lines 43-56) — matured-slot leaf = u32 LE count then each matured slot as u32 LE.
+  - [ ] `ComputePayloadRoot()` lines 63-67 — coinbase leaf (only if coinbase non-empty) = `SerializeBlockBody({coinbase,{}})` minus the trailing matured-count and tx-count fields.
+  - [ ] `ComputePayloadRoot()` lines 69-73 — matured leaf always present (even empty), then one leaf per tx = `tx::Serialize(tx)` (full wire serialization incl. signatures), in body order.
+  - [ ] `ComputePayloadRoot()` lines 76-95 — assigns releases to witnesses sequentially by each witness's `b_cnt` (clamped to remaining releases); any releases not covered by a witness get a leaf with the digest of an empty `ReleaseWitness{}`; root = vendored RFC-6962 `payload_root(leaves)` (32 bytes).
+- [ ] `node/src/ledger/word_codec.h`
+  - [ ] `WordFromBytes()` / `WordToBytes()` — 48-byte Word <-> 12 u32 LE limbs with no field reduction and no canonicality check (callers must validate `< P` separately).
+  - [ ] `WordToBytesBE()` — per-limb big-endian rendering used for history-proof RPC output only; not the consensus encoding.
+- [ ] `node/src/ledger/wots_verify.cpp`
+  - [ ] `VerifyWotsSig()` (lines 30-42) — bare WOTS+ leaf verifier: exact 6404-byte length (133 sigma x 48 + 5 kp_seed x 4), vendored `specie_wots::deserialize`, `message_digits(seed)`, `verify(owner, s, digits)`; not the consensus verifier (consensus uses XMSS).
+- [ ] `node/src/ledger/xmss_verify.cpp`
+  - [ ] `kXmssSigBytes` static_assert (line 25-26) — consensus wire signature is exactly 7192 bytes (sigma[133]x48, kp_seed[5]x4, auth[16]x48, leaf_index u32 LE, kp_tree[4]x4).
+  - [ ] `VerifyXmssSig()` (lines 31-44) — consensus signature check: exact length, strict vendored `specie_xmss::deserialize` (canonical Words, leaf_index < 2^16), digits = `message_digits(seed)` where seed is the 48-byte tx digest read with no canonicality check, then `verify_wire(owner_root, s, digits)` folding the auth path to the owner root.
+- [ ] `node/src/ledger/wallet_abi_shim.cpp`
+  - [ ] `specie_hash_h2()` / `specie_commit()` / `specie_mint_commitment()` (lines 65-107) — weak-symbol C ABI wrappers over vendored Poseidon2 `hash_two_n12`, `commitment_12(amount, owner, salt)` (amount > A_MAX -> invalid) and `mint_commitment_12(chain_id, selector, dest, nonce)` (selector >= P -> error); require canonical input Words; the prover library's strong definitions replace these in binaries that link both.
+  - [ ] `specie_sig_verify()` (lines 128-138) — requires msg canonical, then calls consensus `VerifyTxSig` (XMSS 7192-byte path).
+  - [ ] `specie_sig_keygen()` / `specie_sig_sign()` / `specie_xmss_keygen()` / `specie_xmss_sign()` — owner = XMSS root from `expand_seed_xmss(seed)` at height `specie_xmss::H`; signing emits the 7192-byte wire via `specie_xmss::serialize` over msg read with `word_from_bytes` (canonical-asserting).
+- [ ] `node/src/ledger/i_coin_state.hpp`
+  - [ ] `PlacedBlock` (lines 43-49) — coinbase_matured then per-tx inputs/outputs with recorded slot indices, in authoritative apply order (allocator holes depend on create order).
+  - [ ] `CoinStateStatus::REJECTED` (line 28) — consensus-invalid placed transition, distinct from MALFORMED/IO/CORRUPT faults.
+  - [ ] `MembershipProof` (lines 34-40) — index, leaf and sibling path for the index-keyed state tree.
+- [ ] `node/src/ledger/sig_scheme.h`
+  - [ ] `kSigBytes = 7192` / `VerifyTxSig()` (lines 18-23) — the single consensus signature gate, forwarding to `VerifyXmssSig(owner, digest, sig, len)`.
+- [ ] `node/src/tx/transaction.hpp`
+  - [ ] `IsKnownTxVersion()` (lines 31-33) — the only accepted tx versions: 1 (TX_VERSION), consensus TX_VERSION_BRIDGE_LOCK (2), 3 (TX_VERSION_BRIDGE_REGISTER).
+  - [ ] `MAX_INPUTS` / `MAX_OUTPUTS` / `A_MAX` / `FIELD_MODULUS` (lines 34-37) — 32/32 count caps, A_MAX = 2^32-1, KoalaBear p = 0x7f000001 used for limb canonicality.
+  - [ ] `TxInput` / `TxOutput` (lines 41-55) — opening (amount, owner, salt) plus recorded placement slot `index` (u32, outside the txid) and, for inputs, the signature bytes.
+  - [ ] `SpecieTransaction` / `RegParams` (lines 57-85) — tx fields incl. v2 lock fields (chain_id, a_lock, mint_selector, dest, nonce) and the v3 200-byte RegParams blob (4 Words + envelope_version + staleness_window).
+  - [ ] `BlockRelease` / `ReleaseWitness` / `pw::*` (lines 142-166) — release statement (chain_id, gross, dest, nf, index) and batch witness (b_cnt default 1, proof, vk, 5 param Words: burn_contract, anchor_genesis, recovery_rule, release_vk_commit, cfg).
+  - [ ] `MAX_RELEASE_PROOF_BYTES` / `MAX_RELEASE_VK_BYTES` (lines 169-170) — 512 KiB proof and 256 KiB vk caps enforced by body parse (comment says it matches prover/fold vk.rs MAX_WRAP_PROOF_BYTES).
+  - [ ] `kMinCanonicalTxWireBytes` / `kReleaseLeafBytes` static_assert (lines 174-179) — asserts the minimum 1-in/1-out tx wire length (with a full WIRE_SIG_LEN sig) exceeds the 188-byte release leaf so payloadRoot tx and release leaves are length-disjoint; note body parse allows shorter sigs (sig_len < WIRE_SIG_LEN) and 0-input/0-output txs at decode time.
+  - [ ] `BlockBody` / `BODY_TXCOUNT_BYTES` / `BODY_MATURED_COUNT_BYTES` (lines 182-191) — parsed body: coinbase (amount, owner), matured_slots, txs, releases, witnesses.
+- [ ] `node/src/tx/transaction.cpp`
+  - [ ] static_asserts lines 26-36, 42-43, 506-509 — pin MAX_INPUTS/OUTPUTS, A_MAX, REGPARAMS_WIRE_BYTES (== vendored WIRE_V3_EXTRA), FIELD_MODULUS (== KB::P), WIRE_SIG_LEN (== kSigBytes 7192), TX_VERSION_BRIDGE_REGISTER, DOM_LAST_OUTPUT, EMISSION_INITIAL and HALVING_INTERVAL to vendored/consensus values.
+  - [ ] `DOM_DIGEST = 0x53505458` ("SPTX") / `DOM_LAST_OUTPUT = 0x4C415354` ("LAST") (lines 40-41) — digest and floating-change domain tags.
+  - [ ] `H2()` (lines 54-60) — Poseidon2 width-24 `hash_two_n12` over raw LE limbs, no canonicality check.
+  - [ ] `StructWord()` (lines 84-104) — digest seed Word: limbs [SPTX, version, n_in, n_out, fee_lo16, fee_hi16, expiry_lo16, expiry_hi16, N0, N1, D0, D1] (fee/expiry split into 16-bit halves, so values above 2^32 would be truncated).
+  - [ ] `LockWord()` (lines 139-144) — [a_lock lo16, a_lock hi16, 0^10], folded into the v2 digest and shared with the op-3 leaf.
+  - [ ] `RegParamsChainId()` (lines 147-160) — chain_id = left fold H2 from acc=[DOM_CHAIN_ID,0..] over (burn_contract, anchor_genesis, recovery_rule, release_vk_commit, cfg=[envelope_version, staleness_window, 0..]).
+  - [ ] `IsCanonicalWord()` (lines 162-167) — every LE u32 limb < p.
+  - [ ] `SpecieTransaction::derived_mint_commitment()` (lines 169-178) — vendored `mint_commitment_12(chain_id, mint_selector, dest, nonce)`.
+  - [ ] `Serialize()` (lines 180-242) — wire: version u8, n_in u8, n_out u8, fee_max u64, expiry u64; v2 adds chain_id, a_lock u64, mint_selector u32, dest, nonce; v3 adds 4 Words + 2 u32; inputs (amount u64, owner, salt, index u32, sig_len u32, sig); outputs (amount, owner, salt, index u32). Also used verbatim as the payloadRoot tx leaf.
+  - [ ] `ReadTxFrom()` lines 245-263 — header: rejects unknown version, n_in > 32, n_out > 32, fee_max > A_MAX, expiry_height > A_MAX; allows n_in = 0 and n_out = 0 for v1.
+  - [ ] `ReadTxFrom()` lines 264-277 — v2 (bridge lock): requires n_out == 1, canonical chain_id/dest/nonce, a_lock <= A_MAX, mint_selector < p; no check of a_lock lower bound (MIN_LOCK) here.
+  - [ ] `ReadTxFrom()` lines 278-290 — v3 (register): requires n_out == 1, canonical 4 param Words, envelope_version and staleness_window < p.
+  - [ ] `ReadTxFrom()` lines 291-318 — per input: index < LEDGER_CAPACITY, amount <= A_MAX, canonical owner/salt, sig_len <= WIRE_SIG_LEN (any shorter length incl. 0 parses; exact length is checked only by the verifier); per output: index < LEDGER_CAPACITY, amount <= A_MAX, canonical owner/salt. Amount 0 is not rejected here.
+  - [ ] `Deserialize()` / `ReadTransactionPrefix()` (lines 324-346) — strict single-tx decode with no trailing bytes vs self-delimiting decode advancing an offset.
+  - [ ] `Commitment()` (lines 348-357) — rejects amount > A_MAX, else vendored `commitment_12(amount, owner, salt)` (h2(h2(amount_word, owner), salt)).
+  - [ ] `TxidWithDomain()` lines 360-379 — rejects domain limbs > 0xFFFF, counts > 32, fee_max/expiry/a_lock > A_MAX, unknown version.
+  - [ ] `TxidWithDomain()` lines 382-398 — commitments of all inputs and outputs, except the last output (if any) folds as H2(H2([LAST,0..], owner), salt) — the floating change excludes amount.
+  - [ ] `TxidWithDomain()` lines 405-436 — digest = left H2 fold from StructWord over c_in then c_out; v2 then folds derived_mint_commitment, chain_id, LockWord(a_lock); v3 then folds RegParamsChainId; placement indices and signatures are not bound.
+  - [ ] `Txid()` (lines 440-447) — accepts only NET_MAINNET/TESTNET/REGTEST and derives domain limbs via vendored `domain_limbs(network_id, height)` (network id + fork id at inclusion height).
+  - [ ] `VerifyTxSignaturesWithDomain()` / `VerifyTxSignatures()` (lines 472-490) — every input's sig must pass `VerifyTxSig(owner, txid, sig)` over the same digest; zero-input txs pass trivially.
+  - [ ] `CoinbaseSalt()` (lines 493-500) — salt = H2([uint32(height) mod p, 0..], [index mod p, 0..]); height is truncated to 32 bits before reduction.
+  - [ ] `CoinbaseCommitment()` (lines 502-504) — Commitment(amount, owner, CoinbaseSalt(height,index)).
+  - [ ] `Emission()` (lines 511-515) — EMISSION_INITIAL >> (height / HALVING_INTERVAL), 0 after 64 halvings; separate from the vendored `specie_core::emission` used by validate_block.
+  - [ ] `TxFee()` (lines 519-533) — display-only: sum_in - (sum_out + a_lock for v2 or + REGISTRATION_FEE for v3), 0 on underflow.
+  - [ ] `SerializeBlockBody()` (lines 535-569) — body: n_cb u8, coinbase (amount u64, owner) each, matured count u32 + u32 slots, tx count u32, each tx as u32 len + Serialize(tx), then bridge-in sections; asserts n_cb >= 1 (debug only).
+  - [ ] `AppendBridgeInSections()` (lines 572-617) — omitted entirely when no releases; else nrel u32 + releases (chain_id, gross u64, dest, nf, index u32), nwit u32, each witness (b_cnt u32, plen u32, proof, vlen u32, vk, 5 param Words); witness/coverage invariants only `assert`ed.
+  - [ ] `DeserializeBlockBody()` lines 624-637 — def:bodygrammar: 1 <= n_cb <= MAXCB, each coinbase amount <= A_MAX and owner canonical (no FLOOR/zero check).
+  - [ ] `DeserializeBlockBody()` lines 638-652 — matured count <= MAXCB, each slot < LEDGER_CAPACITY (no ordering/distinctness check).
+  - [ ] `DeserializeBlockBody()` lines 653-676 — tx count <= 0xFFFF, each tx length-prefixed and strictly decoded with no trailing bytes inside its frame; then bridge-in sections and exact total consumption.
+  - [ ] `ReadBridgeInSections()` lines 690-713 — absent section allowed only at end of body; 1 <= nrel <= MAX_BRIDGE_PROOFS; each release index < LEDGER_CAPACITY, gross <= MAX_RELEASE_AMOUNT_UNITS, canonical chain_id/dest/nf.
+  - [ ] `ReadBridgeInSections()` lines 714-756 — 1 <= nwit <= MAX_RELEASE_BATCHES; each 1 <= b_cnt <= MAX_BRIDGE_PROOFS, plen <= 512 KiB, vlen <= 256 KiB, canonical params; requires sum(b_cnt) == nrel.
+  - [ ] `ParseBridgeInSections()` (lines 679-687) — same bridge-in parser at an offset, used for relayed bodies (caller checks exact length).
+  - [ ] `VerifyBlockBodySignatures()` (lines 759-769) — parses then verifies every tx's input signatures under (network_id, height).
+- [ ] `node/src/tx/release_batch.hpp`
+  - [ ] `UnplacedBurnRecord` / `ReleaseBatch` / `MAX_RELEASE_BATCH_WIRE_BYTES` (lines 27-47) — unplaced record (no index) and the 791,548-byte pre-parse ceiling = 4 + 32*152 + 4 + 512 KiB + 4 + 256 KiB + 5*48.
+- [ ] `node/src/tx/release_batch.cpp`
+  - [ ] `SerializeUnplaced()` (lines 70-90) — unplaced relay wire: u32 count, count x 152-byte records (chain_id, gross u64 LE, dest, nf; no index), u32 plen + proof, u32 vlen + vk, 5 param Words; b_cnt is the record count (not separately encoded).
+  - [ ] `DeserializeUnplaced()` (lines 92-149) — rejects input > 791,548 bytes, count outside 1..MAX_BRIDGE_PROOFS, non-canonical Words, plen == 0 or > 512 KiB, vlen == 0 or > 256 KiB, trailing bytes; does not range-check gross (left to admission). Non-empty proof/vk is required here, while the block-body parser allows plen/vlen == 0.
+  - [ ] `EncodeAbiReleases()` / `EncodePlacedAbiReleases()` (lines 162-188) — C-ABI release list: u32 count, then 156-byte items (chain_id, gross, dest, nf, index u32) with index 0 placeholder (unplaced) or the assigned slot (placed); feeds the release-verification ABI.
+  - [ ] `ToPlacedReleases()` (lines 190-199) — assigns placement slots to records in order (size equality only asserted).
+  - [ ] `FromPlacedSlice()` (lines 201-210) — rebuilds an unplaced batch from a placed slice, overwriting witness.b_cnt with the slice length.
+- [ ] `node/src/tx/tx_digest_abi.cpp`
+  - [ ] `specie_tx_digest()` (lines 16-28) — weak C ABI: strict `Deserialize` then `Txid(tx, network_id, height)`; used by the Python functional lib so external signers compute the identical dig(tx).
+- [ ] `node/src/consensus/base_fee.h`
+  - [ ] `TARGET_LOAD` (line 21) — load target = TOP_SIG_CLASS / 2 = 256.
+  - [ ] `BaseFeeNext()` (lines 24-67) — node-side copy of the rule:basefee kernel with overridable payload/load targets: steers on payload if payload_len*load_target >= load*payload_target else on load; delta = b*|used-tau|/(tau*8) with min 1, clamp to [F_FEE, BASE_FEE_MAX]. A second implementation alongside vendored `specie_core::base_fee_next`; node_context.cpp uses the vendored ABI only when the target equals TARGET_PAYLOAD_BYTES and this header otherwise.
+- [ ] `node/src/consensus/block_shape.hpp`
+  - [ ] `AddTxShape()` / `TallyTxShape()` (lines 25-41) — sums inputs, outputs, v2 locks, v3 registers and per-tx `specie_tx_vsize(version, n_in, n_out)` over the body's txs.
+  - [ ] `BlockCapacityClass()` (lines 44-55) — capacity class from (n_cb, inputs, outputs, locks as n_v2, registers as n_v3, n_matured, n_releases).
+  - [ ] `BlockLoad()` (lines 57-59) — load from (n_cb, inputs, outputs, locks, registers, n_releases), no matured term; feeds base-fee update.
+  - [ ] `BlockPayloadVbytes()` (lines 61-63) — payload vbytes from (n_cb, sum vsize, n_releases), the payload_len input of base-fee update.
+- [ ] `node/src/consensus/bridge_op_ceiling.hpp`
+  - [ ] `BridgeOpsInTx()` / `CountBridgeOps()` (lines 22-32) — bridge ops = #v2 + #v3 txs + #releases.
+  - [ ] `BridgeOpsWithinCeiling()` (lines 35-42) — total bridge ops <= MAX_BRIDGE_PROOFS (32), the fold aggregate's op-slot count.
+  - [ ] `NoTxAfterBridgeOp()` (lines 46-58) — rule:bridgeposition: no v1 tx may follow a v2/v3 tx in body order (bridge txs form the tail); does not constrain lock/register interleaving.
+- [ ] `node/src/consensus/bridge_register_gate.hpp`
+  - [ ] `IsSupportedEnvelopeVersion()` / `CheckRegistrationEnvelope()` (lines 32-42) — envelope_version must equal 1; no other RegParams field is checked.
+  - [ ] `CheckRegistration()` (lines 45-60) — precedence envelope, then duplicate (`already_registered`), then `fee_burned < REGISTRATION_FEE_UNITS` (210000).
+- [ ] `node/src/consensus/bridge_release_gate.hpp`
+  - [ ] `ReleaseSalt()` (lines 42-49) — released-coin salt = vendored `bridge_derived_salt_12(nf)`.
+  - [ ] `DeriveReleasedCoin()` (lines 52-60) — released coin commitment = vendored `bridge_released_coin_12(net, dest, nf)`.
+  - [ ] `CheckRelease()` (lines 63-84) — order: gross > A_MAX -> AmountRange; gross > MAX_RELEASE_AMOUNT (1e9) -> AmountLimitExceeded; fee = `specie_release_fee(height, gross)`; gross < fee or gross-fee < FLOOR -> BelowFee; outputs net, fee, coin. Proof validity is not checked here (fold aggregate).
+- [ ] `node/src/consensus/consensus_constants.h`
+  - [ ] generated scalar constants (lines 12-38) — RULES_VERSION 1, MAX_INPUTS/OUTPUTS 32, A_MAX, F_FEE 2, FLOOR 21000, EMISSION_INITIAL 5e7, HALVING 210000, TREE_DEPTH 30, RING_SLOTS 128, RING_DEPTH 7, COINBASE_MATURITY 128, HEADER_BYTES 292, POW_DOM/POW_DOM_OUTER, POW_WORDS 9, POW_LIMBS 99, MAX_RELEASE_AMOUNT 1e9, DOM_LAST_OUTPUT.
+  - [ ] header field offsets `OFF_*` (lines 40-52) — nVersion 0, hashPrevBlock 4, payloadRoot 36, nTime 68, nBits 72, nNonce 76, stateRoot 80, rulesVersion 128, extraNonce 132, ringRoot 140, executionRoot 188, bridgeRoot 236, baseFee 284 (292-byte header).
+  - [ ] `R_GENESIS_HEX` / `Q_GENESIS_HEX` (lines 54-55) — pinned genesis state root and ring/queue root display hex.
+  - [ ] bridge op/tag constants (lines 57-66) — TX_VERSION_BRIDGE_LOCK 2, OP codes (input delete 0, output insert 1, coinbase insert 2, lock reserve 3, release 4, register 5), DOM_BRIDGE_MINT, BRIDGE_MATURITY_HEADERS 128.
+  - [ ] fee/payload constants (lines 68-81) — MAX_PAYLOAD_BYTES, RELEASE_VBYTES 152, TARGET_PAYLOAD_BYTES, BASE_FEE_MAX_CHANGE_DENOM 8, BASE_FEE_MAX, BASE_FEE_GENESIS 2, VSIZE_REF 7527, WIRE_SIG_LEN 7192, SEC_FEE_BPS schedule, DOM_HIST_LEAF/NODE/BAG.
+  - [ ] bridge limits / envelope (lines 83-100) — REGISTRATION_FEE 210000, DOM_VK_COMMIT, MAX_BRIDGE_PROOFS 32, MAX_RELEASE_BATCHES 4, MIN_LOCK 21084, DOM_BURN_BATCH, ANCHOR_WINDOW 1, ENV_RELEASE_TRACE_WIDTH/NUM_PIS/MIN_LOG_BLOWUP/MIN_NUM_QUERIES/MIN_POW_BITS.
+  - [ ] aggregate/capacity constants (lines 102-106) — AGG_LAG 6, MAX_AGG_SIZE, SEG_PER_SIG_EQUIV 8, TOP_SIG_CLASS 512, SIG_CLASSES {128, 256, 512}.
+  - [ ] `ENV_RELEASE_TRACE_WIDTH` / `ENV_RELEASE_NUM_PIS` = 84 / `ENV_MIN_*` — generated by `cmake/gen_consensus_constants.py` from `registration.envelope_conformance`; referenced only by `node/test/unit/consensus/bridge_register_gate_tests.cpp`, so no production check uses the stale 84.
+- [ ] `node/src/consensus/genesis_roots.h`
+  - [ ] `RGenesisStateRootBytes()` (lines 25-41) — converts R_GENESIS_HEX (12 big-endian display limbs) to the 48-byte per-limb little-endian header stateRoot encoding; length static_asserted to 96 hex chars.
+- [ ] `node/src/consensus/fold/aggregate_verifier.hpp`
+  - [ ] `VERIFIER_UNAVAILABLE` / `VK_UNAVAILABLE` / `MALFORMED_INPUT` — return-code constants of the aggregate seam: -1 means no verifier linked (callers log and skip, never reject), 2 means no VK pinned for (rulesVersion, ring depth) (shares the positive range with ABI reject codes; documented as "do not penalise sender"), 1 means a bound input has wrong length (same as ABI rc 1).
+  - [ ] `AggregateInputsWellSized()` — checks only that header is exactly `HEADER_BYTES`, cum_work_be is 32, genesis_root48 is 48 and genesis_id32 is 32 bytes; it does not size-check the aggregate bytes.
+  - [ ] `AggregateVerifier::Verify()` (interface) — the rule:aggproof seam: inputs are rules_version, header bytes, node-derived height, node cumulative work (BE), genesis root (48B) and genesis id (32B), plus the aggregate; network_id is not a parameter (network enters only via the VK/ring depth and the genesis values).
+  - [ ] `NullVerifier` — always returns `VERIFIER_UNAVAILABLE`; the default when no fold library is linked, meaning rule:aggproof is skipped rather than enforced.
+  - [ ] `MakeFoldVerifier(ring_depth)` — factory declaration for the production verifier; only defined under `SPECIE_HAVE_FOLD`.
+- [ ] `node/src/consensus/fold/aggregate_verifier_fold.cpp`
+  - [ ] `FoldVerifier::Verify()` — size-checks inputs via `AggregateInputsWellSized` (rc 1), selects the VK with `FoldVkFor(rules_version, m_ring_depth)` (rc 2 `VK_UNAVAILABLE` if none), then passes header, height, cum_work_be, genesis root/id and aggregate unchanged to `specie_verify_aggregate`; the ring depth is fixed at construction per network.
+  - [ ] `MakeFoldVerifier()` — constructs `FoldVerifier` bound to the per-network ring depth (mainnet 7, regtest 3) supplied by init.cpp.
+- [ ] `node/src/consensus/fold/cum_work.hpp`
+  - [ ] `CumWorkBE()` — converts the node's `arith_uint256` cumulative work (nChainWork) to 32 big-endian bytes by reversing `ArithToUint256` little-endian bytes; this is the native cumulative-work value the aggregate public input is compared against.
+- [ ] `node/src/consensus/fold/fold_vk.hpp`
+  - [ ] `RING_DEPTH_MAINNET` / `RING_DEPTH_REGTEST` — ring depths 7 (128 slots) and 3 (8 slots) used as the VK selection key; no testnet-specific depth/VK is defined here.
+  - [ ] `FoldVkDigestHex()` — SHA-256 hex of embedded VK bytes.
+  - [ ] `CheckFoldVkDigest()` — checks the mainnet VK bytes hash to `FOLD_VK_SHA256` and (if a regtest VK is embedded) regtest bytes to `FOLD_VK_REGTEST_SHA256`; it checks byte integrity against the generated pin, not that the VK matches the current circuit source.
+  - [ ] `FoldVkFor()` — returns a VK only for `rules_version == 1`; ring depth 7 selects `FOLD_VK`, depth 3 selects `FOLD_VK_REGTEST` (if non-empty), any other (rules_version, depth) returns empty (-> `VK_UNAVAILABLE`).
+- [ ] `node/src/consensus/fold/fold_vk.gen.h`
+  - [ ] `FOLD_VK` / `FOLD_VK_LEN` / `FOLD_VK_SHA256` — generated by `cmake/gen_fold_vk.py` from `conformance/mainnet/fold_vk.{bin,json}`: 1525-byte embedded mainnet fold VK and its pinned SHA-256 (e1582045...); selected for ring depth 7 (also used by testnet, whose `nRingDepth` defaults to 7). Known-stale VK per scope; structure only.
+  - [ ] `FOLD_VK_REGTEST` / `FOLD_VK_REGTEST_LEN` / `FOLD_VK_REGTEST_SHA256` — 1525-byte regtest VK from `conformance/regtest/fold_vk.{bin,json}` and its pinned digest (060db026...); selected for ring depth 3.
+- [ ] `node/src/consensus/fold/specie_fold.h`
+  - [ ] `specie_verify_aggregate()` — C ABI (must match `prover/fold/specie-fold/src/abi.rs`): verifies the aggregate under the VK and binds header, height, cum_work_be, genesis root/id; rc 0 ok, 1 null/empty, 2 VK decode, 3 aggregate decode, 4 proof rejected, 5 public-input mismatch. Header/work/genesis pointers are read at fixed lengths with no length argument.
+  - [ ] `specie_verify_history_receipt()` — verifies the aggregate then a history membership receipt for `claim_height`/`claim_header` against the aggregate's frontier; extra rcs 7 (claim height out of range), 8 (path shape), 9 (wrong header); writes the claimed identifier to `out_id32`.
+  - [ ] `specie_accept_batch_release_stateless()` — stateless accept screen for one batch proof of 1..=32 releases given network_id (1 mainnet, 2 testnet, 3 regtest), height, releases bytes, proof, VK, 5 param Words, registered vk_commit, burn contract and anchor; 0 accepts.
+  - [ ] `specie_fold_prover_new()` / `specie_fold_prover_new_with_ring_depth()` / `specie_fold_prover_free()` — build a cached fold prover for network_id and fri_mode (mainnet depth, or 2^ring_depth ring; depth 0 -> NULL).
+  - [ ] `specie_fold_prove()` — proves one fold step from prev_agg (empty = base step agg(1)), header, body bytes, load_class, genesis root/id; produce rcs 0 ok, 2 malformed, 3 load_class not in SIG_CLASSES, 4 prove failed, 6 buffer too small (step already proved and aggregate held).
+  - [ ] `specie_fold_take_last_aggregate()` — retrieves the aggregate held after a prove returned 6.
+  - [ ] `specie_fold_set_fri_mode()` / `specie_fold_active_fri_mode()` — freeze/read the FRI mode of the stateless release screen (0 production, 1 dev; default when unset is env else dev); dev FRI has a different VK.
+  - [ ] `specie_fold_release_profile_pin()` — returns the active release verifier profile pin: SHA-256 of canonical batch-burn common data and 8 u32 elements of `D_release`.
+- [ ] `node/src/consensus/fold/release_verifier.hpp`
+  - [ ] `RELEASE_VERIFIER_UNAVAILABLE` — sentinel -100: no real release verifier linked; callers skip the tip verify rather than reject (the release is then checked only in-circuit by the fold).
+  - [ ] `ReleaseVerifier::VerifyBatch()` (interface) — native tip/relay verification seam for a 1..32-release batch proof: network_id, height, releases bytes, proof, VK, param Words, registered vk_commit, burn contract, anchor; 0 = success.
+  - [ ] `NullReleaseVerifier` — always returns `RELEASE_VERIFIER_UNAVAILABLE` (default build / plain regtest).
+  - [ ] `CheckReleaseProfilePinValues()` — compares a derived release common-data SHA-256 byte-by-byte against `RELEASE_COMMON_SHA256_BYTES` and 8 `D_release` u32s against `RELEASE_D_RELEASE`; false with diagnostic on any mismatch.
+  - [ ] `SelectAndAssertReleaseFriMode()` / `CheckReleaseProfilePin()` / `MakeFoldReleaseVerifier()` — declarations of the fold-backed implementations (defined in release_verifier_fold.cpp).
+- [ ] `node/src/consensus/fold/release_verifier_fold.cpp`
+  - [ ] `FoldReleaseVerifier::VerifyBatch()` — returns -1 if releases_bytes < 4 bytes, param_words != 5*48, or vk_commit/burn_contract/anchor != 48 bytes; returns 1 if proof or VK is empty; otherwise forwards all arguments unchanged to `specie_accept_batch_release_stateless` and returns its code (any non-zero is a reject).
+  - [ ] `SelectAndAssertReleaseFriMode()` — calls `specie_fold_set_fri_mode(fri_mode)` then reads back `specie_fold_active_fri_mode()`; fails unless rc==0 and the active mode equals the requested one (guards against a node verifying releases on the dev FRI common).
+  - [ ] `CheckReleaseProfilePin()` — queries `specie_fold_release_profile_pin` from the linked fold library and checks it against the compiled-in pin from `release_profile_pin.gen.h` (fails on FFI rc != 0 or mismatch).
+- [ ] `node/src/consensus/fold/release_profile_pin.gen.h`
+  - [ ] `RELEASE_COMMON_SHA256` / `RELEASE_COMMON_SHA256_BYTES` / `RELEASE_COMMON_BYTES` — generated from `docs/spec/verifier-profile.json` and `docs/spec/verifier-profile/release-common.bin`: SHA-256 (2606d318...) of the 765-byte canonical release batch-burn common data.
+  - [ ] `RELEASE_D_RELEASE` — the 8 canonical u32 elements of `D_release` pinned for release verification (the in-circuit release-verifier digest the node compares the fold library against at startup).
+- [ ] `node/src/consensus/fold/mock_aggregate.hpp`
+  - [ ] `MockAggregateSentinel()` — BLAKE3 over domain "specie.mock.aggregate.v1" || header || genesis root || genesis id; the 32-byte stand-in aggregate (binds no height, cum_work, state roots or proof).
+  - [ ] `MockAggregateVerifier::Verify()` — accepts (rc 0) iff agg equals the recomputed sentinel, else rc 5; ignores rules_version, height and cum_work. Compiled into the production node (included by node_context.cpp) and selectable at runtime via `-provemock`/`-verifymock` through `NodeContext::EnableMockVerifier`, which refuses any chain type other than REGTEST.
+  - [ ] `MockFoldClient::Fold()` — mock `IStatelessFold` that ignores prev_agg and witness bundle and outputs the sentinel over the first HEADER_BYTES of block_wire (rc -10 if shorter); installed only by `NodeContext::EnableMockProducer` (REGTEST-only) under `-provemock`.
+- [ ] `node/src/consensus/fold/witness_bundle.hpp`
+  - [ ] `kWitnessBundleMagic` / `kWitnessBundleVersion` / `kStateDepth` / `kRingDepthMax` / `kMaxMatured` — "SWBN", version 1, state depth = TREE_DEPTH (30), max ring depth 7, max matured preimages 256.
+  - [ ] `kMaxSegs` / `kMaxBundleSize` — state-stream bound 8*TOP_SIG_CLASS-1 (= 4095 for TOP_SIG_CLASS 512); bundle size bound = 64 + 2*kMaxSegs*(30-Word path + leaf preimage) + ring term (7-Word path + RING_SLOTS coinbase preimages) + bridge term (2 + MAX_BRIDGE_PROOFS*(1+1612+4488)) + 1 MiB margin.
+  - [ ] `StateWitness` / `RingSlot` / `CoinbasePreimage` / `RegEntry` / `RegPath` / `SlotOpening` / `RegSplice` / `NullPath` / `NullSplice` / `BridgeWitness` / `WitnessBundle` — bundle data model: per-segment state path entries (against the parent root), ring slot opening, matured preimages (amount, owner, salt), per-bridge-op registry/nullifier openings with 30 siblings (`kBridgeTreeSiblings`).
+  - [ ] `BridgeOpTag` — Lock = 0, Register = 1, Release = 2 (stream-2 op tags).
+  - [ ] `BundleDecodeStatus` — typed decode outcomes; all non-Ok are retryable decode failures, never a halt or block verdict.
+- [ ] `node/src/consensus/fold/witness_bundle.cpp`
+  - [ ] `WordIsCanonical()` — decodes a 48-byte Word with `ledger::WordFromBytes` and rejects if any of the 12 limbs >= KoalaBear p.
+  - [ ] `PutRegEntry()` / `PutRegPath()` / `PutSlotOpening()` / `PutRegSplice()` / `PutNullPath()` / `PutNullSplice()` — fixed field order for stream-2 entries: RegEntry = chain_id Word, anchor_state Word, mono u32 LE, balance u64 LE, next_index u64 LE, next_value Word; RegPath = index u64 + entry + 30 sibling Words; NullPath = low_index u64, low_key, low_next_value, low_next_index u64, siblings; splices append new_index u64, 30 new siblings and the prev-slot opening (leaf + 30 siblings).
+  - [ ] `PutBridgeWitness()` — writes op_tag byte (0 Lock, 1 Register, 2 Release) then: Lock = RegPath; Register = RegSplice; Release = RegPath followed by NullSplice; sibling counts are only `assert`ed (30), not enforced in release builds.
+  - [ ] `EncodeWitnessBundle()` — layout: magic "SWBN", version 1, state depth (TREE_DEPTH=30), ring_depth; u32 n_state then per entry index u64, leaf Word, 30 siblings (the `StateWitness::op_tag` field is not serialized); ring index u32, leaf_old Word, ring_depth siblings; u32 n_matured then per preimage amount u64, owner Word, salt Word; bridge flag 0 (none), 1 (one witness), or 2 + u8 count + witnesses (2..MAX_BRIDGE_PROOFS=32).
+  - [ ] `ReadCanonWord()` / `ReadSiblings()` / `ReadRegEntry()` / `ReadRegPath()` / `ReadNullPath()` / `ReadSlotOpening()` — decode mirror of the Put helpers; every Word must be canonical (else `NonCanonical`), every bridge path exactly 30 siblings; integer fields (mono, balance, indices) are not range-checked.
+  - [ ] `ReadBridgeWitness()` — reads op byte, rejects > 2 as `BadBridgeTag`, then decodes the tag-specific members (Lock: reg; Register: reg_splice; Release: reg + null_splice).
+  - [ ] `DecodeWitnessBundle()` lines 320-347 — rejects size > `kMaxBundleSize` before parsing, then magic, version == 1, state depth == 30, ring depth == caller's expected depth (typed statuses).
+  - [ ] `DecodeWitnessBundle()` lines 353-401 — state count <= kMaxSegs (8*TOP_SIG_CLASS-1 = 4095), each entry index u64 (not range-checked against CAPACITY) + canonical leaf + 30 canonical siblings; ring index u32 (not range-checked against 2^ring_depth) + leaf_old + ring_depth siblings; matured count <= kMaxMatured (256) with canonical owner/salt, amount u64 unchecked.
+  - [ ] `DecodeWitnessBundle()` lines 403-433 — bridge flag 0/1/2 (else `BadFlag`); flag 2 count must be in [2, MAX_BRIDGE_PROOFS] so each bundle has one encoding; requires no trailing bytes.
+- [ ] `node/src/consensus/fold/witness_emitter.hpp`
+  - [ ] `BridgeOpInput` — per-op emitter input: op tag, chain_id, nf, amount, anchor_state.
+  - [ ] `EmitStatus` / `BridgeEmitStatus` / `AssembleStatus` — emitter outcome enums (BundleStale = view root is not the folding parent's root).
+- [ ] `node/src/consensus/fold/witness_emitter.cpp`
+  - [ ] `MakeRegPath()` — copies a registry entry (chain_id, anchor_state, mono, balance, next_index, next_value) and its 30-sibling path at `index` from the given RegistryTree into wire Words.
+  - [ ] `BuildStateWitnesses()` lines 175-193 — parses the effects buffer (u32 LE count, then count x (1-byte tag + 48-byte Word)), requires exact length, recorded `indices` (if given) to have one per effect, `non_s_after_effect` positions to be <= count and non-decreasing, and n_real_segs = n_coinbase + count + |non_s_after_effect| <= max_segs.
+  - [ ] `BuildStateWitnesses()` lines 195-226 — requires tags 0 (insert) / 1 (delete) only; peeks n_inserts+1 future create slots from the real allocator (`view.PeekCreates`); i_first = first peeked id, i_last = last peeked id, or (when recorded indices are used) the first peeked id not used by any recorded insert; these serve as the slots for coinbase/placeholder/padding openings.
+  - [ ] `BuildStateWitnesses()` lines 230-247 — `empty_slot` proves a slot is absent in the parent view (present==false, 30 siblings, matching index); each of the n_coinbase leading segments gets an empty-slot opening at the same index i_first (not the matured coins' body slots).
+  - [ ] `BuildStateWitnesses()` lines 249-298 — per effect in apply order: inserts open the recorded index (or the next peeked id) as empty in the parent view; deletes open the recorded index and require the present leaf to equal the effect's Word (or, without recorded indices, locate the commitment by `view.Prove`); placeholder segments for non-state ops (lock/register) are interleaved at the `non_s_after_effect` positions as empty-slot openings at i_last.
+  - [ ] `BuildStateWitnesses()` lines 300-307 — pads with empty-slot openings at i_last until exactly max_segs entries (class padding); all openings are against the single parent view root, not a running root.
+  - [ ] `BuildRingSlotWitness()` — opens ring slot `ring.slot_of(height)` (height mod ring size) with its current leaf and ring-depth siblings from the supplied (parent) ring.
+  - [ ] `BuildBridgeWitness()` Lock case — requires chain_id registered (`index_of`), emits its RegPath; amount is not checked here.
+  - [ ] `BuildBridgeWitness()` Register case — rejects already-registered chain_id; takes low leaf `low_leaf(chain_id)`, new index = `reg.H` (next append index), computes new-slot siblings on a copy with the low leaf spliced (next_index=new_idx, next_value=chain_id) and opens slot new_idx-1 (leaf hash + path) in the post-splice tree.
+  - [ ] `BuildBridgeWitness()` Release case — requires chain registered (RegPath), derives nullifier key `NullifierTree::nf_key(chain_id, nf)` (chain-separated), rejects if present, emits low-leaf path, new index `nul.H`, post-splice new-slot siblings and the new_idx-1 slot opening.
+  - [ ] `BuildBridgeWitnessSequence()` — rejects > MAX_BRIDGE_PROOFS ops; builds each op's witness against working copies of the trees then applies the op (Register: `register_chain(cid, anchor)`; Lock: `credit(cid, amount)`; Release: nullifier `insert` then `debit(cid, amount)` with underflow -> ReserveUnderflow), so each witness is against the roots the previous op left.
+  - [ ] `AssembleWitnessBundle()` — returns BundleStale unless `trailing_view.Root() == parent_state_root`; rejects load_class 0 or > MAX_BRIDGE_PROOFS bridges; max_segs = 8*load_class - 1; ring_depth taken from the ring slot's sibling count; builds state stream, copies ring slot, matured preimages and bridge witnesses, and encodes.
+- [ ] `node/src/consensus/fold/prover_client.hpp`
+  - [ ] `BuildProveBundleRequest()` — OP_PROVE_BUNDLE (0x09) payload: u32 prev_agg_len + prev_agg, header (HEADER_BYTES, no length), u32 body_len + body, u32 bundle_len + bundle, u64 load_class; genesis values are not sent (the daemon holds them).
+  - [ ] `OP_PROVE_BUNDLE` / `OP_PROTO_VERSION` / `kFoldProtocolVersion` / `PRODUCER_UNAVAILABLE` — opcodes 0x09/0x0A, protocol version 3, -1 unavailable.
+- [ ] `node/src/consensus/fold/prover_client.cpp`
+  - [ ] `daemon_path()` / `daemon_socket()` — choose the `specie-proverd` binary (env `SPECIE_PROVERD`, else CPU-profile table) or an operator-managed socket (`SPECIE_PROVERD_SOCKET`); the daemon is the process that holds the fold prover and the daemon-side verifier VK.
+  - [ ] `ProverClient::ProverClient()` / `SpawnDaemonProcess()` — spawns the daemon with argv (socket path, network_id, fri_mode, ring_depth), so the daemon's prover circuit is parameterised by the node's network id and ring depth; or connects to an external socket (then `owns_daemon()` is false).
+  - [ ] `ProverClient::Request()` — frame: u32 LE length + payload; response u32 LE length (8..1 MiB), then rc i32 LE and data_len u32 LE, rejecting data_len > rlen-8.
+  - [ ] `ProverClient::ProveBundle()` — sends `BuildProveBundleRequest` (op 0x09: prev_agg, header, body, bundle, load_class) and returns the daemon's signed rc; clears out_agg on non-zero rc; IPC failure -> `PRODUCER_UNAVAILABLE` (-1), never a block verdict.
+  - [ ] `ProverClient::ProtoVersion()` / `PreflightProtoVersion()` — op 0x0A; requires daemon protocol version == `kFoldProtocolVersion` (3).
+  - [ ] `ProverClient::Verify()` — size-checks inputs (rc 1), sends op 0x05 (rules_version u32, header, height u64, cum_work_be, genesis root, genesis id, agg_len u32, agg) on the dedicated `.verify` socket; returns the daemon verdict only if it is a 4-byte value in [0,5], otherwise (IPC failure, op rc != 0, bad size, out-of-range) `VERIFIER_UNAVAILABLE`. The daemon verifies with its own baked VK, not one selected per call by `FoldVkFor(rules_version, ...)`.
+  - [ ] `ProverClient::CheckVerifyVk()` — fetches the verify daemon's VK (op 0x03) and requires its SHA-256 to equal that of `FoldVkFor(RULES_VERSION, m_ring_depth)` (the compiled RULES_VERSION, not the block's); run on connect and on every verify reconnect.
+  - [ ] `ProverClient::ConnectVerifySocket()` — connects `<sock>.verify`; marks the client not-ok if the socket is missing or `CheckVerifyVk` fails.
+  - [ ] `ProverClient::PreflightVkDigest()` — reads op 0x06 status bytes [104,136) as the daemon's VK digest and compares to the pinned `FoldVkFor(RULES_VERSION, ring_depth)` digest; false if none pinned.
+  - [ ] `VerifierClient` / `MakeVerifierClient()` — `AggregateVerifier` that forwards every Verify to the daemon (`ProverClient::Verify`), used so the node links no fold code.
+- [ ] `node/src/consensus/fold/stateless_fold.hpp`
+  - [ ] `IStatelessFold::Fold()` — seam FOLD(prev_agg, block_wire, witness_bundle) -> (rc, agg) with no chain state.
+  - [ ] `kFoldSuccess` / `kFoldTransient` / `kFoldBundleDecode` / `kFoldHalt*` — sign contract: 0 success, -10 bundle decode (reconcile), other negatives transient, positives permanent (10 S-root mismatch, 11 stale reg/null, 12 release PI gate, 13 state root unreachable, 14 binding failed, 15 deterministic prove failure); frozen with the prover.
+  - [ ] `ClassifyFold()` — maps rc to Success / Permanent (rc > 0) / BundleDecode (-10) / Transient (other negatives); no disposition marks a block invalid.
+- [ ] `node/src/consensus/fold/proverd_profile.hpp`
+  - [ ] `DetectCpu()` / `ProfileRuns()` / `PreferredProfile()` / `ChooseProfile()` — picks the `specie-proverd` binary (baseline/avx2/avx512) from the compiled-in `SPECIE_PROVERD_PROFILES` table, `SPECIE_PROVERD_PROFILE`, or `SPECIE_PROVERD=<path>` (any binary); assumes every profile computes identical proofs, with only the VK-digest and protocol-version preflight as runtime identity check.
+  - [ ] `ParseProfileTable()` — parses the `name=path,...` table baked into `specied`; malformed items silently dropped.
+- [ ] `node/src/util/specie_networks.h`
+  - [ ] `IsSpecieNetwork()` / `SpecieChainTypeFromString()` (lines 19-47) — only MAIN/TESTNET/REGTEST accepted; SIGNET/TESTNET4 refused rather than mapped. Maps ChainType only; the numeric network_id bound into dig(tx) is derived elsewhere.
+- [ ] `node/src/node/fee_assembly.hpp`
+  - [ ] `SumSecFee()` — sums `specie_sec_fee(height, sum(input amounts))` over the template txs in plain uint64 (no overflow check); producer-side prescription of the coinbase security-fee term.
+  - [ ] `SumReleaseFees()` — returns 0 when height <= AGG_LAG, else sums `specie_release_fee(height, gross)` over the block's releases.
+  - [ ] `CoinbaseReward()` — coinbase value = `tx::Emission(height)` + SumSecFee + SumReleaseFees (the producer's version of the coinbase total equation).
+  - [ ] `CanApplyCoinbaseSplit()` — allows a two-output split only if 0 < bps < 10000, distinct owner, secondary = floor(value*bps/1e4) (128-bit) is in (0, value), and both parts <= A_MAX.
+  - [ ] `CoinbaseOutputCount()` / `AppendCoinbaseOutputs(value, owner)` — splits the coinbase value into ceil(value/A_MAX) outputs each <= A_MAX (no MAXCB check here; a value > MAXCB*A_MAX would yield more outputs than MAXCB).
+  - [ ] `AppendCoinbaseOutputs(value, owner, split)` — emits primary=value-secondary and secondary outputs when the split applies, else falls back to the A_MAX chunking.
+  - [ ] `RecomputeFloatingChange()` — per tx: drops empty-output txs, expiry 0 or height > expiry, inputs not live (if a predicate is given); sets the last output amount to sum(in) - realized_fee(baseFee, version, n_in, n_out) - sec_fee(height, sum(in)) - extra (a_lock for v2, REGISTRATION_FEE_UNITS for v3) - fixed outputs; keeps the tx only if exact conservation holds (128-bit), FLOOR on all outputs when n_out >= 2 or v2, realized+sec <= fee_max, v2 a_lock >= MIN_LOCK_AMOUNT_UNITS, and every output <= A_MAX. Assembly-side includability filter, not consensus.
+  - [ ] `TruncateToTemplateBytes()` — greedy byte budget over `tx::Serialize(t)` sizes.
+  - [ ] `EnforceLoadCeiling()` — keeps the longest prefix of txs for which `BlockCapacityClass(shape, n_coinbase_outputs, n_matured, n_releases)` is non-zero (fits the top capacity class), using the same `AddTxShape`/`BlockCapacityClass` helpers as validation.
+  - [ ] `EnforceBridgeOpCeiling()` — drops bridge txs once `BridgeOpsInTx` totals (plus already-committed ops) would exceed `BridgeOpCeiling()` K.
+  - [ ] `MoveBridgeTxLast()` — stable-partitions non-bridge txs first, then within the bridge suffix v3 registrations before v2 locks (the canonical bridge-position/order the producer emits).
+- [ ] `node/src/node/producer_body.hpp`
+  - [ ] `SerializeProducerBody()` — producer body handed to the fold: `emission` u64 LE written as the sum of the actual coinbase amounts (not emis(h)), u8 n_cb + n_cb x (amount u64 LE, 48-B owner; no salt), u32 n_matured + u32 slots, u32 n_tx + concatenated `tx::Serialize` (self-delimiting), then `AppendBridgeInSections` (releases/witnesses, absent if none).
+  - [ ] `DeserializeProducerBody()` lines 85-120 — requires emission <= MAXCB*A_MAX, 1 <= n_cb <= MAXCB, each coinbase amount <= A_MAX with canonical owner Word, and emission == sum of coinbase amounts (does not compare against emis(h)+fees).
+  - [ ] `DeserializeProducerBody()` lines 122-136 — n_matured <= MAXCB and each matured slot < LEDGER_CAPACITY (no ring-pop or uniqueness check).
+  - [ ] `DeserializeProducerBody()` lines 138-157 — n_tx <= 0xFFFF, each tx parsed by `ReadTransactionPrefix`, then `ParseBridgeInSections`, and rejects trailing bytes.
+- [ ] `node/src/node/node_producer_env.hpp`
+  - [ ] `NodeProducerEnv::Cov()` — counts the contiguous prefix of active-chain heights 1.. whose block id has an aggregate in the AggregateStore (memoized per tip hash and gap epoch); defines which height the producer folds next.
+  - [ ] `NodeProducerEnv::Assemble()` lines 86-113 — catches the trailing replica up to H-1, pins block H's id, reads the parent's confirmed state root by hash and (for H > 1 only) the parent's aggregate as prev_agg; H == 1 folds with empty prev_agg (base step).
+  - [ ] `NodeProducerEnv::Assemble()` lines 115-155 — gathers confirmed placed effects + recorded slot indices, ring slot witness + matured preimages, block wire, segment params and sequential bridge witnesses all by block hash; rechecks H is still the active block; then `AssembleWitnessBundle` against the trailing replica, which must equal the parent state root.
+  - [ ] `NodeProducerEnv::Commit()` — derives the block id from the first HEADER_BYTES of block_wire (`CBlockHeader::GetHash`) and stores the aggregate keyed by it, then advances the trailing replica to H if still active; no verification of the aggregate here.
+  - [ ] `NodeProducerEnv::Reconcile()` — allows one re-assemble per distinct (H, active block id) after a bundle decode failure.
+  - [ ] `NodeProducerEnv::BlockSegParams()` — re-parses the producer body from block_wire (after the header) with `DeserializeProducerBody`; non-state placeholder positions are the running count s_seen = n_matured + sum(n_in+n_out) after each tx with `BridgeOpsInTx` != 0 (one per bridge tx); load_class = `BlockCapacityClass(TallyTxShape(txs), n_coinbase, n_matured, n_releases)` (0 -> fail); n_coinbase = number of coinbase outputs.
+- [ ] `node/src/node/history_accumulator.hpp`
+  - [ ] `HistoryChainReads` — header ancestry seam: header_count and 32-byte block id (internal byte order) at each height; the archive's only authority.
+  - [ ] `HistoryAccumulator::RebuildFromHeaders()` — refuses header_count > HIST_MAX_HEIGHT+1, then appends the block id of every height 0..count-1 (genesis id is leaf 0) via `HistoryArchive::Append` (hist_leaf/hist_node).
+  - [ ] `HistoryAccumulator::AuthenticatedRootAt()` — frontier root at `count` computed from the header-rebuilt archive (`FrontierAt(count).root()`), never a store-loaded root.
+  - [ ] `HistoryAccumulator::ToWord()` / `FromWord()` — W12 <-> 48-byte Word via `ledger::WordToBytes/WordFromBytes` (per-limb LE).
+  - [ ] `HistoryAccumulator::BuildAppendArgs()` — computes the new nodes per level beyond expect_count and the peak list (level k, index) for expect_count from high to low bit, as handed to the store.
+- [ ] `node/src/node/node_fold_client.hpp`
+  - [ ] `DeriveLoadClassFromBlockWire()` — parses the producer body after HEADER_BYTES and returns `BlockCapacityClass(TallyTxShape(txs), n_coinbase, n_matured, n_releases)` (0 -> false); n_matured is supplied by the caller.
+  - [ ] `NodeFoldClient::Fold()` — decodes the witness bundle against the daemon's ring depth (failure -> -10), takes n_matured from the decoded bundle's matured preimage count to derive load_class, then sends header = first HEADER_BYTES and body = remainder to `ProverClient::ProveBundle`.
+- [ ] `node/src/node/history_archive.hpp`
+  - [ ] `HistoryArchive::Append()` — leaf = `specie_core::hist_leaf(block id)`, then carries `hist_node(left, right)` up while a level has even length (binary MMR); refuses when count > HIST_MAX_HEIGHT.
+  - [ ] `HistoryArchive::FrontierAt()` — builds a `HistFrontier` for `count` (<= HIST_MAX_COUNT) with peaks taken from set bits of count, high to low (peak k at index start>>k); root bagging is `HistFrontier::root()` (history_w24).
+- [ ] `node/src/node/history_service.hpp`
+  - [ ] `HistoryService::RootAtCount()` — header-authenticated history root for count leaves, only if leaf count-1 is hist_leaf(want_tip_id); the native counterpart of the aggregate's history frontier root.
+- [ ] `node/src/node/init.cpp`
+  - [ ] `AppInitMain` lines 346-372 — value_bearing = chain type != REGTEST; `-aggproof` defaults ON for value-bearing and cannot be disabled there; `-provefri` != 0 rejected on value-bearing networks.
+  - [ ] `AppInitMain` lines 424-445 — under SPECIE_HAVE_FOLD: want_verify = (value_bearing || -aggproof) && !mock; selects and asserts release FRI mode; for production FRI checks the release profile pin (`CheckReleaseProfilePin`) and the embedded fold VK digest (`CheckFoldVkDigest`), refusing to start on mismatch.
+  - [ ] `AppInitMain` lines 446-512 — with `-prove`: spawns specie-proverd with (SigningNetworkId, prove_fri, RingDepth), requires daemon VK digest == pinned `FoldVkFor(RULES_VERSION, RingDepth)` (production FRI) and protocol version match, installs `VerifierClient` (daemon-backed) as the aggregate verifier; otherwise installs in-process `MakeFoldVerifier(RingDepth())`; installs `FoldReleaseVerifier` and the real history receipt verifier (unless mock flags).
+  - [ ] `AppInitMain` lines 514-535 — without SPECIE_HAVE_FOLD a value-bearing node refuses to start (unless mock flags, which are themselves regtest-only); `-provemock`/`-verifymock` call `EnableMockVerifier()` (REGTEST-only, else InitError), installing `MockAggregateVerifier`.
+- [ ] `node/src/node/producer_trailing.hpp`
+  - [ ] `ProducerTrailing::CatchUpTo()` / `ApplyOne()` — the producer's state-tree replica used for witness openings: applies recorded `PlacedBlock`s one at a time with a checkpoint after each (so freed-index reuse matches the node's allocator), requires each applied root to equal that block's committed stateRoot and the parent linkage to match, latching Stalled on mismatch.
+- [ ] `node/src/node/node_context.hpp`
+  - [ ] `AggVerdict` / `AggCoverage` / `AggCovered()` (lines 145-165) — single accept predicate shared by every coverage gate: only Exempt or Covered pass; Pending, Invalid, TransientUnavailable and ConfigUnavailable withhold.
+  - [ ] `EnableMockProof/EnableMockProducer/EnableMockVerifier` and `*ForTest` setters (lines 177-182, 319-342, 467-522) — mock and test entry points declared in the production class; only `SeedBridge*` / `ReplaceBridgeSnapshotForTest` / `RequiredBaseFeeForTest` are inside `#ifdef SPECIE_TEST_SEAMS`.
+- [ ] `node/src/node/node_context.cpp`
+  - [ ] `TargetBeFromBits()` lines 142-150 — decodes compact nBits via `arith_uint256::SetCompact` (ignoring the negative/overflow flags) and byte-reverses the LE uint256 into a 32-byte big-endian target.
+  - [ ] `RequiredBaseFee()` lines 153-195 — derives the child's required header baseFee from the parent: genesis/no-parent gives `BASE_FEE_GENESIS`; otherwise reads the parent body, re-checks its payloadRoot, computes `BlockPayloadVbytes` and `BlockLoad` (from `TallyTxShape`, coinbase count, release count) and calls the Rust `specie_base_fee_next` when target==TARGET_PAYLOAD_BYTES else the C++ `BaseFeeNext`; a header-only parent above genesis sets io_err (callers must defer).
+  - [ ] `NodeContext::ProjectedBridgeRootOn()` / `ProjectedBridgeRoot()` lines 356-372 — builds bridge ops (`BuildBridgeOps`) for the body, computes `bridgeOpDigest` (zero Word if op build fails) and returns `BridgeState::ProjectOnto(bb, BurnedFeeAt(base_fee,height), bd, height)` on a scratch copy: this is the header bridgeRoot value a minted block commits to.
+  - [ ] `NodeContext::Startup()` lines 430-434 — installs `NullVerifier` as the aggregate verifier when none was set before Startup (aggregate relay disabled).
+  - [ ] `NodeContext::Startup()` lines 473-500 — wires `BlockCommit` with bridge, release verifier, signing network id; `m_require_release_verify` is true on every non-REGTEST chain and startup fails if no release verifier is installed; installs the commit-sink callbacks (bridge rebuilder, `BridgeMatchesCommittedRoot`, `ReconstructConnectPayload`, `VerifyPendingPayload`, `VerifyBlockRootsForAdmission`) that the connect path uses for its verdicts.
+  - [ ] `NodeContext::Startup()` coverage-gate lambda lines ~552-562 — sets the chainstate coverage gate: when `-aggproof` enforcement is off every block passes; otherwise a block is admissible only if `AggproofVerdict(&index, true)` is covered (exempt or verified ancestor), arming a retry on transient verifier unavailability.
+  - [ ] `NodeContext::BridgeMatchesCommittedRoot()` lines 921-938 — recomputes the target block's `bridgeOpDigest` from its body (zero at genesis) and compares the live `BridgeRoot(bd)` against the header's 48-byte bridgeRoot.
+  - [ ] `NodeContext::SigningNetworkId()` lines 1134-1136 — network id used for tx signing / release verification is `SigningNetworkId(chain type)`.
+  - [ ] `NodeContext::FrontierRootOfAncestry()` lines 1138-1187 — history-frontier root after appending block ids 0..H of `top`'s ancestry: prefers the history service's `RootAtCount(H+1, tip_id)`, else replays a fresh `HistoryArchive` with every ancestor's block hash and returns `FrontierAt(H+1).root()` as bytes (cached by block hash).
+  - [ ] `NodeContext::ConnectAssembledBlock()` lines 2015-2125 — local mint path for an assembled body: rejects non-canonical coinbase owners, assigns placement, derives ring/execution roots via `DeriveV9Transition`, projects the state root, builds a header (nVersion=1, rulesVersion=1, nBits=`GetNextWorkRequired`, baseFee=`RequiredBaseFee`, bridgeRoot=`ProjectedBridgeRoot`), grinds PoW (extraNonce 0..63 × nNonce), stages the pending payload, accepts header, and when enforcement is on requires `AggproofAccept` before activation.
+  - [ ] `NodeContext::GenerateBlock()` lines 2326-2403 — post-grind: re-checks tip, sets pending payload, `AcceptBlockHeader`, enforces `AggproofAccept` (Invalid/ConfigUnavailable -> Failed, else AggPending), activates; if the block is marked BLOCK_FAILED_VALID and carried releases, drops the staged releases.
+  - [ ] `NodeContext::GetBlockTemplate()` lines 2454-2529 — RPC template: validates owner canonicity and split (bps < 10000, canonical split owner), same body selection/policy as auto mint with min coinbase outputs 1 or 2, then derives stateRoot (projected), payloadRoot, ringRoot, executionRoot, bridgeRoot, baseFee, bits and curtime returned to the external miner.
+  - [ ] `NodeContext::AssembleTemplateBlockBytesWithReleases()` lines 2535-2629 — returns header||body bytes for a template with caller-supplied releases: rejects releases at height <= AGG_LAG (unless test flag), releases/witnesses emptiness mismatch, > MAX_RELEASE_BATCHES witnesses, any witness b_cnt outside [1, MAX_BRIDGE_PROOFS], sum(b_cnt) != releases.size(), releases > `BridgeOpCeiling()`; then the same header derivation as mint.
+  - [ ] `NodeContext::VerifyReleaseBundle()` lines 2693-2764 — dry-run release check: requires bridge, a release verifier and a registered chain with reg words/anchor, then calls `ReleaseVerifier::VerifyBatch(SigningNetworkId, tip+1, EncodePlacedAbiReleases(single release), proof, vk, params, vk_commit, burn_contract, anchor)` for a single release and maps rc codes (0 accept, 1 malformed, 3 param mismatch, 4 proof/vk, 5 PI unbound, 6 amount range, 7 below floor, 9 limit).
+  - [ ] `NodeContext::SubmitBlock()` lines 2783-2847 — header gates under cs_main: size >= HEADER_SIZE and body <= MAX_PAYLOAD_BYTES, header deserialize, parent known (else ORPHAN), `CheckHeaderContextFree`, cached-invalid/known checks, LOW_WORK unless min_pow_checked/force, nBits == `GetNextWorkRequired(parent)` (skippable by test flag), nTime <= now+MAX_FUTURE_BLOCK_TIME, nTime > parent MTP; height = parent+1.
+  - [ ] `NodeContext::SubmitBlock()` lines 2849-2900 — off-lock body checks: `DeserializeBlockBody`, payloadRoot equality, `BridgeOpsWithinCeiling`, `NoTxAfterBridgeOp`, releases forbidden at height <= AGG_LAG, `BlockCapacityClass(shape, ncb, matured=0, nrel) != 0`, `VerifyBlockBodySignatures(bb, signing_net_id, height)`; any failure marks the header failed and returns INVALID.
+  - [ ] `NodeContext::SubmitBlock()` lines 2904-2939 — only when the parent has chain txs: requires header baseFee == `RequiredBaseFee(parent)`, `DeriveV9Transition` success, and header ringRoot / executionRoot equal the derived ones (marking failed otherwise); stateRoot and bridgeRoot are not checked here (deferred to connect).
+  - [ ] `NodeContext::SubmitBlock()` lines 2941-3006 — writes body, stages pending payload (only if effects were derived), activates; maps reject class; for a non-tip block with enforcement on returns AGG_PENDING when the `AggproofVerdict` is not covered.
+  - [ ] `NodeContext::GetBlockBody()` lines 3153-3190 — body lookup order: in-memory index, on-disk body (no payloadRoot re-check), pending-payload sink, empty body for height 0.
+  - [ ] `NodeContext::ComputeRingTransition()` lines 3192-3246 — rejects > MAXCB coinbase; builds a `CoinbaseMaturityRing(N=nCoinbaseMaturity)` from the coinbase commitments of the N ancestors (missing body above genesis -> io_error), the height-N block's commitments are returned as `matured_out` (not pushed), this block's commitments are pushed at `slot_of(height)`, and the ring root is returned; commitment failures for ancestors are silently skipped.
+  - [ ] `NodeContext::AssignPlacementForMint()` lines 3248-3265 — computes this block's coinbase commitments and matured count via `ComputeRingTransition`, then `chainstate::AssignPlacement(bb, state, matured.size(), height)` to set placement slots in the minted body.
+  - [ ] `NodeContext::DeriveV9Transition()` lines 3267-3316 — native transition derivation: requires 1 <= ncb <= MAXCB, coinbase commitments, ring transition, nonzero `BlockCapacityClass(shape, ncb, matured.size(), nrel)`, `BridgeOpsWithinCeiling`, `NoTxAfterBridgeOp`, then `BuildBlockOps(matured, bb, height)`, serializes effects, computes `ComputeExecutionRoot(ops, height)` and optionally the `PlacedBlock`.
+  - [ ] `NodeContext::GetConfirmedEffects/GetConfirmedPlacedEffectsByHash/GetConfirmedEffectsByHash/GetConfirmedPlacedBlockByHash()` lines 3331-3464 — prover-witness accessors: re-run `DeriveV9Transition` on the stored body of a confirmed block to return its effects / effect indices / placed block (used to build proving inputs).
+  - [ ] `NodeContext::GetConfirmedRingWitnessByHash()` lines 3493-3546 — builds the fold ring-slot witness: a `specie_core::CoinbaseRing` of depth log2(N) filled with ALL N ancestor slots (including the maturing height-N slot), the matured coinbase preimages (amount, owner, `CoinbaseSalt(h,j)`) of block height-N, and `BuildRingSlotWitness(ring, height)`.
+  - [ ] `ExtractBridgeOps()` lines 3550-3598 — maps `BuildBridgeOps` output to fold `BridgeOpInput`s: lock -> (chain_id, a_lock) from tx[tx_index-1] (must be v2), register -> (op.commitment as chain_id, anchor_genesis) (must be v3), release -> (chain_id, nf, gross) consuming `bb.releases` in order and requiring nf == op.mint_commitment; fails if more than MAX_BRIDGE_PROOFS ops.
+  - [ ] `BlockTouchesBridge()` lines 3602-3610 — a block touches the bridge iff it has releases or any v2/v3 tx (used to skip replay of non-bridge ancestors in witness building).
+  - [ ] `BridgeReplayMatchesParentCommit()` lines 3631-3645 — checks a scratch bridge state reproduces the parent's committed bridgeRoot using the parent body's bridgeOpDigest (zero at genesis).
+  - [ ] `NodeContext::GetConfirmedBridgeWitnessByHash()` lines 3647-3775 — builds the per-op bridge witness sequence for a block: obtains the pre-block bridge state from a retained snapshot or by replaying only bridge-touching ancestors with `BurnedFeeAt(baseFee,height)`, requires it to match the parent's committed bridgeRoot, then calls `fold::BuildBridgeWitnessSequence(Registry, Nullifier, ops)`.
+  - [ ] `NodeContext::BlockWireByHash()` lines 3818-3836 — serves header || `SerializeProducerBody(bb)` (producer/relayed-extra body encoding, `def:relayedextra`) as the block wire used for proving.
+  - [ ] `NodeContext::DeriveCheckedEffects()` lines 3843-3879 — connect-time payload check: payloadRoot equality, `DeriveV9Transition` success, ringRoot and executionRoot equality with the index, and baseFee == `RequiredBaseFee(pprev)`; does not check signatures, stateRoot or bridgeRoot.
+  - [ ] `NodeContext::VerifyBlockRootsForAdmission()` lines 3881-3937 — admission verdict: body payloadRoot (TORN on mismatch), payloadRoot of each of the N maturity ancestors, then the same ring/execution root and baseFee checks returning MATCH / LIE / DEFER / TORN.
+  - [ ] `NodeContext::VerifyPendingPayload()` lines 3939-3947 — deserializes a pending body and applies `DeriveCheckedEffects`.
+  - [ ] `NodeContext::SetAggregateVerifier/SetReleaseVerifier()` lines 3979-4001 — install the aggregate verifier (falls back to owned or NullVerifier, clearing the verified-ancestor cache) and release verifier (also forwarded to `BlockCommit`).
+  - [ ] `NodeContext::SetRequireReleaseVerifyForTest()` lines 4012-4016 — toggles whether block connect requires a release verifier (forwarded to `BlockCommit`); not under a test-seam ifdef.
+  - [ ] `NodeContext::EnableMockProof/EnableMockProducer/EnableMockVerifier()` lines 4056-4079 — runtime-selectable on REGTEST only: installs `MockAggregateVerifier` as the aggregate verifier and a `MockFoldClient` keyed on the genesis hash as the producer.
+  - [ ] `NodeContext::OnSameBranch()` lines 4081-4086 — two indices are on the same branch iff the lower is the ancestor of the higher at its height.
+  - [ ] `NodeContext::NoteAggregateAdopted()` lines 4088-4114 — advances `m_agg_active` (same branch as active tip, higher) or `m_agg_acquiring` (other branch) cursors to a verified aggregate's ancestor.
+  - [ ] `NodeContext::CoverageForBranch()` lines 4116-4124 — coverage height for a block = max height of `m_agg_active`/`m_agg_acquiring` that is on the same branch, else -1.
+  - [ ] `NodeContext::BranchCoverage/AggPullTarget()` lines 4131-4158 — coverage of the best-header branch (also using stored-aggregate `CoverageHeight` on the active branch); requests an aggregate only when cov + AGG_LAG <= branch height.
+  - [ ] `NodeContext::ClassifyAggCoverage()` lines 4202-4215 — maps verdict to Exempt / Pending (absent) / Covered (rc 0) / TransientUnavailable (rc<0) / ConfigUnavailable (VK_UNAVAILABLE) / Invalid.
+  - [ ] `NodeContext::AggproofVerdict()` lines 4217-4294 — `rule:aggproof`: blocks at height N <= AGG_LAG are exempt; covered if branch coverage >= N-AGG_LAG; else scans ancestors h=N-1..N-AGG_LAG for a stored aggregate (cached-verified or freshly `VerifyAggregateForAncestor` rc==0) and adopts it; rc<0 / VK_UNAVAILABLE return immediately; other nonzero rc are erased (if erase_bad) and reported.
+  - [ ] `NodeContext::DeriveAggVerifyInputs()` lines 4360-4378 — aggregate public inputs the node supplies: serialized header of A, A->rulesVersion, height, cum_work = `CumWorkBE(A.nChainWork - genesis.nChainWork)`, groot = `RGenesisStateRootBytes()`, gid = genesis block hash.
+  - [ ] `NodeContext::VerifyAggregateWithInputs/VerifyAggregateForAncestor()` lines 4380-4400 — call `AggregateVerifier::Verify(rules_version, header, height, cum_work, groot, gid, agg)` with the inputs above.
+  - [ ] `NodeContext::CoverageHeight()` lines 4448-4471 — height of the newest active-chain block (walk limit `kServeWalkLimit`) that has any stored aggregate (presence, not verification).
+  - [ ] `NodeContext::VerifyStoreAggImpl()` lines 4507-4610 — relay ingest: unknown ancestor -> AGG_UNKNOWN_ANCESTOR; already-held re-verifies held bytes when not yet verified then re-adopts; new aggregate verified with `DeriveAggVerifyInputs`, persisted only on rc==0, adopted, and triggers `ReconsiderCoverage` + `ActivateBestChain`.
+  - [ ] `NodeContext::CommitAggregate()` lines 4637-4663 — writes a locally produced aggregate to the store WITHOUT verification, clearing that ancestor's verified flag / cursors.
+  - [ ] `NodeContext::AggproofAccept()` lines 4665-4683 — accepts only Exempt or Covered verdicts (erasing provably bad stored aggregates).
+  - [ ] `NodeContext::ProduceBundleUpTo()` lines 4885-5004 — runs `fold::DriveToTarget(producer_env, fold_client)`; verifies only the highest newly folded aggregate before adopting it; a `Halted` result is logged as the prover disagreeing with the node's verdict (failed height = cov+1).
+  - [ ] `NodeContext::ProjectPlacedStateRoot()` lines 5515-5587 — computes the post-state root for minting by applying the `PlacedBlock` to the live coin state and reverting it (header stateRoot for minted blocks/templates).
+  - [ ] `NodeContext::SubmitBlock()` line 2965 — `m_suppress_activation_for_test` (setter not `#ifdef`-guarded) skips `ActivateBestChain` and reports activation success; compiled into production with no production caller.
+  - [ ] `NodeContext::SetBodyReadFailForTest()` lines 3838-3841 — production-compiled hook forcing body-store read failures that feed TORN/DEFER admission and LocalIoFault/BODY_MISMATCH connect outcomes; no production caller.
+  - [ ] `SeedBridgeForTest` / `SeedBridgeParamsForTest` / `SeedRegWordsForTest` lines 228-252 — register chains and credit reserves directly, bypassing block connect; compiled under `SPECIE_TEST_SEAMS`, which root CMake defines whenever `BUILD_TESTING` is on.
+- [ ] `node/src/p2p/net_processing.cpp`
+  - [ ] `PeerManagerImpl::CheckHeadersPoW()` lines 2058-2070 — peer headers must pass `HasValidProofOfWork` (shim -> `specie::validation::CheckHeadersPoW` with live params) and be hash-continuous (`hashPrevBlock` == previous header's `GetHash()`).
+  - [ ] `PeerManagerImpl::ProcessHeadersMessage()` lines 2311-2412 — after PoW/continuity and low-work presync, calls `ProcessNewBlockHeaders(headers, min_pow_checked=true)` which feeds each header to the live `AcceptBlockHeader`; consensus rejects punish the peer.
+  - [ ] `ProcessMessage` HEADERS handler lines 3895-3937 — reads at most max_headers_result 292-byte headers each followed by a zero CompactSize tx count, rejects trailing bytes.
+  - [ ] `ProcessMessage` BLOCK handler lines 3939-3979 — deserializes `CBlock` (292-byte header + CompactSize-prefixed opaque body), rejects trailing bytes, `IsBlockMutated` (always false in Specie), sets min_pow_checked when parent work + block proof >= anti-DoS threshold, forwards to `ProcessBlock`.
+  - [ ] `PeerManagerImpl::ProcessBlock()` lines 2706-2718 — calls shim `ProcessNewBlock`, which rebuilds header||body and invokes the block submitter (`NodeContext::SubmitBlock`).
+- [ ] `node/src/rpc/node_rpc.cpp`
+  - [ ] `getblocktemplate()` lines 848-937 — validates owner/split canonicity (bps 1..9999) and returns `NodeContext::GetBlockTemplate` fields (bits, target, stateroot, payloadroot, ringroot, executionroot, bridgeroot, basefee, body, coinbase value) plus mintime = parent MTP+1.
+  - [ ] `submitblock()` lines 939-982 — parses hex header||body; strips a leading minimal CompactSize body-length prefix (1/3/5-byte forms, value >= 2) only when it equals the remaining length, then calls `SubmitBlock(raw)` with defaults min_pow_checked=true, force_processing=true.
+  - [ ] `submitreleaseblock()` lines 1108-1242 — testnet/regtest only: builds releases (canonical chain_id/dest/nf, gross >= 0, index param), one witness per `batches` b_cnt sharing the same proof/vk/param_words (5 canonical Words), `AssembleTemplateBlockBytesWithReleases` then `GrindAndSubmitTemplate`.
+- [ ] `node/consensus/ledger.hpp`
+  - [ ] Constants lines 24-33 — F_FEE=2, FLOOR=21000, MIN_LOCK_AMOUNT=21084, MAX_RELEASE_AMOUNT=1e9, REGISTRATION_FEE=10*FLOOR=210000, EMISSION_INITIAL=50e6, HALVING_INTERVAL=210000, AGG_LAG=6 (A_MAX imported from state_tree.hpp).
+  - [ ] `emission()` — returns EMISSION_INITIAL >> (height/210000), 0 when era >= 64.
+  - [ ] `SEG_PER_SIG_EQUIV` / `SIG_CLASSES` / `TOP_SIG_CLASS` — def:capclass constants: 8 segments per signature equivalent, classes {128,256,512}, top 512.
+  - [ ] `block_segment_count()` — sums coinbase outputs + total inputs + total outputs + #lock txs + #register txs + #releases (matured coins NOT included).
+  - [ ] `block_load()` — max(total_inputs, ceil(segs/8)) over block_segment_count (no matured term, ceil division).
+  - [ ] `block_capacity_segs()` — block_segment_count plus n_matured.
+  - [ ] `block_capacity_load()` — max(total_inputs, floor(s_real/8)+1) with s_real including n_matured; note "+1" (not ceil) differs from block_load's ceil.
+  - [ ] `block_capacity_class()` — smallest class in {128,256,512} >= load, 0 if load > 512.
+  - [ ] Base-fee constants lines 111-116 — MAX_PAYLOAD=33488896, TARGET_PAYLOAD=MAX_PAYLOAD/2, TARGET_LOAD=256, denom 8, BASE_FEE_GENESIS=F_FEE=2, BASE_FEE_MAX=2^32-1.
+  - [ ] `base_fee_next()` — rule:basefee: picks the dominant dimension by comparing payload_len*TARGET_LOAD >= load*TARGET_PAYLOAD (tie -> payload); delta = floor(b*|used-tau|/(tau*8)) clamped to >=1; increase saturates at BASE_FEE_MAX, decrease floors at 0; final clamp to [F_FEE, BASE_FEE_MAX]; 128-bit arithmetic.
+  - [ ] `SEC_FEE_BPS` / `sec_fee_bps()` — security-fee bps by epoch k=height/210000: {4x7,12,16,18,19}, 20 for k>=11.
+  - [ ] `sec_fee()` — floor(sum_in * bps / 10000) in 128-bit, truncated to u64.
+  - [ ] `release_fee_bps()` / `release_fee()` — release rate = 2*sec bps; fee = max(F_FEE, floor(gross*rate/10000)).
+  - [ ] `release_net()` — accepts iff gross <= A_MAX and gross <= MAX_RELEASE_AMOUNT and gross >= fee and gross-fee >= FLOOR; outputs net and fee.
+  - [ ] Wire-size constants lines 193-198 — WIRE_SIG_LEN=7192, per-input 8+48+48+4+7192, per-output 104, fixed 19, V2 extra 48+8+4+48+48=156, V3 extra 4*48+2*4=200.
+  - [ ] `vsize()` — WIRE_FIXED + version extra (v2/v3 only, else 0) + per-input*n_in + per-output*n_out.
+  - [ ] `payload_vbytes()` — 13 framing + 56 per coinbase output + sum tx vsize + 152 per release.
+  - [ ] `VSIZE_REF` / `realized_fee()` — VSIZE_REF = fixed+1 input+2 outputs; realized = floor(base_fee*vsize/VSIZE_REF) in 128-bit.
+  - [ ] `Reject` enum — per-tx reject taxonomy (order of enumerators defines the numeric codes exported through the C ABI).
+  - [ ] `BlockReject` enum — block-level reject taxonomy (CoinbaseWrongEmission ... BridgeTxNotLast).
+  - [ ] `MAX_INPUTS`/`MAX_OUTPUTS`/`MAXCB` — 32/32/2; static_assert MAXCB == RING_SLOT_LANES.
+  - [ ] `Output` / `Output::commit()` — coin (amount, owner W12, salt W12, slot index); commitment via commitment_12(amount, owner, salt).
+  - [ ] `Tx` / `Tx::derived_mint_commitment()` — tx fields (version default 1, fee_max default A_MAX, chain_id, a_lock, mint_selector, dest, nonce, expiry default A_MAX); mint commitment = mint_commitment_12(chain_id, mint_selector, dest, nonce).
+  - [ ] `validate_inner()` — check order: inputs non-empty, <=32 inputs, <=32 outputs, every amount <= A_MAX, no duplicate input index, FLOOR on all outputs when >=2 outputs or not floor-exempt (single-output v1 exempt), per input: not consumed in block (DoubleSpendInBatch), not created in block (ChainedSpend), commitment in tree (UnknownInput); fee_max<=A_MAX; base_fee>=f_fee; sout(+extra_out) < sin; realized+sec <= fee_max; sin-sout == realized+sec exactly; no output commitment equal to zero.
+  - [ ] `validate()` — v1: outputs non-empty, expiry<=A_MAX (else AmountOverflow), expiry!=0 and height<=expiry, then validate_inner with vsize(version,...) and extra_out 0.
+  - [ ] `validate_bridge_lock()` — v2: exactly 1 output, MIN_LOCK_AMOUNT<=a_lock<=A_MAX, chain_id in registry or registered earlier in block; mint_selector unchecked here; validate_inner with vsize(2), extra_out=a_lock, floor applied to the single output.
+  - [ ] `validate_bridge_register()` — v3: exactly 1 output; validate_inner with vsize(3), extra_out=REGISTRATION_FEE, single output floor-exempt; chain_id not checked here.
+  - [ ] `sec_fee_of()` — sec_fee over u64 sum of tx input amounts.
+  - [ ] `validate_block()` lines 493-535 — rejects any coinbase/input/output amount > A_MAX first (TxInvalid/AmountOverflow), then 1<=|coinbase|<=MAXCB, each coinbase salt == coinbase_salt_12(height, idx) and commitment non-zero.
+  - [ ] `validate_block()` lines 537-556 — block-wide input index uniqueness (InputReusedInBlock) then bridge position: no v1 after any v2/v3 (BridgeTxNotLast).
+  - [ ] `validate_block()` lines 558-606 — per tx in order: version in {1,2,3}; for v2/v3 expiry checks; dispatch to validator; v3 with non-zero chain_id added to block_registered (so later locks see it); accumulate sec fees; update consumed/created index sets.
+  - [ ] `validate_block()` lines 608-616 — coinbase sum must equal emission(height)+sum sec fees+total_release_fees exactly, and required <= MAXCB*A_MAX.
+  - [ ] `validate_placement()` — def:placement: matured count == expected and <= MAXCB; order: matured creates, then per tx spends then creates, then releases; spend requires index < LEDGER_CAPACITY, not already consumed/created, non-zero and equal to prev tree leaf; create requires non-zero commitment, in range, not consumed/created in block, prev leaf zero.
+  - [ ] `block_burned()` — sum of realized fees per tx plus REGISTRATION_FEE per v3.
+  - [ ] `apply_block()` — legacy apply over set-StateTree: pops ring slot_of(height), removes inputs, inserts outputs, inserts matured, pushes new coinbase commitments into the slot.
+- [ ] `node/consensus/state_engine.hpp`
+  - [ ] File header lines 1-11 — node-store-backed persistent reimplementation of the commitment-keyed sparse tree in state_tree.hpp; states it is not yet the consensus-deployed tree (included by indexed_engine*.hpp, which coin_state.cpp uses).
+  - [ ] `NodeId` / `prefix_of()` / `node_id()` — node identity = (uint16 height, key with low `height` path bits cleared), path bit l = bit (l%31) of limb l/31.
+  - [ ] `serialize()` / `deserialize()` — on-disk NodeRec: flag byte, LE16 height, key and hash as 12 LE32 limbs, internal adds lo/hi NodeIds; deserialize rejects wrong length, height > MAX_DEPTH, leaf with height != 0, internal at height 0, non-canonical hash limb, child height >= parent.
+  - [ ] `PersistTree::PersistTree()` — zero[0]=W12ZERO, zero[k]=h2(zero[k-1],zero[k-1]) (same empty-subtree ladder as RadixTree).
+  - [ ] `PersistTree::extend()` / `rehash()` — lifts a compressed node hash to a level by hashing with zero siblings, side chosen by key bit L-1 (bit=1: h2(zero,h), else h2(h,zero)); internal hash = h2(extend(lo,H-1), extend(hi,H-1)).
+  - [ ] `PersistTree::insert()` — requires canonical commitment (SPECIE_ENSURE), key = pkey(c,depth), leaf value = commitment itself; same compressed-radix insertion as RadixTree::tree_insert.
+  - [ ] `PersistTree::remove()` / `tree_remove()` — deletes leaf whose key equals prefix_of(k,0), collapsing parent onto sibling; silent no-op if absent.
+  - [ ] `PersistTree::root()` — zero[depth] when empty else extend(root, depth).
+  - [ ] `PersistTree::contains()` — walks by key bits; true iff reached leaf key equals pkey and stored value equals the full commitment.
+  - [ ] `PersistTree::reopen()` / `deep_audit()` — reopen accepts only if recomputed root equals the persisted root hash in m/meta; deep_audit re-verifies every internal hash.
+- [ ] `node/consensus/state_tree.hpp`
+  - [ ] `W12ZERO` / `LIMB_BITS` / `MAX_DEPTH` — zero word; 31 bits per limb; MAX_DEPTH = 12*31 = 372.
+  - [ ] `get_bit()` — path bit l = bit (l mod 31) of limb l/31, LSB first.
+  - [ ] `is_canonical()` — every limb < KoalaBear P.
+  - [ ] `pkey()` — tree key = commitment with path bits >= depth cleared (only low `depth` bits used as path).
+  - [ ] `h2()` — node hash = hash_two_n12(left, right) (Poseidon2 W24 two-to-one compression).
+  - [ ] `RadixTree::RadixTree()` — empty-subtree ladder zero[0]=0, zero[k]=h2(zero[k-1],zero[k-1]).
+  - [ ] `RadixTree::extend()` / `rehash()` — compressed-path lifting (bit set -> h2(zero,h), else h2(h,zero)); internal hash h2(extend(lo,H-1), extend(hi,H-1)).
+  - [ ] `RadixTree::tree_insert()` — inserts/overwrites leaf (value at leaf = stored word), splitting at first differing bit from top (depth-1 down), rehashing path.
+  - [ ] `RadixTree::tree_remove()` — removes leaf if exact key match, replaces parent with sibling, rehashes path.
+  - [ ] `RadixTree::root_incremental()` / `root_full()` — root = zero[depth] if empty else extended root; root_full is naive recursive rebuild splitting on bit level-1.
+  - [ ] `StateTree::insert()` / `remove()` / `contains()` / `root()` — commitment-keyed sparse tree (asserts canonical on insert only); contains requires stored value equal to full commitment; root optionally self-checked under STATE_TREE_SELFCHECK.
+  - [ ] `recompute()` — Merkle membership recompute: at level l, bits[l] ? h2(sibling, cur) : h2(cur, sibling).
+- [ ] `node/consensus/ring.hpp`
+  - [ ] `RING_DEPTH` / `RING_SLOT_LANES` / `RING_SLOTS` — mainnet depth 7 (128 slots), 2 lanes per slot (== MAXCB).
+  - [ ] `CoinbaseRing::require_ring_depth()` — aborts unless depth in [1,32] (def:ring).
+  - [ ] `CoinbaseRing::slot_of()` — slot = height mod 2^depth.
+  - [ ] `CoinbaseRing::leaf_of()` — slot leaf = h2(c0, c1) with absent lanes W12ZERO (empty slot = h2(0,0)); fails closed on >2 items; leaf does not encode count separately (a 1-coin slot and a [c0,0] slot coincide).
+  - [ ] `CoinbaseRing::push()` / `pop()` — push overwrites slot contents; pop returns and clears them.
+  - [ ] `CoinbaseRing::root()` / `path()` — dense binary Merkle over all 2^depth slot leaves with h2(left,right); path returns siblings bottom-up.
+  - [ ] `q_genesis()` / `q_genesis_at()` — empty-ring root at mainnet / given depth.
+- [ ] `node/consensus/exec_root.hpp`
+  - [ ] `OP_*` constants — op_type 0 input-delete, 1 output-insert, 2 matured-coinbase-insert, 3 bridge lock reserve, 4 bridge release insert, 5 bridge register insert.
+  - [ ] `ExecOp` — op record (op_type, tx_index, amount=release gross for op 4, commitment, mint_commitment, slot index for ops 0/1/2/4).
+  - [ ] `op_word()` — A = [op_type mod P, tx_index mod P, idx & 0xFFFF, idx >> 16, 0...]; idx forced 0 for ops 3/5; op 4 puts amount bits 0-15 in limb 4 and bits 16-31 in limb 5 (bits >= 32 of amount are not encoded).
+  - [ ] `op_leaf()` — ops 3/4/5: h2(A, h2(commitment, mint_commitment)); ops 0/1/2: h2(A, commitment).
+  - [ ] `execution_digest_postramp()` — sequential fold d=0; d=h2(d, leaf) over all ops including releases (test/post-ramp only).
+  - [ ] `execution_digest()` — consensus executionRoot: same fold but skips op-4 releases when height <= AGG_LAG (6); empty -> ZERO12; ops must be supplied in canonical order by caller.
+- [ ] `node/consensus/payload.hpp`
+  - [ ] `payload_root()` — RFC-6962 MTH: empty = SHA256(""), leaf = SHA256(0x00||d), node = SHA256(0x01||L||R), split at largest power of two < n; leaf order (coinbase, txs, releases) fixed by caller.
+  - [ ] `release_leaf()` — 188-byte release leaf: chain_id (12 LE32 limbs) || net LE64 || dest (12 LE32) || nullifier (12 LE32) || idx LE32 || witness SHA-256 (32 bytes).
+  - [ ] `batch_witness_digest()` — SHA256(b_cnt LE32 || len(proof) LE32 || proof || len(vk) LE32 || vk || param words as LE32 limbs) (def:releaseleaf).
+  - [ ] `release_witness_digest()` — same as batch_witness_digest without the b_cnt prefix.
+- [ ] `node/consensus/history_w24.hpp`
+  - [ ] Constants lines 15-20 — DOM_HIST_LEAF=0x484C4546 ("HLEF"), DOM_HIST_NODE=0x484E4F44 ("HNOD"), DOM_HIST_BAG=0x48424147 ("HBAG"), 24 peaks, HIST_MAX_COUNT=2^24-1, HIST_MAX_HEIGHT=2^24-2.
+  - [ ] `hist_id_groups()` — splits 32-byte block id into 16 little-endian 16-bit groups (byte 2g low, 2g+1 high).
+  - [ ] `hist_leaf_of_groups()` / `hist_leaf()` — leaf = first 12 lanes of permute24 over state [DOM_HIST_LEAF, g0..g15, 0^7] (raw permutation output, no explicit feed-forward/sponge).
+  - [ ] `hist_tagged2()` / `hist_node()` / `hist_bag_step()` — tagged = h2(h2(a,b), [tag,0^11]); node uses DOM_HIST_NODE (left,right), bag step uses DOM_HIST_BAG (peak, acc).
+  - [ ] `HistFrontier::append()` — rejects when count > 2^24-2 (max count 2^24-1); binary-carry insertion over 24 peaks: merged = hist_node(peak_i, carry) when bit i set, peak cleared to zero on merge, carry lands in first empty slot; count++.
+  - [ ] `HistFrontier::root()` — acc = [DOM_HIST_BAG, (u32)count, 0^10]; for i from 23 down to 0 over occupied peaks acc = hist_bag_step(peak_i, acc); binds count; empty frontier root = initial acc.
+- [ ] `node/consensus/mmr.hpp`
+  - [ ] `sha256()` — picosha2 SHA-256 used by payload_root/release leaf digests.
+  - [ ] `u256d::*` — big-endian 256-bit from_be/to_be, add (wrapping), ge, sub, bit, long division divq.
+  - [ ] `work_from_target()` — work = floor(2^256/(target+1)) computed as floor(~t/(t+1))+1; returns 0 for target 0 (def:pow).
+  - [ ] `add_work()` — cumulative work addition modulo 2^256.
+- [ ] `node/consensus/bridge_release.hpp`
+  - [ ] `Release` / `ReleaseError` — release (chain_id, amount, nf); errors Ok, NotRegistered, InactivePool (reserved, never raised), ReserveUnderflow, ReplayedNullifier.
+  - [ ] `apply_releases()` lines 313-320 — returns Ok and applies nothing when height <= AGG_LAG; SPECIE_ENSURE (abort, not reject) on non-canonical chain_id/nf limbs.
+  - [ ] `apply_releases()` lines 322-342 — sums amounts per chain (u64 overflow is SPECIE_ENSURE), then iterating chains in std::map W12 order checks registered (NotRegistered) and balance >= per-chain total (ReserveUnderflow); first failing chain in W12 order decides the error. Amount used is whatever caller passes (gross vs net decided by caller); no FLOOR/cap/proof checks here.
+  - [ ] `apply_releases()` lines 343-359 — in release order: nullifier.insert(chain_id, nf) (UINT64_MAX => ReplayedNullifier, including duplicates within the block), then registry.debit; on any error reverts both trees to checkpoints (atomic).
+- [ ] `node/consensus/indexed_engine.hpp`
+  - [ ] `idx_w8()` — encodes ledger index as tree key in limb 0 only (w[0]=(u32)i), so path bit l = bit l of the index for l<31; must give the same root as the uint64-keyed IndexedTree.
+  - [ ] `PersistIndexedState::PersistIndexedState()` — SPECIE_ENSURE depth <= 31 (idx_w8 aliasing guard).
+  - [ ] `PersistIndexedState::create()` — rejects zero commitment (CommitmentIsEmpty), aborts on non-canonical, allocates via LedgerAllocator policy (CapacityExhausted), inserts leaf value = commitment at idx_w8(i).
+  - [ ] `PersistIndexedState::spend()` — by-value spend: removes smallest live index holding commitment (InputNotInState if none), defers free.
+  - [ ] `PersistIndexedState::serialize_aux()` / `deserialize_aux()` — aux blob: LE64 h, LE64 bitmap length, free bitmap, LE32 pair count, (12 LE32 limbs + LE32 index) pairs; decode rejects truncation, trailing bytes, h > LEDGER_CAPACITY, free/map index >= h (silently drops bitmap bits >= h).
+  - [ ] `PersistIndexedState::commit()` / `reopen()` / `check_consistency_full()` — commit promotes deferred frees then checkpoints; reopen requires root == persisted root and aux decode; full check re-verifies hashes and map<->leaf correspondence.
+- [ ] `node/consensus/indexed_engine_inc.hpp`
+  - [ ] `IncIndexedState::IncIndexedState()` — production-shaped leveldb ledger engine over PersistTree<LdbBackend>; depth <= 31 enforced.
+  - [ ] `IncIndexedState::mapkey()` / `freekey()` / `holekey()` — store keys: 'K'||12 LE32 limbs -> list of LE64 indices; 'F'||BE64 index; 'O'||BE64 start -> LE64 end; 'H' -> LE64 high-water.
+  - [ ] `IncIndexedState::set_load()` / `set_store()` — ascending index list per commitment; length not multiple of 8 => corrupt.
+  - [ ] `IncIndexedState::create()` — zero -> CommitmentIsEmpty, non-canonical -> abort, allocate (free-set, lowest hole, high-water) else CapacityExhausted; inserts leaf at idx_w8(i) and records index.
+  - [ ] `IncIndexedState::spend()` — removes smallest index for commitment value (InputNotInState if none) and defers free.
+  - [ ] `IncIndexedState::spend_at_placed()` — placed spend: i < LEDGER_CAPACITY (IndexOutOfRange), not consumed in block (InputSlotConsumed), not created in block (InputSlotMismatch), index present in the commitment's K-map list (InputSlotMismatch) — membership checked via map, not by reading tree leaf; then clears leaf, defers free.
+  - [ ] `IncIndexedState::create_at_placed()` — placed create: zero -> CommitmentIsEmpty, non-canonical -> abort, i < LEDGER_CAPACITY, not consumed in block (OutputSlotOccupied), leaf not present in tree (OutputSlotOccupied); then sets leaf and place_at.
+  - [ ] `IncIndexedState::apply_block_placed()` — order: matured coinbase creates, then per tx inputs (spends) then outputs (creates); any reject reverts block; finishes by committing deferred frees. No release creates here.
+  - [ ] `IncIndexedState::revert()` / `revert_placed()` / `validate_placed_undo()` — journal-based undo; revert_placed preflights journal well-formedness (canonical, non-zero, unique index, availability/occupancy consistent, regenerated allocator journal identical) and aborts on failure.
+  - [ ] `IncIndexedState::commit()` / `reopen()` / `check_consistency()` / `check_consistency_full()` — atomic batch with 'H'; reopen reloads h, free-set, holes and requires root match; full check validates live count, leaf occupancy, map correspondence, node hashes.
+  - [ ] `IncIndexedState::lookup()` — smallest live index of a commitment.
+- [ ] `node/consensus/indexed_ledger.hpp`
+  - [ ] `LedgerReject` — placement reject ordinals: Ok, CommitmentIsEmpty, InputNotInState, CapacityExhausted, IndexOutOfRange, InputSlotMismatch, InputSlotConsumed, OutputSlotOccupied (mirrored by node).
+  - [ ] `alloc_journal_encode()` / `alloc_prim_valid()` / `alloc_journal_decode()` — LE32 count + 17-byte (kind, LE64 a, LE64 b) records; validity: holes a<b<=CAPACITY, free/pending a<CAPACITY b=0, SetH a<=CAPACITY.
+  - [ ] `LedgerAllocator::allocate()` — reference producer policy: lowest of free-set min vs lowest hole start (free wins only if strictly smaller), then high-water h (< LEDGER_CAPACITY); pending (same-block spent) slots are not allocatable.
+  - [ ] `LedgerAllocator::defer_free()` / `commit_frees()` / `free_at()` — spent slots enter pending, become free at block boundary; double-free aborts.
+  - [ ] `LedgerAllocator::place_at()` — explicit placement bookkeeping: i>=h extends h (gap becomes a hole), i<h must be in free-set or a hole (else abort), splits hole; pending slot aborts.
+  - [ ] `LedgerAllocator::rebuild_from()` / `undo()` / `holes_canonical()` — derives h and holes from live index set; exact reverse journal replay; hole canonical form check.
+  - [ ] `LedgerState::create()` / `spend()` — policy create (zero -> CommitmentIsEmpty, allocate) and by-value spend of the smallest index holding the commitment.
+  - [ ] `ledger_apply_block()` — unplaced reference apply: all tx input spends first (InputNotInState), then matured coinbase creates, then tx outputs; freed slots added to free-set only after all creates.
+  - [ ] `PlacedLedgerBlock` / `PlacedJournal` — block with explicit (commitment, slot) for matured coinbase, inputs, outputs.
+  - [ ] `placed_detail::spend_at()` — i<CAPACITY (IndexOutOfRange), not consumed (InputSlotConsumed), not created this block (InputSlotMismatch), c non-zero and tree leaf at i == c (InputSlotMismatch); then removes leaf and defers free.
+  - [ ] `placed_detail::create_at()` — c non-zero (CommitmentIsEmpty), i<CAPACITY (IndexOutOfRange), not consumed this block and current leaf zero (OutputSlotOccupied).
+  - [ ] `ledger_apply_block_placed()` — consensus applicator order: matured creates, then per tx spends then creates; reverts on first reject; commits frees. No release section (releases handled by ledger.hpp validate_placement).
+  - [ ] `ledger_assign_placement()` — reference producer placement: resolve inputs (smallest index) first, then allocate matured coinbase, then outputs in tx order.
+  - [ ] `ledger_revert()` / `ledger_rollback_uncommitted()` / `ledger_revert_placed()` — journal reverts (placed revert rebuilds allocator from map).
+- [ ] `node/consensus/indexed_merkle.hpp`
+  - [ ] `imt::word_lt()` — orders W12 as a 12-limb integer, limb 11 most significant (differs from std::array operator< used by std::map/std::set ordering elsewhere).
+  - [ ] `imt::is_inf()` — zero word stands for +infinity in next_value pointers.
+  - [ ] `imt::zero_ladder()` / `subtree_root()` / `root()` — dense depth-DEPTH binary Merkle over index-keyed occupied leaves with zero[0]=W12ZERO, zero[k+1]=h2(zero[k],zero[k]); left child = index bit (level-1) == 0.
+  - [ ] `imt::path()` / `root_from_path()` — sibling list bottom-up; fold node = bit 0 ? h2(node, sib) : h2(sib, node).
+- [ ] `node/consensus/indexed_tree.hpp`
+  - [ ] `LEDGER_DEPTH` / `LEDGER_CAPACITY` — ledger slot tree depth 30, capacity 2^30 (bound used by placement IndexOutOfRange checks).
+  - [ ] `IndexedTree` — RadixTree<uint64_t> keyed by slot index (path bit l = bit l of index), leaf value = commitment; insert_at asserts canonical and index < 2^depth (assert only); get returns W12ZERO for empty; root = incremental radix root (zero ladder h2(z,z)).
+- [ ] `node/consensus/nullifier_tree.hpp`
+  - [ ] `NullifierTree` constants / constructor — DEPTH=30, DOM_NULLIFIER=0x4E554C4C ("NULL"); sentinel leaf at index 0 = (v=0, next_index=0, next_value=0); H (next free index) starts at 1.
+  - [ ] `NullifierTree::limb0()` — [x mod P, 0^11].
+  - [ ] `NullifierTree::nf_key()` — chain-separated key = h2(chain_id, h2(nf, limb0(DOM_NULLIFIER))).
+  - [ ] `NullifierTree::leaf_hash()` — h2(v, h2(next_value, limb0(next_index))).
+  - [ ] `NullifierTree::root()` / `path()` / `root_from_path()` — imt::root<30> over leaf hashes at their insertion indices.
+  - [ ] `NullifierTree::low_leaf()` — leaf with v < key (word_lt, MS-limb first) and (next_value is 0/inf or key < next_value).
+  - [ ] `NullifierTree::insert()` — aborts on non-canonical chain_id/nf; returns UINT64_MAX if key already present or H >= 2^30; else appends leaf j=H++ = (key, low.next_index, low.next_value) and repoints low leaf to (j, key); journals undo.
+  - [ ] `NullifierTree::checkpoint()` / `revert_last()` / `revert_to()` — LIFO undo of insertions restoring low pointer and H.
+- [ ] `node/consensus/registry_tree.hpp`
+  - [ ] `RegistryTree` constants / constructor — DEPTH=30, DOM_REGISTRY=0x52454749 ("REGI"), DOM_CHAIN_ID=0x43484944 ("CHID"); sentinel all-zero Entry at index 0; H starts at 1.
+  - [ ] `RegistryTree::limb0()` — [x, 0^11] (no mod-P reduction, unlike NullifierTree::limb0).
+  - [ ] `RegistryTree::aux_word()` — [DOM_REGISTRY, mono lo16, mono hi16, balance 16-bit limbs 0..3 (LS first) in limbs 3-6, 0^5].
+  - [ ] `RegistryTree::mutable_word()` / `leaf_hash()` — leaf = h2(h2(chain_id, h2(anchor_state, aux_word)), h2(next_value, limb0(next_index))).
+  - [ ] `RegistryTree::chain_id_fold()` — chain_id = fold acc=limb0(DOM_CHAIN_ID); acc=h2(acc, w) over param words.
+  - [ ] `RegistryTree::root()` / `path()` / `root_from_path()` — imt::root<30> over leaf hashes.
+  - [ ] `RegistryTree::low_leaf()` / `index_of()` / `contains()` / `balance()` — sorted-list predecessor by word_lt; index_of excludes sentinel index 0; balance 0 if unregistered.
+  - [ ] `RegistryTree::register_chain()` — aborts on non-canonical chain_id/anchor; returns UINT64_MAX for zero chain_id, duplicate, or H >= 2^30; new entry mono=0, balance=0, anchor=anchor_genesis spliced after low leaf; journaled.
+  - [ ] `RegistryTree::credit()` — lock credit: NotRegistered if absent; u64 overflow is SPECIE_ENSURE abort; balance += amount.
+  - [ ] `RegistryTree::debit()` — NotRegistered if absent, Underflow if amount > balance, else balance -= amount.
+  - [ ] `RegistryTree::advance()` — compiled only under SPECIE_TEST_SEAMS; requires mono strictly increasing; consensus never advances anchors.
+  - [ ] `RegistryTree::revert_last()` / `revert_to()` — LIFO undo of register/update.
+  - [ ] `DOM_BRIDGE_ROOT` / `bridge_root()` — header bridge commitment = h2(h2(h2(registry_root, nullifier_root), [0x42524F54 "BROT",0^11]), bridge_op_digest) (def:bridgeroot).
+- [ ] `node/consensus/signing_domain.hpp`
+  - [ ] `NetworkId` — designated ids MAINNET=1, TESTNET=2, REGTEST=3.
+  - [ ] `FORK_SCHEDULE_*` / `SCHEDULE_HEIGHT_MAX` — mainnet/testnet/regtest schedules are all {(0,0)} (fork_id 0 from genesis); FORK_SCHEDULE_TEST_ACTIVATION {(0,0),(1000,7)} is a test schedule; heights < 2^29.
+  - [ ] `fork_schedule_is_well_formed()` — compile-time check: non-empty, first height 0, strictly increasing heights < 2^29, distinct fork ids.
+  - [ ] `fork_schedule_of()` — 1 -> mainnet, 2 -> testnet, any other network_id (including unknown ids) -> regtest schedule.
+  - [ ] `fork_id_at_in()` / `fork_id_at()` — fork id of last entry with activation height <= height.
+  - [ ] `domain_limbs_for()` / `domain_limbs()` — signing-domain limbs [net & 0xFFFF, net >> 16, fork & 0xFFFF, fork >> 16] (16-bit, low limb first); fork chosen at the given (inclusion) height.
+- [ ] `node/consensus/koalabear.hpp`
+  - [ ] `KB` — KoalaBear p = 0x7F000001 (2^31-2^24+1) canonical-residue add/sub/mul/halve/div2exp/cube; assumes canonical inputs (no reduction of inputs >= P).
+- [ ] `node/consensus/poseidon2.hpp`
+  - [ ] File header lines 1-6 — width-16 Poseidon2 (x^3, RF=8, RP=20) is legacy golden reference only; live consensus uses width-24.
+  - [ ] `permute()` / `external_linear_layer()` / `internal_linear_layer()` / `apply_mat4()` — W16 permutation: initial external layer, 4 full rounds (RC_BEG), 20 partial (RC_PART on s[0]), 4 full (RC_END); internal diag vector as coded.
+  - [ ] `hash_two()` — W16 compression: state [a(8), b(8)], permute, output first 8 lanes (no feed-forward).
+  - [ ] `A_MAX` — consensus per-amount bound 2^32-1, defined here and used by all ledger/bridge rules.
+  - [ ] `amount_word()` / `commitment()` — legacy W16 commitment (amount split into two 16-bit limbs, masking bits >= 32); reference-only.
+- [ ] `node/consensus/poseidon2_w24.hpp`
+  - [ ] `NDEBUG` guard / `SPECIE_ENSURE` lines 17-31 — refuses to compile under NDEBUG (unless SPECIE_ALLOW_NDEBUG); SPECIE_ENSURE is an always-on abort (consensus input violations abort rather than reject).
+  - [ ] `W12` / `W12_LIMBS` / `W12_BYTES` — 12-limb u32 digest word (48 bytes).
+  - [ ] `RC_BEG24` / `RC_END24` / `RC_PART24` / `SUM_COEFF24` / `DIAG24` — W24 round constants (4+4 full, 23 partial) and internal-layer coefficients: s_i' = full_sum*SUM_COEFF24 + s_i*DIAG24[i].
+  - [ ] `external_linear_layer_24()` / `internal_linear_layer_24()` — MDSMat4 on six 4-blocks plus column sums; internal layer as above.
+  - [ ] `permute24()` — aborts if any input lane >= P; initial external layer, 4 full rounds (x^3), 23 partial rounds on lane 0, 4 full rounds.
+  - [ ] `hash_two_n12()` — two-to-one compression: state [a(12), b(12)], permute24, output lanes 0..11 (truncation, no feed-forward); used as h2 everywhere.
+  - [ ] `amount_word_12()` — amount encoded as [amount & 0xFFFF, (amount>>16) & 0xFFFF, 0^10]; aborts (not rejects) if amount > A_MAX.
+  - [ ] `commitment_12()` — coin commitment = h2(h2(amount_word, owner), salt).
+  - [ ] `coinbase_salt_12()` — coinbase salt = h2([(u32)height mod P, 0^11], [(u32)index mod P, 0^11]) (height truncated to u32 before reduction).
+  - [ ] `nf_key_12()` — h2(chain_id, h2(nf, [DOM_NULLIFIER 0x4E554C4C, 0^11])) (same as NullifierTree::nf_key).
+  - [ ] `nullifier_leaf_12()` — h2(v, h2(next_value, [next_index mod P, 0^11])).
+  - [ ] `bridge_derived_salt_12()` — released-coin salt = h2(nf, [DOM_BRIDGE_SALT 0x42534C54 "BSLT", 0^11]) (raw nf, not chain-separated key).
+  - [ ] `bridge_released_coin_12()` — released coin = commitment_12(net, dest, derived salt); amount is net (aborts if > A_MAX).
+  - [ ] `mint_commitment_12()` — aborts unless mint_selector < P; m = h2(h2(h2([DOM_BRIDGE_MINT 0x424D4E54 "BMNT", mint_selector, 0^10], chain_id), dest), nonce).
+  - [ ] `merkle_root_12()` — path fold: bits[r] ? h2(sib, node) : h2(node, sib).
+  - [ ] `DOM_CHAIN_W24` / `DOM_PK_W24` / `wots_chain_step_12()` — chain step = first 12 lanes of permute24([x(12), DOM_CHAIN 0x574F4348, ci, sj, kp[0..4], 0^4]).
+  - [ ] `wots_chain_12()` — applies steps j in [from, to).
+  - [ ] `wots_owner_12()` — 133 chains each advanced 0->3; acc = sequential h2 fold of chain ends (acc=end0; acc=h2(acc,end_i)); owner = h2(acc, [DOM_PK 0x574F504B, kp[0..4], 0^6]).
+- [ ] `node/consensus/poseidon2_constants.hpp`
+  - [ ] `RC_BEG` / `RC_END` / `RC_PART` / golden vectors — auto-generated frozen W16 Poseidon2 constants and KATs (legacy width only; W24 constants live inline in poseidon2_w24.hpp).
+- [ ] `node/consensus/wots.hpp`
+  - [ ] Constants lines 26-33 — WW=4 (base-4 digits), L=3 max chain step, CHAINS=133 (128 message + 5 checksum), KP=5 kp_seed limbs; DOM_CHAIN=0x574f4348 ("WOCH"), DOM_PK=0x574f504b ("WOPK"), DOM_DIGEST=0x53505458 ("SPTX").
+  - [ ] `chain_tweak()` / `chain_step()` / `chain()` — step = h2(x, [DOM_CHAIN, chain_i, step_j, kp0..kp4, 0^4]); chain applies steps j in [from, to) (no-op if from >= to).
+  - [ ] `pk_tag()` / `compress_pk()` — leaf pk = h2(seq-fold h2 over 133 chain ends starting acc=end0, [DOM_PK, kp0..kp4, 0^6]).
+  - [ ] `expand_seed_to_message()` — state [seed(12), DOM_DIGEST, 0^11], permute24, message words = low 16 bits of lanes 0..15.
+  - [ ] `digits_from_message()` — 256 bits LSB-first per word; digit i = bit(2i) + 2*bit(2i+1) for i<128; checksum cs = 384 - sum encoded as 5 base-4 digits, least significant first.
+  - [ ] `message_digits()` — digits_from_message(expand_seed_to_message(seed)).
+  - [ ] `verify()` — leaf-level check: advances sigma_i from digit_i to 3 under the signature's own kp and compares compress_pk to the given leaf pk (not the XMSS owner).
+  - [ ] `serialize()` / `deserialize()` — 6404-byte encoding: 133 words as 12 LE32 limbs then 5 LE32 kp limbs; deserialize rejects wrong length or any limb >= P.
+- [ ] `node/consensus/wots_wallet.hpp`
+  - [ ] `expand_seed()` / `expand_seed_xmss()` — wallet derivation: sk_seed = h2(seed_word, dom(DOM_WSK 0x57534b30)), kp = first 5 (WOTS) or 4 (XMSS kp_tree) limbs of h2(seed_word, dom(DOM_WKP 0x574b5030)); compiled into node via node/src/ledger/wallet_abi_shim.cpp; not consensus.
+  - [ ] `keypair_from_seed()` / `sign_from_seed()` — bare one-time WOTS keypair/sign over message_digits(dig) (owner = compress_pk, not an XMSS root); wallet-side only.
+- [ ] `node/consensus/xmss_w24.hpp`
+  - [ ] Constants lines 41-44 — XKP=4 kp_tree limbs, tree height H=16 (65536 leaves), DOM_TREE=0x584d5353 ("XMSS").
+  - [ ] `wots_kp_for_leaf()` — per-leaf WOTS kp = first 5 limbs of h2([kp_tree(4), 0^8], [leaf mod P, 0^11]) (used by signer/keygen; verify does not recompute it).
+  - [ ] `wots_sk()` / `wots_leaf_pk()` — sk[i] = h2(sk_seed, [leaf mod P, i, 0^10]); leaf pk = compress_pk of chains advanced 0->3 under per-leaf kp.
+  - [ ] `tree_tweak()` / `tree_node()` — node = h2(h2(left, right), [DOM_TREE, height, parent_index, kp_tree(4), 0^5]) with height = child level (leaves at 0).
+  - [ ] `verify()` — recomputes WOTS leaf pk from sigma advanced digit_i -> 3 using the signature-supplied wots kp, then folds auth path bottom-up (bit (i&1)==0 -> node on left; tweak index = i>>1) under the wire kp_tree; accepts iff result == owner root. auth length not checked here.
+  - [ ] `XMSS_SIG_BYTES` / `WOTS_PREFIX_BYTES` / `AUTH_BYTES` — 6404 + 16*48 + 4 + 16 = 7192 bytes (equals ledger WIRE_SIG_LEN).
+  - [ ] `serialize()` — sigma(133 words) || wots kp (5 LE32) || auth (16 words) || leaf_index LE32 || kp_tree (4 LE32); aborts unless auth has exactly H entries.
+  - [ ] `deserialize()` — strict: exact 7192 bytes, every sigma/auth/kp/kp_tree limb < P, leaf_index < 2^16.
+  - [ ] `verify_wire()` — consensus check: auth.size()==16 and leaf_index < 2^16, then verify(root, ...); digits supplied by caller (signing digest -> message_digits).
+- [ ] `node/consensus/wallet_abi.hpp`
+  - [ ] `word_from_bytes()` — 48 bytes -> 12 LE32 limbs each reduced mod P (never fails; not a bijection on non-canonical input).
+  - [ ] `is_canonical_word_bytes()` / `word_from_bytes_checked()` — consensus Word parse: rejects any LE32 limb >= P instead of reducing.
+  - [ ] `bytes_to_field_word()` — secret-seed parse with mod-P reduction.
+  - [ ] `word_to_bytes()` — 12 LE32 limbs.
+  - [ ] `dom_word()` / `DOM_SPX_*` / `DOM_DRV` — domain-tag word [tag mod P, 0^11]; wallet derivation tags.
+- [ ] `node/consensus/vendor/picosha2.h`
+  - [ ] `hash256_one_by_one` (`process()` / `finish()` / `add_to_data_length()` / `write_data_bit_length()`, lines 182-281) — vendored header-only SHA-256 behind `specie_mmr::sha256`, the node's only implementation of the `payloadRoot` RFC-6962 tree, release leaf witness digest and batch witness digest; message length tracked as four 16-bit digits in `unsigned long` words.
+  - [ ] `hash256()` overloads lines 332-352 — iterator entry points used by `mmr.hpp`.
+- [ ] `node/third_party/blake3/blake3_dispatch.c`
+  - [ ] `get_cpu_features()` lines 105-166 — runtime cpuid/xgetbv CPU-feature detection cached in the global `g_cpu_features`; it is still compiled on x86 but its result selects nothing in the node build.
+  - [ ] `blake3_compress_in_place()` / `blake3_compress_xof()` / `blake3_hash_many()` / `blake3_xof_many()` lines 168-300 — per-call dispatch to AVX-512/AVX2/SSE4.1/SSE2/NEON backends. Every SIMD branch is compiled out by `BLAKE3_NO_SSE2/SSE41/AVX2/AVX512` and `BLAKE3_USE_NEON=0` (`node/CMakeLists.txt` lines 15-17), so the node's `hashPow`/header BLAKE3 always takes the portable path, independent of the host CPU. The SIMD sources are also absent from the tree (PROVENANCE.txt).
+
+## bitcoin-shell
+
+- [ ] `node/src/bitcoin_shell/arith_uint256.cpp`
+  - [ ] `arith_uint256::SetCompact()` lines 182-200 — compact decode: size = nCompact>>24, mantissa = low 23 bits; size<=3 right-shifts the mantissa, else left-shifts by 8*(size-3) (bits shifted past 256 are dropped); reports negative (bit 0x00800000 with nonzero mantissa) and overflow (size>34, or >33 with mantissa>0xff, or >32 with mantissa>0xffff) only via out-params.
+  - [ ] `arith_uint256::GetCompact()` lines 202-223 — canonical compact encode (mantissa normalized to clear the sign bit by bumping size).
+  - [ ] `base_uint<BITS>` operators lines 14-169 — 32-bit-limb shift/multiply/divide/compare used for target, work (`~t/(t+1)+1`) and cumulative-work arithmetic.
+  - [ ] `base_uint<512>` instantiations lines 173-178 — Specie addition instantiating <<=, >>=, *=(u32), CompareTo, EqualTo for arith_uint512 used by ASERT 512-bit intermediates.
+  - [ ] `ArithToUint256()/UintToArith256()` lines 225-238 — little-endian limb conversion (used by `TargetBeFromBits` and `CumWorkBE` callers).
+- [ ] `node/src/bitcoin_shell/primitives/block.h` + `primitives/block.cpp`
+  - [ ] `CBlockHeader` / `CBlock` (block.h lines 26-110, block.cpp) — upstream Bitcoin 80-byte header (hashMerkleRoot, double-SHA GetHash); compiled into `bitcoin_shell` but shadowed for net_processing by `p2p/shim/primitives/block.h`; the Specie 292-byte header is `chainstate/block.hpp`.
+- [ ] `node/src/p2p/shim/validation_shim.cpp`
+  - [ ] `SpecieChainParams` lines 31-61 — shell params built from live params (nPowTargetSpacing, SegwitHeight=max, headers-sync commitment period 600 / redownload buffer 14308, magic, port); no consensus header rules.
+  - [ ] `ChainstateManager::ProcessNewBlockHeaders()` lines 113-158 — refuses when min_pow_checked is false; otherwise feeds each header to live `AcceptBlockHeader`, mapping reject classes (CONSENSUS -> BLOCK_INVALID_HEADER).
+  - [ ] `ChainstateManager::ProcessNewBlock()` lines 161-229 — rebuilds `header.Serialize() || m_specie_body` and calls the block submitter with min_pow_checked/force flags; maps `SubmitDisposition` to `BlockChecked` states (COVERAGE_PENDING and DEFERRED are not invalid).
+  - [ ] `HasValidProofOfWork()` lines 266-272 — returns true when the live manager's test skip-PoW flag is set; else `specie::validation::CheckHeadersPoW(headers, live params)`.
+  - [ ] `IsBlockMutated()` lines 274-276 — always false.
+- [ ] `node/src/p2p/shim/primitives/block.h`
+  - [ ] `CBlock` lines 23-60 — P2P block = canonical 292-byte `::CBlockHeader` (chainstate/block.hpp) followed by `m_specie_body` serialized as a CompactSize-prefixed byte vector; vtx always empty.
+
+## prover
+
+- [ ] `prover/validity/src/state_machine.rs`
+  - [ ] module header lines 1-9 — declares itself a test-only differential mirror of the C++ fee model "never on the proving path"; in fact the fold (`prover/fold/specie-fold/src/{pipeline,prove,fold_core,screen,vk,bundle,canonicity,abi}.rs`) and the block AIRs (`air/block_tx24.rs`, `air/base_fee_next_model.rs`, `air/balance_weld24.rs`, `air/bridge_block24.rs`) import its constants and functions (F_FEE, FLOOR, AGG_LAG, BASE_FEE_GENESIS, EMISSION_INITIAL, MAXCB, TOP_SIG_CLASS, emission, sec_fee, realized_fee, vsize, release_net, check_release_amount), so it is the circuit/witness side's source of these values.
+  - [ ] economic constants lines 13-39 — F_FEE=2, FLOOR=21_000, MIN_LOCK_AMOUNT=21_084, MAX_RELEASE_AMOUNT=1e9 (< 2^32, <= A_MAX), EMISSION_INITIAL=50e6, HALVING_INTERVAL=210_000, AGG_LAG=6; const asserts pin MIN_LOCK_AMOUNT as the tight lower bound whose net at 2*SEC_FEE_BPS_MAX meets FLOOR.
+  - [ ] `emission()` — EMISSION_INITIAL >> (height / 210_000), 0 for era >= 64.
+  - [ ] `SEG_PER_SIG_EQUIV`, `SIG_CLASSES`, `TOP_SIG_CLASS` — 8 segments per signature-equivalent; capacity classes [128, 256, 512]; top class 512.
+  - [ ] `block_segment_count()` — n_cb_outputs + inputs + outputs + n_v2 + n_v3 + n_releases (no matured term).
+  - [ ] `block_load()` — fee-steering load = max(total_inputs, ceil(segs/8)) without matured slots.
+  - [ ] `block_capacity_segs()` — block_segment_count + n_matured (def:capclass real segments).
+  - [ ] `block_capacity_load()` — class-selection load = max(total_inputs, floor(s_real/8) + 1) (note: floor+1, not ceil, differs from `block_load`).
+  - [ ] `block_capacity_class()` — smallest class in SIG_CLASSES >= load, None if load > 512.
+  - [ ] base-fee constants lines 105-118 — MAX_PAYLOAD=33_488_896, TARGET_PAYLOAD=MAX_PAYLOAD/2, step denom 8, BASE_FEE_GENESIS=F_FEE, BASE_FEE_MAX=2^32-1 (matched to circuit 32-bit fee width), TARGET_LOAD=256.
+  - [ ] `base_fee_next()` — chooses the binding metric by cross-multiplication (payload_len*TARGET_LOAD >= load*TARGET_PAYLOAD selects bytes, else load); equal -> unchanged; above -> b + max(1, b*(used-tau)/(tau*8)) capped at BASE_FEE_MAX in u128; below -> b saturating_sub max(1, ...); final clamp to [F_FEE, BASE_FEE_MAX]. Cross-checked against `air::base_fee_next_model` only in tests.
+  - [ ] `SEC_FEE_BPS`, `SEC_FEE_BPS_MAX`, `sec_fee_bps()` — per-halving-epoch rate table [4,4,4,4,4,4,4,12,16,18,19], 20 beyond; indexed by height/210_000.
+  - [ ] `sec_fee()` — floor(sum_in * bps / 10_000) in u128, truncated to u64; base is gross input sum.
+  - [ ] `release_fee_bps()` / `release_fee()` — release rate = 2*sec bps; fee = max(F_FEE, floor(gross*rate/10_000)).
+  - [ ] `check_release_amount()` / `ReleaseAmountError` — order: gross > u32::MAX -> AmountRange; gross > MAX_RELEASE_AMOUNT -> AmountLimitExceeded; net = gross - fee, underflow or net < FLOOR -> BelowFloor; returns (fee, net). Used by the fold.
+  - [ ] `release_net()` — Option wrapper over check_release_amount returning net.
+  - [ ] `coinbase_outputs_valid()` — requires 1..=MAXCB outputs, required_total <= MAXCB*A_MAX, each output <= A_MAX, sum == required_total; no FLOOR check on coinbase outputs.
+  - [ ] `v2_lock_change_floor_ok()` — rejects a v2 lock change amount < FLOOR with BelowFloor.
+  - [ ] wire-size constants lines 228-238 — WIRE_SIG_LEN=7192; WIRE_PER_INPUT=8+48+48+4+7192 (one u32 counted, not two: idx and sig_len are both 4-byte fields on the wire); WIRE_PER_OUTPUT=104 (amount+owner+salt, idx excluded); WIRE_FIXED=19; WIRE_LOCK_EXTRA=156; WIRE_V3_EXTRA=200.
+  - [ ] `vsize()` — WIRE_FIXED + version extra (2 -> lock, 3 -> v3, anything else 0) + per-input + per-output; the fee-metric size, not the literal serialized length (placement idx bytes excluded).
+  - [ ] `VSIZE_REF` — vsize of 1-in/2-out v1 tx; denominator of realized fee.
+  - [ ] body vbyte constants lines 256-260 — BODY_FRAMING_BYTES=13 (emission u64 + n_cb u8 + n_tx u32; matured count/slots not counted), COINBASE_OUTPUT_VBYTES=56, RELEASE_VBYTES=152 (release idx and count prefix excluded).
+  - [ ] `payload_vbytes()` — base-fee byte metric: framing + 56*n_cb + sum vsize(v,i,o) + 152*n_release; excludes matured section, placement idx, release count and witnesses (tests pin body.len() = payload_vbytes + placement bytes).
+  - [ ] `realized_fee()` — burned congestion fee floor(b*vsize/VSIZE_REF) in u128 truncated to u64.
+  - [ ] `RejectReason` / `REJECT_REASONS` — append-only per-tx reject registry, 31 entries; ordinal = position (IndexOutOfRange, InputSlotMismatch, InputSlotConsumed, OutputSlotOccupied appended last for placement).
+  - [ ] `MAX_INPUTS`, `MAX_OUTPUTS`, `MAXCB` — 32, 32, 2.
+  - [ ] `BlockReject` / `BLOCK_REJECTS` — append-only block reject registry (14 entries incl. BaseFeeWrong, ReleaseBeforeAggLag, ReleaseAtRampHeight, MaturedCountMismatch, ExecRootMismatch, BodyMalformed, BridgeTxNotLast); TxInvalid registered with inner None.
+  - [ ] `expiry_ok()` — rejects expiry_height == 0 or block_height > expiry_height.
+  - [ ] `bridge_tx_position_reject()` — once a v2 or v3 tx is seen, any later tx of another version yields BridgeTxNotLast; v2/v3 may interleave among themselves.
+  - [ ] `reject_reason_name()` / `block_reject_name()` — export names are the Debug spelling; TxInvalid(_) collapses to "TxInvalid" (used by conformance export).
+  - [ ] `Params` — default {f_fee: F_FEE, floor: FLOOR}.
+- [ ] `prover/validity/src/tx_wire.rs`
+  - [ ] version/field constants lines 22-35 — TX_VERSION=1, V2=2 (BRIDGE_LOCK), V3=3 (BRIDGE_REGISTER), P=0x7F000001, WORD_BYTES=48.
+  - [ ] `word_to_bytes_12()` — 12 canonical limbs as u32 LE.
+  - [ ] `word_from_bytes_12()` — unchecked parse (F::new reduces non-canonical limbs mod p silently); intended for trusted bytes only.
+  - [ ] `is_canonical_word12_bytes()` / `word_from_bytes_checked_12()` — Some iff every limb < p; the consensus Word parse used by `Cur::word`.
+  - [ ] `RegParams` / `pw` / `param_words()` — v3 parameters; param Words in order burn_contract, anchor_genesis, recovery_rule, release_vk_commit, cfg where cfg limb0=envelope_version, limb1=staleness_window, rest zero.
+  - [ ] `RegParams::chain_id()` — chain_id = `bridge_register::chain_id_12` over the 5 param Words.
+  - [ ] `LockFields` / `mint_commitment()` — v2 fields (chain_id, a_lock, mint_selector, dest, nonce); mint commitment = `hash::mint_commitment_12(selector, chain_id, dest, nonce)`.
+  - [ ] `WireInput` / `WireOutput` / `WireTx` — input (amount, owner, salt, idx, sig), output (amount, owner, salt, idx); idx is placement slot, unsigned and outside the txid; lock iff v2, reg_params iff v3.
+  - [ ] `TxError` — parse/serialize error enum (BadVersion, counts, AmountOverflow, NonCanonicalWord, Short, Trailing, FeeUnderflow, IndexOutOfRange, TooManyMatured, BridgeLockInvalidOutputs, RegisterInvalidOutputs, TooManyReleases, TooLong, InvalidReleaseBatch).
+  - [ ] `WireTx::try_serialize()` — layout u8 version | u8 n_in | u8 n_out | u64 fee_max | u64 expiry | [v2: chain_id, a_lock u64, mint_selector u32, dest, nonce] | [v3: 4 Words, envelope_version u32, staleness_window u32] | inputs (amount u64, owner, salt, idx u32, sig_len u32, sig) | outputs (amount, owner, salt, idx u32); rejects counts > 32, v2/v3 without payload, v2 with != 1 output; does NOT reject v3 with != 1 output, v1 with lock/reg_params set, or non-v2/v3 versions with payload (payload silently dropped).
+  - [ ] `coinbase_leaf()` — payloadRoot coinbase leaf: u8 count then (amount u64, owner Word) per output; panics on > 255 outputs.
+  - [ ] `matured_leaf()` — u32 count then u32 slot per matured slot.
+  - [ ] `release_leaf()` — legacy net-release leaf: chain_id | net u64 | dest | nf | idx u32 | sha256(proof_len|proof|vk_len|vk|5 param Words).
+  - [ ] `serialize_producer_body()` / `serialize_producer_body_v2()` — body = emission u64 (= sum of coinbase amounts) | coinbase_leaf | u32 n_matured | matured slots | u32 n_tx | txs; asserts matured <= MAXCB.
+  - [ ] `Cur` — cursor; `word()` uses the canonical check (NonCanonicalWord), `take` returns Short on overrun.
+  - [ ] `deserialize()` — strict single-tx parse, Trailing on leftover bytes.
+  - [ ] `parse_tx()` — checks: version in {1,2,3}; n_in, n_out <= 32 (0 allowed); fee_max <= A_MAX; expiry_height <= A_MAX; v2: n_out == 1, canonical chain_id/dest/nonce, a_lock <= A_MAX, mint_selector < p; v3: n_out == 1, 4 canonical Words, envelope_version and staleness_window < p; per input amount <= A_MAX, canonical owner/salt, idx < indexed_tree CAPACITY, sig_len <= 7192 (shorter signatures accepted); per output amount <= A_MAX, canonical Words, idx < CAPACITY. No FLOOR, conservation, duplicate or expiry-vs-height checks.
+  - [ ] `deserialize_producer_body()` — v2 parse discarding matured.
+  - [ ] `parse_matured()` — u32 count <= MAXCB, each slot < CAPACITY; no ordering/distinctness check.
+  - [ ] `deserialize_producer_body_v2()` — emission <= MAXCB*A_MAX; n_cb in [1, MAXCB]; each cb amount <= A_MAX, canonical owner; emission == sum(cb) in u128; matured; u32 n_tx then txs; no trailing bytes (no release section allowed).
+  - [ ] `WireReleaseGross` — gross release record (chain_id, gross, dest, nf, idx).
+  - [ ] `WireBatchWitness` — b_cnt, proof_bytes, vk_bytes, 5 param Words.
+  - [ ] `UnplacedBurnRecord` / `UnplacedReleaseBatch` — P2P release batch types without slot index.
+  - [ ] `serialize_releases_gross()` — u32 n then (chain_id, gross u64, dest, nf, idx u32) per release.
+  - [ ] `deserialize_releases_gross()` — n <= MAX_BRIDGE_PROOFS (0 allowed); gross <= MAX_RELEASE_AMOUNT; canonical Words; idx < CAPACITY; no trailing.
+  - [ ] `serialize_batch_witness()` / `serialize_batch_witnesses()` — b_cnt u32 | proof_len u32 | proof | vk_len u32 | vk | 5 Words; list prefixed by u32 count.
+  - [ ] `deserialize_batch_witnesses()` — m <= MAX_RELEASE_BATCHES; m==0 iff expected releases == 0; each b_cnt in [1, MAX_BRIDGE_PROOFS]; proof <= 512 KiB, vk <= 256 KiB; canonical param Words; no trailing; sum(b_cnt) == expected_n_releases.
+  - [ ] `batch_release_leaf()` — payload leaf for a gross release (def:releaseleaf): chain_id | gross | dest | nf | idx | sha256(serialize_batch_witness(batch)).
+  - [ ] `UnplacedReleaseBatch::serialize()/deserialize()/batch_id()` — b_cnt in [1, MAX_BRIDGE_PROOFS], gross <= MAX_RELEASE_AMOUNT, size caps, no trailing; batch_id = sha256 of serialization (P2P only).
+  - [ ] `WireRelease` / `serialize_releases()` / `deserialize_releases()` / `parse_releases()` — legacy net-release section: n <= MAX_BRIDGE_PROOFS, net <= A_MAX - F_FEE, canonical Words, idx < CAPACITY.
+  - [ ] `WireReleaseWitness` / `MAX_RELEASE_PROOF_BYTES` / `MAX_RELEASE_VK_BYTES` / `serialize_release_witnesses()` / `parse_release_witnesses()` — legacy per-release witness list, caps 2^19 / 2^18 bytes.
+  - [ ] `serialize_producer_body_with_releases[_v2]()` / `serialize_producer_body_full[_v2]()` — legacy body with optional net-release section and witness section appended only when non-empty.
+  - [ ] `deserialize_producer_body_with_releases_and_witnesses_v2()` — legacy parser; unlike the v2/batch parsers it does NOT check n_cb in [1, MAXCB]; optional release section must be non-empty if present; witness count must equal release count.
+  - [ ] `serialize_producer_body_batch_v2()` — current body format: v2 body then, only if releases non-empty, gross releases + batch witnesses.
+  - [ ] `deserialize_producer_body_batch_v2()` — the parser the fold uses (`prove.rs`, `fold_core.rs`) for witness generation: same header checks as `deserialize_producer_body_v2` (emission cap, n_cb in [1,2], emission == sum), then if bytes remain: n_rel in [1, MAX_BRIDGE_PROOFS], gross <= MAX_RELEASE_AMOUNT, idx < CAPACITY, then `deserialize_batch_witnesses` over the remainder with coverage check.
+  - [ ] `fee_of()` — fee = sum(in) - (sum(out) + a_lock if v2) in u128; FeeUnderflow if negative.
+  - [ ] `dig()` — tx digest: input commitments C(a,owner,salt); all outputs committed except the last which uses `change_word(owner, salt)` (amount-free); dispatches to `digest_w24::seed_register` (v3, with chain_id of params), `seed_lock` (v2, mint commitment, chain_id, a_lock), or `seed` (v1); all bind fee_max, expiry and the 4-limb signing domain. idx and sigs excluded.
+  - [ ] `effects()` — leaf-effects batch: u32 n then 0x01||C(input) for each input, then 0x00||C(output) for each output (49 bytes each).
+  - [ ] `specie_tx_digest()` (C ABI, no_mangle) — parses tx, maps network_id via `Network::from_id`, computes `dig` with `domain_limbs(height)`, writes 48 bytes; returns 1 / -1. Same exported symbol name as the C++ `node/src/tx/tx_digest_abi.cpp`.
+  - [ ] `wd()` / `worked_example*()` — KAT fixture builders (compiled into lib; used by conformance generation and fold testkit), not on consensus path.
+- [ ] `prover/validity/src/header.rs`
+  - [ ] constants lines 17-51 — HEADER_LEN = PREFIX_LEN = 292, ROOT_LEN 48; DOM_POW=0x53505057 ("SPPW") inner tag, DOM_POW_OUTER=0x5350504F ("SPPO"); POW_WORDS=9, POW_LIMBS=99; PW_OFF_* limb offsets of each field inside the pow limb vector (nVersion 1, hashPrev 3, nBits 37, stateRoot 41, rulesVersion 53, ringRoot 59, execRoot 71, bridgeRoot 83, baseFee 95); FORMAT_VERSION=1 and RULES_VERSION=1 (doc: pinned by the fold). Used by fold (`prove.rs`, `fold_core.rs`, `gadgets.rs`, `pipeline.rs`, `canonicity.rs`, `abi.rs`) and `air/header_pow24.rs`.
+  - [ ] `off` module — byte offsets nVersion 0, prev 4, payload 36, nTime 68, nBits 72, nNonce 76, stateRoot 80, rulesVersion 128, extraNonce 132, ringRoot 140, execRoot 188, bridgeRoot 236, baseFee 284.
+  - [ ] `Header` — typed header; n_version held as u32 (node uses i32), base_fee u64.
+  - [ ] `Header::serialize()` — scalars LE at fixed offsets, 32/48-byte roots copied verbatim.
+  - [ ] `Header::deserialize()` — fixed-offset parse of exactly 292 bytes; no range or canonicity checks.
+  - [ ] `Header::prefix()` — whole 292-byte serialization.
+  - [ ] `Header::pow_words()` — builds 99 limbs: DOM_POW, nVersion as 2 u16 limbs, hashPrev and payloadRoot as 16 u16 limbs each (byte pairs LE), nTime/nBits/nNonce as 2 u16 limbs, stateRoot 12 u32 limbs, rulesVersion 2 u16, extraNonce 4 u16, ring/exec/bridge roots 12 u32 limbs each, baseFee 4 u16; zero-padded to 108; returns None if any root limb >= p (header non-canonical).
+  - [ ] `Header::pow_digest()` — left fold of the 9 Words by `hash_two_n12` starting from Word 0 (def:powdigest).
+  - [ ] `Header::pow_hash()` — Blake3(DOM_POW_OUTER as 4 BE bytes || 292u32 LE || 292 header bytes || pow_digest 48 bytes LE limbs); None if non-canonical.
+  - [ ] `Header::id()` — block id = pow_hash, all-zero for a non-canonical header.
+  - [ ] `pow_digest_bytes()` — 12 canonical limbs u32 LE.
+  - [ ] `blake3_256()` / `sha256d()` — Blake3 is the PoW/block-id hash; sha256d is unused for the id.
+  - [ ] `target_from_nbits()` — compact decode: returns None whenever the sign bit 0x00800000 is set (even with zero mantissa, unlike Bitcoin's nWord != 0 rule) and when exponent > 32 makes the mantissa overflow 32 bytes (exp >= 33); exp <= 3 shifts mantissa right; zero mantissa yields an all-zero target (not rejected here).
+  - [ ] `nbits_from_target()` — GetCompact: size = byte length, mantissa top 3 bytes, shift if bit 23 set; zero target -> 0.
+  - [ ] `payload_root()` — RFC-6962 SHA-256 Merkle tree: empty -> sha256(""), leaf -> sha256(0x00||leaf), node -> sha256(0x01||L||R) split at largest power of two < n.
+  - [ ] `meets_target()` — reverses hashPow bytes (treats hash as little-endian integer) and compares lexicographically to the big-endian target; accepts equality.
+- [ ] `prover/validity/src/difficulty.rs`
+  - [ ] `INTERVAL_SECONDS` / `HALFLIFE_SECONDS` — I = 600, lambda = 172_800.
+  - [ ] `U256` (from_be_bytes, to_be_bytes, mul_u32 truncating, shl, shr, gt) — port of node `arith_uint256` with 8 LE u32 limbs.
+  - [ ] `U512` (widen, narrow, mul_u32, shl/shr clamped at 512, gt) — 512-bit helper for the ASERT shift.
+  - [ ] `cubic_factor()` — 65536 + ((195766423245049*f + 971821376*f^2 + 5127*f^3 + 2^47) >> 48), aserti3-2d polynomial.
+  - [ ] `asert_target()` — dt = (parent_time - anchor_time) - 600*(height - 1 - anchor_height); exponent = dt*65536/172800 truncating toward zero (i64); shifts = exponent>>16 (arithmetic), frac = low 16 bits; target = anchor*factor in 512 bits, then shifted by shifts-16 with overflow saturating to max; clamped to max_target; zero -> 1. Only callers: `bin/gen_conformance.rs` (difficulty KATs); the node's `CalculateASERT` is the consensus producer and nothing in the circuit uses this.
+  - [ ] `asert_nbits()` — `nbits_from_target(asert_target(...))`.
+- [ ] `prover/validity/src/exec_root.rs`
+  - [ ] op-type constants lines 13-27 — OP_INPUT_DELETE=0, OP_OUTPUT_INSERT=1, OP_COINBASE_INSERT=2, OP_BRIDGE_LOCK_RESERVE=3, OP_BRIDGE_RELEASE_INSERT=4, OP_BRIDGE_REGISTER_INSERT=5; DOM_EXEC ("EXEC") only for the legacy Merkle node.
+  - [ ] `exec_root_w24::op_word_12_txbound()` — structure word [op_type, tx_index, idx & 0xFFFF, idx >> 16, 0^8]; idx < 2^30 and op 3/5 zero-slot only debug-asserted.
+  - [ ] `exec_root_w24::exec_leaf_12_txbound()` — leaf = h2(op_word, commitment).
+  - [ ] `exec_root_w24::op_word_12_release()` — op-4 word [4, tx_index, idx_lo, idx_hi, gross_lo16, gross_hi16, 0^6] (gross <= A_MAX debug-asserted only).
+  - [ ] `exec_root_w24::exec_leaf_12_release()` — op-4 leaf = h2(release op word, (coin, nf) pair Word).
+  - [ ] `exec_root_w24::exec_digest_12_txbound()` — the consensus executionRoot model: d = ZERO12; d = h2(d, exec_leaf_12_txbound(op)) for each op in order; empty -> ZERO12. Note it only builds txbound leaves; op-4 leaves with gross are not produced by this function (callers must pre-hash or use another path). Callers: `bin/gen_conformance.rs` and fold tests only; the AIR (`air/block_tx24.rs`) and node implement it independently.
+  - [ ] `exec_root_w24::{op_word_12, exec_leaf_12, exec_leaf_pair_12, node_12, pad_leaf_12, exec_root_12[_with_pad], exec_root_12_txbound[_with_pad]}` — legacy Merkle construction tweaked with [DOM_EXEC, height, index]; documented as not the executionRoot.
+- [ ] `prover/validity/src/digest_w24.rs`
+  - [ ] constants lines 16-24 — DOM_DIGEST=0x53505458 ("SPTX"), DOM_LAST_OUTPUT=0x4C415354 ("LAST"), DIG_MAXIN/DIG_MAXOUT = 32 from state_machine, MSG_WORDS=16.
+  - [ ] `fee_lo()` / `fee_hi()` — low and next 16 bits only (bits >= 32 are dropped), so fee_max/expiry are bound in the digest only modulo 2^32; relies on the parser's <= A_MAX bound.
+  - [ ] `change_word()` — last-output fold word h2(h2([LAST,0..], owner), salt): binds owner and salt but not the amount.
+  - [ ] `FORGE_IGNORE_CAPS` / `set_forge_ignore_caps_for_test()` / `forge_ignore_caps()` lines 38-50 — test seam gated on `test-fixtures` feature; in non-test builds `forge_ignore_caps()` is constant false. Only `seed()` consults it (seed_lock/seed_register assert caps unconditionally).
+  - [ ] `struct_word_versioned()` — W0 = [DOM_DIGEST, version, n_in, n_out, fee_lo, fee_hi, expiry_lo, expiry_hi, domain[0..4]] (domain = [N0, N1, D0, D1]).
+  - [ ] `struct_word()` / `TX_VERSION_V1/LOCK/REGISTER` — version limbs 1/2/3.
+  - [ ] `seed()` — v1 seed: acc = W0, then h2(acc, c_in[i]) for every input, h2(acc, c_out[j]) for every output (caller supplies change_word for the last).
+  - [ ] `expand_seed_to_message()` — one width-24 Poseidon2 permutation over [seed(12), DOM_DIGEST, 0...] and takes low 16 bits of 16 output lanes selected by `pend_out(i)` as the WOTS message.
+  - [ ] `digest_message()` — expand(seed) for v1.
+  - [ ] `struct_word_lock()` / `lock_word()` — v2 W0 with version 2; lock word [a_lock lo16, hi16, 0..].
+  - [ ] `seed_lock()` — v1 fold then h2 with mint_commitment, chain_id, lock_word(a_lock) in that order.
+  - [ ] `digest_message_v2()` — expand(seed_lock).
+  - [ ] `struct_word_register()` / `seed_register()` — v3 W0 with version 3, fold then h2 with chain_id.
+  - [ ] `digest_message_v3()` — expand(seed_register). Callers: tx_wire::dig, sig.rs, xmss_sig.rs, fold `prove.rs`/`pipeline.rs`, AIRs digest24/digest_var24/txmsg_fold24/expand_msg24/multi_wots_batch24/block_tx24.
+  - [ ] `message_digits()` / `digits_from_message()` (lines 286-303) — 128 base-4 digits from the 256 message bits (LSB-first, pairs of bits), plus 5 checksum digits of (384 - sum) in base 4 LSB-first; 133 total.
+  - [ ] `message_bits()` (lines 340-348) — 16 bits per message word, LSB first.
+  - [ ] `eff()` (lines 350-359) — per-tx effect vector [n_in, n_out, fee_lo, fee_hi, input commitments..., output commitments...].
+- [ ] `prover/validity/src/signing_domain.rs`
+  - [ ] `Network` / `network_id()` / `from_id()` — Mainnet=1, Testnet=2, Regtest=3; from_id rejects any other id.
+  - [ ] `Network::fork_schedule()` — every network currently [(0, 0)] (fork_id 0 from genesis).
+  - [ ] `Network::fork_id_at()` / `fork_id_at_in()` — last schedule entry with activation height <= height; schedule must start at 0 (asserted).
+  - [ ] `Network::domain_limbs()` — [net & 0xFFFF, net >> 16, fork & 0xFFFF, fork >> 16] fed into W0 limbs 8-11.
+  - [ ] `PRODUCTION_PAIRS` — count of (network, schedule entry) pairs; sizes a column set (used by `air/fork_domain_model.rs`).
+  - [ ] `trace_ctx` (`set_trace_signing_domain`, `set_trace_signing_domain_at`, `trace_signing_domain`) — thread-local trace-generation domain defaulting to [1,0,0,0] (mainnet, fork 0) that witness generation reads; set by the fold (`fold_core.rs`, `prove.rs`, `screen.rs`) — a stale/unset thread-local yields mainnet domain limbs (the AIR is documented to pin limbs to the schedule).
+- [ ] `prover/validity/src/ring_w24.rs`
+  - [ ] `RING_DEPTH` / `RING_SLOTS` — mainnet depth 7 (128 slots = coinbase maturity); regtest depth set by callers.
+  - [ ] `CoinbaseRing::new_with_depth()` — asserts depth in [1, 32].
+  - [ ] `CoinbaseRing::slot_of()` — slot = height mod 2^depth.
+  - [ ] `CoinbaseRing::leaf_of()` — slot leaf h2(c0, c1) with missing commitments ZERO12 (empty slot = h2(0,0)); panics above MAXCB items.
+  - [ ] `CoinbaseRing::push()` / `pop()` — overwrite slot with this block's commitments / take matured commitments leaving slot empty.
+  - [ ] `CoinbaseRing::root()` / `path()` / `key_bits()` — plain untagged binary Poseidon2 Merkle root over all slot leaves; sibling path leaf-to-root; LSB-first bits.
+  - [ ] `q_genesis()` / `q_genesis_at()` — empty-ring root at mainnet / given depth. Used by fold (`fold_core.rs`, `prove.rs`, `canonicity.rs`, `gen_fold_vk`) and `air/ring24.rs`.
+- [ ] `prover/validity/src/history_w24.rs`
+  - [ ] `HIST_PEAKS` / `HIST_MAX_COUNT` / `HIST_MAX_HEIGHT` — 24 peak slots; max count 2^24-1; append allowed only while count <= 2^24-2 (heights beyond ~16.7M unprovable).
+  - [ ] `HistError` — OutOfRange, HeightNotInFrontier, PathLength, PeakMismatch, NonCanonicalHeader.
+  - [ ] `id_groups()` — 32-byte hashPow split into 16 LE u16 limbs.
+  - [ ] `leaf()` / `leaf_of_groups()` — leaf = second output Word (`perm_block(..).1`) of one width-24 permutation over [DOM_HIST_LEAF, 16 id limbs, 0...].
+  - [ ] `node()` — h2(h2(l, r), [DOM_HIST_NODE, 0..]).
+  - [ ] `bag_step()` — h2(h2(peak, acc), [DOM_HIST_BAG, 0..]).
+  - [ ] `Frontier` / `empty()` / `genesis()` — peaks + count; genesis frontier appends the genesis header id as leaf 0.
+  - [ ] `Frontier::from_authenticated()` — accepts any peaks with count <= HIST_MAX_COUNT (does not check unoccupied peaks are zero).
+  - [ ] `Frontier::append()` — binary-counter carry merge: for each slot, if carry and occupied, merge node(peak, carry) and zero the slot; if carry and empty, land; count += 1; rejects count > HIST_MAX_HEIGHT (rule:histappend reference used by fold `gadgets.rs`, `fold_core.rs`, `abi.rs`).
+  - [ ] `Frontier::root()` — bagged root seeded with [DOM_HIST_BAG, count, 0..], folding occupied peaks from slot 23 down to 0.
+- [ ] `prover/validity/src/mmr.rs`
+  - [ ] `H` / private U256 helpers (`be32_to_u256`, `u256_add` wrapping, `u256_sub`, `u256_div` shift-subtract, `u256_inc`, `u256_not`) — 256-bit big-endian arithmetic over [u64;4].
+  - [ ] `work_from_target()` — per-header work = (~target / (target+1)) + 1 = floor(2^256/(target+1)); zero target -> 0; target = 2^256-1 makes denom wrap to 0 (no guard). Consumed by fold (`pipeline.rs`, `fold_core.rs`), `air::work24` and native aggregate verifier per module doc.
+  - [ ] `add_work()` — cumulative work addition modulo 2^256 (carry-out dropped).
+- [ ] `prover/validity/src/indexed_tree_w24.rs`
+  - [ ] `DEPTH` / `CAPACITY` / `EMPTY` — state tree depth 30, capacity 2^30 slots, empty leaf = ZERO12 (so a zero commitment is indistinguishable from an empty slot).
+  - [ ] `ckey()` — map key from canonical limb values.
+  - [ ] `Reject` — CommitmentIsEmpty, InputNotInState, CapacityExhausted, IndexOutOfRange, InputSlotMismatch, InputSlotConsumed, OutputSlotOccupied.
+  - [ ] `IndexedTree::with_depth()` — zero-subtree hashes zero[k] = h2(zero[k-1], zero[k-1]) from ZERO12; no domain tags on nodes.
+  - [ ] `IndexedTree::insert_at()` / `remove_at()` / `rehash()` / `extend()` — compact-arena sparse Merkle tree; root equals the full depth-30 binary tree with h2(left,right), leaf = raw commitment; bit l of index selects side at level l (LSB at the leaf).
+  - [ ] `IndexedTree::root()` / `root_full()` — compact root and naive reference root (empty tree -> zero[depth]).
+  - [ ] `IndexedTree::path()` / `path_at()` — LSB-first sibling paths (naive and compact).
+  - [ ] `index_bits()` / `verify_membership()` — LSB-first index bits; membership recomputation with bit 0 -> (node, sib).
+  - [ ] `Allocator` (`allocate`, `next_free`, `place_at`, `rebuilt_from`, `free`, `defer_free`, `commit_frees`, `unfree`, `effective_free`, `occupied_count`) — smallest-free-slot policy: lowest of committed free set and lowest hole, else high-water H; deferred frees join the free set only at block boundary; place_at splits holes or bumps H for explicit placements (P-rules reference).
+  - [ ] `State` / `create()` / `spend()` — ledger oracle: create rejects EMPTY commitment, allocates smallest slot; spend takes the smallest-index live coin with that commitment, defers free.
+  - [ ] `apply_block()` — allocator-mode block apply: all tx inputs deleted first (frees are not reusable within the block), then matured coinbase created, then tx outputs; rollback on reject.
+  - [ ] `revert_block()` — strict LIFO revert restoring tree, map and allocator.
+  - [ ] `PlacedBlock` / `PlacedTx` / `PlacedEvent` — explicit-slot block form (def:placement).
+  - [ ] `apply_block_placed()` — placed apply order: matured coinbase creates first, then per tx inputs then outputs (different from `apply_block`'s deletes-first order); commits frees on success, reverts on error.
+  - [ ] `spend_at_placed()` — rejects idx >= CAPACITY (IndexOutOfRange), slot already consumed in block (InputSlotConsumed), slot created in this block (InputSlotMismatch, i.e. no chained spend), EMPTY commitment or leaf != commitment (InputSlotMismatch).
+  - [ ] `create_at_placed()` — rejects EMPTY commitment, idx >= CAPACITY, slot consumed earlier in the block (OutputSlotOccupied, so freed slots are not reusable in the same block), non-empty leaf (OutputSlotOccupied); no smallest-free-slot requirement on placed outputs.
+  - [ ] `revert_block_placed()` — undo journal and rebuild allocator from live index set.
+  - [ ] `assign_placement()` — derives placements under the allocator policy (inputs resolved to smallest-index live coin; matured then outputs get allocate() slots).
+  - [ ] `BlockStateTree` (`new`, `root`, `next_index`, `index_of`, `contains`, `path_at`, `insert`, `remove`, `insert_at`, `remove_at`, `leaf_at`, `commit_block`) — the state tree the fold (`prove.rs`, `fold_core.rs`, `vk.rs`, `screen.rs`, `pipeline.rs`) and block AIR witness builders (`air/block_tx24.rs`, `air/block_wots24.rs`) use to generate state-tree witnesses and the genesis state root; insert_at asserts slot empty and < CAPACITY; remove_at asserts leaf == commitment; deferred frees via commit_block. Capacity exhaustion only debug-asserted.
+  - [ ] `BlockStateTree::forge_write_at()` — `#[doc(hidden)]` pub, NOT cfg-gated: overwrites any leaf with arbitrary value (including EMPTY) without allocator bookkeeping; compiled into production builds.
+  - [ ] `tree_corpus_string()` / `ledger_corpus_string()` — deterministic differential corpora (consumed by `bin/gen_indexed_corpus`, `bin/gen_indexed_ledger_corpus` and C++ tree tests).
+  - [ ] note on `forge_write_at` — its only caller is `air/block_tx24.rs::apply_seg_to_state_at` behind `forge_unchecked_placement()` (gating of that switch is in the AIR batch).
+- [ ] `prover/validity/src/nullifier_w24.rs`
+  - [ ] `DEPTH` / `DOM_NULLIFIER` — depth 30; tag 0x4E554C4C ("NULL").
+  - [ ] `limb0_12()` — [x, 0^11].
+  - [ ] `nf_key_12()` / `nf_key()` — chain-separated key v = h2(chain_id, h2(nf, [NULL, 0^11])).
+  - [ ] `leaf_hash_12()` / `leaf_hash()` — leaf = h2(v, h2(next_value, [next_index, 0^11])); next_index truncated to u32.
+  - [ ] `word_eq_12()` / `word_lt_12()` / `is_infinity_12()` — equality; strict order on canonical limbs with limb 11 most significant; all-zero next_value means +inf.
+  - [ ] `zero_ladder()` / `subtree_root()` — empty leaf ZERO12, untagged binary tree over leaf hashes indexed LSB-first.
+  - [ ] `Undo` / `Nullifier::seeded()` — genesis: index 0 sentinel leaf (v=0, next_index 0, next_value 0), high-water h=1 (so the genesis root is not the all-empty root).
+  - [ ] `Nullifier::root()` / `path()` / `root_from_path()` — root over occupied leaves; 30-sibling bottom-up path; recompute with bit 0 -> (node, sib).
+  - [ ] `Nullifier::low_leaf()` — first leaf with v_low < v and (next is +inf or v < next); panics if none.
+  - [ ] `Nullifier::contains_key()` — exact key presence (replay detection).
+  - [ ] `Nullifier::insert()` — rejects replayed key and h >= 2^30; new leaf at index h inherits low leaf's pointer; low leaf points to new (index, v); journals the splice. Documented as a primitive; block releases go through `bridge_release::apply_releases_12`.
+  - [ ] `Nullifier::checkpoint()` / `revert_last()` / `revert_to()` — exact LIFO undo restoring h.
+  - [ ] `kat_json()` — emits nullifier KATs (genesis root, splice cases, replay reject, chain separation) for conformance.
+- [ ] `prover/validity/src/registry_w24.rs`
+  - [ ] `DEPTH` / `DOM_REGISTRY` — depth 30; tag 0x52454749 ("REGI").
+  - [ ] `MAX_BRIDGE_PROOFS` / `MAX_RELEASE_BATCHES` — at most 32 bridge ops (locks + registers + releases) per block; at most 4 release batch proofs; used by tx_wire parsers and fold.
+  - [ ] `bridge_op_count()` / `within_bridge_op_ceiling()` / `within_release_batch_ceiling()` — sum of locks, registers, releases <= 32; batches <= 4.
+  - [ ] `ANCHOR_WINDOW_LAUNCH` — 1: releases accepted only against the exactly-committed anchor head.
+  - [ ] `Entry` — chain_id key, anchor_state, mono u32, balance u64, next pointer.
+  - [ ] `aux_word()` — [REGI, mono lo16, mono hi16, balance as 4 x 16-bit limbs, 0^5].
+  - [ ] `mutable()` / `leaf_hash()` — mutable = h2(anchor_state, aux); leaf = h2(h2(chain_id, mutable), h2(next_value, [next_index, 0^11])).
+  - [ ] `zero_ladder()` / `subtree_root()` — same untagged depth-30 construction as the nullifier tree.
+  - [ ] `Undo` / `RegistryError` — journal entries (Register splice, Update of anchor/mono/balance); errors DuplicateRegistration, NotRegistered, ReserveUnderflow, NonMonotone, RegistryFull.
+  - [ ] `Registry::seeded()` — sentinel leaf 0 (all zero), h = 1.
+  - [ ] `Registry::root()` / `path()` / `low_leaf()` — registryRoot and paths; low leaf with key_low < chain_id < next (or +inf).
+  - [ ] `Registry::index_of()` / `contains()` / `anchor()` / `balance()` — lookup skipping sentinel; balance 0 when unregistered.
+  - [ ] `Registry::register()` — rejects zero chain_id or already present (DuplicateRegistration) and h >= 2^30 (RegistryFull); new entry mono 0, balance 0, anchor_state = anchor_genesis; splice after low leaf.
+  - [ ] `Registry::credit()` — lock: balance += amount; NotRegistered if absent; panics (expect) on u64 overflow rather than returning an error.
+  - [ ] `Registry::debit()` — release: ReserveUnderflow if amount > balance.
+  - [ ] `Registry::advance()` — anchor update requires new_mono > mono (NonMonotone otherwise).
+  - [ ] `Registry::checkpoint()` / `revert_last()` / `revert_to()` — journal undo.
+  - [ ] `kat_json()` — registry KAT emitter (registrations, duplicate reject, lock, advance, revert round trip, chain_id derivation KAT).
+- [ ] `prover/validity/src/bridge_register.rs`
+  - [ ] `DOM_CHAIN_ID` — 0x43484944 ("CHID") seed tag.
+  - [ ] `REGISTRATION_FEE` — 210_000 minimum fee burned by a v3 registration.
+  - [ ] `SUPPORTED_ENVELOPE_VERSIONS` — only envelope version 1 admitted.
+  - [ ] `seed_word_12()` / `chain_id_12()` — chain_id = MD fold h2(acc, w) over the param Words from [CHID, 0^11]; length not bound beyond the fixed 5-word use (used by tx_wire, digest, fold `screen.rs`/`prove.rs`, `air/chain_id_fold24.rs`).
+  - [ ] `RegisterError` — EnvelopeViolation, Duplicate, FeeInsufficient.
+  - [ ] `Registration12` — chain_id, anchor_genesis, envelope_version, fee_burned.
+  - [ ] `apply_registrations_12()` — atomic per block: for each registration in order checks envelope_version in supported set, then not already registered (Duplicate), then fee_burned >= 210_000, then `Registry::register` (zero chain_id or intra-block dup -> Duplicate); any failure reverts all to checkpoint. Does not check staleness_window or other params.
+  - [ ] `param_words_of_12()` / `chain_id_kat_json_12()` / `kat_json_12()` — KAT emitters; envelope_conformance block pulls BATCH_WIDTH, BATCH_WRAP_NUM_PIS and PROD_* FRI params.
+- [ ] `prover/validity/src/bridge_release.rs`
+  - [ ] `ReleaseError` — NotRegistered, InactivePool (reserved, never raised), ReserveUnderflow, ReplayedNullifier; ordinals shared with the C++ twin.
+  - [ ] `Release12` — chain_id, gross amount, nf.
+  - [ ] `apply_releases_12()` — if height <= AGG_LAG returns Ok and applies nothing (silent no-op, not a reject); otherwise: aggregates per-chain gross sums (panic on u64 overflow), checks every chain registered and balance >= sum against the registry as passed in, then per release in order inserts the chain-separated nullifier (ReplayedNullifier on dup, including intra-block) and debits the gross; atomic revert of both trees on any error. Called from conformance and fold `vk.rs`.
+  - [ ] `kat_json_12()` — bridge release KATs incl. boundary cases (balance == gross, gross = 2^32-1, duplicate/adjacent nf).
+- [ ] `prover/validity/src/bridge_verify.rs`
+  - [ ] `DOM_BURN_BATCH` — 0x42424154 ("BBAT") batch statement seed tag.
+  - [ ] `BurnItem` — gross_amount, dest_owner, nf of one burn in a batch.
+  - [ ] `burn_domain()` — reads the thread-local trace signing domain (`signing_domain::trace_signing_domain`), not an explicit height/network.
+  - [ ] `batch_seed()` — [BBAT, count, n0, n1, d0, d1, 0^6].
+  - [ ] `BatchBurnPIs` / `BATCH_PI_*` / `BATCH_NUM_PIS` / `BATCH_WRAP_NUM_PIS` — batch PIs: chain_id (0..12), anchored_head (12..24), burn_contract (24..36), batch_digest (36..48), count (48); 49 statement PIs; wrapped proof carries 49 + 8 (D_release) = 57. Used by fold `vk.rs` (production release verification: `pis.len() == BATCH_WRAP_NUM_PIS`, digest recomputation), `prove.rs`, `pi_view.rs`.
+  - [ ] `batch_statement_digest()` — acc = batch_seed(count, domain); for each item h2 with amount_word_12(gross), dest, nf in order. Fold recomputes it with `network.domain_limbs(h)` at the block height.
+  - [ ] `BatchBurnPIs::from_items()` / `to_pis()` — asserts 1..=32 items; lays out PIs.
+  - [ ] `BATCH_BURN_ROWS` — 32 rows = MAX_BRIDGE_PROOFS (const-asserted power of two).
+  - [ ] `BatchBurnWitness` / `new()` / `to_item()` — burn witness with domain from trace context; nf = expected_nf(chain_id, burn_id).
+  - [ ] `build_batch_trace_and_pis()` / `build_batch_trace()` — reference source-chain batch trace (32 rows): active prefix, counter, gross split into 16-bit lo/hi (bits above 32 dropped) with 32 bit columns, dest, burn_id, domain, running acc and 4 permutation blocks per row; domain taken from burns[0]. Used by fold `pipeline.rs` (stand-in source chain).
+  - [ ] `BatchBurnAttestAir::eval()` — stand-in AIR: active boolean, first row active, active-prefix monotone, counter starts 1 and increments by next_active, last-row counter == count PI; gross limbs bit-decomposed (16 bits each) and zero when inactive; dest/burn_id/domain zero when inactive, domain constant across active rows; acc first row = [BBAT, count, domain, 0^6]; nf = perm(chain_pi || burn_id) output; acc updated by three chained perms on active rows; final acc == digest PI. Anchor and burn_contract PIs are unconstrained here.
+  - [ ] `BurnPIs` / `PI_*` / `NUM_PIS` — legacy single-burn PI layout (amount word, dest, nf, chain, anchor, burn_contract, burn_id).
+  - [ ] `expected_nf()` — nf = h2(remote_chain_id, burn_id).
+  - [ ] `build_trace()` / `BurnAttestAir` / `prove_burn()` — legacy single-burn stand-in AIR constraining only nf == perm(chain || burn_id).
+  - [ ] `ENVELOPE_VERSION_V1` / `conformant_cfg_word()` — envelope v1; cfg Word [1, staleness_window, 0^10] the circuit gate pins.
+  - [ ] `kat_json()` — release derivation KATs (nf, derived salt, release fee, net, released coin at height AGG_LAG+1); emits `min_release_amount` = F_FEE + FLOOR (21_002), not MIN_LOCK_AMOUNT (21_084).
+- [ ] `prover/validity/src/poseidon2.rs`
+  - [ ] module header / constants — width-16 KoalaBear Poseidon2 (x^3, 8 full + 20 partial rounds); proof-system (MMCS/FRI) hash only, not the consensus digest; `F` re-exported from poseidon2_w24.
+  - [ ] `Consts::frozen()` / `INTERNAL_DIAG` — frozen width-16 round constants and internal diagonal.
+  - [ ] `external_linear_layer()` / `internal_linear_layer()` / `perm_block()` / `permute16()` / `permute16_packed()` (cfg by arch/`simd-avx512` feature) / `hash_two()` / `emit_perm()` — width-16 permutation, its 148-column trace block and AIR constraints; scalar and SIMD share one generic body.
+- [ ] `prover/validity/src/poseidon2_w24.rs`
+  - [ ] constants lines 17-27 — F = KoalaBear (p = 2^31 - 2^24 + 1); width 24, 4+4 full rounds, 23 partial rounds, Word12 = 12 limbs, PB2 = 215 trace columns, ZERO12.
+  - [ ] `EXT24` / `INT24` / `INTERNAL_SUM_COEFF24` / `INTERNAL_DIAG24` / `internal_diag_u32()` — frozen consensus round constants (Xoroshiro128Plus seed 1) and Plonky3 KoalaBear-24 internal matrix in canonical (non-Montgomery) form with sum coefficient R^-1; must match the C++ mirror and the circuit bit for bit (dumped by `bin/dump_constants`).
+  - [ ] `Consts24::frozen()` — round constants in AIR layout.
+  - [ ] `pbeg` / `ppart` / `pend` / `pend_out` — trace column offsets of round states (output = last full round state, lanes 0..).
+  - [ ] `external_linear_layer()` — 4x4 block MDS over 6 blocks plus outer circulant sums.
+  - [ ] `internal_linear_layer()` — state[i] = R^-1 * sum + diag[i] * state[i].
+  - [ ] `perm_block()` — initial external layer, 4 full rounds, 23 partial, 4 full; returns trace block and first 12 output lanes (no feed-forward).
+  - [ ] `hash_two_n12()` — consensus 2-to-1 compression h2(a, b) = first 12 lanes of Perm24(a || b); the primitive under every consensus Word hash.
+  - [ ] `hexw()` / `pack_w2()` / `perm_into()` — KAT hex (per-limb 8 hex digits), input packing, trace writer.
+  - [ ] `emit_perm()` — AIR constraints binding committed round-state columns to the permutation of an input expression (degree-3), returning the output columns.
+- [ ] `prover/validity/src/hash.rs`
+  - [ ] `AMOUNT_LIMB_BITS` / `A_MAX` — amounts are two 16-bit limbs; A_MAX = 2^32-1 (bounds every parsed amount, fee_max and expiry).
+  - [ ] `amount_word()` / `commitment_of()` — legacy width-16 (8-limb) amount word and commitment; panics above A_MAX.
+  - [ ] `amount_word_12()` — [lo16, hi16, 0^10]; panics above A_MAX.
+  - [ ] `commitment_of_12()` — coin commitment C = h2(h2(amount_word_12(a), owner), salt).
+  - [ ] `DOM_BRIDGE_ROOT` / `bridge_root_12()` — bridgeRoot = h2(h2(h2(registry_root, nullifier_root), [BROT, 0^11]), bridge_op_digest) (def:bridgeroot); used by fold.
+  - [ ] `DOM_BRIDGE_MINT` / `token_struct_12()` / `token_word_12()` / `mint_commitment_12()` — mint commitment = h2(h2(h2([BMNT, selector, 0..], chain_id), dest), nonce); selector < p asserted.
+  - [ ] `DOM_BRIDGE_SALT` / `DOM_BRIDGE_COIN` / `DOM_HIST_LEAF` / `DOM_HIST_NODE` / `DOM_HIST_BAG` — domain tags (BSLT, BCON unused here, HLEF, HNOD, HBAG).
+  - [ ] `bridge_derived_salt_12()` — release coin salt = h2(nf, [BSLT, 0^11]).
+  - [ ] `bridge_released_coin_12()` — released coin = C(net, dest_owner, derived salt): commits the NET amount.
+  - [ ] `coinbase_salt_12()` — coinbase salt = h2([height as u32, 0..], [index as u32, 0..]); height truncated to 32 bits and passed to F::new (values >= p alias mod p).
+- [ ] `prover/validity/src/config.rs`
+  - [ ] `CudaMmcs` (cfg `gpu`) — GPU Merkle commit selected at runtime by env `SPECIE_GPU_MERKLE` (default on), falls back to CPU; prover-side only.
+  - [ ] `PROD_LOG_BLOWUP` / `PROD_NUM_QUERIES` / `PROD_POW_BITS` / `make_config_production()` — production FRI params (log_blowup 1, 216 queries, 16 PoW bits); also pinned into registration envelope-conformance KAT and used by fold (`native.rs`, `wrap.rs`, `abi.rs`, `screen.rs`).
+  - [ ] `make_config()` / `make_config_blowup()` — dev configs with 100 queries; selectable by callers (not production).
+- [ ] `prover/validity/src/sig.rs`
+  - [ ] `SigScheme` trait / `verify_bytes()` — scheme interface; verify_bytes returns false on any parse failure.
+  - [ ] `WotsScheme` — bare WOTS+ leaf scheme (not the consensus scheme): digits from `message_digits(msg)` (msg = digest seed Word), sign/verify via wots_w24.
+  - [ ] `wots_serialize()` / `wots_deserialize()` — 133 x 48-byte canonical Words then 5 x u32 LE kp limbs; exact length required, every limb < p.
+- [ ] `prover/validity/src/wots_w24.rs`
+  - [ ] constants — w=4 (chain length L=3), 133 chains, kp_seed 5 limbs; DOM_CHAIN=0x574F4348 ("WOCH"), DOM_PK=0x574F504B ("WOPK").
+  - [ ] `chain_tweak()` / `chain_step()` / `chain()` — step = Perm24(x || [WOCH, chain_i, step_j, kp(5), 0^4]).1; applies steps from..to.
+  - [ ] `pk_tag()` / `compress_pk()` — owner key = h2(fold_h2(ends[0..133]), [WOPK, kp(5), 0^6]).
+  - [ ] `Signature` / `sign()` — sigma_i = chain(sk_i, 0..digit_i); kp carried in the signature.
+  - [ ] `verify()` / `endpoint()` — recompute ends from sigma_i over digit_i..3 and compare compressed pk with owner (digits assumed < 4 and pre-derived; no range check here).
+- [ ] `prover/validity/src/xmss_w24.rs`
+  - [ ] `KP` / `H` / `DOM_TREE` — tree kp_seed 4 limbs; consensus XMSS height 16; tag 0x584D5353 ("XMSS").
+  - [ ] `wots_kp_for_leaf()` — per-leaf WOTS kp = first 5 limbs of h2([kp(4), 0^8], [leaf, 0^11]); verifier-relevant (leaf randomizer derivation).
+  - [ ] `wots_leaf_pk()` — leaf = WOTS compressed pk with per-leaf kp.
+  - [ ] `tree_tweak()` / `tree_node()` — node = h2(h2(l, r), [XMSS, height, parent index, kp(4), 0^5]); same construction the consensus verifier and authpath AIRs must use.
+- [ ] `prover/validity/src/xmss_sig.rs`
+  - [ ] layout constants — WOTS prefix 133*48 + 5*4 = 6404 B, auth 16*48, leaf_index u32, kp_tree 4*4; total XMSS_SIG_BYTES = 7192 (= state_machine::WIRE_SIG_LEN; tx parser accepts sig_len <= 7192, this requires exactly 7192).
+  - [ ] `XmssSignature` — wots sig (sigma, 5-limb kp), auth path, leaf_index, kp_tree.
+  - [ ] `serialize()` — sigma || wots kp || auth || leaf_index LE || kp_tree; panics unless auth len == 16.
+  - [ ] `deserialize()` — exact length; canonical sigma/auth limbs and kp limbs < p; leaf_index < 2^16.
+  - [ ] `verify()` — consensus verify: digits = message_digits(msg) (msg = dig(tx) seed), chain endpoints with the signature-carried WOTS kp (not re-derived from kp_tree and leaf_index), compress to leaf, then `air::block_wots24::xmss_root_from_leaf(leaf, leaf_index, kp_tree, auth)` must equal owner root. Exposed through `wallet_abi::specie_sig_verify`/`specie_xmss_verify`.
+  - [ ] `leaf_of()` — leaf pk recomputation without the root check.
+  - [ ] `sign()` / `placeholder()` — signer (wallet side) and zero-shape padding signature.
+- [ ] `prover/validity/src/wallet_abi.rs`
+  - [ ] `SPECIE_OK/INVALID/ERR` / `ffi_guard()` — return codes 1/0/-1; panics caught and mapped to -1.
+  - [ ] `h2_bytes()` / `commit_bytes()` / `mint_commitment_bytes()` — Rust helpers using the unchecked `word_from_bytes_12` (non-canonical limbs silently reduced).
+  - [ ] `specie_xmss_verify()` / `specie_sig_verify()` — consensus-style verify: strict `xmss_sig::deserialize` (exact 7192 B) and canonical root/msg Words (non-canonical -> INVALID), then `xmss_sig::verify`. The node's consensus path is C++ `ledger/sig_scheme.h` VerifyTxSig, not this export (per `node/src/ledger/wallet_abi_shim.cpp` header).
+  - [ ] `specie_hash_h2()` / `specie_commit()` / `specie_mint_commitment()` — canonical-checked h2, commitment (amount > A_MAX -> INVALID), mint commitment (selector >= p -> ERR).
+  - [ ] `specie_xmss_sig_bytes()` / `specie_xmss_height()` / `specie_sig_abi_version()` — constants 7192, 16, 1.
+  - [ ] symbol-name note — these `#[no_mangle]` names (and `tx_wire::specie_tx_digest`) are also defined by C++ (`node/src/ledger/wallet_abi_shim.cpp`, `node/src/tx/tx_digest_abi.cpp`); `specied` links the `specie_fold` staticlib, which embeds this crate, so which definition a given binary resolves depends on link composition.
+- [ ] `prover/validity/src/lib.rs`
+  - [ ] module list — all reference models are `pub mod` and compiled into the lib/cdylib/staticlib; only `dummy_bridge_chain` is gated by `#[cfg(feature = "test-fixtures")]`.
+- [ ] `prover/validity/src/dummy_bridge_chain.rs`
+  - [ ] `DummyBridgeChain` (`new`, `with_release_vk_commit`, `reg_params`, `chain_id`, `register_into`, `burn`, `burn_pis`), `valid_digits`, `ends_digest` — test-only reference source chain and WOTS fixtures; gated by `test-fixtures`, so absent from production builds unless `specie-fold/test-seams` is enabled.
+- [ ] `prover/validity/src/air/block_tx24.rs`
+  - [ ] Module header lines 1-10 — states the AIR's claims: state-root transition via per-segment Merkle folds, per-tx surplus = realized fee (from header base fee and vsize) + security fee + lock amount, coinbase = emission + security fees with emission derived from height; amounts/owners/salts witnessed, signatures composed with the WOTS batch AIR through a shared message digest.
+  - [ ] Main-trace column chain lines 24-291 (`INO`..`RELEND`) — fixed column layout: Merkle fold inputs/perm blocks (INO/INN/PO/PN/SIB/BIT/CR), amount accumulators (AIN/AOUT/ACB/KC), per-tx IAMT/OSUM/FDLO/FDHI, op-digest (LPERM/FPERM/DACC/RIGHTB/NF/RCFOLD/RELPAIR/BDACC/BDFPERM), rprev path (RPNODE/RPSIB/RPIN/RPPERM), owner/msg/fee digests (OWD/MSGD/FEED + perms), lock/lock2 digests (LKD/LK2D), floor gates (CDLO/CDHI/CB1/CB2), selectors (ISACT/DEL/INS/OUT/MAT/STX*/SFLRW/SLOCKW/SRELW/SREGW/SLKTX/SRGTX/SLF/SCB2), tx-digest welding (DIGIN/DIGACC/DIGPERM/CWPERM/CPERM/W0F/MEXP/MLANES/MWLO/MWHI/MACC/MFOLD/TXMSG), fee-ceiling and expiry comparators (FMAX/FMAXB/FEEB/FDB/FCB*/EXPB/HB/EDB/ECB*), fee-derivation (FEEG block: NIN/NOUT/NINCAP/NOUTCAP/NOUTL/VW0-2/FDR/FDRD/DC0-3), emission (EMERA/EMREM/EMREMD), ramp height (RLHD), occupancy (TXEND/VSACC/SEGACC/NINACC/BLOAD/BL_*), next-base-fee (BFN_*), RELACC, placement slot (IDXLO_W..SOPW), lock words (LWIN/LWORD), lane-zero test (MWZ/MWINV), HOSTW/HCNT, fork-domain (FD_*), security fee (SECBASE: ERA2/ERA2REM/ERATS/ERATB/SEC_LO/HI/SECBITS/SECR/SECRD/SECC/ASEC/FSUM*), CBK2, RLHD2, lock-min (LKDLO/LKDHI/LKB1/LKB2), release (PREVBRG/ANYBRG/ANYREL/RELG_*/RELF_*/AREL/RELG_BITS/RELMAX_*/RELFB/RELR/RELRD/RELC/RELNC).
+  - [ ] `FD_PAIRS` / `FD_SLACK_BITS` lines 230-239 — number of (network, entry) signing-domain pairs from `signing_domain::PRODUCTION_PAIRS`; 29-bit slack; static asserts tie 2^29 to `fork_domain_model::SCHEDULE_HEIGHT_MAX` and 2*MAX+1 < p.
+  - [ ] const assertion lines 293-309 — compile-time check that for every `SEC_FEE_BPS` era 2*bps*FLOOR/10000 >= F_FEE and that the bps schedule is non-decreasing.
+  - [ ] `WIDTH` lines 311-315 — literal 6203 asserted equal to the column chain end `RELEND`.
+  - [ ] `COLUMNS` and `*_COL` exports lines 317-1046 — named column table and public column offsets used by other modules (compact layout, drivers, weld code); several literal offsets (`LK_COL_LO`=6019, `PREVBRG_COL`=6053.., `REL_WIT_LO`=6062) are statically asserted against the chain.
+  - [ ] `PERM_BASES` line 988 — list of every Poseidon2 perm-block column base (PO, PN, RPPERM, SALTPERM, SALTPERM1, RCFOLD, RELPAIR, LPERM, FPERM, BDFPERM, LKPERM, LK2PERM, FEEPERM, OWPERM, MSGPERM, DIGPERM, CWTAG, CWPERM, MEXP, MFOLD) whose rounds the AIR constrains.
+  - [ ] test-fixture helpers lines 567-858, 933-956, 1173-1290, 1322-1339, 1558-1589, 2924-2955, 3276-3283, 4502+ — trace/PI forging seams (`*_for_test`, `forge_*`) all behind `#[cfg(feature = "test-fixtures")]`, which Cargo.toml says is off by default and enabled only via the self dev-dependency; non-test builds use stub versions returning None/false/0. Exception: `floor_check_residuals_for_test` (line 567) and `ForgeLeafSlots` struct (line 1172) are not cfg-gated (read-only / data type).
+  - [ ] Preprocessed column indices lines 1057-1091 (`SC0`,`SC1`,`SM`,`SMLAST`,`SCB`,`SGEN`,`SFIN`,`IS_SEG1`,`PLO`,`PHI`,`FMID`,`P2`-`P4`,`LEXP`,`LFOLD`,`LCMP`,`PRE`) — segment-row selectors: row 0 (commitment inner hash), row 1 (salt hash), rows 2..h Merkle levels, last row, coinbase segment, first/last real row, segment index 1, slot-bit powers 2^l split into lo/hi limbs, lane-expansion rows (LANE0=2, NWORD=16).
+  - [ ] `Op` enum lines 1093-1101 — block op kinds: CoinbaseInsert, InputDelete, InputDeleteLock, OutputInsert, BridgeLock, BridgeRelease(nf, gross), BridgeRegister, MaturedCoinbaseInsert; the ops vector is baked into the preprocessed trace, so op kinds per segment are fixed by the AIR instance (verifying key), not witnessed.
+  - [ ] `Seg` / `Seg::bridge_release()` lines 1103-1117 — segment = (op, amount, owner, salt); a release segment's amount is gross - `state_machine::release_fee(height, gross)` (saturating) and its salt is `bridge_derived_salt_12(nf)`.
+  - [ ] `SegState` / `seg_leaves()` / `seg_state()` lines 1119-1144 — canonical routing: inactive => Untouched; InputDelete/InputDeleteLock => Delete(commitment); CoinbaseInsert/BridgeLock/BridgeRegister => Untouched (own coinbase does NOT touch the state tree); OutputInsert/BridgeRelease/MaturedCoinbaseInsert => Insert(commitment). Insert leaf equals the plain commitment (no release-specific domain).
+  - [ ] `apply_seg_to_state()` lines 1146-1154 — applies routing to a `BlockStateTree` using tree-chosen slots (`remove` / `insert`).
+  - [ ] `SegWitness` lines 1156-1163 — per-segment slot index, rprev leaf, sibling path in the entering tree (`rp_sibs`) and in the live running tree (`live_sibs`).
+  - [ ] `set_trace_slots()` / `effective_slots()` / `last_trace_slots()` lines 1165-1170, 1340-1348 — thread-local recorded per-segment slots used by trace and PI builders; PI builders panic unless a trace was built on this thread or slots were set explicitly.
+  - [ ] `seg_amount_word()` / `seg_commitment()` lines 1187-1195 — commitment = H(H(amount_word_12(amount), owner), salt) via `hash_two_n12`.
+  - [ ] `fork_pair_table()` / `fork_id_for_trace()` lines 1292-1309 — table is `fork_domain_model::production_pairs()` (test override only under test-fixtures); fork id for (network, height) = entry with greatest activation height <= height; panics when none.
+  - [ ] `set_height_pi()` lines 1311-1320 — writes height as two 16-bit limbs into `PI_HEIGHT` (silently truncates heights >= 2^32).
+  - [ ] `policy_slots()` lines 1349-1355 — reference producer slot stream (first-free for inserts, tree index for deletes) computed without mutating thread-local slots.
+  - [ ] `PlacementError` / `check_placement()` lines 1357-1390 — validates recorded slots vs the entering tree: arity; slot < 2^depth; delete slot holds the commitment; insert slot is EMPTY in the ENTERING tree; no slot touched twice. Does not check any placement policy (e.g. lowest-free), only consistency.
+  - [ ] `s_witness_streams()` lines 1392-1422 — derives per-segment witnesses: with recorded slots asserts delete slot holds commitment and insert slot is EMPTY in the live tree; without recorded slots deletes use `index_of`, everything else `next_index()`; records `LAST_SLOTS`.
+  - [ ] `apply_seg_to_state_at()` lines 1423-1440 — applies a segment at an explicit slot (`remove_at` / `insert_at`).
+  - [ ] `root_from_path()` lines 1443-1456 — folds a leaf up a sibling path, bit 0 => H(node, sib), bit 1 => H(sib, node).
+  - [ ] `ReconstructError` / `reconstruct_live_sibs()` lines 1458-1523 — rebuilds live sibling paths from bundle-provided entering-tree paths and the ops, optionally checking every touched segment's path anchors to `r_old`; returns the implied new root. Untouched segments skip the anchor check.
+  - [ ] `tx_ends()` lines 1525-1556 — groups maximal runs of InputDelete* followed by OutputInsert* into a tx; asserts n_in <= MAX_INPUTS, v2 (any InputDeleteLock) n_out <= 1, else n_out <= MAX_OUTPUTS (skippable only by test seam `forge_ignore_caps`); marks the last segment of each tx with its v2 flag.
+  - [ ] `set_trace_base_fee()` / `set_trace_parent_triple()` lines 1591-1601 — thread-local header base fee and parent (base fee, payload length, load) that the trace and PI builders use; default `BASE_FEE_GENESIS`, (BASE_FEE_GENESIS,0,0).
+  - [ ] `block_tx_dig_seeds()` lines 1603-1670 — per-tx signing seed: c_in = input commitments, c_out = commitments except the last output uses `change_word(owner, salt)` (amount-free); lock tx => `seed_lock` with the k-th BridgeLock segment's owner/salt/amount; tx followed by BridgeRegister => `seed_register` with register owner; else `seed`; all with (fee ceiling, expiry) from `txfe` (default u32::MAX) and `trace_signing_domain()`.
+  - [ ] `effective_msgs()` lines 1672-1697 — signed message per active delete: caller-supplied list, else `multi_wots_batch24::tx_message(seed)` replicated for each input of the tx.
+  - [ ] `dig_thread()` lines 1699-1749 — per-segment tx-digest accumulator: starts from `struct_word{,_lock,_register}(n_in, n_out, fee, expiry, domain)`, folds input commitments then output commitments (last output folds change_word); the lock-type is selected by the FIRST input's op only.
+  - [ ] `floor_outputs()` lines 1751-1770 — marks outputs of txs with >= 2 outputs (FLOOR gate applies only to multi-output txs).
+  - [ ] `standalone_cb_salt()` / `STANDALONE_HEIGHT` lines 1780-1786 — coinbase salt `coinbase_salt_12(0, index)` for standalone/test builders.
+  - [ ] `build_trace*` / `build_from*` wrappers lines 1794-1914 — entry points; `build_trace_msgs_min_active` / `build_trace_expiry` pre-seed a fresh tree with the input commitments; `build_trace_on*` use a live tree; all funnel into `build_from_witnesses`.
+  - [ ] `roots_and_witnesses()` / `block_roots()` lines 1884-1908 — r_old = tree root, r_new = root after applying all segments (at recorded slots if set).
+  - [ ] `build_from_witnesses()` lines 1916-1932 — trace height = next_pow2(max(k*h, min_rows)) with h = depth+2 (must be pow2); asserts witness path lengths equal depth.
+  - [ ] `build_from_witnesses()` lines 1967-2000 — per-segment amount accumulators: AIN sums active deletes, AOUT sums active outputs and BridgeLock amounts, ACB sums ALL CoinbaseInsert amounts (regardless of activity); per-tx pending input sum / output sum / nin / nout; row 0 hashes (amount_word or owner-for-register, owner), row 1 hashes (inner, salt).
+  - [ ] `build_from_witnesses()` lines 2000-2032 — amount range bits ARLO/ARHI (not for register); FLOOR borrow witness for outputs adjacent to another output and for every BridgeRelease (net amount >= FLOOR); BridgeLock amount >= MIN_LOCK_AMOUNT borrow witness.
+  - [ ] `build_from_witnesses()` lines 2033-2065 — release witness: gross limbs, release fee rf = floor(gross * release_fee_bps(height) / 10000) with 14-bit remainder and 9999-rem range, carry `c_div`, gross <= MAX_RELEASE_AMOUNT borrow witness, and net+rf carry flag RELNC.
+  - [ ] `build_from_witnesses()` lines 2066-2113 — Merkle folds: old/new leaf per routing folded along `live_sibs`; slot word IDXLO_W/IDXHI_W and SOPW set for delete/output/matured/release segments, running slot reconstruction IDXLO/IDXHI from bits; rprev fold of (commitment if delete else 0) along `rp_sibs`.
+  - [ ] `build_from_witnesses()` lines 2120-2208 — tx-end economics witness: lock amount, registration fee REGISTRATION_FEE for txs followed by BridgeRegister, sec = sec_fee(height, sum inputs) with remainder/carry decomposition, fee = in - out - lock - reg_fee - sec, fee+sec sum, vsize = WIRE_FIXED + (WIRE_LOCK_EXTRA|WIRE_V3_EXTRA) + WIRE_PER_INPUT*nin + WIRE_PER_OUTPUT*nout split into 8/8/2-bit limbs, base-2^8 reconciliation digits proving fee = floor(bf*vsize/VSIZE_REF), NINCAP/NOUTCAP 6-bit (32 - n) and NOUTL (1 - nout) for v2.
+  - [ ] `build_from_witnesses()` lines 2216-2230 — emission era witness: one-hot era slot (capped at 27), 18-bit height mod HALVING_INTERVAL and complement, borrow of height - 27*HALVING_INTERVAL.
+  - [ ] `build_from_witnesses()` lines 2242-2278 — lock-tx and register-tx segment masks (tx run plus trailing BridgeLock/BridgeRegister).
+  - [ ] `build_from_witnesses()` lines 2279-2393 — per-segment selector/accumulator fill: ISACT, DEL, INS (output, coinbase, release), MAT, SCB2 (coinbase at segment index >= 1), stx start/end, SCINW (first delete), SFLRW, MAT2ACC, TXIDX, TXEND, ASEC/AREL accumulators, PREVBRG/ANYBRG/ANYREL, era columns, VSACC (payload), SEGACC (cb+del+out+lock+reg+rel), NINACC, RELACC; padding rows carry final values.
+  - [ ] `build_from_witnesses()` lines 2394-2415 — block load witness on last row: q = (seg_acc + 7) / SEG_PER_SIG_EQUIV, load = max(nin_acc, q) with 13-bit differences; debug-asserted equal to `block_occupancy()` including BODY_FRAMING_BYTES + COINBASE_OUTPUT_VBYTES*n_cb + RELEASE_VBYTES*n_rel.
+  - [ ] `build_from_witnesses()` lines 2417-2424 — coinbase limb carry KC / CBK2 from acb_lo - emission_lo - sec_lo - relfee_lo, placed on last real row.
+  - [ ] `build_from_witnesses()` lines 2430-2453 — next-base-fee witness from `base_fee_next_model::witness(parent bf, parent payload len, parent load)` on the last real row (all BFN_* columns); if `witness` returns None the columns stay zero.
+  - [ ] `build_from_witnesses()` lines 2454-2460 — RLHD2 = bits of height - (AGG_LAG + 1) saturating, 29 bits on every row (release ramp gate).
+  - [ ] `build_from_witnesses()` lines 2478-2507 — owner digest OWD folds owners of active deletes; message digest MSGD folds per-delete signed message (MSG) in delete order.
+  - [ ] `build_from_witnesses()` lines 2509-2521 — fee digest FEED folds (FEE_LO, FEE_HI) at every tx-end row.
+  - [ ] `build_from_witnesses()` lines 2523-2599 — tx-digest weld: at row 1 of each tx segment folds (DIGIN, commitment or change word); lock txs fold lock owner, salt and `lock_word(amount)` on rows 2-4 of the last output (or last input if no outputs); register txs fold register owner on row 2; CWTAG/CWPERM compute the change word H(H(DOM_LAST_OUTPUT, owner)..); W0F captures the struct word fields when DIGIN starts with DOM_DIGEST.
+  - [ ] `build_from_witnesses()` lines 2601-2710 — per-tx message weld and fee ceiling / expiry: on struct-word reset rows witnesses expiry >= height borrow (EXPB/HB/EDB/ECB), at tx end witnesses fee ceiling FMAX >= fee+sec (FSUM) borrow; MEXP expands DIGACC||DOM_DIGEST and MFOLD folds 16 lanes' low 16-bit words into MACC (checked equal TXMSG = signed MSG); MWZ/MWINV flag lanes whose top byte popcount = 7.
+  - [ ] `build_from_witnesses()` lines 2711-2729 — SALTPERM = perm(height, 0..) and SALTPERM1 = perm(height, .., 1 at N2) on every row (coinbase salt derivation for index 0 and 1).
+  - [ ] `build_from_witnesses()` lines 2730-2771 — lock words: LWORD = lock_word(amount), LWIN rows owner/salt/lock word for BridgeLock and owner for BridgeRegister; LKD digest folds CPERM on SLF rows (tx side); LK2D folds LWIN on lock/register segment rows (op side).
+  - [ ] `fill_fork_domain()` lines 2776-2807 — selects the pair (network = signing-domain limbs, max activation <= height), writes one-hot FD_SEL, e = height - h_sel and g = next_h - 1 - height as 29-bit values, fork id limbs FD_D/FD_DB and height bits FD_HB; asserts height < 2^29.
+  - [ ] Public-input layout lines 2809-2837 — [0..12) r_old, [12..24) r_new, emission lo/hi, ccb0(12), ain lo/hi, aout lo/hi, op digest(12), owner digest(12), spent_cin(12), msg digest(12) => `PI_FEE`=90: base fee 4x16-bit limbs, fee digest(12); `PI_MATURED` mcb0(12); `PI_HEIGHT` 2 limbs; `PI_BRIDGE_OP_DIGEST`(12); `PI_CCB1`(12); `PI_HAS2`; `PI_MCB1`(12); `PI_HAS2MAT`; `PI_PAYLOAD_LEN`; `PI_BLOCK_LOAD`; `PI_PARENT_BF` 2 limbs; `PI_PARENT_PL`; `PI_PARENT_LD`; `PI_NETWORK` 2 limbs; `NUM_PIS`.
+  - [ ] `parent_triple_after()` / `base_fee_of_pis()` lines 2839-2848 — next block's parent triple = (base fee, PI_PAYLOAD_LEN, PI_BLOCK_LOAD); base fee read from only the two low PI_FEE limbs.
+  - [ ] `public_inputs*` wrappers lines 2850-2868, 2996-3006, 3122-3128 — default base fee BASE_FEE_GENESIS; `public_inputs_expiry` overwrites PI_HEIGHT.
+  - [ ] `op_digest_pass()` lines 2870-2922 — execution-root fold in trace: per active segment op_type (0 delete,1 output,2 coinbase/matured,3 lock,4 release,5 register); right = commitment (PO output), RELPAIR=H(commitment, nf) for release, ONODE (row-1 inner hash = H(amount_word/owner, owner)) for lock/register; leaf = H([op_type, txidx, slot_lo, slot_hi, gross_lo, gross_hi,0..], right); DACC folds at row 1 of every active non-CoinbaseInsert segment; BDACC folds only bridge ops (3,4,5). Also computes RCFOLD = perm(commitment || DOM_BRIDGE_COIN) (column filled, not used in leaf here).
+  - [ ] `bridge_op_digest_of()` / `bridge_op_digest_of_slots()` lines 2957-2994 — native bridgeOpDigest: fold of H(header, right) over active lock (right = H(amount_word, owner), slot 0), release (right = H(commitment(net, dest, salt), nf), slot = recorded slot, gross limbs) and register (right = H(owner, owner), slot 0) with txidx = count of delete-run starts so far.
+  - [ ] `public_inputs_fee_msgs_active_slots()` lines 3009-3027 — PI prefix: roots, emission limbs, ccb0 = commitment of segs[0] (unconditionally), ain/aout limb sums over ALL segments (no activity mask; aout includes BridgeLock).
+  - [ ] `public_inputs_fee_msgs_active_slots()` lines 3028-3062 — native execution/op digest: skips own CoinbaseInsert, includes deletes/outputs/matured coinbase (slot = recorded slot), lock/register (slot 0), release (slot + gross); txidx increments at each active delete-run start.
+  - [ ] `public_inputs_fee_msgs_active_slots()` lines 3063-3075 — owner digest over active deletes, spent_cin = first active delete's commitment (else zero), msg digest, base fee as 4 16-bit limbs, fee digest.
+  - [ ] `public_inputs_fee_msgs_active_slots()` lines 3076-3119 — mcb0/mcb1 = first two active matured-coinbase commitments; height PI zeroed (set later); bridge op digest; ccb1/has2 from leading CoinbaseInsert run length >= 2 (segs[1]); has2mat = nmat >= 2; payload_len/block_load from `block_occupancy`; parent triple; network id limbs from `trace_signing_domain()`.
+  - [ ] `fee_digest_of_active()` lines 3130-3169 — fold of [lo, hi] of `realized_fee(base_fee, vsize(ver, n_in, n_out))` per active tx, ver = 2 if any InputDeleteLock, 3 if followed by BridgeRegister, else 1.
+  - [ ] `block_occupancy()` lines 3171-3209 — (payload_vbytes(n_cb, shapes, n_rel), block_load(n_cb, tot_in, tot_out, n_v2, n_v3, n_rel)) over active segments; release count included in both.
+  - [ ] `msg_digest_of_active()` lines 3211-3229 — fold of effective message per active delete (derives seeds with txfe=[] i.e. default u32::MAX fee/expiry when msgs empty).
+  - [ ] `BlockAir` struct lines 3231-3233 — AIR parameters: consts, depth, number of segments, op list, `economics` flag (enables fee/emission identities), height, `derive_emission`.
+  - [ ] `BlockAir::preprocessed_trace()` lines 3235-3274 — preprocessed selectors per segment from `ops` and depth (only CoinbaseInsert is marked in preprocessed SCB; other op kinds are witnessed), SGEN on row 0, SFIN on last real row; padding rows all zero.
+  - [ ] `impl Air for BlockAir::eval()` lines 3288-3292 — delegates to `eval_layout::<false>` (wide layout); `CompactBlockAir` uses `eval_layout::<true>`.
+  - [ ] `eval_layout()` lines 3295-3331 — reads preprocessed selectors and binds PI accessors: r_old [0..12), r_new [12..24), emission limbs [24,25], ccb0 [26..38), ain [38,39], aout [40,41], op digest [42..54), owner digest [54..66), spent_cin [66..78), msg digest [78..90), fee digest PI_FEE+4.., matured leaf, mcb1, has2/has2mat; in COMPACT mode also calls `compact::constrain_schedule`.
+  - [ ] `eval_layout()` lines 3333-3370 — segment-kind selectors: SLOCKW/SRELW/SREGW/STXLOCKW/SCB2/ISACT/DEL/INS/MAT boolean and constant within a segment; ISACT may only go 1->0 at segment boundaries and is 0 after SFIN; DEL+INS+LOCK+REG+MAT = ISACT (exactly one kind per active segment); release implies INS; SCB2 implies INS and segment index 1, and on segment 1 SCB2 must equal PI_HAS2; DCM0/DCM1/ICM1/MATC1/SCB2C1 are row-0/row-1 projections.
+  - [ ] `eval_layout()` lines 3372-3426 — tx structure: OUT = INS minus coinbase/second-coinbase/release; after the last row of a segment a next OUT segment requires current DEL or OUT (outputs only follow inputs/outputs); tx end only on OUT or DEL rows; coinbase segment cannot be DEL/lock/reg/rel/mat; PREVDEL/ANYDEL/TXIDX/TXEND running flags/counters; tx start STXSW = DEL and not PREVDEL; a later tx start requires PREVOUT or PREVBRG (previous tx ended with an output or a bridge op); after any bridge op a tx start must be inside a lock/register tx (rule:bridgeposition); no tx start after any release (releases trail all txs); an active DEL must not be followed by an inactive segment; SCINW = first delete; STXEW at segment end = OUT and next not OUT, or STXLOCKW and not OUT; lock/register tx may not end on the very last row.
+  - [ ] `eval_layout()` lines 3428-3446 — PREVOUT/PREVMAT/MAT2ACC: matured-coinbase segments; MAT2ACC counts second matured inserts and must equal PI_HAS2MAT (boolean) at last row; if no matured insert in block the matured-leaf PI must be zero.
+  - [ ] `eval_layout()` lines 3447-3469 — placement slot binding (def:placement): SOPW = ISACT and not coinbase/scb2/lock/register; IDXLO/IDXHI accumulate bit*2^l over Merkle levels; on last row, for SOPW segments the witnessed slot word IDXLO_W/IDXHI_W equals the reconstructed path index; coinbase/lock/register/inactive segments have slot word 0; slot word constant over segment.
+  - [ ] `eval_layout()` lines 3470-3475 — HASNEXT = next segment is OUT; last segment cannot have HASNEXT; SFLRW = output row 0 with a previous or next output (multi-output tx).
+  - [ ] `eval_layout()` lines 3477-3488 — PO/PN Poseidon2 perms over INO/INN; row 0 lanes 2..12 of the first word zero unless register (amount_word shape); register row 0 hashes (owner, owner); row 1 left input = row-0 output (ONODE).
+  - [ ] `eval_layout()` lines 3490-3522 — Merkle fold: BIT boolean on level rows; INO/INN = ordered (node, sib) by BIT; old leaf at level 0 = commitment iff DCM1*ISACT, new leaf = commitment iff (ICM1 - coinbase - scb2 + matured)*ISACT (so own coinbase and second coinbase insert nothing, matured inserts do); last level old root equals CR; CR = r_old on first row, CR carries within segment and becomes previous segment's new root at segment boundary; SFIN new root = r_new; with economics TXIDX = TXEND + STXEW at SFIN (every tx closed).
+  - [ ] `eval_layout()` lines 3524-3534 — rprev fold: RPNODE starts at commitment for deletes (else 0) and folds `RPSIB`; for DEL/INS/MAT segments the fold must reach r_old (input exists / output slot empty in the ENTERING tree, not just the running tree).
+  - [ ] `eval_layout()` lines 3536-3563 — amount accumulators: AIN sums DEL amounts, AOUT sums (INS - cb - cb2 + lock - rel) i.e. outputs plus lock amounts, ACB sums coinbase + second coinbase, all taken from INO limbs on row 0 of each segment (no activity factor on ACB other than selectors).
+  - [ ] `eval_layout()` lines 3565-3586 — per-tx IAMT (input limb sum), OSUM (output limb sum), NIN, NOUT reset at each tx start.
+  - [ ] `eval_layout()` lines 3596-3609 — per-tx conservation (economics): at tx end, IAMT - OSUM - lock_amount(STXLOCKW*LKA) - REGISTRATION_FEE*SRGTX - FEE - SEC = 0 with a bounded limb carry q in [-64, 2^7-64).
+  - [ ] `eval_layout()` lines 3620-3632 — base fee PI limbs 2,3 must be 0 at tx ends; vsize = WIRE_FIXED + SLKTX*WIRE_LOCK_EXTRA + SRGTX*WIRE_V3_EXTRA + NIN*WIRE_PER_INPUT + NOUT*WIRE_PER_OUTPUT; VSACC accumulates vsize at tx ends.
+  - [ ] `eval_layout()` lines 3633-3664 — capacity / load (def:capclass): SEGACC counts cb+cb2+del+out+lock+reg+rel segments, NINACC deletes, RELACC releases; last row: q = floor((seg_total+7)/8) via 3-bit remainder (hard-coded 8, not `SEG_PER_SIG_EQUIV`), BLOAD = max(nin_total, q) via BL_GE selector and 13-bit differences; PI_PAYLOAD_LEN = VSACC + BODY_FRAMING_BYTES + (1+PI_HAS2)*COINBASE_OUTPUT_VBYTES + RELEASE_VBYTES*n_rel; PI_BLOCK_LOAD = BLOAD.
+  - [ ] `eval_layout()` lines 3665-3681 — realized fee: FEE = floor(base_fee * vsize / VSIZE_REF) via 8/8/2-bit vsize limbs, 13-bit remainder r with r + rd = VSIZE_REF-1, and base-2^8 carry chain c0..c3 (18-bit offset 2^17) over base fee limbs b0,b1.
+  - [ ] `eval_layout()` lines 3683-3690 — shape caps: at tx end NIN <= 32 and NOUT <= 32 (6-bit complement to 32, hard-coded rather than MAX_INPUTS/MAX_OUTPUTS); NOUTL forced 0; lock and register txs must have NOUT == 1 exactly.
+  - [ ] `eval_layout()` lines 3693-3697 — amount range: row-0 amount limbs (non-register) decomposed into 16-bit ARLO/ARHI.
+  - [ ] `eval_layout()` lines 3698-3710 — FLOOR gate: amount >= FLOOR (two-limb borrow, no final borrow) for outputs of multi-output txs (SFLRW), outputs of lock txs (OCM0*SLKTX) and release net amounts (row 0 of release).
+  - [ ] `eval_layout()` lines 3712-3724 — lock minimum: BridgeLock amount >= MIN_LOCK_AMOUNT.
+  - [ ] `eval_layout()` lines 3726-3750 — coinbase salts (economics): coinbase segment row-1 salt = perm(height,0..) output; second coinbase salt = perm(height, ..., 1 at lane 12) output; height from PI_HEIGHT limbs.
+  - [ ] `eval_layout()` lines 3752-3773 — coinbase/matured commitments bound to PIs: coinbase row-1 commitment = ccb0 PI; second coinbase = PI_CCB1 (zero when !has2); first matured = PI_MATURED, second matured = PI_MCB1 (zero when !has2mat); AIN/AOUT at SFIN = PI ain/aout.
+  - [ ] `eval_layout()` lines 3775-3818 — execution/op digest (def:execroot): op_type = INS+SCB+SCB2+2*MAT+3*LOCK+3*REL+5*REG (release = 1+3 = 4, coinbase = 2, matured 2, output 1, delete 0); RELPAIR = perm(commitment || NF); RIGHTB = relpair for releases, ONODE (H(amount_word|owner, owner)) for lock/register, commitment otherwise; leaf = perm([op_type, TXIDX, slot_lo, slot_hi, RELG_LO, RELG_HI, 0..] || RIGHTB); DACC folds at row 1 of every active segment except own coinbase and second coinbase; final DACC = PI op digest [42..54). NF column is witnessed with no other constraint here. RCFOLD perm (DOM_BRIDGE_COIN) computed only in the wide layout and unused.
+  - [ ] `eval_layout()` lines 3819-3828 — bridgeOpDigest: BDACC folds the same leaf at row 1 of lock/release/register segments; final = PI_BRIDGE_OP_DIGEST.
+  - [ ] `eval_layout()` lines 3830-3855 — lock weld: LKD folds CPERM on SLF rows (tx-digest side), LK2D folds LWIN (lock: owner row 0, salt row 1, LWORD at second-to-last row; register: owner row 0); LWORD = row-0 INO word of the lock (amount word) and constant within the segment; last row LKD == LK2D; LKA of the preceding tx equals the lock segment's amount limbs.
+  - [ ] `eval_layout()` lines 3857-3872 — fee digest: FEED folds (FEE_LO, FEE_HI) at active tx ends; final (including a last-row tx end) = PI fee digest (economics only).
+  - [ ] `eval_layout()` lines 3874-3900 — owner digest folds owner (INO[12..24)) at row 0 of active deletes = PI owner digest; message digest folds MSG at the same rows = PI msg digest; each delete's MSG must equal TXMSG (per-tx message); first delete's commitment = PI spent_cin (and spent_cin = 0 if no delete, lines 4494-4497).
+  - [ ] `eval_layout()` lines 3902-3919 — coinbase identity (economics): ACB = emission + total security fees (ASEC + last-row SEC) + total release fees (AREL + last-row RELF) exactly (12-bit signed limb carry KC in [-2048, 2048)).
+  - [ ] `eval_layout()` lines 3921-3934 — emission derivation (rule:coinbase, economics && derive_emission): emission PI = sum over eras k<27 of ERA2[k]*(EMISSION_INITIAL >> k); terminal era slot 27 contributes 0.
+  - [ ] `eval_layout()` lines 3936-4039 — next base fee (rule:basefee, economics && derive_emission): parent bf/pl/ld PIs bit-decomposed; selects payload vs load (`K_SEL`), u vs target TARGET_PAYLOAD/TARGET_LOAD, |u - tau| = a, delta*den - bb*a with remainder (den from `base_fee_next_model::den_bytes`), clamps delta>=1 when nonzero, raw = bb +/- delta with floor (fl) and cap (cp) handling; PI_FEE limbs 0,1 = resulting base fee (fl forces 2 - rw0 adjustment, cp forces 0xFFFF), limbs 2,3 = 0.
+  - [ ] `eval_layout()` lines 4041-4052 — release ramp: for release segments height - (AGG_LAG+1) is a 29-bit non-negative value (releases only at height >= AGG_LAG+1).
+  - [ ] `eval_layout()` lines 4054-4088 — tx-digest fold gating: SDIGFOLD = row-1 of DEL or OUT-after-any-delete, plus SLF; SDIGRST = row 1 of tx start; SLASTOUT = last output; HOSTW marks the segment preceding a lock/register segment (cannot be last row); SLF = HOSTW on rows 2,3,4 for lock (owner, salt, lock word) and row 2 for register; SLKTX/SRGTX constant within segment and across intra-tx boundaries, mutually exclusive; lock tx end must be followed by a BridgeLock, register tx end by BridgeRegister and vice versa; BridgeRegister must follow an output (PREVOUT); BridgeLock must follow a tx end of a lock tx; STXLOCKW = STXEW*SLKTX.
+  - [ ] `eval_layout()` lines 4090-4121 — struct word w0 for DIGIN at tx start: [DOM_DIGEST, tx version (V1/LOCK/REGISTER by SLKTX/SRGTX), W0F[0..6) (n_in, n_out, fee ceiling lo/hi, expiry lo/hi), PI_NETWORK lo/hi, FD_D fork id lo/hi, 0]; otherwise DIGIN = DIGACC.
+  - [ ] `eval_layout()` lines 4123-4177 — fork domain: FD_SEL one-hot over `fork_pair_table()`; FD_HB = height (29 bits, so height < 2^29); for the selected pair height - h_i = e >= 0 and next_h - 1 - height = g >= 0; FD_D (fork id) and PI_NETWORK must equal the selected pair's fork id and network.
+  - [ ] `eval_layout()` lines 4179-4190 — CPERM = commitment for non-last folded segments, change word (H(H(DOM_LAST_OUTPUT, owner)...)) = cw_out for the last output; CWOWN = previous row-0 owner; DIGACC chains through DIGPERM.
+  - [ ] `eval_layout()` lines 4192-4280 — signed-message weld: SLO_SEG (last output of v1 tx, or lock/register segment) expands perm(DIGACC || DOM_DIGEST) into 16 lanes at LANE0, folds each lane's low 16-bit word (lane < 2^31, MWZ/MWINV forbid lanes whose top 7 bits all set unless low 24 bits zero) into MACC, and at LCMP requires MACC == TXMSG; TXMSG latched from the tx-start delete's MSG.
+  - [ ] `eval_layout()` lines 4282-4295 — FMAX (fee ceiling) and HCNT (n_in, n_out from struct word) latched at digest reset; at tx end NIN and NOUT must equal the signed counts.
+  - [ ] `eval_layout()` lines 4296-4327 — fee ceiling: FSUM = FEE + SEC (16-bit limbs, carry), and FMAX - FSUM >= 0 (signed fee ceiling covers realized fee plus security fee).
+  - [ ] `eval_layout()` lines 4329-4348 — expiry (def:txexpiry): at tx start signed expiry (W0F[4..6)) - height >= 0 (expiry >= height).
+  - [ ] `eval_layout()` lines 4350-4397 — era one-hot (economics): ERA2[0..28) boolean summing to 1; non-terminal: height = k*HALVING_INTERVAL + rem with rem in [0, HALVING_INTERVAL-1] (18-bit pair); terminal slot 27 requires height >= 27*HALVING_INTERVAL; bps = SEC_FEE_BPS[k] (or SEC_FEE_BPS_MAX beyond table / terminal).
+  - [ ] `eval_layout()` lines 4398-4420 — security fee: at tx end SEC = floor(bps * IAMT / 10000) via 14-bit remainder and 15-bit carry, SEC limbs 16-bit; ASEC accumulates SEC at tx ends.
+  - [ ] `eval_layout()` lines 4422-4458 — release fee: RELF only on release segments, constant within; RELF = floor(2*bps * gross / 10000) (release bps hard-wired as 2x the security-fee bps for the era); net amount (row-0 INO) + RELF = gross with carry RELNC; AREL accumulates RELF.
+  - [ ] `eval_layout()` lines 4461-4492 — release gross: RELG only on release segments, 16-bit limbs, gross <= MAX_RELEASE_AMOUNT (borrow on lo limb only, hi difference must be non-negative 16-bit).
+- [ ] `prover/validity/src/air/block_tx24/compact.rs`
+  - [ ] Module header lines 1-6 — experimental 8-lane layout of the block AIR: perm sites 0-2 keep dedicated lanes, sites 3-19 time-share lanes 3-7 by request flags, RCFOLD site (5) omitted. Not referenced outside `prover/validity` src/tests (no fold/production caller found).
+  - [ ] `CompactBlockAir` lines 9-23 — same preprocessed trace as `BlockAir`, width `WIDTH_COMPACT`, eval = `eval_layout::<true>` (identical constraint set except routing).
+  - [ ] `constrain_schedule()` lines 24-62 — each site flag (3..20 except 5) must equal its `requests()` value (site 7 = OR of sites 8,9) and be boolean; at most one active request per shared lane; each shared lane's Poseidon2 perm is constrained over its routed input.
+  - [ ] `LANE` / `flag_index()` / `indexes()` / `COLUMN_MAP` lines 63-126 — site-to-lane assignment and the wide-to-compact column remap; perm-block columns of sites map onto shared lane blocks.
+  - [ ] `requests()` lines 135-166 — activity predicate per site: coinbase salt (SCB*SC1), second-coinbase salt (SCB2C1), release pair (SRELW), op-digest fold (row1 non-coinbase active), bridge-digest fold, lock digest (SLF), lock2 digest, fee digest (STXEW), owner/msg digests (DCM0*ISACT), tx digest (SDIGFOLD), change word, lane expansion/fold (SLO_SEG*LEXP/LFOLD). Sites whose request is 0 are unconstrained on that row.
+  - [ ] `bind()` lines 167-180 — when a site's flag is set, the routed lane input must equal the site's input; returns the lane's perm output.
+  - [ ] `pack_trace()` / `inverse_matrix()` lines 181-291 — converts an honest wide trace into compact layout, recovering routed raw perm inputs by inverting the external linear layer and first S-box; asserts no two active sites share a lane; idle lanes get perm(0).
+- [ ] `prover/validity/src/air/base_fee_next_model.rs`
+  - [ ] Constants lines 9-31 — `K_SEL = TARGET_PAYLOAD / TARGET_LOAD` (asserted exact), F_FEE == 2, BASE_FEE_MAX_CHANGE_DENOM == 8, BASE_FEE_MAX == 2^32-1; range widths PL 29 bits, LD 14 bits, E/A 29, REM/E3 27, DC 13 (offset 2^12), E7 10, RC 3 (offset 4), E8 11.
+  - [ ] `den_bytes()` lines 33-39 — 8*tau as 4 bytes, tau = TARGET_PAYLOAD (sel) or TARGET_LOAD.
+  - [ ] `witness()` lines 67-127 — honest witness for next base fee from parent (bb, pl, ld): sel = pl >= K_SEL*ld (payload-dominant); u = pl or ld, tau = matching target; adiff = |u - tau|; delta = floor(bb*adiff / (8*tau)); if delta == 0 and u != tau a +/-1 bump; raw = bb +/- delta (+bump); cap cp when raw >= 2^32 (result 0xFFFF_FFFF), floor fl when raw < F_FEE (result 2). Returns None when bb >= 2^32, pl >= 2^29, ld >= 2^14, e out of range, delta >= 2^32 or raw < 0 (e.g. bb = 0 with below-target usage) — such parents have no provable next base fee.
+  - [ ] `check()` lines 133-201 — integer re-evaluation of every AIR identity (range checks, sel_cmp, used, adiff, eq/gt, byte-convolution divmod with carries, rem < den, dz/e7, raw carry chain with cp, floor/e8, cap) returning the (lo, hi) next-base-fee limbs; the block AIR fragment `eval_layout` lines 3936-4039 transcribes these.
+- [ ] `prover/validity/src/air/fork_domain_model.rs`
+  - [ ] `P` / `SCHEDULE_HEIGHT_MAX` / `IDENTITY_MAGNITUDE_BOUND` lines 14-23 — KoalaBear modulus, height domain 2^29 (activation heights and accepted block heights must be < 2^29), identity magnitude bound < p.
+  - [ ] `schedule_is_well_formed()` lines 38-49 — schedule non-empty, begins at height 0, strictly increasing, all heights < 2^29.
+  - [ ] `witness()` / `violations()` / `violations_field()` / `constraint_count()` lines 51-144 — single-network model: select last entry with h <= height; e = height - h_j, g = h_{j+1} - 1 - height; fork limbs; identities C1 (one-hot), C2 (e), C3 (g, non-last only), C4 (limbs) evaluated over Z and over F.
+  - [ ] `pairs()` / `table_is_well_formed()` lines 147-171 — flattened (network, entry) list; table check enforces well-formed schedules and distinct network ids (doc says 16-bit fit but no 16-bit check is performed).
+  - [ ] `network_witness()` / `network_violations*()` / `network_constraint_count()` lines 173-280 — network-keyed model used by the AIR: additionally ties network limbs N0/N1 to the selected pair's network id (D5b).
+  - [ ] `production_pairs()` lines 282-292 — production (network_id, activation height, fork id, next activation) rows from `signing_domain::Network::ALL` and each `fork_schedule()`, in AIR selector order; consumed by `block_tx24::fork_pair_table()` for both constraints and trace. Well-formedness of this table is only checked in tests, not at AIR construction.
+- [ ] `prover/validity/src/air/header_pow24.rs`
+  - [ ] Module header lines 1-10 — explicitly NON-production single-compression variant: proves hashPow = Blake3(pow_digest) in one compression, which differs from consensus hashPow (combiner Blake3(DOM_POW_OUTER|len|header prefix|pow_digest), recomputed in the fold direct lane); used for wrap-vs-direct comparison (fold `pipeline.rs` builds/wraps it).
+  - [ ] Constants / PI layout lines 25-42 — FLAGS = 0x0B (CHUNK_START|CHUNK_END|ROOT), NFOLD = POW_WORDS-1; PIs: pow_words limbs (POW_WORDS*12), target bits MSB-first (256), hashPow 16-bit groups (16).
+  - [ ] `public_inputs()` lines 54-67 — target bits big-endian from bytes; hash groups little-endian 16-bit from bytes.
+  - [ ] `build_trace_from_parts()` / `build_trace()` lines 69-150 — Poseidon2 left fold of pow_words into the 12-limb pow digest; Blake3 compression over 12 canonical 32-bit message words with IV chaining value, counter 0, block_len POW_DIGEST_LEN; canonicity helpers; MSB-first comparison of hash (bytes read as little-endian integer, byte 31 most significant) vs target.
+  - [ ] `HeaderPow24Air::eval()` lines 162-218 — embeds `Blake3Air::eval_cols`; fold of PI words must equal the Blake3 message words: each word's bit 31 = 0, 31-bit value = digest limb, and a top-7-bits=0x7f selector forces the low 24 bits zero (canonical KoalaBear encoding, i.e. value < p); message words 12..15 zero.
+  - [ ] `HeaderPow24Air::eval()` lines 220-242 — pins chaining value to IV, counter 0, block_len = POW_DIGEST_LEN, flags = 0x0B.
+  - [ ] `HeaderPow24Air::eval()` lines 244-277 — hash PI groups = first 8 output words; MSB-first scan over hash bits (byte 31 first) vs target bits enforcing hash <= target (equality accepted).
+- [ ] `prover/validity/src/air/work24.rs`
+  - [ ] Column/PI layout lines 20-54 — work bits, remainder bits, 62 x 14-bit carries, scan columns; PIs target bits MSB-first (256) and work as 16-bit LE groups (16).
+  - [ ] `public_inputs()` / `division_remainder_le()` / `build_trace()` lines 68-155 — honest witness for work = floor(2^256/(target+1)) (native reference `mmr::work_from_target`) with r = 2^256 - work*(target+1) computed mod 2^256.
+  - [ ] `Work24Air::eval()` lines 165-238 — 8-bit limb convolution enforcing work*target + work + r = 2^256 exactly (out = 1 at limb 32, final column pinned).
+  - [ ] `Work24Air::eval()` lines 239-256 — MSB-first scan enforcing r <= target (so work is the unique floor quotient). Used by the fold canonicity lane (`canonicity.rs` welds PI_TARGET and accumulates PI_WORK into cumulative work).
+- [ ] `prover/validity/src/air/balance_weld24.rs`
+  - [ ] Module header / layout lines 1-46 — reserve-registry balance arithmetic weld; PIs bal_old(4x16) || bal_new(4x16) || amount(2x16) || is_debit.
+  - [ ] `public_inputs()` / `build_trace()` lines 52-115 — witness: credit bal_old + amount = bal_new, debit bal_new + amount = bal_old; cap slack MAX_RELEASE_AMOUNT - amount for debits.
+  - [ ] `BalanceWeld24Air::eval()` lines 125-171 — 16-bit limb bit decompositions bound to PIs; X + amount = Y over 4 limbs with boolean carries and zero final carry (no credit overflow past 2^64, no debit underflow).
+  - [ ] `BalanceWeld24Air::eval()` lines 173-190 — debit: amount + slack = MAX_RELEASE_AMOUNT with zero final carry (gross release <= MAX_RELEASE_AMOUNT); credit: slack forced 0. Only referenced by `specie-fold` `testkit.rs` (`pub mod testkit`).
+- [ ] `prover/validity/src/air/bridge_block24.rs`
+  - [ ] `MAX_OPS` / `MAX_BATCHES` / `SEG_ROWS` / `TOTAL_ROWS` (lines 36-48) — fixes the bridge AIR shape at K=32 ops (MAX_BRIDGE_PROOFS) and M=4 release batches (MAX_RELEASE_BATCHES), 64 rows per op, 2048 rows, registry/nullifier tree DEPTH=30 (compile-time asserted).
+  - [ ] PI layout constants `PI_REG_IN`..`NUM_PIS`, `pi_batch_off()` (lines 51-75) — 324 public inputs: reg/null/bridge-digest roots in (3x12) and out (3x12), then 4 batch summaries of stride 62 (active, chain_id, anchor, burn_contract, vk_commit, digest, count), then 2 network limbs and 2 height limbs (16-bit each).
+  - [ ] Column layout constants (lines 78-203) — per-row columns: 64-way one-hot RSEL row selector, op selectors S_LOCK/S_REL/S_REG/S_NOP, 4 batch selectors, threaded roots/batch accumulators/counts, op scalars (txi, coin slot limbs, gross/net 16-bit limbs, mint selector, alloc idx, next idx, mono limbs, 4x16 balances), 12-felt words, hash-pipe and two Merkle rails, comparator bit columns, borrow chains, fork-domain columns (FD_*), BDIFF slot-step bits and CNT_INV.
+  - [ ] `BridgeLockWitness` / `BridgeRegisterWitness` / `BridgeReleaseWitness` / `BridgeOpWitness` (lines 206-268) — witness shapes per op: lock carries a_lock, mint_selector, dest, nonce, old/new registry entry and path; register carries 5 param words, low entry + path, alloc_idx + append path, predecessor leaf + path; release carries coin_slot, gross/net amount, dest, nf, batch_slot, params, registry old/new + path, nullifier low leaf/next/path, alloc_idx, append path, predecessor leaf/path.
+  - [ ] `BatchSummary` / `Default for BatchSummary` (lines 270-296) — per-batch PI record; the default (inactive) digest is a word with DOM_BURN_BATCH in limb 0 and zeros elsewhere (the trace builder overwrites it with `batch_seed(count, domain)`).
+  - [ ] `BridgeBlockWitness` / `BridgeBlockPIs::to_vec()` (lines 298-345) — block witness (height, incoming reg/null/bd roots, ops in order) and serialization of the 324 PIs in the order reg_in, null_in, bd_in, reg_out, null_out, bd_out, 4x(active, chain_id, anchor, burn_contract, vk_commit, digest, count), network[2], height[2].
+  - [ ] `fold_merkle_root()` / `order_w2()` (lines 348-366) — out-of-circuit depth-30 Merkle fold where bit=1 places the node on the right; used to compute the post-op registry/nullifier roots in the witness builder.
+  - [ ] `FORGE_RELEASE_SLOTS` / `set_forge_release_slots_for_test()` / `release_slot()` (lines 380-411) — `test-fixtures`-gated override of each release's recorded batch slot; without the feature the slot is the witness `batch_slot`.
+  - [ ] `build_trace_and_pis()` lines 414-452 — batch pre-pass: for each release, assigns it to its witness slot (<4), first release in a slot sets chain_id (fold of params), anchor (reg_old.anchor_state), burn_contract and vk_commit param words, counts releases; digest seeded with `batch_seed(count, trace_signing_domain())`; CNT_INV = 1/count for active slots.
+  - [ ] `build_trace_and_pis()` lines 527-558 (Lock) — lock op leaf = H((3,txi,0..), H(amount_word(a_lock), mint_commitment(mint_sel, chain_id, dest, nonce))); new bd = H(bd, op_leaf); new registry root = fold of reg_leaf_hash(entry_new) on the same path; a_lock is split into two 16-bit limbs (only low 32 bits represented).
+  - [ ] `build_trace_and_pis()` lines 559-610 (Register) — chain_id = DOM_CHAIN_ID fold of the 5 param words; low leaf spliced to next=(chain_id, alloc_idx); new leaf (chain_id, anchor=ANCHOR_GENESIS param, mono 0, balance 0, inherits low's next); mid root after low update, new root after append at alloc_idx; op leaf = H((5,txi), H(cid,cid)); predecessor path bits are alloc_idx-1.
+  - [ ] `build_trace_and_pis()` lines 611-696 (Release) — computes slot step to next release (must be non-decreasing unless forging), nullifier key nf_key_12(chain_id,nf), low-leaf splice and appended nullifier leaf, registry new root, coin = bridge_released_coin_12(net, dest, nf), op leaf = H((4,txi,slot_lo,slot_hi,gross_lo,gross_hi), H(coin,nf)), batch acc update H(H(H(bacc,gross_w),dest),nf).
+  - [ ] `build_trace_and_pis()` lines 738-1186 — per-row trace filling of the hash pipe inputs (rows 0-37), P_TMP registers, two Merkle rails (rows 0-29 and 32-61), 3 comparator windows over the top limb shifts (rows 0-35) and balance/cap borrow chains (rows 36-39).
+  - [ ] `build_trace_and_pis()` lines 1200-1224 — final PIs: out roots from the threaded state, batch digests from accumulators, network = trace_signing_domain() 16-bit limbs, height = low two 16-bit limbs of w.height (bits above 32 dropped).
+  - [ ] `fill_fork_domain()` (lines 1226-1271) — selects the fork-pair table entry with network == trace domain and greatest activation height <= block height (panics if none or height >= SCHEDULE_HEIGHT_MAX); fills one-hot selector, e = h - h_sel, g = next_h - 1 - h, fork id lanes d, and height bits on every row.
+  - [ ] `BridgeBlock24Air::eval()` lines 1299-1340 — RSEL one-hot cycles with period 64 starting at row 0; op selectors boolean with exactly one set; NOP segments can only be followed by NOP (NOPs form a suffix); no constraint on op-type order among lock/release/register.
+  - [ ] `BridgeBlock24Air::eval()` lines 1341-1347 — every non-NOP op must have a nonzero chain_id word (dot product with CHAIN_ID_INV equals s_active); NOP has zero chain_id.
+  - [ ] `BridgeBlock24Air::eval()` lines 1351-1362 — batch selectors boolean, active PI boolean, inactive batch forces count PI 0, a selected batch must be active, and exactly one batch selected iff the op is a release.
+  - [ ] `BridgeBlock24Air::eval()` lines 1364-1382 — release slot index (1..4) of the next segment minus the current equals BDIFF0+2*BDIFF1 whenever two consecutive rows are both releases (so slots are non-decreasing only across adjacent release segments; a non-release between releases is not covered).
+  - [ ] `BridgeBlock24Air::eval()` lines 1384-1386 — every column from S_LOCK up to P_TMP1 (selectors, threaded roots, op scalars, words, intermediate hashes) is constant within a 64-row segment.
+  - [ ] `BridgeBlock24Air::eval()` lines 1388-1403 — first row binds REG_IN/NULL_IN/BD_IN to PIs; last row binds REG_OUT/NULL_OUT and P_TMP2 (bd out) to PIs; segment boundaries thread out->in; NOP leaves registry unchanged; non-release leaves nullifier root unchanged.
+  - [ ] `BridgeBlock24Air::eval()` lines 1405-1442 — per-batch counts start 0 and increment per selected release, final count equals count PI; active PI forces count*CNT_INV=1 (count>=1); BACC first row equals seed word (DOM_BURN_BATCH, count PI, network PI limbs, fork-id lanes FD_D, zeros) and is replaced by P_TMP3 at selected-release boundaries; final value equals digest PI.
+  - [ ] `BridgeBlock24Air::eval()` lines 1444-1465 — a release's chain_id, anchor, BURN_CONTRACT and RELEASE_VK_COMMIT param words must equal the selected batch's PIs; inactive batches' chain_id/anchor/burn/vk PIs are not constrained by the AIR.
+  - [ ] `BridgeBlock24Air::eval()` lines 1467-1473 — for register and release, the CFG param word must have limb0 = ENVELOPE_VERSION_V1 and limbs 2..11 zero (limb 1 unconstrained).
+  - [ ] `BridgeBlock24Air::eval()` lines 1475-1516 — zero-forcing of op-irrelevant columns by selector (e.g. slot/net/null fields zero unless release, mint_sel zero unless lock, amount zero unless lock/release, params/low_key/alloc zero unless register/release); TXI zero for NOP; TXI otherwise unconstrained (no range or ordering check).
+  - [ ] `BridgeBlock24Air::eval()` lines 1518-1650 (hash pipe pins) — fixes each row's Poseidon2 compression input: rows 0-4 chain_id fold H(DOM_CHAIN_ID,w0),H(.,w1..w4); rows 5-8 registry old leaf H(H(key,H(anchor,(DOM_REGISTRY,mono_lo,mono_hi,bal_old[4]))),H(next_val,next_idx)) with key=low_key for register else chain_id; rows 9-13 register spliced/new leaf; rows 14-16 lock/release new leaf (same anchor and mono, BAL_NEW); rows 17-18 nf key H(cid,H(nf,DOM_NULLIFIER)); rows 19-23 nullifier low old/new and appended leaves; rows 24-27 mint commitment H(H(H(H((DOM_BRIDGE_MINT,mint_sel),cid),dest),nonce)) then H(amount,.); rows 28-31 released coin H(H(H((net),dest),H(nf,DOM_BRIDGE_SALT)),nf); row 32 H(cid,cid); row 33 op leaf with tag 3/4/5, txi, slot limbs, gross limbs (release only); row 34 H(bd_in, op_leaf); rows 35-37 batch accumulator H(H(H(bacc_sel,gross),dest),nf); rows 38-63 idle zero.
+  - [ ] `BridgeBlock24Air::eval()` lines 1652-1666 — binds pipe outputs: row 4 -> CHAIN_ID (register/release only; lock chain_id comes from the registry leaf), row 8 -> H_REG_OLD, row 10/13 -> register H_REG_NEW/H_APP_LEAF, row 16 -> lock/release H_REG_NEW, rows 18/20/22/23 -> H_NKEY/H_NLO_OLD/H_NLO_NEW/H_APP_LEAF for release.
+  - [ ] `BridgeBlock24Air::eval()` lines 1668-1716 — P_TMP1/2/3 register transfer schedule (capture/hold per row); P_TMP2 at row 34 captures the new bd for active ops or copies BD_IN for NOP; P_TMP3 captures mint commitment (lock), coin hash (release), H(cid,cid) (register) and the new batch accumulator (release row 37).
+  - [ ] `BridgeBlock24Air::eval()` lines 1718-1777 (`eval_merkle_rail`) — two depth-30 Merkle rails, each folding an old and new node up the same siblings/bits in rows 0-29 and 32-61, holding at rows 30/62, accumulating IDX = sum bit*2^l; bits/siblings zero outside Merkle rows.
+  - [ ] `BridgeBlock24Air::eval()` lines 1779-1796 (rail A) — half 1: H_REG_OLD -> REG_IN and (lock/release) H_REG_NEW -> REG_OUT or (register) spliced low -> MID_ROOT on one path; half 2 (release only): empty leaf (0) -> MID_ROOT and H_APP_LEAF -> NULL_OUT at index ALLOC_IDX (nullifier append into an empty slot).
+  - [ ] `BridgeBlock24Air::eval()` lines 1798-1821 (rail B) — half 1: register appends H_APP_LEAF at ALLOC_IDX from empty (MID_ROOT -> REG_OUT); release updates nullifier low leaf NULL_IN -> MID_ROOT; half 2 (register/release): PREV_LEAF is a member of MID_ROOT at index ALLOC_IDX-1. ALLOC_IDX is not tied to a tree-size counter: any empty slot with an occupied predecessor passes.
+  - [ ] `BridgeBlock24Air::eval()` lines 1823-1863 — loads shift registers for three comparator windows: rows 0-11 (low_key vs new key), rows 12-23 (new key vs low's next value), rows 24-35 (0 vs PREV_LEAF); register uses chain_id/reg_next_val, release uses H_NKEY/null_next_val.
+  - [ ] `BridgeBlock24Air::eval()` lines 1865-1934 — decomposes the top limb of each shifted word into 31 bits and enforces canonical BabyBear encoding (top 7 bits = 0x7f forces low 24 bits zero).
+  - [ ] `BridgeBlock24Air::eval()` lines 1936-2006 — per-limb lt/eq with 31-bit difference and borrow, lexicographic decided/result flags over 12 limbs (last limb first entering top); asserts window 1: low_key < new key; window 2: new key < next value OR next value all-zero (end of list); window 3: PREV_LEAF > 0 (non-empty predecessor) — all for register and release only.
+  - [ ] `BridgeBlock24Air::eval()` lines 2008-2058 — rows 36-39 range-check BAL_OLD/BAL_NEW limbs and amount limbs to 16 bits (amount limbs 2,3 zero, so amount < 2^32), net limbs to 16 bits; carry chain: LOCK new = old + amount, RELEASE old = new + gross over 4 limbs with final carry 0 (no overflow / no underflow).
+  - [ ] `BridgeBlock24Air::eval()` lines 2060-2073 — release gross + 32-bit slack = MAX_RELEASE_AMOUNT limbs (with carry chain, final carry 0), i.e. gross <= MAX_RELEASE_AMOUNT; net amount is only range-checked and hashed into the coin (net vs gross/fee relation not constrained here).
+  - [ ] `BridgeBlock24Air::eval()` lines 2075-2134 — fork-domain fragment: one-hot FD_SEL over fork_pair_table, height bits recompose to PI height limbs, h - h_i = e >= 0 and next_h - 1 - h = g >= 0 for the selected entry, FD_D lanes equal the entry's fork id, and PI network limbs equal the entry's network id; FD_D feeds the batch seed.
+  - [ ] `BridgeBlock24Air::eval()` (registry mono/anchor) — rows 5 and 14 reuse the same MONO and ANCHOR columns for old and new registry leaves, so lock/release never change mono or anchor in this AIR; mono limbs are not range-checked here.
+- [ ] `prover/validity/src/air/ring24.rs`
+  - [ ] `trace_rows()` / `ROWS` / `PRE` (lines 43-51) — ring trace height is max(2, next_pow2(depth)) (8 rows at mainnet depth 7); 3 preprocessed columns FOLD/LAST/POW.
+  - [ ] `roots()` (lines 61-70) — native two-leaf fold returning (Q, Q') by hashing leaf_old and leaf_new up the same siblings/bits (bit=1 puts node on the right).
+  - [ ] `build_trace()` (lines 72-105) — fills depth real rows (bit, slot accumulator sum bit_r*2^r, nodes, siblings, perm blocks) and pads remaining rows with zero-input permutations, carrying the final slot accumulator.
+  - [ ] `public_inputs()` (lines 107-115) — PI order leaf_old(12), leaf_new(12), Q(12), Q'(12), slot (u64 truncated to u32 field element).
+  - [ ] `Ring24Air::new()` / `new_with_depth()` / `preprocessed_trace()` (lines 117-143) — depth defaults to RING_DEPTH; preprocessed FOLD=1 and POW=2^r on rows < depth, LAST=1 on row depth-1, so the circuit's depth is fixed by the verifier-side AIR instance.
+  - [ ] `Ring24Air::eval()` (lines 145-197) — on fold rows bit is boolean and both old/new perm inputs are the bit-ordered (node, sibling) pair; first row nodes equal leaf_old/leaf_new PIs; nodes chain to perm outputs between fold rows; on LAST row outputs equal Q and Q'; slot accumulator starts 0 and slot PI = sum bit*2^r (so the path index equals the slot PI; height mod 2^depth is not computed here).
+- [ ] `prover/validity/src/air/block_wots24.rs`
+  - [ ] Column/offset constants `A_NODE`..`XMSS_REGION`, `XMSS_COLUMNS`, `WOTS_WIDTH`, `XMSS_BASE`, `*_ABS` (lines 25-87) — layout of the combined block trace: block_tx24 columns, then the multi_wots batch, then the inline XMSS auth region (node, sibling, bit, global index, parent index, tree key-pair seed, inner/outer perm blocks, root-set-digest accumulator and perm).
+  - [ ] `XmssWitness` (lines 89-94) — per-spend auth paths, leaf indices and tree key-pair seeds.
+  - [ ] `fill_xmss_region()` (lines 96-141) — fills H auth-path rows starting at row group_base+CHAINS: each level computes inner = P(l||r) ordered by the index bit, outer = P(inner || tree_tweak(kpx, ht, idx>>1)), returning the XMSS root.
+  - [ ] `spend_owner_root()` / `xmss_root_from_leaf()` (lines 143-176) — native owner derivation: chain each sigma by its digit to the WOTS endpoint (L steps total), compress to the leaf pk, fold the auth path with tree_node(l, r, kpx, ht, idx>>1).
+  - [ ] `xmss_root_from_leaf_degenerate()` / `spend_owner_root_degenerate()` (lines 177-193) — owner for spends with no XMSS witness: leaf index 0, zero key-pair seed, all-zero siblings.
+  - [ ] `fill_xmss_all()` (lines 195-269) — fills idle rows with the zero-input DOM_TREE permutation, fills each group's auth path (non-real groups use degenerate witness), and runs the root-set digest accumulator RSD = P(RSD || root) updated only at the last auth row of real groups; returns its value at the bind row (last group's last auth row).
+  - [ ] `PA_*` preprocessed selectors / `WOTS_PRE` / `XMSS_CONSTRAIN` (lines 270-284) — 7 XMSS preprocessed columns (row, first, last, link, height, seam, rsd-bind); XMSS_CONSTRAIN=true selects binding the root-set digest (not the WOTS ends-set digest) to owner_digest.
+  - [ ] `BlockWotsAir::forced_rows()` / `preprocessed_trace()` (lines 286-353) — trace height = next_pow2(max(segs*(depth+2), n_tx*GROUP)); composes block and batch preprocessed columns and sets SEAM at row base+CHAINS-1, auth rows at base+CHAINS+ht, LAST at ht=H-1, RSDBIND at the last group's last auth row.
+  - [ ] `CompactBlockWotsAir` / `BlockWotsAir::eval_layout()` (lines 356-383) — evaluates block_tx24 constraints, then the embedded WOTS batch with message-set digest bound to PI[6*N2+6..] and (since XMSS_CONSTRAIN) no ends-set binding, then the inline XMSS region binding the root-set digest to the owner_digest PI[4*N2+6..].
+  - [ ] `build_trace_wots_nreal()` / `build_trace_wots_layout()` (lines 397-451) — builds the combined trace; signature messages are `sig_message(digits)` for the first n_real groups; segment activity is si==0 or (si-1)/2 < n_real.
+  - [ ] `build_trace_wots_on_active()` / `build_trace_wots_from_witnesses()` (lines 483-541) — production builder: obtains segment witnesses and old/new state roots from block_tx24::roots_and_witnesses against the start BlockStateTree, builds the block trace with txfe (fee/expiry) and block_height, appends batch and XMSS regions.
+  - [ ] `eval_xmss_inline()` lines 559-595 — on auth rows bit boolean, inner input is bit-ordered (node, sibling); outer input is (inner_out || DOM_TREE, height ht, parent index PIDX, KPX seed, zeros).
+  - [ ] `eval_xmss_inline()` lines 597-611 — seam: the next row's auth node equals the batch's compressed WOTS pk output (CPK); GIDX = 2*PIDX + bit; link rows: next GIDX = PIDX, next node = outer output, KPX constant along the path; GIDX at height 0 (leaf index) is free.
+  - [ ] `eval_xmss_inline()` lines 613-631 — PIDX=0 at the last level (leaf index < 2^H); RSD accumulator starts 0, at each last-auth row becomes P(RSD||root) if the group IS_REAL else unchanged, constant elsewhere; at the bind row the accumulated value must equal the owner_digest PI.
+- [ ] `prover/validity/src/air/multi_wots_batch24.rs`
+  - [ ] Column/selector constants, `GROUP`/`NMSG`/`PER_WORD`/`CS_TOTAL` (lines 21-115) — one 256-row group per signature; CHAINS endpoint rows, 128 message digits packed 8 per word into 16 words, checksum target CS_TOTAL = 128*L; 13 preprocessed selectors (chain index, first/adv/last chain, ends/msg bind rows, word start/adv/coef/end, checksum coef, msg done, group link).
+  - [ ] `ends_set_digest()` / `ends_set_digest_nreal()` (lines 124-142) — native ends-set digest: per real group acc = e_0 then H(acc, e_r), owner = H(acc, pk_tag(kp)), esd = H(esd, owner).
+  - [ ] `word_of()` / `sig_message()` (lines 144-156) — packs 8 base-4 digits per word (sum d_k*4^k) and absorbs the 16 words into a sponge macc = H(macc, word) to form the signed message.
+  - [ ] `message_set_digest()` / `message_set_digest_nreal()` (lines 158-168) — native msd = fold H(msd, sig_message(digits)) over the first n_real signatures.
+  - [ ] `tx_message_set_digest()` / `tx_message()` (lines 170-189) — block-side counterpart: expands each tx digest seed to 16 message words via digest_w24::expand_seed_to_message and absorbs them the same way, folding into the message-set digest that must equal the batch's msd.
+  - [ ] `build_trace_nreal()` (lines 196-306) — per group and chain row computes 3 tweaked chain steps from sigma at positions d, d+1, d+2 and selects endpoint [a3,a2,a1,a0][d]; folds endpoints, compress_pk, word/checksum accumulators; padding rows hash zero; ESD/MSD folds advance only for real groups (IS_REAL = g < n_real).
+  - [ ] `public_inputs()` (lines 308-309) — standalone AIR PIs: ends_set_digest(12) || message_set_digest(12).
+  - [ ] `MultiWotsBatchAir::preprocessed_trace()` (lines 313-340) — sets chain index on chain rows, first/adv/last chain markers, group link on rows 0..254, word coefficient 4^(k mod 8) on message rows, checksum coefficients 1 for message digits and 4^(r-128) for checksum digits, ESD bind at last group's LAST_CHAIN row and MSD bind at its row 127.
+  - [ ] `eval_embedded()` lines 372-398 — chain step input = (a || DOM_CHAIN, chain index, position d+j, KPW seed, zeros); digit d = D0 + 2*D1 boolean bits (d in 0..3); endpoint E = a3/a2/a1/a0 for d = 0/1/2/3, i.e. L - d hash steps.
+  - [ ] `eval_embedded()` lines 400-433 — endpoint fold LEFT chained (first row: next LEFT = E; adv rows: next LEFT = H(LEFT,E)); compressed pk = P(fold || DOM_PK, KPW); IS_REAL boolean and constant within a group; KPW constant across a group's chain rows; ESD accumulates H(ESD, cpk) at LAST_CHAIN for real groups and is bound to the target only when esd_target is Some.
+  - [ ] `eval_embedded()` lines 435-445 — word accumulator WACC restarts at word start, WORD = WACC + d*4^k at word end; checksum TACC starts 0, accumulates d*coef over chain rows, and at the last chain TACC + d*coef = CS_TOTAL (so sum of message digits + base-4 checksum value = 128*L).
+  - [ ] `eval_embedded()` lines 447-456 — MACC starts 0 at group start and absorbs WORD at each word end; MSD accumulates H(MSD, message) at row 127 for real groups and at the bind row must equal msd_target (the block's tx message-set digest PI).
+- [ ] `prover/validity/src/air/registry_transition24.rs`
+  - [ ] Module role / `rows()` (lines 1-43) — standalone depth-30 two-leaf in-place update AIR (32 rows); referenced by the fold crate's pipeline.rs `registry24_air()`/`wrap_real_registry24` and tests, not by the production bridge-block wrap, which uses bridge_block24's internal rails.
+  - [ ] `roots()` (lines 62-72) — native fold of leaf_old and leaf_new up one DEPTH-level path (bit=1 node on the right).
+  - [ ] `build_trace()` (lines 74-115) — 30 active rows then 2 hold rows; running count, path index accumulator IDX += bit*POW.
+  - [ ] `RegistryTransition24Air::eval()` lines 143-158 — index PI = sum active*bit*2^l; ACTIVE boolean, monotone non-increasing and its running count equals DEPTH on the last row (exactly 30 active levels).
+  - [ ] `RegistryTransition24Air::eval()` lines 160-185 — both nodes start at leaf_old/leaf_new PIs, fold through bit-ordered permutations on active rows and hold on padding, and final values equal old_root/new_root PIs.
+  - [ ] `PI_INDEX` / `NUM_PIS` / `index_of_bits()` / `public_inputs()` (lines 189-204) — PIs leaf_old, leaf_new, old_root, new_root, index.
+- [ ] `prover/validity/src/air/registry_leaf24.rs`
+  - [ ] Module role (lines 1-10) — standalone registry leaf-hash AIR (tests and fold testkit only): leaf = H(H(chain_id, H(anchor, [DOM_REGISTRY, mono_lo, mono_hi, bal0..3, 0^5])), H(next_value, [next_index, 0^11])); no limb range checks.
+  - [ ] `aux_of()` / `build_trace()` (lines 36-78) — splits mono into 2 and balance into 4 16-bit limbs and computes the 4 permutations.
+  - [ ] `public_inputs()` (lines 80-112) — PIs chain_id, anchor, mono_lo, mono_hi, bal[4], next_value, next_index, leaf (via registry_w24::leaf_hash).
+  - [ ] `RegistryLeaf24Air::eval()` (lines 124-162) — constrains the four permutations from PI fields and asserts the final output equals the leaf PI; the PI limbs themselves are not range-checked.
+- [ ] `prover/validity/src/air/nullifier_leaf24.rs`
+  - [ ] Module role / PI layout (lines 1-31) — standalone nullifier leaf AIR (tests and fold testkit only): PIs chain_id, nf, next_value, next_index, v (chain-separated key), leaf.
+  - [ ] `build_trace()` / `public_inputs()` (lines 33-62) — inner = H(nf, [DOM_NULLIFIER, 0]), v = H(chain_id, inner), ptr = H(next_value, [next_index, 0]), leaf = H(v, ptr); PIs use nullifier_w24::nf_key_12 and leaf_hash_12.
+  - [ ] `NullifierLeaf24Air::eval()` (lines 74-116) — constrains the four permutations from PIs and asserts v and leaf equal their PIs; no range check on next_index.
+- [ ] `prover/validity/src/air/bridge_release_coin24.rs`
+  - [ ] Module role / PI offsets (lines 1-36) — standalone release-coin AIR (fold testkit / pi_view / tests): coin = H(H(amount_word(net), dest), H(nf, [DOM_BRIDGE_SALT, 0])); PIs net_word, dest, nf, coin.
+  - [ ] `build_trace()` / `public_inputs()` (lines 44-69) — native computation with hash::amount_word_12(net).
+  - [ ] `BridgeReleaseCoin24Air::eval()` (lines 81-109) — constrains the salt, a and coin permutations from PIs and coin equals the coin PI; net_word limbs are not range-checked or tied to a u64 here.
+- [ ] `prover/validity/src/air/mint_commitment24.rs`
+  - [ ] Module role / PI layout (lines 1-50) — standalone mint-commitment AIR (tests and fold testkit only): C = H(H(H([DOM_BRIDGE_MINT, mint_selector, 0^10], chain_id), dest), nonce); PIs chain_id, mint_selector, dest, nonce, C.
+  - [ ] `build_trace()` / `public_inputs()` (lines 52-92) — native computation via hash::token_struct_12 and hash::mint_commitment_12.
+  - [ ] `MintCommitment24Air::eval()` (lines 104-146) — binds trace columns to PIs, fixes token_struct limbs 2..11 as literal zeros, and constrains the three permutations with output equal to C; mint_selector is not range-checked.
+- [ ] `prover/validity/src/air/chain_id_fold24.rs`
+  - [ ] `NW` / `param_off()` / `*_OFF` constants (lines 19-56) — five parameter words in tx_wire::pw order (burn_contract, anchor_genesis, recovery_rule, release_vk_commit, config last), compile-time asserted to match pw::COUNT and CFG last; PIs W0..W4 then chain_id (72). NW is imported by bridge_block24 as CID_NW.
+  - [ ] `seed()` / `build_trace()` / `public_inputs()` (lines 66-97) — chain_id = MD-fold acc=[DOM_CHAIN_ID,0..], acc = H(acc, W_i); PIs via bridge_register::chain_id_12.
+  - [ ] `ChainIdFold24Air::eval()` (lines 109-139) — constrains the five-step fold to the chain_id PI and pins the config word: limb0 = ENVELOPE_VERSION_V1, limbs 2..11 = 0 (limb 1, staleness window, free); release_vk_commit and other words unconstrained.
+- [ ] `prover/validity/src/air/bridge_op_fold24.rs`
+  - [ ] Module role / PI layout (lines 1-33) — standalone single op-leaf fold step (used by bridge_lock_pair24/bridge_pair24, fold testkit, tests): leaf = H([op_type, tx_index, idx_lo, idx_hi, 0^8], pair), bd_out = H(bd_in, leaf); PIs bd_in, op_type, tx_index, pair, bd_out, idx_lo, idx_hi.
+  - [ ] `fold_step()` / `build_trace()` / `public_inputs()` (lines 37-75) — native op-word layout with only 4 nonzero limbs; for op 4 it does not include the gross-amount limbs at [4],[5] that block_tx24::bridge_op_digest_of_slots and bridge_block24 put in the release leaf.
+  - [ ] `BridgeOpFold24Air::eval()` (lines 87-120) — constrains leaf and fold permutations from PIs and bd_out PI; op_type, tx_index and idx limbs not range-checked.
+- [ ] `prover/validity/src/air/word_cmp24.rs`
+  - [ ] Module role / `LB` / `HIGH_MAX` / column constants (lines 1-61) — arithmetized `nullifier_w24::word_lt_12` (lexicographic, limb 11 most significant) over 12 limbs with 31 bits each and a canonical (< p) check; reused by nonmem_order24; standalone PIs a, b, lt.
+  - [ ] `lt_native()` / `fill_row()` / `build_trace()` (lines 77-138) — native compare from limb N2-1 down; fills bits, canonical witnesses and MSB-first decided/lt scan columns.
+  - [ ] `emit_word_lt()` lines 151-188 — each limb is the sum of 31 boolean bits and canonical: high 7 bits == 0x7f (is-equal gadget) forces the low 24 bits zero, so the bits equal the canonical representation.
+  - [ ] `emit_word_lt()` lines 190-212 — MSB-first scan over limbs 11..0 and bits 30..0: decided flips at the first differing bit and lt records (a_bit=0, b_bit=1) there; returns the final lt (0 when equal).
+  - [ ] `WordCmp24Air::eval()` (lines 223-236) — asserts the computed lt equals the lt PI.
+- [ ] `prover/validity/src/air/mono_advance24.rs`
+  - [ ] Module role (lines 1-9) — standalone registry mono strict-advance weld (fold testkit/tests); its doc states the registry transition in the block proof does not enforce the anchor advance itself (consistent with bridge_block24 reusing the same mono/anchor for old and new leaves).
+  - [ ] `public_inputs()` / `build_trace()` (lines 45-87) — PIs mono_old limbs, mono_new limbs; witness d = new - old - 1 in two 16-bit limbs (asserts new > old).
+  - [ ] `MonoAdvance24Air::eval()` (lines 97-135) — all limbs 16-bit range-checked and bound to PIs; mono_old + 1 + d = mono_new over two limbs with boolean carries and final carry 0 (strict advance, no 32-bit wrap).
+- [ ] `prover/validity/src/air/bridge_lock_pair24.rs`
+  - [ ] Module role / PI layout (lines 1-27) — standalone lock-pair AIR (fold testkit/tests): pair = H([a_lock_lo, a_lock_hi, 0^10], mint); PIs a_lock(2), mint(12), pair(12); a_lock limbs not range-checked here.
+  - [ ] `lock_pair()` / `build_trace()` / `public_inputs()` (lines 29-59) — native pair via hash::amount_word_12 (asserts amount <= A_MAX = 2^32-1, two 16-bit limbs).
+  - [ ] `BridgeLockPair24Air::eval()` (lines 71-96) — constrains one permutation from PI limbs (limbs 2..11 literal zero) and mint, output equals pair PI.
+- [ ] `prover/validity/src/air/bridge_pair24.rs`
+  - [ ] Module role (lines 1-8) — standalone generic pair = H(a, b) AIR for register (H(chain_id, chain_id)) and release (H(coin, nf)) op right-hand values (fold testkit/tests).
+  - [ ] `BridgePair24Air::eval()` / `public_inputs()` (lines 43-77) — constrains one permutation of (a || b) to the pair PI.
+- [ ] `prover/validity/src/air/nullifier_leaf_hash24.rs`
+  - [ ] Module role (lines 1-6) — standalone bare nullifier leaf hash with arbitrary key v (fold testkit only): leaf = H(v, H(next_value, [next_index, 0^11])).
+  - [ ] `NullifierLeafHash24Air::eval()` / `public_inputs()` (lines 43-88) — constrains ptr and leaf permutations from PIs v, next_value, next_index and leaf; next_index not range-checked.
+- [ ] `prover/validity/src/bin/gen_conformance.rs`
+  - [ ] `EXPORT_VERSION` / `SPEC_VERSION` / `RULES_VERSION` lines 38-51 — export v120, spec "1.7", rules version from header.rs; comment records fold VK hashes at that export.
+  - [ ] `r48()` — fixture helper turning a sha256 into a 48-byte root with limbs masked by 0x7EFFFFFF (canonical) for header KATs.
+  - [ ] `parameter_digest24()` — sha256 of width-24 round constants (LE u32) exported as `parameter_digest_sha256`.
+  - [ ] `main()` lines 77-288 (`consensus_constants.json`) — exports constants sourced from the crate (limits, fees, header offsets, pow tags, ring, history, signature sizes, op types, registration, payload vbyte constants, REJECT_REASONS/BLOCK_REJECTS ordinals, r_genesis/q_genesis/bridge_root_genesis); several values are hard-coded literals rather than sourced: `max_agg_size` 524_288, `bridge_maturity_headers` 128, `dom_vk_commit` 0x564b434d, `reject_taxonomy` list, `dom_tree`; `--constants-only` stops here.
+  - [ ] `main()` lines 293-333 (`header_kats.json`) — genesis header (nBits 0x1e010000, stateRoot = empty indexed-tree root, ringRoot = q_genesis, executionRoot zero, bridgeRoot = bridge_root_12(genesis registry, genesis nullifier, ZERO12), baseFee F_FEE), midchain/max/small-target headers, and a non-canonical stateRoot limb (expect reject); records id, pow_digest, decoded target.
+  - [ ] `main()` lines 335-389 (`state_kats.json`) — allocator-mode State create/spend root trip and `apply_block` with one matured coinbase + one output.
+  - [ ] `main()` lines 391-469 (`placement_kats.json`) — `assign_placement` vs `apply_block` root equality, alternate explicit placement, duplicate-commitment case, 11 negative placed blocks with expected `Reject` and untouched root.
+  - [ ] `main()` lines 471-524 (`tx_kats.json`) — tx bytes, txid = dig under Mainnet domain at height 0 only, effects; the exported field named "vsize" is the serialized byte length (includes per-input idx and sig_len and per-output idx), not `state_machine::vsize`; asserts floating last output keeps txid stable.
+  - [ ] `main()` lines 526-545 (`producer_body_kats.json`) — body and batch-v2 body with one gross release and witness.
+  - [ ] `main()` lines 546-612 (`parse_boundary_kats.json`) — accept/reject verdicts of `deserialize_producer_body_batch_v2` on emission mismatch, huge n_tx, explicit empty release section, truncation, trailing bytes, K=32/33 releases, v3 envelope_version >= p, gross cap boundaries.
+  - [ ] `main()` lines 614-662 (`payload_kats.json`) — RFC-6962 payloadRoot vectors and body leaf sets [coinbase_leaf, matured_leaf, tx...] plus legacy net `release_leaf` (not `batch_release_leaf`).
+  - [ ] `main()` lines 664-677 (`coinbase_kats.json`) — coinbase salt vectors (local closure duplicating `hash::coinbase_salt_12`).
+  - [ ] `main()` lines 679-744 (`difficulty_kats.json`) — ASERT targets (anchor h=1, t=0, max target 0x1e010000) incl. overflow/negative shift cases, and nBits decode vectors (sign bit, exp 33/34).
+  - [ ] `main()` lines 746-785 — nullifier, registry, bridge release, bridge mint, registration KAT files via module `kat_json*` functions.
+  - [ ] `main()` lines 787-1126 — WOTS, XMSS signature and wallet KATs (wallet KDF, addresses, replay blob; signatures verified with `xmss_sig::verify`).
+  - [ ] `main()` lines 1128-1211 (`execution_kats.json`) — executionRoot MD fold vectors: ops (type, tx_index, idx, commitment) leaves, empty digest, placement-sensitivity, lock pair = h2(lock_word(a), mint_commitment) at op 3 idx 0, release op-4 leaf with gross (21_249 vs 21_250 distinct), register pair = h2(chain_id, chain_id), interleaved vs trailing lock order, ramp-height release excluded.
+  - [ ] `main()` lines 1213-1264 (`fee_model_kats.json`) — base_fee_next and sec_fee vectors from state_machine.
+  - [ ] `main()` lines 1266-1304 (`occupancy_kats.json`) — payload_vbytes and `block_load` (fee-steering load, not `block_capacity_load`) per shape; `matured` column exported but not used in either value.
+  - [ ] `main()` lines 1306-1345 (`history_accumulator_kats.json`) — 40 appends with peaks/root, receipts, and the append at HIST_MAX_HEIGHT.
+  - [ ] `main()` lines 1347-1352 — VERSION file.
+- [ ] `prover/validity/Cargo.toml`
+  - [ ] `[lib] crate-type` — lib, cdylib and staticlib (comment: staticlib linked directly by the C++ node; in practice the node links `specie_fold`, which depends on this crate).
+  - [ ] `[features]` — `test-fixtures` (off by default; enables `dummy_bridge_chain` and the `digest_w24` forge-caps seam; turned on by dev-dependency and by `specie-fold`'s `test-seams` feature and dev-dependency); `gpu` (CUDA MMCS); `simd-avx512`.
+- [ ] `prover/validity/vendor/plonky3/blake3-air/src/air.rs`
+  - [ ] `Blake3Air::quarter_round_function()` lines 39-113 — constrains one G function: two add3 (a + b + m), add2 (c + d) mod 2^32 via cubic/quadratic carry identities, and xor-rotate checks with shifts 16, 12, 8, 7.
+  - [ ] `full_round_to_column_quarter_round()` / `full_round_to_diagonal_quarter_round()` / `verify_round()` lines 115-231 — column then diagonal mixing using message words m[2i], m[2i+1] and m[8+2i], m[9+2i].
+  - [ ] `Blake3Air::eval_cols()` lines 244-298 — all inputs, chaining values, counter, block_len, flags boolean; initial row0 = packed chaining_values[0]; row1 = chaining_values[1]; row2 = IV[0..4]; row3 = (counter_low, counter_hi, block_len, flags) as bits. Counter/len/flags values are not pinned here (the composing AIR must pin them).
+  - [ ] `Blake3Air::eval_cols()` lines 300-370 — seven rounds with the message permutation `permute()` between rounds.
+  - [ ] `Blake3Air::eval_cols()` lines 371-450 — output words: outputs[0] = row0 xor row2, outputs[1] = row1 xor row3 (the 256-bit hash), outputs[2] = row2 xor cv[0..4], outputs[3] = row3 xor cv[4..8] (extended output).
+- [ ] `prover/validity/vendor/plonky3/blake3-air/src/generation.rs`
+  - [ ] `generate_trace_rows_with_params()` lines 48-81 — honest trace with explicit counter/block_len/flags per row (used by header_pow24); `generate_trace_rows()` lines 16-46 is the demo variant (counter = row index, block_len = num_rows, flags 0).
+  - [ ] `generate_trace_rows_for_perm()` / `generate_trace_row_for_round()` / `verifiable_half_round()` lines 83-264 — reference Blake3 compression computing state with rotate_right(16,12,8,7) and saving intermediate states.
+- [ ] `prover/validity/vendor/plonky3/blake3-air/src/utils.rs`
+  - [ ] `add3()` / `add2()` / `xor_32_shift()` / `xor_var()` / `pack_bits_le()` lines 1-86 — limb arithmetic: add3 checks acc in {0,-2^32,-2*2^32} on full value and analogous on low limb; add2 acc in {0,-2^32}; xor_32_shift binds a 2x16 limb pair to bitwise b xor rotated c (c range-checked boolean).
+- [ ] `prover/validity/vendor/plonky3/blake3-air/src/constants.rs`
+  - [ ] `IV` / `MSG_PERMUTATION` / `permute()` lines 1-32 — Blake3 IV as 16-bit pairs and the standard message-word permutation.
+- [ ] `prover/validity/vendor/plonky3/monty-31/src/monty_31.rs`
+  - [ ] `from_canonical_u32()` lines 181-185 — `debug_assert!(n < PRIME)` then `from_wrapped_u32`: panics in test builds, silently reduces mod p in the release build linked into `specied`; this is the KoalaBear constructor used by Rust decoders and the fold ABI (e.g. `specie-fold/src/abi.rs` header-root reads).
+  - [ ] `from_canonical_u64()` lines 187-191 — debug-only `n < PRIME` check then `n as u32`, so a u64 above 2^32 is truncated to its low 32 bits (not reduced) in release.
+  - [ ] `from_wrapped_u32()` / `from_wrapped_u64()` lines 200-208 — mod-p reduction used by the canonical constructors in release.
+- [ ] `prover/validity/vendor/plonky3/monty-31/src/lib.rs`
+  - [ ] packed-backend `cfg` selection lines 24-60 — the same compile-time choice of NEON / AVX2 / AVX-512 packed MontyField31 arithmetic beneath `PackedKoalaBear*`.
+- [ ] `prover/validity/vendor/plonky3/koala-bear/src/lib.rs`
+  - [ ] packed-backend `cfg` selection lines 20-50 — NEON on aarch64, AVX2 when built with `target_feature = "avx2"`, AVX-512 only with `nightly-features` and `avx512f`, otherwise scalar. The choice is made at compile time from RUSTFLAGS / target-cpu (see `cmake/with-cpu-profile.sh`), not by runtime CPU dispatch.
+- [ ] `prover/validity/vendor/plonky3/koala-bear/Cargo.toml`
+  - [ ] `[features] nightly-features` — also enables `p3-monty-31/nightly-features`; switched on by `specie-prover`'s `simd-avx512` feature to select the 16-lane AVX-512 packing.
+- [ ] `prover/validity/vendor/p3-uni-stark/src/verifier.rs`
+  - [ ] `verify_with_challenger()` lines 47-64 — wraps the whole verify in `catch_unwind`, mapping panics to `VerifierPanicked` (PLONKY3-MODIFICATIONS #2).
+  - [ ] `verify_for_fold()` lines 66-82 — the fold's verify path with no panic catch (`CATCH_OPENING_PANICS = false`), so the same malformed input panics here and rejects in `verify_with_challenger`.
+  - [ ] `verify_inner()` lines 135-145 — re-derives the canonical preprocessed commitment from the verifier's AIR instance (zero column when none) and rejects `PreprocessedMismatch`; this is what fixes the op-structure selectors (SCB, SREL, STX2, slock/sreg, salt and expiry selectors) natively, so which AIR instance the caller constructs determines the circuit checked.
+- [ ] `prover/validity/vendor/p3-uni-stark/src/prover.rs`
+  - [ ] `prove_with_challenger()` lines 92-93 — `check_constraints` runs only under `debug_assertions`, so a release prover commits to a constraint-violating trace and the failure surfaces only at verification.
+  - [ ] `prove_with_challenger()` lines 95-100 — refuses a trace of height < 2 (PLONKY3-MODIFICATIONS #4), a proof-system floor on the smallest provable trace.
+  - [ ] `prove_with_challenger()` lines 104-129 — commits the AIR's preprocessed trace (a one-column zero matrix when there is none) and observes `log_degree`, then the trace commitment, preprocessed commitment and public values in the order the verifier and `wrap.rs` replay.
+- [ ] `prover/fold/specie-fold/src/abi.rs`
+  - [ ] `parse_release_param_words()` — decodes the 5 release parameter Words (pw::COUNT*48 bytes) from the C buffer, each via `word_from_bytes_checked_12` (rejects any 4-byte LE limb >= p, no reduction).
+  - [ ] `specie_verify_aggregate()` — C entry for node aggregate verification: null/zero-length args -> rc 1, otherwise delegates to `verify_aggregate_impl` (rc 0 ok, 2 VK decode, 3 aggregate decode, 4 proof/cyclic-vd fail, 5 PI mismatch); reads header as fixed HEADER_LEN, cum work as 32 BE bytes, genesis root 48 bytes, genesis id 32 bytes.
+  - [ ] `verify_aggregate_impl()` lines 113-133 — decodes the VK (caller-pinned, OOM not catchable), decodes aggregate with `decode_aggregate`, and requires both `check_cyclic_proof_verifier_data` (cyclic VD equals the VK's) and `vk.verify`.
+  - [ ] `verify_aggregate_impl()` lines 135-163 — binds PIs: [0..12] == genesis root bytes (word_bytes12_kb), [12..24] == tip header `state_root`, [24..40] == 16-bit groups of genesis id, [40..56] == groups of recomputed tip `pow_hash` (None for non-canonical header roots -> rc 5), [56..72] == cum work (BE reversed to LE, 16 groups), [72] == height (as u32 canonical cast to u64). Does NOT compare ringRoot, executionRoot, bridgeRoot, baseFee or class PIs against the tip header.
+  - [ ] `verify_aggregate_impl()` lines 164-177 — requires PIs at `NET_OFF_CLASSED..+2` to equal the 16-bit limbs of the network id derived from the genesis id via `network_pins::network_of_genesis` (unknown genesis -> rc 5), and the VK's num_public_inputs to cover that offset.
+  - [ ] `verify_aggregate_impl()` lines 178-192 (feature `history`) — requires PIs at `HIST_OFF_CLASSED..+12` to equal the genesis history-frontier root computed natively from the genesis id; peaks are not checked here.
+  - [ ] `word12_from_bytes_le()` — parses a 48-byte history path Word with per-limb `< p` rejection.
+  - [ ] `specie_fold_prover_new()` / `specie_fold_prover_new_with_ring_depth()` — refuse unknown network ids (no default) and ring depth 0; the ring depth fixes maturity and the fold VK; network set via `set_network`.
+  - [ ] `specie_fold_prove()` lines 373-376 — maps `load_class` to an index in `SIG_CLASSES`; non-member class -> rc 3.
+  - [ ] `specie_fold_prove()` lines 398-429 — prover-side pre-checks: `pow_words()` (all header Word roots canonical) else rc 2; `target_from_nbits` (None -> rc 5); `meets_target(pow_hash, target)` else rc 5.
+  - [ ] `specie_fold_prove()` lines 431-485 — entry welds: base step requires caller genesis root (canonical) == prover's held tree root; fold step decodes prev, requires PI length >= `AGG_MIN_PIS`, prev R_latest PIs[12..24] == held root; header hashPrev groups == genesis id groups (base) or prev PIs[40..56] (fold).
+  - [ ] `specie_fold_prove()` lines 487-521 — builds block/ring wraps via `build_block_from_body` (stateful; parse or class-fit failure -> rc 2), then requires header stateRoot == new held tree root, header ringRoot == new ring root, header executionRoot == block-wrap PIs[42..54] (op digest). Header limbs here are read with `from_canonical_u32` (already validated by `pow_words`).
+  - [ ] `specie_fold_prove()` lines 523-566 — calls `prove_step` with pow words, class index and genesis (base only); prove error -> rc 4; poisons the handle if held state advanced on any failure; oversize output held for `specie_fold_take_last_aggregate` (rc 6).
+  - [ ] `specie_fold_prove_bundle()` — stateless node-bundle path: decodes prev aggregate, `decode_bundle(bundle, STATE_DEPTH, ring_depth)`, then `fold_stateless(prev, header, body, bundle, load_class)`; failures mapped via `FoldFailReason::signed_rc` (negative retry / positive halt); panic -> ProveFailedDeterministic.
+  - [ ] `specie_accept_batch_release_stateless()` — node's stateless release screen: network id must be designated (-1), registration vk_commit/burn_contract/anchor Words and param Words canonical (-2), release record list `u32 n` with 1 <= n <= MAX_BRIDGE_PROOFS and exact length 4+n*156 (else Malformed), each record chain_id/gross u64/dest/nf/idx u32 with canonical Words; delegates to `screen::accept_batch_release_stateless` with `canonical_batch_burn_common`; panic -> -3.
+  - [ ] `specie_fold_set_fri_mode()` / `specie_fold_active_fri_mode()` — set/read the process-wide FRI mode (0 production / 1 dev) that the release screen and fold use; conflicting set after freeze -> 1.
+  - [ ] `specie_fold_release_profile_pin()` — computes SHA-256 of the circuit-built batch-burn common data and the 8 canonical elements of D_release, for the node to compare against the verifier profile.
+  - [ ] `verify_aggregate_impl()` lines 106-133 panic mapping — VK decode, aggregate decode and proof verification each run under `catch_unwind` and a caught panic becomes positive reject rc 2/3/4, whereas `specie_accept_batch_release_stateless()` (lines 736-737) maps a caught panic to `-3` (local fault); an aggregate verifier-internal panic is reported to the node as a proof reject, not unavailability.
+  - [ ] `specie_verify_aggregate()` lines 61-94 raw-buffer contract — fixed-size header, cum-work and genesis buffers are cast from raw pointers without length parameters (caller must supply HEADER_LEN/32/48/32 bytes); the all-zero genesis debug assertion is compiled out in release builds.
+- [ ] `prover/fold/specie-fold/src/bundle.rs`
+  - [ ] `MAX_SEGS` / `MAX_MATURED` / `RING_DEPTH_MAX` / `STATE_DEPTH` / `MAX_BUNDLE_SIZE` — bundle bounds: touched state leaves <= 8*TOP_SIG_CLASS-1 (4095), matured preimages <= 256, ring depth <= 7, state depth fixed 30; total size cap derived from these plus MAX_BRIDGE_PROOFS stream-2 ops.
+  - [ ] `BundleDecodeError` — the decode failure kinds (TooLarge, BadMagic, BadVersion, depth mismatches, CountExceedsBound, BadFlag, BadBridgeTag, TrailingBytes, Truncated, NonCanonical) mapped to fold rcs in `fold_rc`.
+  - [ ] `AuthPath` / `RingSlot` / `CoinbasePreimage` / `RegEntry` / `RegPath` / `RegSplice` / `SlotOpening` / `NullPath` / `NullSplice` / `BridgeWitness` / `WitnessBundle` — node-to-fold witness types against R_{H-1}: state paths (index u64, leaf, siblings), ring slot (u32 index, old leaf, siblings), matured preimages (amount u64, owner, salt), and per-bridge-op registry/nullifier low-leaf paths and post-splice slot openings; new roots are not carried (header claims).
+  - [ ] `null_slot_opening()` / `reg_slot_opening()` — build slot openings from native nullifier/registry trees: leaf is `leaf_hash` of the present entry or ZERO12 when empty.
+  - [ ] `put_word()` and `put_*` encoders / `encode_bundle()` — byte layout: Words as 12 canonical LE u32 limbs; bundle = SWBN|v1|state_depth|ring_depth|u32 n_s paths|ring slot|u32 n_m preimages|bridge flag (0 none, 1 single op, 2 + u8 count >=2 ops); op tag 0 Lock, 1 Register, 2 Release; panics on wrong sibling counts or > MAX_BRIDGE_PROOFS.
+  - [ ] `Cursor::read_word()` — rejects any limb >= P (NonCanonical), no reduction.
+  - [ ] `Cursor::read_count()` / `read_auth_path()` / `read_ring_slot()` / `read_coinbase_preimage()` / `read_reg_entry()` / `read_null_path()` / `read_*_splice()` / `read_bridge_witness()` — fixed-shape readers; indices and amounts are raw u64/u32 with no range check at decode (range is left to the circuit / consumer); unknown bridge tag -> BadBridgeTag.
+  - [ ] `decode_envelope()` — checks size cap first, then magic, version 1, state depth == expected, ring depth == expected (in that order).
+  - [ ] `decode_bundle()` — parses n_s <= MAX_SEGS paths, ring slot of ring_depth siblings, n_m <= MAX_MATURED preimages, bridge flag (flag 2 requires 2 <= count <= MAX_BRIDGE_PROOFS, so each op list has one encoding), and rejects trailing bytes. Does not check counts against the body (that is the consumer's job).
+- [ ] `prover/fold/specie-fold/src/canonicity.rs`
+  - [ ] `c_pin_header_limb()` — pins a header limb Target to a constant via `limb + 2^22 == 2^22 + value` (equality in the field; used for rulesVersion/nVersion limbs).
+  - [ ] `c_pin_network_from_genesis()` — one-hot selector over the pinned genesis table (`network_pins::genesis_network_table`, rows with a pinned genesis id only): selected row's 16 id groups must equal `id_initial`, sum of selectors == 1, and the network PI limbs (lo16, hi16) must equal that row's network id. Decides the network from the genesis id in-circuit.
+  - [ ] `NET_OFF_CLASSED` / `NET_OFF_CLASSED_NO_BRIDGE` / `NET_OFF_DIRECT` / `NET_LIMBS` / `HIST_OFF_*` — public-input offsets of the network block (after R_init, R_latest, id_init, id_latest, cum, height, [Q_init, Q_latest], [reg/null init/latest], bf_lo, bf_hi, payload_len, load) and the history block right after it; used by `abi.rs` and the node.
+  - [ ] `build_cyclic_ivc_transition_bridge_n12()` / `build_cyclic_ivc_transition_n12()` / `build_cyclic_ivc_transition2_n12()` — test/measurement-only cyclic steps (called only from tests/consensus_gate.rs): root threading `select(condition, inner.R_latest, R_initial) == block.old_root`, height = condition*inner+1, optional height-limb bind; the bridge variant also runs `c_bridge_fold_weld` and `c_bind_bridge_domain`. Not the production fold.
+  - [ ] `build_cyclic_ivc_canonicity_direct()` — test/demo canonicity step (VK regen in `vk.rs` uses it for the direct lane): block and work proofs with witnessed VKs; pins pow_words domain, zero tail, 16-bit splits, rulesVersion/nVersion; stateRoot = block new root, executionRoot = block PIs[42..54], bridgeRoot = constant genesis bridge root, baseFee 4 limbs = block PI_FEE; nBits->target -> work PI_TARGET; hashPow <= target; cum work, history, height, network and parent-fee carry like the classed lane.
+  - [ ] `ClassSet` / `BridgeClassedInputs` — consensus constants baked into the classed fold: one block-wrap VK per sig class, work and ring wrap VKs, per-class canonical preprocessed-commitment pins (8 elements), ring pin; bridge aggregate common/VK and registry/nullifier genesis roots.
+  - [ ] `lab_selected_block_key()` — muxes the baked per-class block-wrap verifier data (constants_sigmas_cap and circuit_digest) by the class selectors; asserts equal cap height across classes.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 693-710 — production class selection: one virtual block proof verified against the selector-muxed baked class key; selectors are bool and sum to exactly 1 (all class commons must be equal).
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 711-817 — reads the selected block proof's PIs: old/new state root [0..24], PI_PAYLOAD_LEN, PI_BLOCK_LOAD, PI_PARENT_BF (2 limbs), PI_PARENT_PL, PI_PARENT_LD, current coinbase commitment at 2*RW+2 and PI_CCB1 + PI_HAS2, matured leaf at 8*RW+10 and PI_MCB1 + PI_HAS2MAT, op digest at 3*RW+6 (executionRoot). Offsets are hard-coded or imported from `block_tx24`.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 819-835 — bridge lane: verifies the bridge aggregate proof against a constant baked VK and reads the block's PI_BRIDGE_OP_DIGEST.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 837-847 — preprocessed operation-structure pin: the selected block proof's last 8 PIs must equal the selected class's `canonical_preproc` constant.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 849 — inlines the work AIR constraints (`work_inline_lab::direct`) as circuit equations over a single witnessed row and statement (target bits, work groups).
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 851-888 — in-circuit ring Merkle update: index = statement[48] split into ring_depth bits, same siblings for old and new leaf, c_perm24 compression with bit-selected child order; new ring leaf = perm24(ccb || has2*ccb1), old leaf = perm24(matured_leaf || has2mat*mcb1) (ring leaf encoding with zero second slot when absent).
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 890-919 — header pow_words: [0] = DOM_POW, limbs >= POW_LIMBS zero, 16-bit range checks on limbs (1..STATEROOT), (RULESVERSION..RINGROOT), (BASEFEE..POW_LIMBS); root limbs are not range-checked in-circuit (field elements); rulesVersion and nVersion pinned to `RULES_VERSION` / `FORMAT_VERSION`; header stateRoot == block new root, ringRoot == ring new root, executionRoot == op digest, bridgeRoot == 0 when no bridge lane.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 920-960 — header baseFee 4 limbs == selected block PI_FEE limbs; `c_nbits_to_target(nBits limbs)` bits == work statement PI_TARGET; `c_pow_hash_combiner` gives hashPow, id_groups = 16 16-bit groups; bitwise MSB-first comparator asserts hashPow <= target.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 962-1022 — PI layout: R_initial, R_latest(=block new root), id_initial, id_latest(=hashPow groups), cum_latest, height, Q_initial (pinned to `q_genesis_at(ring_depth)` constant), Q_latest(=ring new root), [reg/null initial/latest], bf_lo, bf_hi, payload_len, load, network(2), [history anchor + peaks].
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1040-1060 — step linkage: R_initial/Q_initial/id_initial carried from inner; entering root = condition ? inner.R_latest : R_initial must equal block old root; entering ring = condition ? inner.Q_latest : Q_initial must equal ring old root; header hashPrev groups = condition ? inner.id_latest : id_initial.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1061-1072 — network PIs equal inner's, decided from id_initial via `c_pin_network_from_genesis`, and equal the selected block proof's PI_NETWORK limbs.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1073-1085 — cumulative work: 16 groups of (condition*inner_cum + work PI_WORK + carry) split to 17 bits, final carry asserted zero (no 256-bit overflow); height = condition*inner_height + 1 (base step height 1).
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1086-1105 (feature `history`) — entering peaks = inner peaks or genesis frontier (leaf of id_initial in slot 0); appends leaf(id_latest) under height bits of new_height; anchor PI = root of the genesis frontier.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1106-1120 — `c_canonical_msg_word(new_height)`: ring slot index == low ring_depth bits of height; block PI_HEIGHT lo/hi limbs bound to the height bits via `c_bind_height_limbs`.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1122-1157 — bridge lane: reg/null initial carried, `c_bridge_fold_weld` (agg PIs, initial/inner-latest, condition, block bridge-op digest, genesis roots) yields reg/null latest and bridgeRoot, header bridgeRoot == that; `c_bind_bridge_domain` binds agg to network, height limbs and block digest.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1159-1183 — base fee carry: block's parent fee/payload/load PIs == inner's latest values (fold) or (BASE_FEE_GENESIS limbs, 0, 0) (base); header baseFee limbs 2,3 must be zero; latest bf/payload/load PIs = header baseFee limbs and selected block PIs.
+  - [ ] `build_cyclic_ivc_canonicity_classed()` lines 1185-1204 — cyclic recursion `conditionally_verify_cyclic_proof_or_dummy` and a pinned degree bound (<= 2^17).
+- [ ] `prover/fold/specie-fold/src/encoding.rs`
+  - [ ] `AGG_MAGIC` / `AGG_VERSION` / `MAX_AGG_SIZE` — aggregate wire envelope "SAGG" | version 1 | plonky2 proof bytes; hard cap 524288 bytes (test pins it to conformance/consensus_constants.json `aggregate_consensus.max_agg_size`).
+  - [ ] `encode_aggregate()` — magic, version, `ProofWithPublicInputs::to_bytes()`.
+  - [ ] `decode_aggregate()` — checks size cap, then magic, then version, then canonical proof body against the fold common data.
+  - [ ] `decode_proof_canonical()` — accepts proof bytes only if re-encoding the parsed proof reproduces them exactly (rejects trailing bytes and field limbs >= p that the plonky2 reader would reduce); reader panic = failure.
+- [ ] `prover/fold/specie-fold/src/config.rs`
+  - [ ] `SpeciePerm16` / `MyConfig2` type aliases — inner block-STARK config: width-16 Poseidon2 (`permute16`) sponge/compress, D_INNER=8 extension; must equal the block prover's hash for in-circuit FRI verification (not the width-24 consensus hash).
+  - [ ] `D` / `NHO` / `C` — outer plonky2 recursion extension degree 8 and Poseidon2-KoalaBear config; part of the fold VK shape.
+  - [ ] `LOG_BLOWUP`/`NUM_QUERIES`/`POW_BITS` and `PROD_LOG_BLOWUP`/`PROD_NUM_QUERIES`/`PROD_POW_BITS` — dev (2/28/8) and production (4/62/16) FRI triples; which one is active determines the circuit shapes and hence VKs/profile pins.
+  - [ ] `set_fri_mode()` — freezes the process FRI mode once (0 prod, 1 dev) via CAS; conflicting second call returns Err.
+  - [ ] `active_fri_mode()` / `fri_params()` — mode = override if set, else env `SPECIE_FOLD_PROD=="1"` -> prod, otherwise dev (default when unset); `fri_params` freezes it on first use and returns the triple.
+  - [ ] `make_config2()` / `make_config2_with_pow_bits()` — builds the p3 config with the active blowup/queries and given grinding bits.
+- [ ] `prover/fold/specie-fold/src/network_pins.rs`
+  - [ ] `R_GENESIS_HEX` / `REGTEST_GENESIS_ID_HEX` / `TESTNET_GENESIS_ID_HEX` — pinned genesis state root (per-limb LE bytes) and live genesis ids (hashPow, byte-reverse of displayed hash) welded into the fold circuit and used by the node-side aggregate verify; mainnet has no pinned id.
+  - [ ] `genesis_network_table()` — Mainnet->None, Testnet->testnet id, Regtest->regtest id; drives both in-circuit `c_pin_network_from_genesis` and native `network_of_genesis`.
+  - [ ] `genesis_network_table_is_well_formed_in()` — each network exactly once, ids 64-hex, no id shared by two networks.
+  - [ ] `network_of_genesis()` — resolves a 32-byte genesis id to its network by exact match; unknown or unpinned (mainnet) -> None (aggregate verify then fails rc 5).
+  - [ ] `live_genesis_id()` / `r_genesis()` — regtest (ring depth 3) vs testnet/mainnet (depth 7) id selection and the genesis state root bytes.
+- [ ] `prover/fold/specie-fold/src/pi_view.rs`
+  - [ ] `Word<R>` / `connect_word()` / `connect_word_across_roles()` — role-tagged 12-limb Word targets; same-role limb-by-limb connect (types do not detect missing welds).
+  - [ ] `ChainIdFoldPIs` — reads registration param Words (burn contract, anchor genesis, recovery rule, release VK commit, cfg [envelope_version, staleness_window], chain id) from a chain_id_fold24 wrap at `chain_id_fold24::*_OFF`; asserts PI count NUM_PIS+8.
+  - [ ] `ReleaseCoinPIs` — reads net amount (gross minus release fee), dest owner, nf and released coin commitment from a bridge_release_coin24 wrap via its exported offsets.
+  - [ ] `BurnPIsView` — reads amount, dest, nf, remote chain id, anchored head, burn contract, burn id from a single burn wrap at `bridge_verify::PI_*`.
+  - [ ] `BatchBurnPIsView` — reads chain id, anchor, burn contract, batch digest and batch count from the 57-PI batch release wrap (49 statement + 8 D_release) at `bridge_verify::BATCH_PI_*`.
+- [ ] `prover/fold/specie-fold/src/screen.rs`
+  - [ ] `ReleaseScreenVerdict` / `code()` / `from_code()` — release accept verdicts with stable codes 0 Foldable .. 9 AmountLimitExceeded; Unregistered (2) and StateRejected (8) are never returned here (left to callers with live state).
+  - [ ] `accept_batch_release_inner()` lines 102-121 — shape: 1 <= n <= MAX_BRIDGE_PROOFS and witness b_cnt == n (else Malformed); per release `state_machine::check_release_amount(height, gross)` in order (AmountRange gross > u32::MAX, AmountLimitExceeded gross > MAX_RELEASE_AMOUNT returned immediately; BelowFloor deferred) and all chain ids equal the first. No AGG_LAG ramp check and no use of the record `idx` field here.
+  - [ ] `accept_batch_release_inner()` lines 123-142 — optional registration pins: param RELEASE_VK_COMMIT and BURN_CONTRACT must equal registered values (stateless entry only); cfg Word must be [ENVELOPE_VERSION_V1, *, 0^10] (slot 1, staleness window, free); `chain_id_12(params) == chain_id`; then BelowFloor reported before any proof work. The registered anchor is not compared to param ANCHOR_GENESIS here (it is passed to the wrap verifier).
+  - [ ] `accept_batch_release_inner()` lines 144-172 — canonical parse of the wrap proof (`deserialize_wrap_proof`) else Malformed; `vk::verify_batch_burn_wrap` with params' VK commit and burn contract, the registered anchor, chain id, items (gross, dest, nf), `network.domain_limbs(height)` and supplied VK bytes; maps errors to ProofOrVkRejected/AmountRange/AmountLimitExceeded/PiUnbound.
+  - [ ] `accept_batch_release_self_cert()` — fold-side entry with no registration-pin check (fold reads chain id/anchor from its own registry).
+  - [ ] `accept_batch_release_stateless()` — node C-ABI entry, additionally pins VK commit and burn contract to the registration record.
+  - [ ] `accept_release_stateless()` — single-release gate over the 1:1 burn wrap (documented as Lean-KAT-test only): gross = net + F_FEE (<= u32::MAX), gross <= MAX_RELEASE_AMOUNT, params pinned (chain id, vk commit, burn contract, anchor), `verify_supplied_wrap`, preprocessed suffix == `release_preproc_commitment`, PIs amount/dest/nf/chain/anchor/burn bound, then net floor `amount >= F_FEE + FLOOR` (fixed F_FEE, not height-dependent release_fee).
+- [ ] `prover/fold/specie-fold/src/vk.rs`
+  - [ ] `DOM_VK_COMMIT` / `verifier_only_commit_field()` / `wrap_vk_commit_field()` — field-native release-VK commitment: acc = [0x564B434D ("VKCM"), cap_len, 0^10], then H2-fold (`hash_two_n12`) over 12-element chunks of all cap elements followed by the circuit digest (last chunk zero-padded); this is the `vk_commit` registrations pin.
+  - [ ] `decode_verifier_only_canonical()` — accepts verifier-only bytes only if re-encoding reproduces them (no trailing bytes, no limb >= p).
+  - [ ] `verify_supplied_wrap()` — chain-supplied VK path: 8 <= len <= MAX_WRAP_VK_BYTES (256 KiB), leading u64 cap height == canonical common's cap height, canonical decode, `verifier_only_commit_field == vk_commit`, then plonky2 verify with the trusted canonical common data; panics -> false.
+  - [ ] `verify_against_witnessed_wrap()` / `verify_proof_against_vo()` — verify against a carried VK without a commitment check (documented relay-only, not an accept check).
+  - [ ] `MAX_WRAP_VK_BYTES` / `MAX_WRAP_PROOF_BYTES` / `deserialize_wrap_proof()` — 256 KiB VK and 512 KiB proof caps; proof parsed canonically against the trusted common.
+  - [ ] `verify_batch_burn_wrap()` — batch release verification: 1 <= items <= MAX_BRIDGE_PROOFS, each gross <= u32::MAX and <= MAX_RELEASE_AMOUNT, `verify_supplied_wrap` against registered vk_commit, PI count == BATCH_WRAP_NUM_PIS, D_release suffix == `batch_release_preproc_commitment`, PIs chain id/anchor/burn contract equal, BATCH_PI_DIGEST == `batch_statement_digest(items, domain)` (binds gross, dest, nf per item and the signing-domain limbs), BATCH_PI_COUNT == n. Does not check FLOOR or the release fee.
+  - [ ] `verify_and_apply_wrap_release()` — single-release verify-and-apply (no production callers found outside tests; imported by screen.rs only): registered params lookup, `verify_supplied_wrap`, amount range/cap, PIs bound, `amount >= F_FEE + FLOOR`, net = amount - F_FEE (fixed fee), applies via `apply_releases_12` at a synthetic post-ramp height AGG_LAG+1 and inserts `bridge_released_coin_12(net, dest, nf)`.
+  - [ ] `derive_fold_fixed_point()` — unclassed (direct) cyclic common fixed point; used by testkit only.
+  - [ ] `fold_verifier_bytes()` / `fold_vk_digest()` — serialized fold verifier data (SpecieGateSerializer) and its SHA-256, the pinned consensus fold-VK digest (conformance/mainnet/fold_vk.json).
+  - [ ] `derive_fold_fixed_point_classed()` — production fold VK: iterates `build_cyclic_ivc_canonicity_classed` until the cyclic common data is a fixed point (<12 iterations); inputs are class commons, ClassSet, ring depth and bridge inputs, so the VK depends on ring depth and per-class keys.
+- [ ] `prover/fold/specie-fold/src/fold_core.rs`
+  - [ ] `FoldCore` — chain-independent fold constants: classed cyclic circuit + targets, per-class sample proofs, cached work proofs per nBits, dummy (identity) bridge aggregate, registry/nullifier/state genesis roots, batch-burn common, ring depth and `network_id` (initialised to Regtest in `new`, changed by the adapter).
+  - [ ] `AGG_QI_OFF` / `AGG_R_LATEST` / `AGG_ID_LATEST` / `AGG_Q_LATEST` / `AGG_REG_LATEST` / `AGG_NULL_LATEST` / `AGG_MIN_PIS` — native offsets into aggregate PIs (12, 40, 72 height, 73 Q_init, 85 Q_latest, 109 reg_latest, 133 null_latest, min 145) that must match the classed circuit's registration order.
+  - [ ] `precheck_header_canonicity()` — native pre-prove checks: header pow_hash computable (canonical roots), `target_from_nbits` valid and `meets_target`; on fold steps prev PIs >= AGG_MIN_PIS, header hashPrev groups == prev id_latest, and the bundle ring slot's old-leaf path root == prev Q_latest. On the base step no ring-entry check.
+  - [ ] `agg_latest_roots()` — reads R_latest, reg_latest and null_latest from a previous aggregate's PIs (length-checked).
+  - [ ] `witnesses_from_bundle()` — requires one bundle S-path per (class-padded) segment, reconstructs live siblings from the paths anchored on r_old (`reconstruct_live_sibs`), and requires the implied post-root (or r_old if none) == header stateRoot; else StateRootUnreachable.
+  - [ ] `ring_statement_from_slot()` — computes Q (old leaf + siblings at slot index) and Q' (coinbase ring leaf at the same slot) and the ring24 statement; uses the bundle-supplied slot index (the circuit binds it to height bits).
+  - [ ] `entering_height()` — height for the block = prev PI[72] + 1, or 1 at the base step.
+  - [ ] `nbits_from_pow_words()` — nBits = pow word limbs at PW_OFF_NBITS (lo16 | hi16<<16).
+  - [ ] `set_ring_witness()` / `set_work_witness()` — fills ring statement/siblings and the inline work row/statement from `target_from_nbits(nBits)` and `mmr::work_from_target` (panics if nBits does not decode).
+  - [ ] `MAX_WRAPPER_ROWS_LOG2` / `assert_wrapper_rows_bounded()` — every verified wrapper (block classes, work, ring, bridge block, batch burn) must be <= 2^19 rows at bake.
+  - [ ] `FoldCore::new()` lines 241-319 — bake: freezes FRI mode, builds per-class block wraps from `sample_cache::load_class` (canonical preprocessed commitment pinned per class, sample built under a Mainnet/height-1 trace domain guard), work wrap, ring wrap at `ring_depth`, genesis registry/nullifier/state roots, batch-burn common, uniform bridge block circuit and dummy bridge agg; derives (or loads from `fold_cache`) the classed fixed point with the bridge lane enabled.
+  - [ ] `FoldCore::work_proof_for()` — per-nBits cached work proof.
+  - [ ] `FoldCore::build_real_bridge_aggregate()` lines 371-402 — re-parses the body (`deserialize_producer_body_batch_v2`), rejects releases/batches when `height <= AGG_LAG` (ramp), batch count <= MAX_BATCHES, canonical decode of each batch VK and proof, and sum of b_cnt == number of releases.
+  - [ ] `FoldCore::build_real_bridge_aggregate()` lines 404-491 — builds bridge op witnesses in body order: per tx (tx_index = i+1) a Lock (chain id must match, balance + a_lock checked) or Register (param words, low-leaf, alloc index, prev slot opening); then releases with tx_index = txs.len(), net = `release_net(height, gross)`, reg balance - gross (checked), batch slot, nullifier low/append witnesses; leftover witnesses rejected.
+  - [ ] `FoldCore::build_real_bridge_aggregate()` lines 493-513 — bridge block witness with bd_in = ZERO12 and up to 4 batch slots, proved via `wrap_bridge_block_compressed_cached`.
+  - [ ] `FoldCore::prove_step()` lines 537-566 — class index in range; base iff genesis given; network determined natively by matching genesis id groups (or prev id_initial) to the pinned table, must equal the core's `network_id` and the block wrap's PI_NETWORK limbs (each <= 0xffff).
+  - [ ] `FoldCore::prove_step()` lines 571-605 — base step: `cyclic_base_proof` with dummy inner PIs set to genesis root, genesis id groups, q_genesis, reg/null genesis, BASE_FEE_GENESIS at the bf slot and network limbs; fold step: real prev proof with condition = true.
+  - [ ] `FoldCore::prove_step()` lines 617-652 — sets one-hot class and network selectors, block proof in the selected slot, work witness from nBits, pow words; native check that block PIs PI_PARENT_BF (lo|hi<<16)/PI_PARENT_PL/PI_PARENT_LD equal (BASE_FEE_GENESIS,0,0) or the prev aggregate's latest triple.
+  - [ ] `FoldCore::prove_step()` lines 654-663 — proves the cyclic circuit and requires `check_cyclic_proof_verifier_data`.
+  - [ ] `FoldCore::fold()` lines 683-713 — sets trace domain from (network, entering height); entering roots from prev aggregate (or caller-supplied r_genesis + core reg/null genesis at height 1; base genesis id taken from header bytes [4..36], i.e. hashPrev); header stateRoot, ringRoot and pow words decoded with per-limb `< p` checks (NonCanonical).
+  - [ ] `FoldCore::fold()` lines 715-736 — header precheck, load class must be in `SIG_CLASSES`, `prove::parse_block_body(body, h, bundle matured preimages, load_class)` (wire decode / rule screen failures), then 1 <= coinbase count <= MAXCB.
+  - [ ] `FoldCore::fold()` lines 738-771 — bridge op count via `bridge_op_count`, `within_bridge_op_ceiling(locks, regs, releases)`, bundle op count == body ops, op kind/chain-id order match (locks/regs in tx order then releases), then `precheck_sequential_bridge_witness`.
+  - [ ] `FoldCore::fold()` lines 773-800 — for each release batch in body order, slices the releases by b_cnt, takes the anchor from the bundle registry entry of the batch's first release, and requires `screen::accept_batch_release_self_cert(net, h, ...)` == Foldable, else StateRootUnreachable.
+  - [ ] `FoldCore::fold()` lines 802-816 — for active S-ops (InputDelete, InputDeleteLock, OutputInsert, MaturedCoinbaseInsert, BridgeRelease) the bundle path index must equal the body-recorded slot; then `witnesses_from_bundle`.
+  - [ ] `FoldCore::fold()` lines 817-849 — sets trace base fee (header baseFee) and parent triple (genesis or prev), builds the WOTS block trace at height h with economics and derived emission, PIs from `public_inputs_fee_msgs_active` + `set_height_pi`, and runs `trace_check::check_trace` before proving (unsatisfied -> BlockTraceUnsatisfiable).
+  - [ ] `FoldCore::fold()` lines 850-869 — proves the block STARK and wraps it with the class wrapper (OOD mismatch / transient / failed mapped to distinct reasons).
+  - [ ] `FoldCore::fold()` lines 871-878 — coinbase commitments `commitment_of_12(amount, owner, salt)` of the first n_cb segs, ring leaf `CoinbaseRing::leaf_of`, Q' from bundle slot must equal header ringRoot.
+  - [ ] `FoldCore::fold()` lines 880-901 — bridge aggregate (dummy if no ops, else real; reg/null out from agg PIs [36..48],[48..60]); header bridgeRoot (canonical) must equal `bridge_root_12(reg_out, null_out, block PI_BRIDGE_OP_DIGEST)`.
+  - [ ] `FoldCore::fold()` lines 903-913 — calls `prove_step` with genesis (r_old, gid) only at base.
+  - [ ] `hist_frontier_of_pis()` / `hist_frontier_of_agg()` (feature `history`) — reads peaks at hist_off+12 and height PI[72], builds `Frontier::from_authenticated(peaks, height+1)`, bounds-checked.
+  - [ ] `block_network_id()` — decodes PI_NETWORK lo/hi limbs, each must be <= 0xffff.
+  - [ ] `parent_triple_of_agg()` — reads (bf_lo | bf_hi<<16, payload_len, load) at (QI_OFF + 6*RW) of the aggregate PIs (bridge-lane offset).
+  - [ ] `precheck_sequential_bridge_witness()` lines 992-1054 — native replay of locks/registrations against running registry root: Lock path must open cur_reg, new balance = old + a_lock (checked); Register: low leaf opens cur_reg, low.chain_id < chain_id < low.next_value (or next_value == 0), spliced low gives r1, new slot empty in r1, prev slot (new_index-1) non-empty in r1, new entry (chain_id, anchor_genesis, mono 0, balance 0, inherited next) gives new cur_reg.
+  - [ ] `precheck_sequential_bridge_witness()` lines 1056-1116 — releases: `release_net(height, gross)` must succeed; nf_key(chain_id, nf) unique within the block; registry path opens cur_reg and balance - gross is non-negative; nullifier low leaf opens cur_null with low.v < key < low.next (or next 0), appended slot empty, prev slot non-empty, new leaf gives cur_null; leftover witnesses rejected.
+- [ ] `prover/fold/specie-fold/src/fold_rc.rs`
+  - [ ] `FoldFailReason` / `HeaderCanonSub` / `RuleScreenSub` / `ReleasePiSub` — typed fold failure taxonomy (bundle decode, root mismatches, header canonicity Pow/HashPrev/RingQEntry/BridgeRoot, rule-screen disagreements LoadClassInvalid/MaturedCountMismatch/TxDigestFailed/SignatureInvalid/CapacityClassExceeded/CoinbaseCountOutOfRange/BridgeOpCeilingExceeded/ReleaseAtRampHeight, prove failures).
+  - [ ] `FoldFailReason::disposition()` — BundleDecode(*) -> Retry(Reconcile); ProveFailedTransient -> Retry(Identical); everything else -> Halt. Note `fold_core` maps body wire-decode failure to BundleDecode(Truncated) and bridge op/batch/ramp mismatches to BundleDecode(BridgeWitnessMismatch), so those are retries, not halts.
+  - [ ] `FoldFailReason::signed_rc()` — -10 bundle decode, -11 transient, +10..+19 halt families (13 StateRootUnreachable, 16 HeaderCanonUnmet, 17 BlockTraceUnsatisfiable, 19 RuleScreenDisagreement).
+  - [ ] `live_opcode_rc` — positive-only codes of `specie_fold_prove` (2 malformed, 3 class/agg decode, 4 prove/panic, 5 stateRoot weld, 6 buffer small, 7 poisoned).
+  - [ ] `From<ProveError> for FoldFailReason` — BindingFailed->BindingFailed, StaleBridgeAgg->StaleRegNull, transient->transient, all others (class range, base/fold mismatch, missing/unpinned genesis, parent-triple, network mismatches) -> ProveFailedDeterministic (halt).
+- [ ] `prover/fold/specie-fold/src/work_inline_lab.rs`
+  - [ ] `direct()` / `emit()` — inlines the full work24 AIR (2740 symbolic constraints, single row, Main offset 0 and public vars only) as plonky2 equations; its statement supplies PI_TARGET bits and PI_WORK groups used by the classed fold for the hashPow <= target check and cumulative work. Despite the "lab" name it is on the production classed-fold path (`canonicity.rs` line 849).
+- [ ] `prover/fold/specie-fold/src/trace_check.rs`
+  - [ ] `check_trace()` / `RowCheckBuilder` — evaluates every block-AIR constraint on every row (with wraparound next row and preprocessed columns) and returns the minimum violating row; `fold_core::fold` uses it before proving, and a violation becomes `BlockTraceUnsatisfiable` (rc 17, halt), i.e. the fold's classification when its trace for a node-accepted block does not satisfy the AIR.
+- [ ] `prover/fold/specie-fold/src/pipeline.rs`
+  - [ ] `RB_DEPTH` / `RB_EMISSION` / `fixed_block_air24()` / `make_real_block_proof24()` — fixture-only block_tx24 AIR (depth 30, 3 segs: CoinbaseInsert/InputDelete/OutputInsert, economics+derive_emission on, height 0) and a fixture proof whose coinbase is `EMISSION_INITIAL + sec_fee(0,a_in)` and output `a_in - realized_fee(BASE_FEE_GENESIS, vsize(1,1,1)) - sec`; not called by production paths.
+  - [ ] `native_folded_*` (block_tx24, registry24, header_pow24, work24, burn, batch_burn, bridge_block, ring24, wots24, `native_folded_wots24_c<NTX>`) — evaluate the named Plonky3 AIR over the inner proof's opened values with `VerifierConstraintFolder` and the inner proof's own `pis`; these are the native folded-constraint functions handed to the in-circuit verifier via `AirInputs.folded_fn`, so which AIR (and which op-shape / n_tx) is evaluated here fixes what the wrapped proof attests.
+  - [ ] `real_*_ai()` (block_tx24, registry24, header_pow24, work24, burn, batch_burn, bridge_block, ring24, wots24, `real_wots24_ai_ntx`) — compute `log_quotient_degree` and the symbolic constraint list for each AIR (with preprocessed width RB_PREP / PRE / WOTS_PRE / 0) that `verify_membership_block_proof_with_pi` turns into in-circuit constraints; `real_ring24_ai` uses `Ring24Air::new` (default depth) regardless of the bundle's ring depth.
+  - [ ] `wrap_real_*` / `try_wrap_real_*` single-shot wrappers — build a fresh `standard_recursion_config_kb` circuit around `verify_membership_block_proof_with_pi(..., false×6, &ai)` (all optional bindings off), prove and verify; the wrap's public inputs are whatever that verifier registers (inner pis plus the 8-limb preprocessed commitment for lanes that check it). `try_wrap_real_work24` and `try_wrap_real_ring24` are production entry points (fold_core / prove).
+  - [ ] `word_bytes12_kb()` — serialises a 12-limb KoalaBear Word to 48 bytes, each limb as canonical u32 little-endian; used by abi.rs to compare circuit roots with header root bytes.
+  - [ ] `id_groups_kb()` — splits a 32-byte hashPow identifier into 16 little-endian 16-bit groups (`id[2g] | id[2g+1]<<8`), the limb form the fold threads for parent/tip ids; used by abi.rs, fold_core.rs, canonicity.rs.
+  - [ ] `mine_canonicity_header*()` family (`_ring`, `_ring_nbits`, `_ring_rules`, `_ring_nversion`, `_ring_basefee`, `_basefee`, `_ring_bridge`) — fixture header miners with fixed `payload_root=[7;32]`, `n_time=1_700_000_000+seed`, `HP_NBITS=0x207fffff`, `bridge_root = bridge_root_12(seeded registry root, seeded nullifier root, ZERO12)` (except `_ring_bridge`), `BASE_FEE_GENESIS`; loop nonce until `meets_target(pow_hash, target_from_nbits)`. `mine_canonicity_header` is referenced from fold_core.rs (check whether only under test).
+  - [ ] `make_header_pow24_bundle()` — builds a header_pow24 proof over `h.pow_words()`, `target_from_nbits(h.n_bits)` and the computed hash, with `HP_ROWS=8`, asserting `pis.len()==HP_PIS`; fixture/bake use only.
+  - [ ] `make_work24_bundle()` — builds a work24 proof binding `target_from_nbits(n_bits)` to `mmr::work_from_target(target)` (8 rows); called by fold_core for per-block work.
+  - [ ] `release_preproc_commitment()` / `derive_release_preproc_commitment()` — derives the 8-limb `D_release` pin as the PCS commitment of an all-zero 1-column `BURN_ROWS=2` preprocessed matrix under the fold config; used by vk.rs and screen.rs.
+  - [ ] `make_burn_bundle()` / `burn_proof_preproc_commitment()` / `real_burn_ai()` / `wrap_real_burn()` — single-burn attestation lane (BurnAttestAir) prove/wrap; `burn_proof_preproc_commitment` reads the inner proof's preprocessed commitment for comparison with `D_release`.
+  - [ ] `batch_release_preproc_commitment()` — derives the batch `D_release` pin as the PCS commitment of an all-zero 1-column `BATCH_BURN_ROWS` matrix; used in-circuit (bridge_block_uniform_circuit), by prove.rs, abi.rs and vk.rs.
+  - [ ] `make_batch_burn_bundle()` / `real_batch_burn_ai()` / `wrap_real_batch_burn()` / `wrap_real_batch_burn_cached()` — batch burn-attestation lane (BatchBurnAttestAir over chain_id, anchored_head, burn_contract, burns); wraps assert `public_inputs.len()==BATCH_WRAP_NUM_PIS`.
+  - [ ] `make_bridge_block_bundle()` — proves `BridgeBlock24Air` over a `BridgeBlockWitness` (height, reg_in, null_in, bd_in, ops) and natively verifies it; returns `BridgeBlockPIs` whose `batches[m]` carry active/vk_commit/chain_id/anchor/burn_contract/digest/count.
+  - [ ] `bridge_block_preproc_commitment()` — 8-limb commitment of an all-zero `BRIDGE_BLOCK_ROWS` preprocessed column, pinned in-circuit on the stage-1 wrap.
+  - [ ] `try_wrap_real_bridge_block_cached()` — wraps the bridge-block STARK in a once-built cached circuit; checks the wrap's public-input count equals `bridge_block24::NUM_PIS + 8`.
+  - [ ] `dummy_batch_burn_wrap()` — static dummy batch-burn wrap (MIN_LOCK_AMOUNT burn, chain/anchor/contract = [1,0..]) whose `common` defines the shape of every in-circuit batch slot and whose proof fills inactive slots.
+  - [ ] `bridge_block_stage1_data()` — the stage-1 circuit data, built from an empty bridge block (height 0, seeded registry/nullifier roots, bd_in=ZERO12).
+  - [ ] `bridge_block_uniform_circuit()` lines 839-922 — stage-2 circuit: verifies stage-1 proof under constant VK and pins its `D_bb` (PIs `NUM_PIS..+8`); for each of `MAX_BATCHES`=4 slots verifies a batch proof under a WITNESSED verifier data with the dummy's common data, pins the slot's `D_release` to the constant, computes `c_vk_commit_field(bvd)`, and, multiplied by the stage-1 `active` flag, equates vk_commit, chain_id, anchor, burn_contract, digest (12 limbs each) and count with the stage-1 batch PIs; registers only stage-1 PIs `[0..PI_CORE_COUNT)`, `PI_NETWORK..+2`, `PI_HEIGHT..+2`.
+  - [ ] `ReleaseBatchSlot` / `prove_bridge_block_uniform_raw()` — fills each of 4 slots with the supplied proof+verifier-only data or the dummy batch wrap; catches prover panics as errors and marks transient errors with a `TRANSIENT:` prefix.
+  - [ ] `wrap_bridge_block_uniform_cached()` lines 968-1023 — native pre-checks for each active stage-1 batch slot: proof present, PI count `BATCH_WRAP_NUM_PIS`, native verify against the dummy's common data, `verifier_only_commit_field == vk_commit`, chain_id/anchor/burn_contract/digest/count equal, and `D_release` limbs equal; inactive slots unchecked; then wraps stage 1 and proves stage 2.
+  - [ ] `bridge_block_compressed_circuit()` / `compress_bridge_block_uniform_proof()` / `wrap_bridge_block_compressed_cached()` — stage-3 compression: verifies the stage-2 proof under its constant VK and re-exposes its first `PI_CORE_COUNT + 4` PIs (core + network + height); production entry from prove.rs and fold_core.rs.
+  - [ ] `dummy_bridge_block_uniform_proof()` / `dummy_bridge_block_compressed_proof()` — static empty-bridge-block (height 0, seeded roots, no ops, no batches) stage-2/3 proofs used by fold_core as the no-bridge-ops placeholder.
+  - [ ] `build_canonical_batch_burn_common()` / `canonical_batch_burn_common()` — the batch-burn wrap `CommonCircuitData` the fold verifies release proofs against: in FRI mode 0 (production) deserialised from the pinned `docs/spec/verifier-profile/release-common.bin`, otherwise rebuilt from the dummy batch.
+  - [ ] `make_ring24_bundle()` — proves one ring24 slot transition (leaf_old -> leaf_new, siblings/bits, ring roots q -> q_new, slot) with `Ring24Air::new_with_depth(sibs.len())`; called by prove.rs.
+  - [ ] `make_canonicity_chain()` / `genesis_id_of()` — fixture chain of block_tx24 proofs with headers mined over `r_new = pis[12..24]` and execution root `pis[42..54]`, starting from `network_pins::fixture_genesis_id()`.
+  - [ ] `wots_chain_air()` / `wots_chain_air_ntx()` — the `BlockWotsAir` shape used for class wraps: inner `BlockAir` depth 30, `segs`, op list, `economics: true`, `derive_emission: true`, `height: 0`, plus `n_tx`.
+  - [ ] `make_real_wots_chain24_ntx()` lines 1339-1428 — fixture chain builder (also used by sample_cache.rs at bake time): base fee via `base_fee_next(parent)`, `sec_fee(height, a_in)`, coinbase `EMISSION_INITIAL + sec*n_tx` with `coinbase_salt_12(height,0)`, segments padded to `8*n_tx-1` with zero-amount delete/insert pairs flagged inactive, sets PI_HEIGHT limbs to 16-bit split of height, and carries `parent_triple_after(pis, bf_k)`.
+  - [ ] `SIG_CLASSES` / `SIG_CLASSES_FAST` / `class_ntx()` — the fold's class ladder `[128,256,512]` (test checks equality with `state_machine::SIG_CLASSES`); the wrap op shape per class is `CoinbaseInsert` + `(4*NTX-1)` delete/insert pairs (8*NTX-1 segs).
+  - [ ] `class_circuit_slot()` — per-class OnceLock circuit caches for 128/256/512; panics on any other class.
+  - [ ] `WrapProveError` — OodMismatch / Transient / Failed classification returned to prove.rs/fold_core.rs.
+  - [ ] `try_wrap_real_wots24_ntx_cached<NTX>()` — wraps a class block proof in the per-class cached circuit (built from the first bundle's traversal); `SPECIE_FOLD_WRAP_CACHE=0` env var forces a fresh build; maps prover errors to Transient/Failed.
+  - [ ] `try_wrap_wots_class_cached_with_reason()` — production class dispatch: runs `wrap::native_ood_check` with the class AIR first (-> OodMismatch), then the cached wrap; panics on a non-class load.
+  - [ ] `wrap_wots_class_seed()` / `wrap_real_wots24_ntx_seed()` — bake-time seeding of the per-class cache with a sample proof (used by sample_cache.rs).
+  - [ ] `make_real_wots_chain24_mixed_with()` — fixture mixed-class chain builder; same economics as `_ntx`, optionally builds blocks against a forged genesis parent triple `(BASE_FEE_GENESIS,0,0)`.
+- [ ] `prover/fold/specie-fold/src/prove.rs`
+  - [ ] `BuildRefusal` / `record_refusal()` / `take_last_refusal()` / `fold_reject_at()` / `fold_transient_at()` — per-thread record of why a producer block build refused (Reject/Transient/TraceUnsatisfied/Panic); the distinction between Reject and Transient is what callers use to classify fold failures.
+  - [ ] `ProveError` — typed fold-step failures (ClassOutOfRange, BaseFoldMismatch, MissingGenesis, ProveFailed, ProveFailedTransient, BindingFailed, ParentTripleMismatch, StaleBridgeAgg, NetworkMismatch, BlockNetworkMismatch, UnpinnedGenesis) mapped to ABI return codes.
+  - [ ] `ring_wrap_bundle()` — builds the ring24 statement for height h: slot `ring.slot_of(h)`, old leaf/root/path/key bits, pushes the block's coinbase leaves into a cloned ring to get `q_new` and the new leaf, and proves `make_ring24_bundle(..., slot)`.
+  - [ ] `TraceDomainGuard::set()` — sets the trace-time signing domain to `[nid & 0xFFFF, nid >> 16, fork & 0xFFFF, fork >> 16]` with `fork = block_tx24::fork_id_for_trace(network_id, height)` for one build, restoring on drop; this is the domain `dig()` and the AIR use for the block.
+  - [ ] `FoldProver` (struct) — producer state: fold core, state tree (`STATE_DEPTH`), coinbase ring, per-slot `matured_buf` of (amount, owner, salt), height, registry, nullifier set, pending/identity bridge aggregate, parent fee triple `(base_fee, payload, load)` (initially `(BASE_FEE_GENESIS,0,0)`), genesis root.
+  - [ ] `ReleaseWitness` / `to_wire()` / `to_batch_wire()` — release batch proof + verifier-only data + 5 registration param words; serialised into `WireReleaseWitness` / `WireBatchWitness { b_cnt, proof_bytes, vk_bytes, param_words }`.
+  - [ ] `derive_witness_bundle()` — builds the `WitnessBundle`: state-tree auth paths from `block_tx24::s_witness_streams(segs, tree, active)`, ring slot `h mod 2^ring_depth` with leaf_old and siblings, matured preimages from `matured_buf[slot]`, `state_depth`/`ring_depth` tags; `bridge` left empty (filled separately).
+  - [ ] `ParsedBlock` — parsed producer body: emission, coinbase (amount, owner), wire txs, releases, segment list, WOTS sigmas/digits/kps, XMSS auth/leaf_index/kp_tree, n_real, n_real_segs, active flags, per-tx (fee_max, expiry), recorded slots.
+  - [ ] `TraceSlotsGuard` — installs the recorded per-segment slots as the trace-time slot source for the build.
+  - [ ] `BodyParseError` — WireDecode vs RuleScreen(RuleScreenSub) split.
+  - [ ] `parse_block_body()` lines 274-282 — decodes with `tx_wire::deserialize_producer_body_batch_v2` (WireDecode on failure; the coinbase total field is checked there), sets `emission = state_machine::emission(h)`, and rejects any release or batch witness when `h <= AGG_LAG` (ReleaseAtRampHeight).
+  - [ ] `parse_block_body()` lines 284-303 — segment order: coinbase outputs as `CoinbaseInsert` with salt `coinbase_salt_12(h, i)` (slot 0), then matured coins as `MaturedCoinbaseInsert` from the held ring preimages at the body's matured slots; rejects when body matured-slot count != held matured count.
+  - [ ] `parse_block_body()` lines 310-355 — per tx: digest `dig(tx, trace_signing_domain())` (TxDigestFailed), inputs as `InputDeleteLock` if the tx has a lock else `InputDelete` (slot = inp.idx), outputs as `OutputInsert`, then a `BridgeLock` seg (amount a_lock, owner mint_commitment, salt chain_id) or a `BridgeRegister` seg (owner chain_id); every input's XMSS signature is deserialised and verified natively against `inp.owner` and the tx digest (SignatureInvalid).
+  - [ ] `parse_block_body()` lines 356-371 — appends one `Seg::bridge_release(nf, gross, h, dest)` per release (slot r.idx); capacity check rejects when `n_real (signatures) > load_class` or `n_real_segs > 8*load_class - 1`.
+  - [ ] `parse_block_body()` lines 372-400 — padding: fills signatures up to `load_class` with a fixed pad WOTS key signing all-zero message digits plus checksum, fills segments with zero-amount InputDelete/OutputInsert pairs (and one trailing InputDelete) up to `8*load_class-1`; `active[i] = i < n_real_segs`; records `(fee_max, expiry_height)` per tx.
+  - [ ] `place_body_against()` — reference producer placement: requires every input commitment present in the tree, re-parses with zeroed matured slots, assigns slots with `block_tx24::policy_slots`, writes matured/input/output/release `idx` fields in segment order (skipping lock/register segs), and re-serialises.
+  - [ ] `FoldProver::new_with_ring_depth()` — builds the fold core for a ring depth (each depth its own VK) and initialises tree, ring, matured buffer, seeded registry/nullifier and parent triple.
+  - [ ] `FoldProver::set_network()` / `network()` — sets the core's `network_id` used for the domain and aggregate network binding.
+  - [ ] `FoldProver::prove_step()` / `prove_step_with_ring_path()` — checks the ring statement length and that its last element (slot) is < ring slot count, verifies the first two 12-limb words (leaf_old, leaf_new) against the next two (q, q_new) via `root_from_path(ring_path, slot)`, then calls `FoldCore::prove_step` with the pending or identity bridge aggregate; stores `parent_triple_of_agg(proof)`.
+  - [ ] `FoldProver::seed_genesis()` / `reset_to_genesis_with()` — inserts genesis commitments and commits the block, setting `genesis_root`; reset rebuilds all state (seeded registry/nullifier, parent triple `(BASE_FEE_GENESIS,0,0)`, identity bridge agg).
+  - [ ] `FoldProver::derive_bundle_from_body()` — node-facing bundle derivation: parses the body against `matured_buf[ring.slot_of(h)]`, runs `block_tx24::check_placement` against the held tree, builds the witness bundle and the bridge witness stream.
+  - [ ] `FoldProver::derive_bridge_witness()` — produces the bridge witness stream in order: for each tx in body order, Lock (registry path of `chain_id` before credit, then `credit(a_lock)`) or Register (duplicate rejected; low-leaf splice, new index `reg.h`, previous-slot opening, new entry anchor=anchor_genesis, mono 0, balance 0); then for each release: registry path, balance >= gross check, debit gross, nullifier key `nf_key(chain_id, nf)` absent, low-leaf splice and append at `null.h`.
+  - [ ] `FoldProver::fold_stateless()` — node-fed fold: passes the supplied previous aggregate, header bytes, body, bundle and load class to `FoldCore::fold`, supplying `genesis_root` only for the base step.
+  - [ ] `FoldProver::seed_ring_slot()` / `forge_matured_buf_for_test()` (feature `test-seams`) — public seeding of ring slot leaves and matured preimages; the forge variant changes only matured_buf.
+  - [ ] `FoldProver::place_body()` — placement at height `self.height + 1` with the ring slot's matured coins.
+  - [ ] `FoldProver::build_block_from_body()` lines 812-877 — producer release pre-screen: decodes the body; at `h <= AGG_LAG` refuses any release/batch; else caps batches at `MAX_BATCHES`, canonically decodes each batch VK and proof against `burn_common`, verifies natively, partitions releases contiguously by `b_cnt`, finds the anchor from the registry or a same-body registration, and requires `screen::accept_batch_release_self_cert(..., network, h, slice, wb, anchor) == Foldable`.
+  - [ ] `FoldProver::build_block_from_body_with_batch_witnesses()` — requires `load_class ∈ SIG_CLASSES`, sets the trace domain for `height+1`, runs the build under `catch_unwind`, restoring the saved state on None or panic.
+  - [ ] `try_build_block_with_batch_witnesses()` lines 950-1012 — parses the body, runs `check_placement`, builds state paths via `derive_witness_bundle` and `reconstruct_live_sibs`, computes `(r_old, r_new) = block_roots(segs, tree, active)`, sets the trace base fee to the HEADER's `base_fee` and the trace parent triple from the held mutex, builds the WOTS/XMSS trace with `txfe` and height, and rejects if `r_old != tree.root()`.
+  - [ ] `try_build_block_with_batch_witnesses()` lines 1014-1128 — bridge pre-check: counts locks/registrations/releases, rejects if `!within_bridge_op_ceiling`; simulates locks (registered chain, no u64 overflow on credit) and registrations (`register` must succeed) in tx order; for releases requires 1..=MAX_BATCHES batches covering exactly all releases with each `b_cnt>0`, one chain_id per batch equal to `chain_id_12(param_words)`, `verifier_only_commit_field(vo) == param_words[RELEASE_VK_COMMIT]`, native proof verify against `burn_common`, PI count `BATCH_NUM_PIS+8` with D_release limbs, count/chain/anchor (from simulated registry)/burn_contract/`batch_statement_digest(entries, network.domain_limbs(h))` equality, then per release `gross <= MAX_RELEASE_AMOUNT`, `gross - release_fee(h,gross) >= FLOOR`, running balance >= gross, nullifier key absent, debit and insert.
+  - [ ] `try_build_block_with_batch_witnesses()` lines 1130-1174 — constructs the proving AIR: `BlockWotsAir { inner: BlockAir { depth STATE_DEPTH, segs, ops (any CoinbaseInsert after index 0 mapped to OutputInsert), economics, derive_emission, height: h }, n_tx: n_sigs }`, public inputs `public_inputs_fee_msgs_active(r_old, r_new, emission, header base_fee, segs, msgs of real sigs, active)` plus `set_height_pi(h)`; runs `trace_check::check_trace` before proving; wraps with `try_wrap_wots_class_cached_with_reason(load_class)` (whose verifying AIR is the fixed class shape from pipeline.rs).
+  - [ ] `try_build_block_with_batch_witnesses()` lines 1176-1193 — requires `1 <= coinbase.len() <= MAXCB` (after the block proof), computes coinbase commitments from the first segments and builds/wraps the ring24 transition.
+  - [ ] `try_build_block_with_batch_witnesses()` lines 1195-1223 — native apply: for active segs removes inputs at slot, inserts outputs and matured coins as `commitment_of_12`, inserts releases as `bridge_released_coin_12(amount, owner, nf)`, skips coinbase/lock/register; commits block, pushes coinbase commitments into ring slot `slot_of(h)`, records new matured preimages (salt `coinbase_salt_12(h,i)`), and rejects unless tree root == r_new and ring root == q_new.
+  - [ ] `build_batched_bridge_aggregate()` — builds the `BridgeBlockWitness` (height, reg_in, null_in, `bd_in = ZERO12`) with ops in order: tx locks/registrations in tx order with `tx_index = i+1`, then releases with `tx_index = txs.len()` (no +1), each release carrying batch slot, `release_net(height, gross)` as net amount, registry and nullifier openings; then proves `wrap_bridge_block_compressed_cached`.
+  - [ ] `refresh_identity_bridge_agg()` / `ring_depth()` / `vk_digest()` — identity bridge aggregate for no-bridge-op blocks; ring depth selects the circuit/VK; `vk_digest` = sha256 of the fold verifier bytes.
+  - [ ] `fault_injection` module (lines 150-166) / use in `try_build_block_with_batch_witnesses()` (lines 1230-1235) — `#[cfg(feature = "fault-injection")]` thread-local `Fault {Off, ReturnNone, Panic}` making the producer build return `None` or panic after held state was mutated, to exercise rollback; enabled only by `ci/prover-gate.sh` test runs.
+  - [ ] `FoldProver::bridge_agg_fingerprint()` (lines 727-733) — `fault-injection`-only accessor for pending and current bridge-aggregate PIs.
+- [ ] `prover/fold/specie-fold/src/wrap.rs`
+  - [ ] `AirInputs` — the AIR-specific inputs to the in-circuit verifier (log quotient degree, native folded-constraint fn, symbolic constraint list); whichever AIR's constraints are passed here is the rule set the wrapped proof is checked against.
+  - [ ] `eval_symbolic_rc()` / `eval_symbolic_node()` / `EvalEnv` / `EvalCache` — in-circuit evaluation of the AIR's symbolic constraints at zeta over witnessed opened trace/preprocessed values, PUBLIC-INPUT targets and is_first/is_last/is_transition selectors; panics on window offset > 1 or unsupported entry kinds.
+  - [ ] `verify_membership_block_proof_with_pi()` lines 214-260 — reads FRI (log_blowup, num_queries, pow_bits) from `config::fri_params()` and asserts the proof's query count equals it; natively checks OOD; in-circuit transcript observes degree_bits (constant), witnessed trace commitment, witnessed preprocessed commitment, then the `pi_witness` values as NEW public-input targets, and then exposes the 8 preprocessed-commitment limbs as 8 more public inputs (so wrap PIs = inner PIs ++ preprocessed commitment).
+  - [ ] `OodMismatch` / `native_ood_check()` — native pre-check that the proof's query count equals `fri_params().1` and that the AIR folded at zeta times the inverse vanishing polynomial equals the recombined quotient; used to reject a block proof before wrapping.
+  - [ ] `verify_membership_block_proof()` / `verify_transition_block_proof*()` — membership/transition AIR convenience variants with bindings off.
+- [ ] `prover/fold/specie-fold/src/gadgets.rs`
+  - [ ] `c_ext_layer24()` / `c_int_layer24()` / `c_cube()` / `c_perm24()` — in-circuit width-24 Poseidon2 (external 4x4 MDS blocks + column sums, internal diag `internal_diag_u32()` with `INTERNAL_SUM_COEFF24`, x^3 S-box, 4 begin full rounds, 23 partial rounds, 4 end full rounds, constants from `Consts24`), truncated to 12 limbs; the circuit twin of the consensus hash.
+  - [ ] `c_vk_commit_field()` — in-circuit VK commitment: sponge-like chain starting from `[DOM_VK_COMMIT, cap_len, 0..]`, absorbing the constants-sigmas cap elements then circuit digest in 12-limb chunks via `c_perm24(acc || chunk)`; must equal `vk::verifier_only_commit_field`.
+  - [ ] `c_bridge_root()` — bridgeRoot = `P24( P24( P24(reg_root || null_root) || [DOM_BRIDGE_ROOT,0..] ) || block_digest )`, truncated to 12 limbs.
+  - [ ] `c_bridge_fold_weld()` — asserts the bridge `reg_initial`/`null_initial` equal the genesis constants; entering root = `condition ? inner_latest : initial`; when the block digest is nonzero, requires bridge-aggregate PIs `[0..12)`/`[12..24)` equal the entering registry/nullifier roots, PIs `[24..36)` (bd_in) zero and PIs `[60..72)` equal the block digest, and takes latest roots from PIs `[36..48)`/`[48..60)`; when the digest is zero passes entering roots through; returns latest roots and `c_bridge_root(latest, digest)`.
+  - [ ] `c_bind_bridge_domain()` — when block digest is nonzero, constrains the compressed bridge aggregate's PIs `[PI_CORE_COUNT..+2)` to the block network limbs and `[PI_CORE_COUNT+2]`, `[PI_CORE_COUNT+3]` to the block height lo/hi limbs; no binding when the digest is zero.
+  - [ ] `c_pow_fold()` — left fold of `POW_WORDS` 12-limb pow words with `c_perm24(acc || next)` into the 12-limb PoW digest (def:powdigest).
+  - [ ] `c_u32_const()` / `c_u32_add()` / `c_u32_xor_rotr()` — u32 bit-vector arithmetic: add of 1..=3 terms mod 2^32 via 16-bit halves with 18-bit splits (inputs assumed boolean, not checked), xor via `x+y-2xy` and rotate right.
+  - [ ] `c_blake3_g()` / `c_blake3_compress()` / `c_blake3_hash()` / `B3_IV` / `B3_PERM` — in-circuit Blake3: 7 rounds, message permutation, single-chunk hash (1..=16 blocks, counter 0, CHUNK_START on first block, CHUNK_END|ROOT on last).
+  - [ ] `c_blake3_pow()` — single-compression variant, documented as unused in production.
+  - [ ] `c_canonical_msg_word()` / `c_assert_lt_p_band()` — splits a limb into 31 bits and rejects values >= p (KoalaBear p = 2^31 - 2^24 + 1: if bits 24..30 all set then bits 0..23 must be zero), appends a zero 32nd bit.
+  - [ ] `c_hist_height_gate_bits()` / `c_hist_height_bits()` — canonical 31-bit decomposition of the height with the < p band check, and bits `HIST_PEAKS..31` forced zero (height < 2^HIST_PEAKS); the `_high_bits_unchecked_for_test` variant omits the high-bit zero checks.
+  - [ ] `c_bind_height_limbs()` — connects a block proof's height limbs to `le_sum(bits[0..16])` and `le_sum(bits[16..32])` of the canonical fold-height bits; `c_bind_height_limbs_field_only_for_test` instead binds `hi*2^16+lo == height` in the field.
+  - [ ] `c_pow_hash_combiner()` lines 453-513 — in-circuit header PoW hash: Blake3 over `DOM_POW_OUTER` (big-endian bytes), `PREFIX_LEN` as 4 LE bytes, every pow limb from index 1 as two LE bytes of a 16-bit split except the stateRoot and ringRoot..bridgeRoot limb ranges which are 4 LE bytes after a canonical (< p) check, then the 12 PoW-digest limbs as 4 canonical LE bytes; zero-padded to 64-byte blocks with the final block length set.
+  - [ ] `NBITS_EXP_MIN` / `NBITS_EXP_MAX` / `c_nbits_to_target()` — in-circuit compact nBits decode from two 16-bit limbs (lo, hi): mantissa sign bit (hi bit 7) forced zero, exponent one-hot in 1..=32, mantissa bytes placed at big-endian byte index `34 - e - m` (dropping bytes past index 31), output as 256 bits MSB-first; does not by itself reject zero mantissa or compare against MAX_TARGET.
+  - [ ] `c_select12()` / `c_all_zero12()` / `c_zero12()` / `c_dom12()` — word helpers; `c_all_zero12` is the predicate that selects bridge vs identity branch from the block digest.
+  - [ ] `SLOT_OPENING_MAX_DEPTH` / `c_slot_opening_root()` — root implied by opening slot `index - 1` (bits of `index-1` over `siblings.len()` levels, depth 1..=30) with a given leaf and bottom-up siblings, used for indexed-tree previous-slot boundary openings.
+  - [ ] `c_hist_leaf()` — history leaf = `P24([DOM_HIST_LEAF, 16 id groups, 0..])`.
+  - [ ] `c_hist_node()` — history node = `P24( P24(l || r) || [DOM_HIST_NODE,0..] )`.
+  - [ ] `c_hist_bag_step()` — bag step = `P24( P24(peak || acc) || [DOM_HIST_BAG,0..] )`.
+  - [ ] `c_hist_append()` — appends a leaf to `HIST_PEAKS` peaks using the entering count's bits as occupancy: merge with peak i when carry and bit i set (peak cleared), land at the first zero bit; asserts no carry out of the top peak.
+  - [ ] `c_hist_root()` — bagged root: accumulator starts `[DOM_HIST_BAG, count, 0..]`, iterates peaks from high to low, applying `c_hist_bag_step(peak, acc)` only where the count bit is set.
+- [ ] `prover/fold/specie-fold/src/testkit.rs`
+  - [ ] Production reachability (whole file) — `pub mod testkit` + `pub use testkit::*` in lib.rs; outside `#[cfg(test)]` the only callers from production modules are: `log_bridge_subprofile` (pipeline.rs logging), `VerifierSample`/`verifier_sample` and `make_one_composed_lock24` / `make_one_composed_release24_bridged` / `make_one_composed_register24` (sample_cache.rs `BridgeSample::generate`, reached only via `load_bridge`, which has no caller outside sample_cache.rs), `sample_cache_pristine_for_test` (sample_cache.rs under feature `test-seams`), `MembershipAir`/`TransitionAir` (native.rs), `membership_ai`/`transition_ai` (wrap.rs convenience verifiers), and `make_real_block_chain24` (pipeline.rs fixture `make_canonicity_chain`). fold_core.rs, prove.rs (non-test), abi.rs and server.rs call no testkit item.
+  - [ ] `#[cfg(feature = "test-seams")]` forges (`BALANCE_DIRECTION_FORGE`, `BALANCE_AMOUNT_FORGE`, `MINT_CHAIN_FORGE`, `MINT_WORD_FORGE`, their setters/guards, `balance_direction()`, `balance_amount()`, `mint_chain()`, `mint_word()`) lines 2038-2101 — thread-local overrides of the credit/debit direction, balance amount, lock mint chain and mint word used by the composed bridge builders; without the feature the accessors return the default; `sample_cache_pristine_for_test` reports whether any is set.
+  - [ ] `#[cfg(feature = "test-seams")]` builders `build_release_debit_side_credited_for_test`, `build_release_debit_side_amount_decoupled_for_test`, `build_lock_op_debited_for_test`, `build_lock_op_wrong_chain_for_test`, `build_lock_op_wrong_mint_for_test`, `build_lock_op_overcredited_for_test`, `build_lock_op_amount_decoupled_for_test`, `BridgeForge`/`wrap_bridge_carried_weld_forge` — negative-test witness builders compiled whenever `test-seams` is enabled.
+  - [ ] `make_real_block_chain24_with()` lines 1434-1490 — fixture block_tx24 chain: 3 segs (coinbase `emission(height)` with `coinbase_salt_12(height,0)`, one input, one output `in - realized_fee(BASE_FEE_GENESIS, vsize(1,1,1))`), asserts `base_fee_next(parent)` stays BASE_FEE_GENESIS, AIR with `height` set, PIs via `public_inputs_expiry`, parent triple via `parent_triple_after`; no security fee is charged in this model.
+  - [ ] `AggregateKatFixture` / `build_aggregate_kat_fixture()` / `build_aggregate_kat_fixture_classed_depth()` — known-answer aggregate fixtures for the node ABI: base-step cyclic proof seeded with genesis root (PIs 0..12), genesis id groups at `2*RW..`, `BASE_FEE_GENESIS` at the base-fee offset, ring genesis `q_genesis_at(ring_depth)`, seeded registry/nullifier roots and the network id limbs at `NET_OFF_*`; cumulative work = NBLOCKS × `work_from_target(target_from_nbits(HP_NBITS))`.
+  - [ ] `fixture_net_row()` / `fixture_trace_domain()` / `assert_fixture_chain_network()` — map a pinned genesis id to its network row/id and set the trace signing domain at height 1; assert each fixture block's `PI_NETWORK` limbs equal the prover's network id.
+  - [ ] `xmss_fixture_owner()` / `xmss_fixture_sig()` / `signed_spend()` / `Sm` — XMSS owner = `xmss_root_from_leaf(wots owner, leaf_index mod 2^H, kp_tree, auth)`; spend signed over `dig(tx, trace_signing_domain())` digits; used by prove.rs tests and conformance-vector exports.
+- [ ] `prover/fold/specie-fold/src/server.rs`
+  - [ ] `OP_*` constants / `FOLD_PROTOCOL_VERSION` — daemon ops PROVE(1), VK(3), SHUTDOWN(4), VERIFY(5), STATUS(6), SCREEN_RELEASE(8, documented but no handler in `serve`, so it returns rc 2), PROVE_BUNDLE(9), PROTO_VERSION(10); RESET(2)/REGENESIS(7) reserved without handler; protocol version 3.
+  - [ ] `verify_frame()` — maps `specie_verify_aggregate` rc 0/3/4/5 to op-status 0 with the verdict rc carried in the data, other rc as an op failure.
+  - [ ] `read_frame_bounded()` / `write_response()` / `Rd` — `[u32 len][payload]` framing with `MAX_FRAME` 128 MiB and 30 s body timeout; responses `[i32 rc][u32 len][data]`; `OUT_CAP` 512 KiB output buffer for proofs.
+  - [ ] `serve_verify()` — verify-only socket: parses `rules_version` (u32, read and ignored), header (`HEADER_LEN`), height u64, 32-byte cumulative work, 48-byte genesis root, 32-byte genesis id, length-prefixed aggregate, and calls `specie_verify_aggregate` against the cached baked VK bytes.
+  - [ ] `serve()` OP_PROVE lines 182-230 — stateful producer prove: `[u32 prev_len][prev][header][u32 body_len][body][u64 class][48 groot][32 gid]` -> `specie_fold_prove`; rc 2 malformed/class mismatch, 3 class not in SIG_CLASSES, 4 prove failure (poisons), 5 header-root/hashPrev weld mismatch (poisons), 6 buffer, 7 poisoned.
+  - [ ] `serve()` OP_PROVE_BUNDLE lines 231-272 — node-fed stateless fold: `[prev][header][body][u32 bundle_len][bundle][u64 class]` -> `specie_fold_prove_bundle`; malformed framing returns the signed `FoldFailReason::BundleDecode(Truncated)` rc (a retry/transient class rather than block-invalid); OUTPUT_BUFFER_SMALL returns the needed length.
+  - [ ] `serve()` OP_VERIFY / OP_STATUS — VERIFY as on the verify socket but against the live prover's `vk_bytes()`; STATUS returns height, tree root, ring root (12-limb LE bytes), VK digest, ring depth, FRI mode and poisoned flag (`STATUS_LEN` 145).
+  - [ ] `run()` — bakes `specie_fold_prover_new_with_ring_depth(network_id, fri_mode, ring_depth)` (null on unknown network/ring depth -> exit), seeds an EMPTY genesis (`seed_genesis(&[])`), caches VK bytes for the verify socket.
+- [ ] `prover/fold/specie-fold/src/fold_cache.rs`
+  - [ ] `MAINNET_RING_DEPTH` / `REGTEST_RING_DEPTH` / `MAINNET_PIN_JSON` / `REGTEST_PIN_JSON` / `pinned_vk_sha256_hex()` — the fold VK sha256 pin is selected by RING DEPTH only (7 -> conformance/mainnet/fold_vk.json, 3 -> conformance/regtest/fold_vk.json, other depths unpinned), not by network id.
+  - [ ] `anchor_digests()` / `anchor_or_reject()` / `verifier_sha256_hex()` — case-insensitive comparison of sha256(fold verifier bytes) with the pinned hex; mismatch is `VkDigestMismatch`.
+  - [ ] `cache_key()` / `cache_file_name()` — key = sha256("specie-fold-bake-cache-v2\0" || ring_depth || fri_mode || pinned hex).
+  - [ ] `write_targets()` / `read_targets()` / `store_cyc_tgts()` / `load_cyc_tgts()` — serialise/deserialise the baked cyclic fold circuit and its `CycCanonClassedTargets` (condition, inner proof, bridge aggregate, ring statement/siblings, q_initial, class_sel, net_sel, network, class block proofs (<= 64), work row/statement, pow words, verifier data target, common data).
+  - [ ] `FoldGeneratorSerializer` — witness-generator serializer that tags dummy-proof generators with the index of the matching inner common data.
+  - [ ] `load_or_bake_fixed_point()` lines 446-510 — loads the cached fold circuit (anchored against the pin only when `fri_mode == 0`) or bakes it; a freshly baked production-FRI circuit that fails the pin PANICS; dev FRI modes and unpinned depths are never anchored; under `test-seams` with `SPECIE_FOLD_SAMPLE_CACHE=1` and non-pristine fixtures the cache is bypassed.
+- [ ] `prover/fold/specie-fold/src/sample_cache.rs`
+  - [ ] `load_class()` / `fresh()` — the per-class sample (common data, verifier-only data, sample proof) the fold bake uses as the class VK set: built from `make_real_wots_chain24_ntx(1, class)` wrapped with `wrap_wots_class_seed`, asserting the sample's last 8 PIs equal the inner proof's preprocessed commitment; called from fold_core.rs.
+  - [ ] `fixtures_pristine()` / `can_reuse()` / `cache_directory()` — cache reuse only when opted in (`SPECIE_FOLD_SAMPLE_CACHE=1`, `SPECIE_FOLD_CACHE_DIR`), FRI mode equals the active mode, and (under `test-seams`) no block_tx24/testkit forge, wit-log or FRI final-poly forge is active.
+  - [ ] `decode()` / `encode()` / `load()` / `store()` / `cached()` — on-disk sample format (magic, sha256, CBOR of build id, class, verifier data, proof) with structural bounds on the common data (standard_recursion_config_kb, degree_bits <= 20, gate parameter limits, no LUTs), re-serialisation equality, and native `verify` of the sample proof on load.
+- [ ] `prover/fold/specie-fold/src/lib.rs`
+  - [ ] module list and `pub use` re-exports (lines 13-52) — every fold module (including `testkit`, glob re-exported, and `work_inline_lab`) is compiled into the cdylib; only items gated on `test-seams`/`fault-injection` are excluded from production.
+- [ ] `prover/fold/specie-fold/src/gate_serializer.rs`
+  - [ ] `SpecieGateSerializer` (lines 43-77) — plonky2 gate serializer for the consensus VK and common-data formats; tags assigned by list position (with `ArithmeticSubextGate`/`MulSubextGate` appended), so a fold library built with a different gate list decodes the pinned fold VK and release common data differently or not at all.
+- [ ] `prover/fold/specie-fold/src/bin/gen_fold_vk.rs`
+  - [ ] `main()` — regenerates conformance/<mainnet|regtest>/fold_vk.{json,bin}: SIG_CLASSES (`--full`) or SIG_CLASSES_FAST, FRI mode from `SPECIE_FOLD_PROD`, `RING_DEPTH` (output dir is mainnet iff depth == ring_w24::RING_DEPTH, so testnet shares the mainnet file); per-class canonical preprocessed pins taken from `make_real_wots_chain24_ntx` sample blocks (whereas `FoldCore::new` takes them from `sample_cache::load_class`), bridge lane enabled; status "production" only for prod+full.
+- [ ] `prover/fold/specie-fold/src/bin/export_verifier_profile.rs`
+  - [ ] `main()` — forces production FRI mode, builds the canonical batch-burn common (must have BATCH_WRAP_NUM_PIS PIs, round-trips, deterministic), writes release-common.bin and prints release degree/PI count/D_release/outer FRI, and degree/PI count of the pinned depth-7 (mainnet) and depth-3 (regtest) fold VKs; source of the verifier-profile values.
+- [ ] `prover/fold/specie-fold/src/bin/specie-proverd.rs`
+  - [ ] `main()` — out-of-process fold prover: requires explicit network_id (no default), fri_mode and ring_depth args and hands them to `server::run`; ring depth is an independent axis from network id.
+- [ ] `prover/fold/specie-fold/build.rs`
+  - [ ] `class_cache_build_id()` — emits `SPECIE_FOLD_SAMPLE_CACHE_BUILD_ID`, SHA-256 over all fold/validity sources, vendored code, Cargo files, `conformance/`, cargo features/cfg/flags and rustc version; keys the on-disk class-sample cache whose samples supply the per-class block-wrap VKs and canonical preprocessed pins baked into the fold.
+  - [ ] `fixture_mod()` / `main()` — generates `aggregate_kat_fixture.rs` from conformance/{regtest,mainnet}/aggregate_kats (VK, aggregate, header, cum work, genesis root/id, height, receipt paths); consumed only under `cfg(test)` (encoding/vk canonical tests, ABI KATs).
+- [ ] `prover/fold/specie-fold/Cargo.toml`
+  - [ ] `[lib] crate-type` (line 14) — cdylib, lib and staticlib; `specied` links the cdylib, which also carries the `#[no_mangle]` symbols of its `specie-prover` dependency (`specie_hash_h2`, `specie_commit`, `specie_sig_verify`, `specie_tx_digest`, …).
+  - [ ] `[features]` (lines 16-24) — `history` on by default (gates the genesis history-frontier PI check in `verify_aggregate_impl`); `fault-injection` and `test-seams` opt-in, `test-seams` also enabling `p3-fri/test-forge` and `specie-prover/test-fixtures`; CMake passes no features except `simd-avx512`.
+  - [ ] `[dev-dependencies]` self-dependency with `test-seams` / `specie-prover` with `test-fixtures` — how forge seams are switched on for `cargo test`; the CMake `cargo build --release -p specie-fold --lib --bin specie-proverd` does not unify dev-dependency features.
+  - [ ] `blake3 = { features = ["pure"] }` (lines 48-50) — portable Rust BLAKE3 backend so the cdylib exports no C `blake3_*` symbols colliding with the node's C blake3 library.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/gadgets/split_join.rs`
+  - [ ] `split_le()` lines 27-63 — BaseSumGate<2> bit decomposition: bits beyond `num_bits` asserted zero and the recomposition connected to the input mod p, with no canonicality check, so for `num_bits >= 31` on KoalaBear both x and x + p are valid decompositions; the honest `WireSplitGenerator` emits only canonical bits. Called by the fold's consensus gadgets (`specie-fold/src/gadgets.rs` heights, PoW words, nBits; `canonicity.rs` ring-depth and step bits).
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/gadgets/range_check.rs`
+  - [ ] `low_bits()` lines 28-42 — `split_le(x, num_bits)` and, only when `are_noncanonical_indices_ok == false`, `assert_canonical_bits` on the full decomposition before truncating to the low bits; the wrap verifier's grinding sample and FRI query indices (`specie-fold/src/wrap.rs` lines 320 and 384) call it with `num_bits = KoalaBear::EXP0` (31).
+  - [ ] `assert_canonical_bits()` lines 44-68 — for KoalaBear (EXP0 = 31, EXP1 = 24) constrains `((hi_sum - 7) * inverse_or_zero(hi_sum - 7) - 1) * lo_sum = 0`, so when all 7 high bits are set the 24 low bits must be zero, rejecting the alias x + p (PLONKY2-MODIFICATIONS #7 sign fix); returns without a constraint for at most 24 bits. No `specie-fold` consensus gadget calls it: the `split_le` sites in `gadgets.rs` and `canonicity.rs` are unguarded.
+  - [ ] `range_check()` lines 22-24 — just `split_le(x, n_log)`, so a range check at `n_log >= 31` on KoalaBear admits both x and x + p.
+  - [ ] `split_low_high()` lines 70-89 — witness-generated low/high split with `range_check(low, n_log)`, `range_check(high, num_bits - n_log)` and `high * 2^n_log + low == x` mod p; no canonical check, so the split is not unique when `num_bits >= 31`.
+  - [ ] `assert_bool()` lines 91-95 — constrains `b*b - b = 0`.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/gadgets/arithmetic.rs`
+  - [ ] `inverse_or_zero()` lines 366-377 — returns a prover-filled target with no constraint of its own (only `QuotientOrZeroGenerator` sets it); soundness depends on the caller, as in `assert_canonical_bits`.
+  - [ ] `is_equal()` lines 404-421 — `equal` is an unchecked virtual bool bound by `equal * (x - y) = 0` and `(x - y) * inv = 1 - equal`, which forces `equal = 1` exactly when x = y; used by the fold's zero-Word tests (`specie-fold/src/gadgets.rs` lines 593-595).
+  - [ ] `not()` / `and()` / `or()` / `_if()` lines 379-402 — arithmetic boolean combinators that assume their `BoolTarget` inputs are already boolean and return `new_unsafe` results.
+  - [ ] `div()` / `inverse()` lines 353-364 — base-field division via extension division; unsatisfiable when the denominator is zero.
+  - [ ] `QuotientOrZeroGenerator::id()` lines 495-499 — returns `"QuotientOrZeroGenerator"` (PLONKY2-MODIFICATIONS #2) so generator deserialization from the durable fold-VK cache can tell it apart from `QuotientGeneratorExtension`.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/hash/poseidon2_koalabear.rs`
+  - [ ] `SPONGE_WIDTH` / `SPONGE_RATE` / round counts / `INTERNAL_DIAG` / `EXTERNAL_CONSTANTS` / `INTERNAL_CONSTANTS` lines 26-58 — width 16, rate 8, capacity 8, 4+4 full and 20 partial rounds, with constants frozen as canonical u32 and ported from `prover/validity/src/poseidon2.rs`. This is the recursion layer's commitment and transcript permutation, not the width-24 consensus digest.
+  - [ ] `external_linear_layer()` / `internal_linear_layer()` lines 61-91 — 4x4 MDS blocks plus outer circulant, and `J + Diag(INTERNAL_DIAG)`.
+  - [ ] `permute16()` lines 95-117 — native permutation (initial linear layer, 4 full x^3 rounds, 20 partial rounds, 4 full rounds); it must equal the validity prover's `permute16` and the gate below, or the fold's in-circuit FRI verification of block STARKs diverges from the native one.
+  - [ ] `impl Permuter31 for F` lines 170-181 — native permutation for any `RichField` by a u64 round-trip through `KoalaBear::from_canonical_u64`.
+  - [ ] `Poseidon2KoalaBearHash` `Hasher` impl lines 184-198 — 8-element digest; the `hash_no_pad` sponge and `two_to_one` compression give the Merkle caps, public-input hash and circuit digest of every fold and aggregate proof.
+  - [ ] `AlgebraicHasher::permute_swapped()` lines 200-227 — in-circuit permutation: takes one `Poseidon2KoalaBearGate` slot, copy-constrains the swap flag and 16 inputs, and reads the outputs from the gate's output wires.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/hash/hash_types.rs`
+  - [ ] `impl RichField for KoalaBear` `read_from_buffer()` lines 100-106 — decodes a proof or VK field element with `KoalaBear::from_canonical_u32`, which reduces values >= p in release builds (`monty_31.rs`). Rejecting them relies on the re-encode check in `specie-fold` `decode_proof_canonical`.
+  - [ ] `hash_out_elements_from_bytes()` lines 113-117 — reduces each 4-byte chunk mod p.
+  - [ ] `EXP0` / `EXP1` = 31 / 24 and `const_assert` lines 118-122 — the field-order decomposition `assert_canonical_bits` relies on.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/circuit_builder.rs`
+  - [ ] `register_public_input()` / `register_public_inputs()` lines 287-297 — append targets to `public_inputs`, which `build` hashes into the `PublicInputGate`.
+  - [ ] `public_input_targets()` / `num_copy_constraints()` / `copy_constraint_pairs()` lines 300-312 — read-only accessors (PLONKY2-MODIFICATIONS #6) that `finish_composition` in `specie-fold/src/testkit.rs` uses to check that every component public input is welded, exposed or waived. They see only `connect` copy constraints, not `generate_copy`.
+  - [ ] `connect()` / `assert_zero()` / `assert_one()` lines 556-600 — record copy constraints, including against constant targets.
+  - [ ] `build_with_options()` lines 1168-1175 — hashes `public_inputs` with `C::InnerHasher` and routes the result to a `PublicInputGate`, binding the public inputs into the proof.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/circuit_data.rs`
+  - [ ] `SPECIE_*` constants / `standard_recursion_config_kb()` lines 122-160 — the shipped KoalaBear recursion profile (PLONKY2-MODIFICATIONS #11): 174 wires, 64 routed, 23 challenges, rate bits 4, cap height 4, PoW 22, 59 queries, arity (2, 5). This decides the fold circuit's shape and soundness parameters (the known pending rebake applies).
+  - [ ] `CircuitData::verify()` / `VerifierCircuitData::verify()` lines 310-316 and 457-463 — native plonky2 verify entry points used by `specie-fold` `abi.rs` (aggregate) and `vk.rs` (release, with a registrant `verifier_only` and canonical common data).
+  - [ ] `VerifierCircuitData::from_bytes()` lines 449-456 — decodes verifier data with a gate serializer; this is how `abi.rs` loads the aggregate VK.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/config.rs`
+  - [ ] `Poseidon2KoalaBearConfig` `GenericConfig<4>` lines 210-218 — KoalaBear, quartic extension, `Poseidon2KoalaBearHash` as outer and inner hasher.
+  - [ ] `GenericConfig<8>` impl behind `koalabear-ext8` lines 220-226 — the degree-8 config the fold uses (`specie-fold/src/config.rs` `D = 8`), present only because `specie-fold/Cargo.toml` enables `koalabear-ext8`.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/verifier.rs`
+  - [ ] `verify()` lines 17-45 — runs `validate_proof_with_pis_shape`, hashes the public inputs, derives challenges from them and `verifier_data.circuit_digest`, then calls `verify_with_challenges`. Shape checks are against the supplied `common_data`, not the proof.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/plonk/validate_shape.rs`
+  - [ ] `validate_proof_with_pis_shape()` lines 14-31 — proof shape plus `public_inputs.len() == common_data.num_public_inputs`.
+  - [ ] `validate_proof_shape()` lines 33-72 — the three cap heights equal the config cap height, and the opening-set lengths (constants, sigmas, wires, zs, partial products, quotient, lookup) equal common data. The opening proof is left to FRI.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/fri/validate_shape.rs`
+  - [ ] `validate_fri_proof_shape()` lines 14-67 — commit-phase cap heights, per-query initial-tree leaf widths and Merkle path lengths, step count, arity and path lengths, and final polynomial length. It does not check `commit_phase_merkle_caps.len()` against `reduction_arity_bits.len()` (indexing in the query round would panic) or the query count (checked in `verify_fri_proof`).
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/fri/verifier.rs`
+  - [ ] `verify_fri_proof()` lines 65-115 — shape validation, PoW check, `num_query_rounds == query_round_proofs.len()`, then per-query verification.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/recursion/recursive_verifier.rs`
+  - [ ] `verify_proof()` lines 23-52 — in-circuit plonky2 verification. It asserts at construction that the public-input count equals `inner_common_data.num_public_inputs` and fixes the whole proof shape from the supplied common data, so the inner verifier's shape is fixed at circuit build time, while the native verifier validates it per proof.
+  - [ ] `add_virtual_proof_with_pis()` / `add_virtual_proof()` / `add_opening_set()` lines 142-250 — allocate proof targets sized by common data.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/recursion/cyclic_recursion.rs`
+  - [ ] `conditionally_verify_cyclic_proof()` lines 129-183 — equates the inner proof's `circuit_digest` and `constants_sigmas_cap`, read from its trailing public inputs, with this circuit's verifier-data public inputs, then conditionally verifies the cyclic proof or the other (dummy) proof.
+  - [ ] `check_cyclic_proof_verifier_data()` lines 211-231 — native check that the proof's trailing public inputs carry the expected `constants_sigmas_cap` and `circuit_digest`; this pins which circuit an aggregate was proved under.
+  - [ ] `VerifierOnlyCircuitData::from_slice()` lines 27-60 — takes the cap and digest from the last `NHO * (1 + cap_len)` public inputs, failing if there are fewer.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/src/util/serialization/mod.rs`
+  - [ ] `read_usize()` lines 136-140 — reads a u64 and casts it to usize.
+  - [ ] `read_proof_with_public_inputs()` lines 1068-1083 — the public-input count comes from the stream and is only checked against common data later in `validate_proof_with_pis_shape`.
+- [ ] `prover/fold/vendor/plonky2_goldibear/plonky2/Cargo.toml`
+  - [ ] `[features]` — `default = ["gate_testing", "parallel"]`, `std` (gates `SPECIE_FOLD_DEBUG_ROWS` and std error types) and `koalabear-ext8` (gates the degree-8 KoalaBear config); `specie-fold` selects `std` and `koalabear-ext8`.
+- [ ] `prover/fold/vendor/plonky2_goldibear/Cargo.toml`
+  - [ ] `[profile.test]` / `[profile.bench]` lines 27-31 — only `opt-level = 3`; as a path dependency of the `prover/fold` workspace, its profiles are ignored and the fold workspace's release defaults apply.
+- [ ] `prover/fold/Cargo.toml`
+  - [ ] `[workspace]` / `[profile.test]` (lines 5-11) — workspace root for the `specie-fold` cdylib linked into `specied`; only `[profile.test] opt-level = 3` is set, so release uses Cargo defaults (debug assertions and overflow checks off) while `cargo test` keeps them on, and member-crate profiles (e.g. `prover/validity/Cargo.toml [profile.release]`) are ignored when built through this workspace.
+
+## relayer
+
+- [ ] `relayer/src/wire.rs`
+  - [ ] `encode_unplaced()` (lines 46-90) — produces the unplaced ReleaseBatch bytes the node parses with `DeserializeUnplaced`: u32 LE count (1..=32), 152-byte items (chain_id, gross u64 LE, dest, nf as per-limb LE Word12), u32 plen + proof (1..=512 KiB), u32 vlen + vk (1..=256 KiB), 5 param Words; total <= 791,548; no gross range check.
+  - [ ] `compute_batch_id()` (lines 93-98) — SHA-256 of the unplaced bytes, same as node `ComputeBatchId`.
+  - [ ] `hex_to_word()` (lines 106-114) — rejects wrong length and any limb >= p (matches node `IsCanonicalWord`).
+  - [ ] `derive_nf()` (lines 117-119) — release nullifier nf = h2(chain_id, burn_id) via prover `bridge_verify::expected_nf` with frozen width-24 Poseidon2 constants.
+
+## wallet
+
+- [ ] `wallet/core/src/tx_builder.cpp`
+  - [ ] `TxBuilder::build()` / `build_from()` (lines 32-95, 114-155) — v1 payment shape: recipient output first, floating self-change output last (amount = sum - amount - fee - sec ceiling); fee_max = fee + `security_fee_ceiling(sum, height)`; requires amount and change >= FLOOR, fee >= F_FEE, per-output <= A_MAX; expiry = height + EXPIRY_DELTA_BLOCKS. Relies on the node recomputing the last (floating) output.
+  - [ ] `TxBuilder::build_bridge_lock()` (lines 157-214) — v2 shape: single floating change output (n_out == 1), a_lock >= MIN_LOCK_AMOUNT and <= A_MAX, mint commitment via `specie_mint_commitment` must be non-zero, fee_max = fee + sec, change - sec >= FLOOR.
+- [ ] `wallet/core/src/tx_sign.cpp`
+  - [ ] `sign_tx()` (lines 17-60) — requires canonical output owner/salt, computes dig via the injected `TxDigester` (walletd binds this to `node_digest`, i.e. node `specie::tx::Txid`), and signs every input over that one digest through BindOnceSigner (inputs sharing an address reuse one leaf/signature).
+- [ ] `wallet/core/include/specie/wallet/fee_model.h`
+  - [ ] `FEE_BASE_VBYTES` / `FEE_INPUT_VBYTES` / `FEE_OUTPUT_VBYTES` / `FEE_V2_EXTRA_VBYTES` / `FEE_V3_EXTRA_VBYTES` / `VSIZE_REF` (lines 25-34, 81) — wallet copies of vsize terms 19 / 7300 / 104 / 156 / 200 / 7527 (exclude the u32 placement index), static_asserted equal to vendored `specie_core::WIRE_*` / `VSIZE_REF` in walletd/src/node_tx.cpp.
+  - [ ] `sec_fee_bps()` / `sec_fee_units()` / `sec_fee_at_height()` (lines 37-57) — wallet copy of rule:secfee: bps table {4x7,12,16,18,19}, terminal 20, floor(bps*sum_in/10000) by epoch = height/210000 (not static_asserted against the vendored table).
+  - [ ] `realized_fee_for()` (lines 84-86) — floor(base_fee * vsize / VSIZE_REF), wallet mirror of `specie_core::realized_fee`.
+  - [ ] `fee_ceiling_for()` (lines 90-96) — fee_max sized against one block of base-fee growth (base_fee + max(1, base_fee/8)).
+- [ ] `wallet/core/include/specie/wallet/tx.h`
+  - [ ] `Tx` (lines 29-60) — wallet tx model; `network_id`/`fork_id` are not wire fields but select the signing domain; `conserves()` checks sum_in == sum_out + a_lock + fee (fee here = fee_max, with the floating last output absorbing the difference on-chain).
+- [ ] `wallet/walletd/src/node_tx.cpp`
+  - [ ] static_asserts (lines 29-34) — pin wallet fee_model vsize terms and VSIZE_REF to vendored `specie_core` wire constants.
+  - [ ] `to_node_tx()` (lines 46-93) — converts wallet Tx to node `SpecieTransaction`: requires expiry != 0, canonical owner/salt and (v2) canonical chain_id/dest/nonce and selector < p; input `index` = coin slot or 0.
+  - [ ] `node_digest()` (lines 149-170) — requires a designated network id, maps stored fork_id to its activation height via `fork_schedule_of`, then calls node `specie::tx::Txid(nt, network_id, height)`; the wallet signs exactly the node's dig(tx).
+  - [ ] `prospective_signing_domain()` (lines 134-139) — fork_id = `fork_id_at(network_id, tip+1)`.
+  - [ ] `node_serialize()` (lines 185-188) — wire bytes via node `specie::tx::Serialize`.
+
+## miner
+
+- [ ] `miner/src/miner_core.cpp`
+  - [ ] `ParseBlockTemplate()` lines 147-184 — requires template height >= 1, curtime in u32, basefee >= 0, bits hex <= 8 chars whose `GetTargetFromBits` target is nonzero, even-length hex body.
+  - [ ] `ParseBlockTemplate()` lines 186-210 — builds the header the node will check: hard-codes nVersion = 1, rulesVersion = 1, nNonce = 0, extraNonce = 0; copies baseFee, payloadRoot (32 B), stateRoot/ringRoot/executionRoot/bridgeRoot (48 B each) verbatim from the node template; `PrepareExtraNonceMidstate` (node crypto) refuses non-canonical Word roots.
+  - [ ] `AssembleSolvedBlock()` (lines 231-240) — block bytes = node `CBlockHeader::Serialize()` with the winning extraNonce, followed by the template body bytes unchanged.
+  - [ ] `MineRange()` (lines 242-274) — PoW search: `HashWithExtraNonce(midstate, xn)` (node crypto) and success iff `UintToArith256(h) <= target`, the same predicate form the node applies.
+  - [ ] `ValidateOwnerHex()` (lines 65-77) — coinbase owner must be 48 bytes with every LE limb < p.
+
+## formal
+
+- [ ] `formal/Specie/Protocol/ValidBlock.lean`
+  - [ ] `Params` (lines 24-51) — the model's consensus-constant record (netId, forkSchedule, FLOOR, A_MAX, MAX_RELEASE_AMOUNT, MAX_INPUTS/OUTPUTS, MAXCB, CAPACITY, AGG_LAG, REGISTRATION_FEE, DOM_* tags, F_FEE, MAX_BLOCK_LOAD, MAX_PAYLOAD, FORMAT_VERSION, ACCEPTED_RULES, MAX_TARGET_NBITS, FUTURE_BOUND); values are free parameters, instantiated only in `formal/instances/RefChainPrim.lean`, so no Lean theorem ties them to node or AIR constants.
+  - [ ] `Prim` (lines 54-72) — abstract primitives the rules are stated over (H2 `P`, `txMessage`, `emission`, `realizedFee`, `secFee`, `vsize`, `baseFeeNext`, `blockLoad`, `blockCapacityLoad`, `asertNbits`, `treeRoot`, `coinbaseSalt`, `releaseSalt`, `payloadRoot`, `payloadLen`, `payloadBytes`); none is defined here, so fee/emission/ASERT/payload formulas are uninterpreted in `ValidBlock` itself.
+  - [ ] `amountWord` / `commit` (lines 79-83) — state leaf model `P(P([lo16 a, hi16 a, 0^10], owner), salt)`; claims to mirror `def:commit` (node leaf and AIR leaf).
+  - [ ] `Params.forkIdAt` (lines 85-86) — fork id at height h is the value of the last schedule entry with activation <= h (list order, not sorted), default 0.
+  - [ ] `DomainCanon` / `DomainAgrees` (lines 90-98) — netId and every forkIdAt are in [0, 2^32-1]; `DomainAgrees` ties AIR public inputs `PI_NETWORK`, `PI_NETWORK+1` to lo16/hi16(netId) and every trace row's `FD_D` columns to lo16/hi16(forkIdAt height) (circuit-side network/fork binding as a hypothesis).
+  - [ ] `lastOutTag` / `lastOutTag_eq` / `changeWord` (lines 88, 100-106) — the last output is signed as `P(P([DOM_LAST_OUTPUT,0..], owner), salt)` (amount unsigned, floating change); `lastOutTag_eq` pins DOM_LAST_OUTPUT=1279349588 to the LockAuth constant.
+  - [ ] `MintOpening` / `tokenStruct` / `tokenWord` / `mintCommit` / `MintOpening.canonical` (lines 121-133) — mint commitment `P(P(P([DOM_BRIDGE_MINT, selector,0..], chainId), dest), nonce)`; canonical only requires 0 <= mintSelector < p (2130706433); no canonicity on chainId/dest/nonce words here.
+  - [ ] `RegParams` / `chainIdFold` (lines 136-145) — chain id is the left fold of [burnContract, anchorGenesis, recoveryRule, releaseVkCommit, config] with P from `[DOM_CHAIN_ID,0..]`.
+  - [ ] `Kind` / `Tx` / `Kind.version` (lines 147-162) — tx model: spend=v1, lock(aLock, opening, mc)=v2, register(cid, params)=v3; fields inputs/outputs/feeMax/expiry.
+  - [ ] `seed` (lines 166-176) — digest initial Word: [DOM_DIGEST, version, n_in, n_out, lo/hi feeMax, lo/hi expiry, lo/hi netId, lo/hi forkIdAt(height)]; mirrors `def:digest` (node digest and AIR seed).
+  - [ ] `signedWords` / `dig` / `message` (lines 180-193) — signed words are input commitments, all-but-last output commitments, changeWord of last output, then version suffix (lock: mc, chainId, amountWord a; register: cid; spend: none); digest = fold from seed; message = abstract `txMessage(dig)`.
+  - [ ] `sumIn` / `sumOut` / `tail` (lines 195-199) — conservation inputs; tail is aLock for v2, REGISTRATION_FEE for v3, 0 for v1.
+  - [ ] `State` / `applyTx` (lines 202-210) — state is slot->Word with ZERO empty; a tx clears all input slots then writes all outputs (P5 order within tx).
+  - [ ] `Release` / `Body` / `Header` (lines 213-245) — release has chain, nf, net, dest, slot, gross; body is coinbase, txs, releases, matured (Word x slot), raw words; header has formatVersion, model-only height, prevId, payloadRoot, nTime, nBits, nNonce, stateRoot, rulesVersion, extraNonce, ringRoot, executionRoot, bridgeRoot, baseFee (no history frontier field).
+  - [ ] `Linked` / `Chain` / `Chain.head_height` / `Chain.exists_height_one*` / `Chain.difficulty_anchor` (lines 248-320) — ancestor chain linked by prevId and height+1; lemmas show a height-1 anchor exists for height >= 2 so the ASERT premise is non-vacuous.
+  - [ ] `median` (line 325) — MTP as element at index len/2 of the sorted list (default 0 for empty).
+  - [ ] `AcceptsNow` (line 336) — future-time bound `nTime <= networkTime + FUTURE_BOUND`, kept outside `ValidBlock`.
+  - [ ] `opLeaf` / `txOps` (lines 340-350) — execution leaf `P([op, txIdx, slot lo16, slot hi16, 0..], right)`; per tx: deletes (op 0, right=input commit), inserts (op 1), then lock (op 3, slot 0, right=P(amountWord a, mc)) or register (op 5, slot 0, right=P(cid,cid)).
+  - [ ] `releaseCoin` / `MAX_RELEASE_AMOUNT` / `MIN_LOCK_AMOUNT` / `releaseFee` (lines 352-359) — released coin = (net, dest, releaseSalt nf); hard-coded 1e9 and 21084; release fee = max(F_FEE, secFee(h, 2*gross)).
+  - [ ] `relLeaf` / `opTable` (lines 362-371) — release leaf op 4 with txIdx=number of txs, slot limbs and gross lo16/hi16 in limbs 4-5, right=P(commit(releaseCoin), nf); op table order = matured (op 2, txIdx 0) ++ txs (txIdx k+1) ++ releases (P5 order).
+  - [ ] `consumedSlots` / `writtenSlots` / `totalInputs` / `totalOutputs` / `countKind` (lines 375-382) — written slots include tx outputs, matured slots and release slots.
+  - [ ] `bridgeOpLimit` / `bridgeOpCount` / `BridgeTxSuffix` (lines 384-391) — combined n_v2+n_v3+n_rel <= 32; suffix rule: once a non-v1 tx appears, all later txs are non-v1. Does not model MAX_RELEASE_BATCHES.
+  - [ ] `ValidTx` (lines 412-438) — per-tx rules: 1<=n_in<=MAX_INPUTS; spend 1<=n_out<=MAX_OUTPUTS, lock/register exactly 1 output; 1<=expiry and height<=expiry; input/output amounts, feeMax, expiry in [0,A_MAX]; FLOOR on all outputs if n_out>=2 or v2; slots < CAPACITY; inputs exist in parent state `st`; inputs distinct; SigVerify per input over message; outputs empty in both parent and running state; nonzero and distinct; exact conservation sumIn-sumOut-tail = realizedFee(b, vsize)+secFee(h,sumIn); fee ceiling; lock amount FLOOR<=a<=A_MAX and MIN_LOCK_AMOUNT<=a; lock mc = mintCommit(opening) with canonical selector; mc != ZERO; register cid = chainIdFold.
+  - [ ] `runState` (lines 449-451) — running state after first k txs (sequential applyTx).
+  - [ ] `ValidBlock` (lines 455-526) — block rules: parent context (chain, covered to genesis, parent payload/parses/state/ring/bridge roots); header height/prev/version (formatVersion exact, rulesVersion in ACCEPTED_RULES)/pow/difficulty (ASERT anchored at height 1 for h>=2, MAX_TARGET_NBITS below)/time (MTP-11 strict); base_fee = baseFeeNext(parent baseFee, payloadLen(parent body), blockLoad(parent counts incl. releases)); parses, payload root, size <= MAX_PAYLOAD, capacity load <= MAX_BLOCK_LOAD; 1<=n_cb<=MAXCB, cb amounts in [0,A_MAX], cb sum = emission(h)+sum secFee+sum releaseFee(gross); cb salt; cb leaves nonzero; matured = ringPop; RingStep and ring_root; txs ValidTx against parent `st` and running state with header baseFee; no_reuse, no_double_write, inserts_empty (matured+release slots < CAPACITY, empty in parent, not consumed); releases accepted; release_height AGG_LAG < h; release amounts; BridgeStep/bridge_root; next_state (txs, then matured, then releases written); state_root; execution_root fold from ZERO; bridge_count; bridge_position. No history frontier, no capacity-class selection, no release-batch cap.
+  - [ ] `accepted_rules_singleton_iff` / `rulesVersion_eq_of_singleton` / `not_accepted_of_ne` (lines 529-540) — with a singleton ACCEPTED_RULES, rulesVersion membership is equality.
+  - [ ] `DomainCanon.forkId` (lines 92-98) — requires `t.main r FD_D = lo16(forkIdAt height)` and `FD_D+1 = hi16(...)` on every row; the completeness corollaries instantiate only `forkIdAt hdr.height = 0`.
+- [ ] `formal/Specie/Protocol/ExecLink.lean`
+  - [ ] module doc (lines 4-14) — states the link: node checks `executionRoot = fold(opTable wire body)` (ExecRootMismatch) and the AIR proves `executionRoot = fold(opList trace)`, so the executed trace ops equal the wire op table unless the fold or a leaf compression collides (trace-local collision alternatives, no global hash axiom).
+  - [ ] `opRows` / `opList_eq_map` / `opRows_mem` (lines 25-43) — the trace's op list is the in-row-order list of rows with nonzero `opGate`, each leaf `P(opWord row, word row 1018)`.
+  - [ ] `OpSpec` / `specWord` / `specLeaf` / `specLeaf_opLeaf` / `specLeaf_relLeaf` (lines 46-66) — unified wire op record (op, txi, slot, right, leaf, gross); specWord puts gross limbs in positions 4-5 (zero for non-release), proved equal to `opLeaf`/`relLeaf`.
+  - [ ] `txSpecs` / `opSpecs` / `txOps_eq_map` / `opTable_eq_map` (lines 68-96) — wire op table as specs: matured op 2 txi 0, tx ops with 1-based txi, lock op 3 / register op 5 at slot 0 with leaf ZERO, releases op 4 with txi = txs.length and the released coin commitment as written leaf.
+  - [ ] `spec_of_op0..op5` (lines 98-215) — inversion lemmas: a spec with op type n comes from the corresponding wire element (input, output, matured, lock, register, release).
+  - [ ] `OpFoldCollision` / `LeafCollision` (lines 217-225) — collision predicates that are the only escape from the exec link.
+  - [ ] `exec_link_of_native` (lines 236-245) — given `ModPremises`, op-digest gate satisfaction `OdSat`, `OpPermFaithful`, `StateWelds` and the native premise `hdr.executionRoot = fold(opTable)`, concludes trace opList = wire opTable or OpFoldCollision; this is where native check N.execution_root binds the circuit trace to the wire body.
+  - [ ] `op_components` / `delete_is_wire_input` / `insert_is_wire_output` (lines 248-312) — equal leaf lists give equal op words and right operands per position; every trace delete (op 0) / insert (op 1) row is a wire input/output of tx k (txi = k+1) at the same slot limbs and commitment.
+  - [ ] `CommitCollision` / `owner_of_commit` / `amount_of_commit` / `OutCommitCollision` / `amount_of_output_commit` / `owner_of_output_commit` / `salt_of_output_commit` / `amountWord_limbs` (lines 315-371) — a segment's leaf preimage (amount word, owner, salt cells at rows j*h, j*h+1) equals the wire coin's fields unless a commitment collision; amountWord limbs recombine to the amount for a >= 0.
+  - [ ] `output_unique_by_slot` / `applyTx_untouched` / `runState_untouched` / `outputs_disjoint_across` (lines 374-441) — slot-uniqueness facts under no_double_write.
+  - [ ] `specStep` / `nextStateTraceOrder` (lines 444-450) — trace-order state effect: op 0 clears, ops 1/2/4 write the leaf, ops 3/5 no state effect; the trace applies matured inserts BEFORE txs, then releases.
+  - [ ] `opSpecs_fold` / `nextStateTraceOrder_eq` / `nextState` / `nextStateTraceOrder_eq_nextState` (lines 493-585) — trace order (matured, txs, releases) equals the protocol order (txs, matured, releases) only under matured slots not consumed and no_double_write (the native P2/P3 facts).
+  - [ ] `input_unique_by_slot` / `inputs_nodup_of_no_reuse` / `outputs_nodup_of_no_double_write` (lines 588-611) — derive per-tx distinctness from block-level Nodup.
+  - [ ] `bit01` / `idxLo_bound` / `idxHi_bound` / `slot_in_range` (lines 614-685) — path bits on fold rows are boolean; walked index limbs give slot < 2^30 for tree height <= 32 (bound is 2^30, not the Params CAPACITY directly; the CAPACITY pin is a separate hypothesis).
+- [ ] `formal/Specie/Protocol/SigVerifyInst.lean`
+  - [ ] `SigWitness` (lines 34-41) — model signature: 16 packed message words, 133 digits, chain elements sigma, 5-limb key-pair seed kp, 16 auth-path siblings, 4-limb kpx, leaf index.
+  - [ ] `endsOf` / `efoldOf` (lines 44-50) — chain endpoint computed from sigma_i run from digit_i up to L=3 under per-chain tweak; endpoints folded in chain-index order 0..132.
+  - [ ] `VerifyReconstructed` (lines 53-62) — circuit-side verifier: the words' single-lane fold from ZERO equals the message digest; words are 8-digit packings of digits; digits in [0,3] for 133 chains; checksum `psum digits 133 = 384`; leafIndex in [0, 2^16); root = 16-level XMSS node walk from P(efold, pkTweak) with siblings and leaf-index bits.
+  - [ ] `witnessAt` (lines 66-73) — reads the witness from trace columns (MB_A0, digits, kp, AP siblings at base+133, XM_GIDX leaf index).
+  - [ ] `endsOf_eq` / `efoldOf_eq` / `verify_of_trace` (lines 76-169) — the trace's own witness satisfies VerifyReconstructed under WOTS gate modules and layouts (in-AIR signature semantics).
+  - [ ] `verify_digits_extracted` (lines 171-174) — digits equal the protocol digit extraction from the words.
+  - [ ] `WellFormed` (lines 176-182) — all sigma/sibs/kp/kpx/word limbs are canonical field elements (< p).
+  - [ ] `NativeVerify` (lines 184-193) — the model of the native `xmss_sig::verify`: WellFormed, words = `MsgConnection.txWords E seed` (message expansion of the tx digest seed), digits = extraction, leafIndex < 2^16, same root walk; claims to mirror the Rust/C++ native verifier.
+  - [ ] `native_of_reconstructed` / `wellFormed_witnessAt` (lines 195-212) — reconstructed verification plus words = seed expansion gives NativeVerify; trace witness is well formed from cell canonicity.
+  - [ ] `msgAt_is_txMessage` (lines 214-232) — a delete row's message is txMessage of its lane digest accumulator (ties signature message to the tx window).
+  - [ ] `digest_equality_of_pairing` / `native_of_digest_equality` (lines 234-284) — group digest equals the paired tx message (or outer fold collision); then NativeVerify at the tx seed holds, or an inner message-fold collision.
+  - [ ] `baseAt` / `sigAt` / `wots_derived` (lines 286-313) — group base = groupRow - 148; the `CryptoAssumptions.wots` premise holds at VerifyReconstructed for every batch position.
+- [ ] `formal/Specie/Protocol/SupplyLedger.lean`
+  - [ ] `StateCoins` / `clearL` / `writeL` / `StateInv` (lines 29-60) — ghost amount ledger tied to the commitment state (empty iff ZERO, else commitment of the coin).
+  - [ ] `SpendsAgree` / `spendsAgree_of_inj` (lines 62-69) — only collision exclusion needed: spent input commitment matches ledger coin implies equal amount.
+  - [ ] `liveTotal` / `ringTotal` / `balanceAt` / `reserveTotal` / `supplyTotal` (lines 72-111) — supply = live coins below CAPACITY + immature ring coinbase + per-chain bridge reserves (registry domain 2^30 in later theorems).
+  - [ ] `applyTxL` / `runLedger` / `liveTotal_applyTxL` / `TxStepOk` / `liveTotal_runLedger` (lines 368-549) — ledger mirrors applyTx (clear inputs, write outputs); live total moves by outputs minus inputs.
+  - [ ] `reserveTotal_lockStep` / `reserveTotal_releaseApply` / `reserveTotal_registerStepP` / `lockCredit` / `bridgeStep_reserve` (lines 585-715) — locks credit reserve by aLock, releases debit by gross, registration leaves reserves unchanged (the registration fee is burned).
+  - [ ] `blockBurned` / `block_supply_delta` (lines 758-784) — one-block equation: total' = total + emission - (sum realized fees + REGISTRATION_FEE per v3), given per-tx conservation, net = gross - releaseFee, and coinbase = emission + secFees + releaseFees.
+  - [ ] `maturation_without_ring_debit_excess` / `secFee_cancellation_is_real` (lines 787-840) — controls showing the ring debit and secFee terms are load-bearing.
+  - [ ] `maturedPairs*` / `nextLedger` / `liveTotal_nextLedger` / `stateInv_nextLedger` / `block_supply` (lines 842-1080) — derives the one-block equation from transitions (txs, then matured, then releases), with release and matured slots empty and below CAPACITY and registry support 2^30.
+  - [ ] `BlockDelta` / `Run` / `run_supply` / `run_from_genesis` (lines 1082-1125) — supply over a linked run from genesis.
+  - [ ] `degenerateH` / control theorems (lines 1127-1233) — show nonzero commitments, write-nodup, support and injectivity premises are load-bearing.
+- [ ] `formal/Specie/Block/BlockComposition.lean`
+  - [ ] `RingWelds` (lines 54-59) — fold-side ring weld hypothesis: one 7-level Merkle path with index bits = `height % 128` opens the parent ring root with the trace's old leaf and the header ringRoot with the trace's new leaf; ring depth 7 (128 slots) is hard-coded here and in every ring lemma below, not parameterised per network.
+  - [ ] `ComponentProofs` (lines 62-68) — what the verified block STARK plus signature batch give: `ModPremises` (AIR gates hold), segment height h pinned to 32, batch/auth layouts, fold welds (`Premises.FoldWelds`) and state welds to the header and parent root.
+  - [ ] `perm_blk` / `saltperm` / `relpair` / `saltperm1` (lines 78-95) — derive permutation faithfulness of block, coinbase-salt and release-pair hash lanes from AIR equations.
+  - [ ] `MintCollision` / `chain_of_openings` (lines 97-113) — two mint openings with the same commitment share chainId or exhibit a 3-level compression collision.
+  - [ ] `BridgeFoldCollision` / `lock_gate_row` / `credited_chain_of_lock` (lines 115-179) — a lock's op row is a bridge-gate row; the fold's lock aggregate (`LockAggWelds`) credits the wire opening's chainId, amount word and mint, or a collision occurs.
+  - [ ] `lock_digest_value` / `release_digest_value` (lines 181-247) — for a single lock (resp. single release) body, the bridge-op digest public input `pub[120..132)` equals `P(ZERO, opLeaf 3 (k+1) 0 (P(amountWord a, mc)))` (resp. `P(ZERO, relLeaf ...)`); only one-op cases are characterised here.
+  - [ ] `SigForgery` / `StructAssumptions` / `CryptoAssumptions` (lines 249-291) — named assumptions: H.P equals the AIR Poseidon2 compression, txMessage equals AIR message lanes, tree is depth-30 Merkle, trace-local collision exclusions (digest, op fold, leaf, commitments, lock/reg right operands, sig fold, lock fold), nonzero commitments (inputs, releases, outputs, coinbase, mint), and WOTS verdicts per signature group with no forgery.
+  - [ ] `ProtocolFormulas` (lines 294-306) — pins the Prim fee/emission formulas the model uses: realizedFee = b*v/7527; vsize v1 = 19+7300*n_in+104*n_out, v2 adds 156, v3 adds 200; emission = 50,000,000 / 2^(h/210000); coinbaseSalt = P([h,0..], indexWord k); secFee = `SecFee.secFeeOf`; baseFeeNext = `BaseFeeNext.baseFeeNext` with params (8, 16744448, 256, 2, 4294967295) for b >= 2; these are the model's statement of the node/AIR formulas.
+  - [ ] `coinbaseSalt_specHeightCell` (lines 309-315) — the spec's truncated height cell gives the same salt for 0 <= h < p.
+  - [ ] `NativeBridge` (lines 317-323) — the three bridge conjuncts (releases accepted, BridgeStep, bridgeRoot = header) assumed from the node's bridge state, not derived from the block AIR.
+  - [ ] `NativeChecks` (lines 326-363) — the 21 native premises: height, prev, version (formatVersion exact, rulesVersion member), pow, difficulty (ASERT / MAX_TARGET_NBITS), MTP time, parses, payloadRoot, size <= MAX_PAYLOAD, capacity load <= MAX_BLOCK_LOAD, ring_root (RingStep of wire coinbase commits = header ringRoot), release_height (AGG_LAG < h), bridge_ops (`BridgeOpsWithinLimit`), release_amounts (gross caps, net = gross - releaseFee, FLOOR <= net), execution_root over wire opTable, tx_nonempty, wire_sig, head_rules (expiry, feeMax/expiry <= A_MAX, realizedFee(hdr.baseFee)+secFee <= feeMax), lock_chain, lock_amount (only FLOOR <= a <= A_MAX; MIN_LOCK_AMOUNT is derived from the trace instead), register_chain. These are the model's claim of what the C++ node enforces outside the AIR.
+  - [ ] `ValidParent` (lines 366-381) — assumed parent context including `base_fee`: the header baseFee equals baseFeeNext over the parent's fee, payload length and blockLoad; so base-fee agreement is an assumption of the scaffold, not derived from the AIR's base-fee gates.
+  - [ ] `DelFacts` (lines 384-398) — per-input delete-segment facts: leaf opens parent root (`pub[0..12)`) along the segment path, op word is delete with walked slot limbs, and a signature group with that owner root signed a variant of the tx message.
+  - [ ] `n_out_match` / `floor_of_bridge_count` (lines 401-424) — combine spend output-count bounds with bridge single-output rule; bridge txs never trigger the multi-output FLOOR premise.
+  - [ ] `SlotFacts` (lines 426-430) — block-wide no_reuse, no_double_write, written_not_consumed (derived from constraints).
+  - [ ] `ReleaseSumMatchesCount` / `relsum_of_native` (lines 432-533) — trace release-fee accumulator cells `2*(BFN_COL_HI + SRELW)` at the last row equal n_rel * F_FEE (count identity, F_FEE = 2).
+  - [ ] `window_sec_is_secFee` (lines 471-498) — the tx window's security-fee cells (cols 5864/5865) equal `H.secFee height s` for the window's gross-input sum s (cols 538/539).
+  - [ ] `exec_eq_of_root` / `exec_eq` (lines 500-516) — from native execution_root premise, trace opList = wire opTable (collision excluded).
+  - [ ] `releases_gross_bounded_of_native` (lines 534-538) — release gross <= A_MAX from the native premise.
+  - [ ] `bridge_tx_suffix_derived` (lines 540-547) — bridge-tx suffix (`BridgeTxPosition.BridgeTxSuffix`) derived from the AIR, not from NativeChecks.
+  - [ ] `input_map_derived_of_native` / `input_map_derived` / `bridge_input_map_derived` (lines 549-792) — for v1 (resp. v2/v3) tx k, the tx's message with trace fee/expiry head equals the AIR message fold from the v1 (resp. v3) seed using PI_NETWORK and FD_D domain cells; each input/output maps to a segment with the same slot limbs; segment counts equal n_in/n_out; TXIDX = k+1.
+  - [ ] `credited_chain_derived` (lines 794-808) — lock credited chain/amount/mint equal the wire lock's (pins DOM_BRIDGE_MINT = 1112362580).
+  - [ ] `leaf_is_input_commit*` / `authorized_attested*` / `input_exists_of_delete` / `output_empty_of_insert` (lines 810-929) — each wire input's commitment is the delete-segment leaf opening the parent root (P2 against parent), and each output slot opens to ZERO in the parent root (P3 parent half).
+  - [ ] `delfacts_of_input` / `delfacts_of_v1_map` / `spend_counts_of_stxe` / `stxe_end_unique_of_spend` / `v1_map_with_counts*` (lines 931-1089) — build DelFacts per input; tie tx-end flags (STXEW, SLKTX, SRGTX) to a wire tx with matching TXIDX and counts.
+  - [ ] `v1_input_amount_word*` / `v1_gross_is_sumIn` (lines 1091-1161) — trace gross-input cells (538/539) equal sumIn of the wire tx.
+  - [ ] `v1_head_attested_of_native` / `v1_head_attested` (lines 1163-1226) — the trace head (traceFee, traceExp) satisfies realizedFee(hdr.baseFee)+secFee <= traceFee, height <= traceExp, and both in [0, A_MAX]; this is the in-circuit half of head rules (the wire-head half is N.head_rules).
+  - [ ] `win_output_amount_word` / `v1_output_amount_word` / `v1_amounts_derived` / `v1_floor_derived` / `v1_caps_derived` (lines 1228-1371) — output amounts in [0, A_MAX] and FLOOR for n_out >= 2 derived from trace amount words.
+  - [ ] `authorized_attested` (lines 1316-1360) — each input owner root has a WOTS-verified signature group over a variant of the tx message (circuit-side signature attestation; ValidTx.authorized nevertheless uses N.wire_sig).
+  - [ ] `v1_conservation_derived` (lines 1373-1458) — spend conservation sumIn - sumOut = realizedFee(b, vsize)+secFee(h, sumIn) from trace, plus the window gross equals sumIn.
+  - [ ] `v2_map` / `v3_map` (lines 1460-1530) — lock/register segment maps analogous to v1.
+  - [ ] `win_econ` (lines 1532-1641) — AIR window economics: input sum = output sum + baseFee (pub 90/91) * (19 + 156*isLock + 200*isReg + 7300*n_in + 104*n_out)/7527 + secFee cells + isLock*lockAmount + isReg*210000; the in-circuit realized-fee and conservation formula.
+  - [ ] `bridge_nout_derived` (lines 1643-1668) — lock/register have exactly one output, derived from AIR shape.
+  - [ ] `tx_econ_derived` (lines 1670-1801) — per-tx n_in, n_out (spend), expiry height bound, amounts, floor, conservation, fee ceiling (using N.head_rules for wire head), lock amount incl. MIN_LOCK_AMOUNT, and the end-row security-fee input sum.
+  - [ ] `output_facts` / `output_running_empty` (lines 1803-1864) — output segment opens ZERO in parent; output slot is also ZERO in the running state before tx k.
+  - [ ] `RunAssumptions` / `parent_merkle` / `slot_facts_derived` / `next_root_derived` / `inserts_empty_derived` (lines 1866-1953) — parent root `pub[0..12)` = merkle depth h-2 of parent map; slot facts from constraints; final state rail root = merkle depth 30 of `ExecLink.nextState`; matured/release insert slots < 2^30 and empty in parent.
+  - [ ] `RingCoins` / `RingInv` / `genesisRing` / `ringNext` / `coinsNext` / `ringStepM_next` / `ringInv_next` (lines 1957-1990) — ring model: each slot holds <= 2 nonzero coinbase commitments; next ring replaces slot `slotOf d h` with this block's coinbase commitments.
+  - [ ] `MatHashEvent` / `MatAssumptions` (lines 1992-2002) — maturation collision exclusion for popped coins vs matured segments.
+  - [ ] `ring_pop_attested` / `ring_transition_attested` / `ring_root_next` (lines 2004-2061) — the popped slot leaf equals the trace old leaf; header ringRoot equals parent ring with slot `h mod 128` replaced by trace coinbase; with N.ring_root, header ringRoot equals ringNext 7 of wire coinbase.
+  - [ ] `matured_from_ring_derived` / `matured_leaves_derived` (lines 2063-2126) — matured list equals `ringPopM 7` of parent ring (count, order, multiplicity) under RingInv and MatAssumptions.
+  - [ ] `cb_list_derived` / `cb_seg_noreg` / `cb_count_derived` (lines 2128-2273) — wire coinbase has 1 or 2 coins with commitments equal to public inputs `pub[26..38)` and `pub[132..144)` and SCB2 flag; hence 1 <= n_cb <= MAXCB=2.
+  - [ ] `amountWord_inj` / `cb_amounts_derived` / `cb_salt_derived` (lines 2275-2397) — coinbase amounts in [0, A_MAX]; salt = coinbaseSalt(h, k) from trace salt gates.
+  - [ ] `ReleaseFeeMatchesBody` / `release_fee_total_derived` (lines 2399-2437) — trace accumulators (AREL+RELF_LO)+65536*(AREL_1+RELF_HI) at last row equal the sum of releaseFee(h, gross); proof shows in-circuit charge bps(h)*2*gross/10000 equals max(F_FEE, secFee(h, 2*gross)) using gross >= 21002 from the native net-floor premise.
+  - [ ] `cb_emission_derived` (lines 2439-2583) — coinbase sum = emission(h) + sum secFee + sum releaseFee, from emission gates, with `hsecsum` (trace secFee total = wire sum) as hypothesis.
+  - [ ] `validBlock_scaffold` (lines 2585-2676) — top-level theorem: from ComponentProofs, StructAssumptions, NativeChecks, NativeBridge, ValidParent, ProtocolFormulas, RingWelds, Ring/Run/Mat assumptions and pins (h=32 via C, CAPACITY=2^30, A_MAX=2^32-1, MAX_INPUTS=MAX_OUTPUTS=32, FLOOR=21000, DOM_DIGEST, DOM_LAST_OUTPUT, DomainAgrees, REGISTRATION_FEE=210000, MAXCB=2, F_FEE=2, ring depth 7) concludes `ValidBlock` with next state `ExecLink.nextState` and ring `ringNext 7`, plus RingInv. Header/parse/payload/size/capacity/ring_root/execution_root/release height+amounts/bridge count/lock_chain/register_chain/authorized come from N; base_fee from V; bridge from NB; history frontier and capacity-class selection are not part of the conclusion.
+- [ ] `formal/Specie/Block/NativeBlock.lean`
+  - [ ] module doc (lines 10-20) — instantiates the block theorem with a seed-indexed native signature verifier; states that the native wire-signature premise is strengthened and not discharged, and that each batch position's paired delete must lie in some tx window (not fully general).
+  - [ ] `NativeVerifyAtMsg` / `nativeAtMsg_words` (lines 33-42) — native verification = exists a seed with msg = txMessage(seed) and `SigVerifyInst.NativeVerify root seed sig`; the witness's words equal the seed's message expansion.
+  - [ ] `wots_native` (lines 45-86) — from AIR WOTS endpoint/checksum/packing/sponge/ends-fold/key-chain gate modules and layouts (256 rows per group, 16 words, chain index <= 132), each batch signature group satisfies NativeVerifyAtMsg for its root and message (circuit verdict implies native verifier verdict), under a no-inner-fold-collision hypothesis and #groups <= #delete rows.
+  - [ ] `cryptoAssumptions_native_derived` (lines 89-158) — builds `CryptoAssumptions` with the `wots` field discharged by `wots_native`; all collision/no-zero/no-forgery fields remain hypotheses.
+  - [ ] `validBlock_native_derived` (lines 161-260) — `ValidBlock` at SigVerify = NativeVerifyAtMsg and decode = `DecodeRefinement.decodeCheckedBody base`; replaces LeafCollision/CommitCollision hypotheses by field-level ones using wire ranges from the decoded body (`wireRanges_of_decodeCheckedBody N.parses`, `bodyRanges_of_decode`), and supplies hsecsum via `SecFeeBody.hsecsum_body`; still ring depth 7, F_FEE=2 and the scaffold pins.
+  - [ ] `WireSigStrengthened` / `wireSig_strengthened_gives_words` (lines 264-278) — statement of the strengthened native wire-signature check (each input's sig verifies natively at a seed whose txMessage is the tx message) and its words consequence.
+- [ ] `formal/Specie/Block/BodyWireDecode.lean`
+  - [ ] module doc (lines 5-15) — Lean model of the producer body decoder (LE reads, emission prefix, coinbase pairs, optional release and witness sections); the middle (matured + txs), release and witness decoders are parameters ("delegated rather than modelled in full"); `DecodeCorrespondsToRust` is the claimed agreement with the Rust decoder.
+  - [ ] `leNat` / `take?` (lines 28-34) — little-endian unsigned read; fail on short input.
+  - [ ] `TailDecoded` (lines 37-41) — matured slots, txs, releases, witnesses after the coinbase.
+  - [ ] `decodeCoinbase` (lines 44-58) — reads n pairs of 8-byte LE amount (reject if > aMax) and 48-byte owner (mapped through abstract `wordOf`, so owner limb canonicity is not modelled here); n is read from one byte with no 1..MAXCB check in this function.
+  - [ ] `MAXCB` / `emissionCap` (lines 62-65) — mirrors Rust `state_machine::MAXCB = 2`; emission prefix capped at 2*A_MAX.
+  - [ ] `decodeBody` (lines 69-89) — 8-byte emission (reject > emissionCap), 1-byte coinbase count, coinbase pairs, reject unless emission == sum of coinbase amounts, then tail; returns remainder (not exact).
+  - [ ] `decodeBody_emission_redundant` / `BodyDecodedFrom` / `decoded_emission_eq_body_coinbase_sum` (lines 93-145) — successful decode implies wire emission = coinbase sum, for any tail.
+  - [ ] `sectionOpt` (lines 148-154) — optional section: empty input means absent; if present it must decode to a non-empty list.
+  - [ ] `fullTail` / `decodeBodyFull` (lines 157-180) — mid section, optional releases, optional witnesses, reject unless #witnesses == #releases.
+  - [ ] `decodeBody_tail_fields` / `decodeBodyFull_pairing` / `decodeBodyFull_emission_redundant` / `decodeBodyFull_payloadLeaves_length` / `decodeBodyFull_payloadRoot_determined` (lines 183-273) — release/witness pairing, emission redundancy and payload leaf count/root determined by the decoded record.
+  - [ ] `SuffixPreserving` and suffix lemmas (lines 276-395) — every decoder's remainder is a suffix of its input.
+  - [ ] `decodeBodyExact` / `decodeBodyExact_no_trailing` / `decodeBodyExact_empty_remainder` (lines 398-431) — exact decode rejects any non-empty remainder (no trailing bytes).
+  - [ ] `DecoderRoundTrips` / `suffixPreserving_of_roundTrips` / `discardDecoder` / `strictly_weaker` (lines 434-456) — round-tripping implies suffix preservation; shows suffix preservation alone is strictly weaker (no canonical re-serialization guarantee from it).
+  - [ ] `wordOfByte` / `encodeBodyBytes` / `byteOfWord?` / `decodeBodyBytes` / `decodeBodyBytes_encodeBodyBytes` (lines 459-504) — body bytes embedded one byte per model Word (limb 0), with checked inverse.
+  - [ ] `baseOfBytes` / `baseOfBytesExact` / `decodeIdentOfBytes*` / `baseOfBytesExact_carries` (lines 507-585) — the `decode` function used by ValidBlock built from the byte decoder; ignores the rulesVersion argument (`_rv`).
+  - [ ] `vsizeOf` / `payloadVbytesOf` (lines 588-596) — model of production payload occupancy: vsize = 19 + (156 if v2, 200 if v3) + 7300*n_in + 104*n_out; payload vbytes = 13 + 56*n_cb + sum vsize + 152*n_rel (count-determined, matched-slot bytes not counted).
+  - [ ] `payloadOf` / `payloadOf_eq` / `payloadVbytesOf_at_single_release_shape` (lines 599-628) — payload adapter over one decode.
+  - [ ] `projected_eq_body_of_decodeIdent*` / `bodyDecodedFrom_derived` / `emission_eq_body_coinbase_sum_derived` / `pairing_at_body_derived` / `decodeBodyExact_emission_and_pairing` (lines 631-722) — decode identity gives projection = body without assuming identification.
+  - [ ] `decodeWords` / `payloadRootW` / `payloadBytesW` / `payloadLenW` / `withPayload` / `withPayload_eqs` / `withPayload_preserves` (lines 725-820) — instantiate Prim.payloadRoot (= mth over CV2 payload leaves), payloadBytes (= raw byte length) and payloadLen (= payloadVbytesOf) from the decoded body; fallbacks used on decode failure.
+  - [ ] `DecodeCorrespondsToRust` / `emission_redundant_of_rust_decode` (lines 823-836) — one-directional correspondence: whenever the Rust decoder accepts with (d, rest), this decoder returns the same; does not state that Lean-accepted bodies are Rust-accepted, and says nothing about the C++ parser.
+  - [ ] `DecodeCorrespondsToRust` instantiation — instantiated only through `formal/wire/integration/Adapter.lean::WireCorrespondence` with `aMax = 4294967295` and the `TailAgrees` hypothesis; `formal/wire/Coexist.lean` only `#check`s the names.
+- [ ] `formal/Specie/Block/Summit.lean`
+  - [ ] module doc (lines 5-15) — explicitly states this is NOT a completeness theorem ("every valid block has a satisfying trace"); it only replaces two scaffold inputs, with gate obligations split into `Discharged`, `Residuals` (named gates) and `Owed` (non-gate fields).
+  - [ ] `componentProofs_of` (lines 25-41) — builds `ComponentProofs` with `block := ModPremisesOf.modPremises_of` from the gate ledger (Discharged + Residuals + Owed), h = 32, plus assumed layouts, fold welds and state welds.
+  - [ ] `validBlock_of_ledger` (lines 44-102) — ValidBlock from the ledger-built ComponentProofs and RingWelds proved by `RingPathWitness.ringWelds_of_model`, given that the trace's old/new ring leaves equal the model's popped slot (ringPopM 7) and the wire coinbase leaf (`hold`, `hnew`) and N.ring_root; all native, parent, crypto and pin hypotheses of the scaffold remain.
+- [ ] `formal/Specie/Block/ConcreteBlock.lean`
+  - [ ] module doc (lines 10-19) — concrete endpoints instantiate PoW (`headerIdOf`, `powValidOfModel`), the model bridge transition (`BridgeStepM`, `bridgeRootM`, `ReleaseAcceptedM`) and registration envelope; states that NativeChecks still supplies PoW and wire checks, that "header is the canonical model of the bytes a node accepted" remains open, and that this is "conditional model composition, not production acceptance refinement".
+  - [ ] `validBlock_from_field_events_at_concrete_pow` (lines 32-211) — concludes exists bridge' with BridgeInv, `BodyEnvelopeOk launchEnvelope body`, ValidBlock (decode = decodeCheckedBody, SigVerify = NativeVerifyAtMsg PZ), RingInv, CoinsCanon, and for every trace delete row a wire tx k whose shape (v1/v2/v3) and digest lane cell equal `dig` of the tx with the trace fee/expiry head; NativeChecks uses `decodeCheckedWire base`; requires bridge evidence BE, DOM_BRIDGE_MINT pin, ring depth 7.
+  - [ ] `validBlock_at_concrete_pow_with_gross_bound` (lines 213-331) — adds release gross <= A_MAX from N.release_amounts.
+  - [ ] `validBlock_at_concrete_pow_payload_specialized` (lines 333-524) — additionally pins ACCEPTED_RULES = [1] and `H.asertNbits` = `AsertSpec.asertNbitsAdapter` with KAT parameters (katHalflife, katInterval, katAnchorHeight, katAnchorTarget); requires exact decode of both current and parent bodies (`decodeBodyExact`) and a work-trace weld; concludes payloadRoot/payloadBytes/payloadLen of current and parent equal the decoded values, projections equal body, rulesVersion = 1, ASERT nBits for h >= 2, and that the work AIR's target equals the decoded nBits target (Tgt > 0).
+  - [ ] `validBlock_and_ring_of_unbundled` (lines 526-636) — same as the scaffold with structural/collision premises passed separately.
+- [ ] `formal/Specie/Block/NativeReconstructed.lean`
+  - [ ] `bsum_digits` / `bsum_congr_lt` / `msgSum_bounds` / `msgAcc_eq` (lines 27-64) — base-4 digit repacking and checksum-bound lemmas (digits in [0,4)).
+  - [ ] `reconstructed_of_native` (lines 66-131) — converse direction: a NativeVerifyAtMsg witness (with concrete PZ and expansion EZ; words = EZ(seed) limbs mod 65536) satisfies the in-circuit VerifyReconstructed predicate, i.e. every natively valid signature meets the AIR's WOTS constraints (completeness direction for signatures, at the model level).
+- [ ] `formal/Specie/Block/NativeSeed.lean`
+  - [ ] module doc (lines 7-16) — identifies the signed seed with `Protocol.dig` of the "executed variant": the tx with fee and expiry replaced by trace values (and, for a lock, the clear chain-id word); explicitly does not relate the variant's head to the wire tx head.
+  - [ ] `spend_dig` / `v1_executed_digest_is_variant_dig` (lines 32-71) — v1 digest cell = dig of the variant, given segment words = signedWords, W0F counts = n_in/n_out, fee/expiry limbs <= 65535, DomainAgrees and DOM_DIGEST pin.
+  - [ ] `lock_dig` (lines 73-92) — v2 digest with trace mc word (row js*h col 12) and amount word.
+  - [ ] `register_dig` (lines 94-111) — v3 digest with trace cid word.
+  - [ ] `v1_native_verify_at_variant_dig` (lines 113-171) — the paired signature verifies natively at the variant digest, or a collision.
+- [ ] `formal/Specie/Block/NativeVerifyWindow.lean`
+  - [ ] module doc (lines 6-14) — the window result authenticates the executed variant against its own seed and "says nothing about the wire transaction, whose signature validity comes from the native checks"; fee_max/expiry may differ from the wire tx.
+  - [ ] `block_side_of_window` (lines 29-68) — at a selected delete row inside a v1 window, msgAt = txMessage of the window's final digest accumulator (row je*h+2 col 2989).
+  - [ ] `native_verify_of_window` (lines 70-108) — paired delete i yields NativeVerify at the executed seed or an inner fold collision.
+- [ ] `formal/Specie/Block/DecodeGate.lean`
+  - [ ] module doc (lines 5-16) — states production parsers reject every non-canonical wire Word (`tx_wire.rs` `Cur::word`, C++ `IsCanonicalWord`); extends the model gate to coinbase owners, lock opening, register params and release words; derived fields are covered by ValidTx/ValidBlock.
+  - [ ] `WireWords` (lines 28-35) — gate: coinbase owners WCanon; lock chainId/dest/nonce WCanon; register burnContract, anchorGenesis, recoveryRule, releaseVkCommit WCanon but `config` only limbs 0 and 1 canonical; release chain, nf, dest WCanon and 0 <= net <= 2^32-3. Not gated: mint selector (handled by `MintOpening.canonical`), release gross (BodyGate), matured words (from the ring).
+  - [ ] `decodeCheckedWire` / `gates_of_decodeCheckedWire` (lines 38-62) — the decoder used by ConcreteBlock's NativeChecks: base parse then BodyGate and WireWords.
+  - [ ] `wcanon_mintCommit` / `wcanon_chainIdFold` (lines 65-75) — derived words are canonical because they are Poseidon2 outputs.
+  - [ ] `cbCanon_of_wire` / `bodyCanon_of_wire` (lines 78-131) — `BodyCanon` (all words used in commit rows canonical, amounts <= 2^32-1, lock amount bounds, release net bounds) follows from the gates, ValidTx, coinbase amount and salt facts, and a matured-word canonicity hypothesis.
+- [ ] `formal/Specie/Block/GatedDecode.lean`
+  - [ ] `Gate` / `GateAt` / `checked_eq_base` (lines 23-45) — where BodyGate and WireWords hold of the base parse, `decodeCheckedWire base` equals `base`.
+  - [ ] `bodyGate_empty` / `gate_coinbase_only` / `spendB` / `projOf` / `bodyGateB` / `gate_of_bodyGateB` (lines 47-110) — Boolean gate for bodies with only plain spends and no releases (the shape of the concrete RefChain instances), so the decoder move is only discharged for that shape.
+  - [ ] `base_of_checked` (lines 112-130) — a checked decode is a base parse of the same result.
+  - [ ] `ValidBlock.toChecked` / `ValidBlock.toCheckedB` (lines 132-176) — transport ValidBlock from a structural parse to the checked decoder once the gate is shown for the current and parent bodies.
+- [ ] `formal/Specie/Block/WireDecode.lean`
+  - [ ] module doc (lines 3-14) — structured-level length-prefixed codec for `WBlock` (WireSeam model); explicitly "not the byte layout of the node's deserializer"; word packing and the SHA-256 payload root stay external premises.
+  - [ ] `encInput` / `encOutput` / `encTx` / `encBlock` (lines 18-24) — tx encoded as version, n_in, n_out, expiry, feeMax, then (leaf, amount) pairs.
+  - [ ] `decList` / `decTx` / `decBlock` (lines 27-58) — decoder; `decBlock` discards any trailing words after ntx txs (no exact-consumption check).
+  - [ ] `decBlock_enc` / `encBlock_injective` (lines 64-96) — round trip and injectivity of the encoding (not uniqueness of parse for arbitrary streams).
+  - [ ] `provable_implies_node_valid_wire` (lines 100-106) — lifts `WireSeam.provable_implies_node_valid` (Provable: threaded deletes, inputs in Rprev, fresh outputs, AIR conservation, floor, amounts, expiry => NodeValid: no double/chained spend, conservation, floor, amounts, expiry, fee ceiling) to any stream that decodes to the block.
+- [ ] `formal/Specie/Block/HistoryAccumulator.lean`
+  - [ ] module doc (lines 3-12) — structural MMR frontier model with 24 slots; append at count 2^24-1 rejected; binding up to node collision. It does not model leaf hashing, domain tags, identifier limb split or root bagging, and is not connected to ValidBlock (history frontier is absent from the block theorem).
+  - [ ] `PEAKS` / `MAX_COUNT` / `trailingOnes` / `Frontier` (lines 17-29) — 24 peaks, max count 2^24-1, carry length = trailing ones of count.
+  - [ ] `mergeUp` / `append` (lines 34-48) — carry chain merges as `node(peak, running)` (existing peak on the left), slots below t emptied, slot t receives merged value, count+1; fails when the carry passes all 24 slots.
+  - [ ] `count_append` / `append_det` / `append_closed_form` / `trailingOnes_le` / `mod_of_trailingOnes_eq` / `append_full_fails` / `append_ok_of_lt` (lines 50-121) — determinism, closed form, failure exactly at full count.
+  - [ ] `foldPath` / `InjectiveNode` / `NodeCollision` / `binding_in_injective_model` / `collision_of_distinct_openings` (lines 123-187) — membership binding: distinct openings to one peak give a node collision.
+- [ ] `formal/Specie/Block/ClassComplete.lean`
+  - [ ] module doc (lines 35-46) — terminal completeness statement indexed by capacity class C: trace height 256*C, 8*C-1 segments, segment height 32, C signature groups; maintained by hand.
+  - [ ] `feeRangeResiduals` / `suffixResiduals` / `resC_trivial` (lines 58-104) — all residual gate lists in `GateLedger.ResidualsC` are empty, so the residual bundle holds of any trace.
+  - [ ] `PubRangePremises` (lines 106-115) — public-input range premises: parent baseFee <= 2^32-1, parent payloadLen and parent/own blockLoad < p, aux fee digest canonical.
+  - [ ] `ClassCarried` (lines 117-120) — the carried own-trace conditions; currently has no fields.
+  - [ ] `modPremises_at_class` (lines 124-365) — ModPremises (all AIR gates) hold for the trace `tB` built from the block's data at class C = classOf(capLoad), given DigestPremises, 1 <= n_cb <= 2, per-tx `SegGrammar.TxShape`, bridge-tx suffix, SelCanon/BodyCanon and the lane-inverse cell identity (column 5421).
+  - [ ] `auxOf` (lines 367-377) — public aux data for completeness: parentPayloadLen and parentLoad from the parent body, msgDigest and bridgeOpDigest as folds of the body's own leaves from ZERO, network = (lo16, hi16) netId.
+  - [ ] `bfv_of` (lines 379-386) — header baseFee from the native rule equals the AIR form `min(max(bfE(b, pl, ld), 2), 2^32-1)` (base-fee gate form agrees with ProtocolFormulas.baseFeeNext for b >= 2).
+  - [ ] `modPremises_of_valid` (lines 388-652) — completeness: a ValidBlock with MAX_BLOCK_LOAD = 512 has a class C in [128,256,512] and a constructed trace satisfying ModPremises and SigPermBlocks; extra premises restrict its reach: `hfork : forkIdAt height = 0`, `hmat2 : matured.length <= 2`, `hu32` expiry <= 2^32-1, height in [0, 2^32-1], header baseFee <= 2^32-1, parent baseFee >= 2, payloadLen equal to the count formula, free slot below 2^30 for every segment, tree depth 30, signatures map to VerifyReconstructed (`hsw`), body/tx/sig/state canonicity, MAX_INPUTS = MAX_OUTPUTS = 32, F_FEE = 2.
+- [ ] `formal/Specie/Block/ClassShape.lean`
+  - [ ] `sigClasses` / `classOf` / `capLoad` (lines 88-96) — the model's capacity classes [128, 256, 512]; class = smallest c with load <= c.
+  - [ ] `CapacityFormula` (lines 99-102) — premise: capacity load = max(total_inputs, (n_cb + tin + tout + n_v2 + n_v3 + n_matured + n_rel)/8 + 1).
+  - [ ] `place` / `classT` / `classSegs` / `classH` (lines 105-133) — a block within the top class has a class; class shape T = 256C, segments = 8C-1, segment height 32.
+- [ ] `formal/Specie/Block/ReleaseFeeBoundary.lean`
+  - [ ] `rounding_pair` (lines 16-47) — at height 11*210000 with F_FEE=2, FLOOR=21000, grosses 21249 and 21250 give release fees 84 and 85 and the same net 21165; each burn statement is accepted by `acceptB` for its own gross and rejected when swapped, i.e. the stateless release acceptance binds the gross (pi.amount = amountWord gross), not the net.
+- [ ] `formal/Specie/Block/AsertSpec.lean`
+  - [ ] module doc (lines 4-14) — integer model of `def:asert` and `def:nbits`; truncating step-1 division, floored shift; unbounded Nat replaces the node's 512-bit overflow probe ("a modelling argument, not a proof about the node's C++"); says it is not wired into the endpoint, although `ConcreteBlock.validBlock_at_concrete_pow_payload_specialized` now takes it via `hasert`.
+  - [ ] `exponentNum` / `exponent` / `shiftsOf` / `fracOf` (lines 22-45) — exponent = tdiv(((t - tAnchor) - I*(h - 1 - hAnchor)) * 2^16, lambda); shifts = e div 2^16 (floored), frac = e mod 2^16.
+  - [ ] `cubicFactor` / bounds (lines 49-70) — 2^16 + (195766423245049 f + 971821376 f^2 + 5127 f^3 + 2^47) >> 48, in [2^16, 2^17).
+  - [ ] `shiftApply` / `asertTargetClamped` / `asertTarget` / `asertTarget_le_max` / `asertTarget_pos` (lines 73-104) — target = min(shift(anchorTarget*factor, shifts-16), maxTarget), floored to 1 if zero.
+  - [ ] `byteLen*` / `compactEncode` / `asertNBits` (lines 106-178) — compact encoding with sign-bit renormalisation.
+  - [ ] generated KAT block (lines 181-245) — lambda=172800, I=600, anchor height 1, anchor time 0, anchor target 0x1e010000 used as both anchor and MAX_TARGET; 18 exported vectors from `conformance/difficulty_kats.json` and nBits decode vectors (`PowSpec.targetOfNBits`: exponent > 32 and sign bit rejected) checked by `decide`; generated by `ci/lean/gen_difficulty_vectors.py`.
+  - [ ] `compactEncode_*` / `enc_*` / `compactEncode_decode_le` / `decode_encode_strictly_below` (lines 251-416) — encode lemmas: mantissa < 2^24, sign clear, decode(encode t) <= t.
+  - [ ] `asertNbitsAdapter` / `adapter_*` (lines 421-474) — candidate height = parent height + 1 convention; on-schedule masking and fast-block vectors that distinguish h = hp+1 from h = hp.
+- [ ] `formal/Specie/Block/AggInterface.lean`
+  - [ ] module doc (lines 8-19) — splits aggregate reasoning into `Accepted` (verifier checks), `Soundness` (trusted interfaces that are supplied, not proved) and `StepConstraints` (a hand-written model of what the classed fold builder emits); states that nothing mechanizes the claim that the production builder emits exactly these constraints.
+  - [ ] `Config` / `AggPIs` / `TipValues` (lines 35-92) — the model's pinned verification configuration (VK tags, genesis root/id, ring depth, class VK tags and preprocessed pins, bridge/history enable flags, POW-word offsets, registry/nullifier/ring genesis) and the aggregate's public inputs (height, cum, initial/latest root, id, ring q, registry, nullifier, 24 history peaks).
+  - [ ] `PiBindingsOk` / `Accepted` (lines 107-121) — modelled external acceptance: decode, cyclic VD bound, verify, and PI equalities only for genesis root/id, tip stateRoot, tip id, cumulative work and height (plus history layout when enabled); `network_id`, `root(F_1)` and the PI count are not among the modelled bindings.
+  - [ ] `StepConstraints` (lines 237-314) — assumed per-step fold constraints: height = (cond·inner+1) mod p, 16×16-bit cum-work carry chain with final carry 0, root/id/ring/registry/nullifier selection between inner-latest and initial, genesis pins for q/registry/nullifier, 24-peak history append keyed on 31 height bits, `bridgeRoot = bridgeRootOf(regLatest, nullLatest, blockDigest)`, ring slot = low `ringDepth` height bits.
+  - [ ] `StepComponents` / `WorkComponents` / `BlockComponents` (lines 329-353, 928-951) — assumed component-proof shapes: ring wrap 57 PIs (slot at 48, q at 24/36), bridge wrap PI slices with bdIn = 0 and bdOut = block digest, work24 280 PIs, exactly 4 class proofs with one-hot selectors, `blockWrapLen = blockAirLen + 8` and 8 pinned preprocessed words per class.
+  - [ ] `ProductionPowLayout` / `PowIdIdentified` / `ProductionPowOffsets` (lines 726-800) — premises that the configured header-word layout equals PowSpec's (108 slots, 99 meaningful, DOM_POW, per-limb bounds) and that `cfg.powIdOf` is the single-chunk Blake3 of the decoded header preimage; identifier agreement with the node rests on these premises.
+  - [ ] `HistOpsSemantics` (lines 1332-1341) — premise that the fold's history-append function represents `Specie.History.append` frontier semantics at width 24.
+  - [ ] `HeightBounded` / `Soundness` (lines 1578-1603) — trusted proof-system interface: acceptance implies inner verification, which descends to a witness satisfying all step/component structures (with a verified predecessor when cond = 1); with history enabled, verified height < 2^24; all assumed, not derived.
+- [ ] `formal/Specie/Block/AggDescent.lean`
+  - [ ] module doc (lines 1-13) — height descent from an accepted aggregate to a base step; notes that `height = (cond·inner+1) mod p` wraps at p−1 and only descends because of the history-enabled `height < 2^24` bound (history-enabled builds only).
+  - [ ] `wrap_without_the_bound` / `wrap_witness_is_not_height_bounded` (lines 27-35) — shows that without the 2^24 bound a predecessor at height p−1 gives height 0, so a build without the `history` feature has no height-descent argument.
+  - [ ] `reaches_base_of_verified` / `reaches_base` (lines 102-165) — every accepted aggregate's predecessor path terminates at a cond = 0 step.
+  - [ ] `FoldAligned` / `BaseData` / `foldAligned_of_accepted` (lines 166-400) — retained path and per-index fold families; the base step's old root equals the configured genesis root and its entering q equals `qGenesis`.
+  - [ ] `root_continuity` / `id_continuity` / `q_continuity` / `continuity` (lines 402-438) — step-linkage facts: entering root, parent id and ring q of step n equal the previous aggregate's latest values.
+- [ ] `formal/Specie/Block/AggWorkWeld.lean`
+  - [ ] `WorkFieldTraceOf` / `WorkTraceOf` (lines 221-233) — supplied trust boundary: a verifying work24 wrap's 280 PIs are those of a canonical trace satisfying the extracted work24 gates mod p; assumed, not proved.
+  - [ ] `work_weld` / `base_cum_is_header_work` (lines 271-295) — given the trace interface, work-group PIs equal `floor(2^256/(target+1))` for the decoded target and the base cum equals the header's work.
+  - [ ] `ModelRefutation.workFieldTraceOf_false` / `anything_over_the_model_is_vacuous` (lines 371-383) — over the module's own usability model `WorkFieldTraceOf` is false (target 2^232, zero work groups), so theorems conditional on it are vacuous over that model.
+- [ ] `formal/Specie/Block/AggComposition.lean`
+  - [ ] `RetainedTrust` (lines 24-28) — register of retained trust (`Soundness`, `WorkFieldTraceOf`, `historyEnabled = true`); everything downstream of the aggregate is conditional on these.
+  - [ ] `fold_inputs_of_accepted` / `fold_inputs_of_accepted_trusted` (lines 30-76) — from acceptance derives a verified base proof with cond = 0, decoded nBits target T, work groups = workFromTarget T and the accumulator chain, feeding `ChainEndpoint.chained_one_block_of_endpoint`.
+  - [ ] `retarget_to_header` / `Usable.o1_meetable_at_the_anchor` (lines 78-101) — the nBits decode is about the header's own field only if the limbs equal that header's nBits, a caller-supplied premise.
+- [ ] `formal/Specie/Block/AggFullHistory.lean`
+  - [ ] module doc (lines 1-12) — builds a `Chained` native history from an accepted aggregate's verified path with per-node native evidence; identifier, height and state roots are not identified from the proof and cum work is tied only at the tip.
+  - [ ] `BlockEvidence` (lines 68-96) — per-block native evidence input: ValidBlock with ring depth fixed at 7 (`ringPopM 7`), `MAXCB = 2`, `BodyEnvelopeOk launchEnvelope`, BridgeInv, nonzero commitments and `SpendsAgree`; other ring depths or MAXCB are outside the theorem.
+  - [ ] `NativeSupplier` / `nativeSupplier_false` (lines 136-177) — a universally quantified native-evidence supplier is inconsistent, so native validity is supplied per path node, never derived from the proof.
+  - [ ] `bytes32OfLimbs16` / `bytes32OfLimbs16_truncates` / `IdLimbs16` (lines 179-235) — 16×16-bit id-limb to 32-byte conversion truncates limbs >= 2^16; identifier agreement needs the `IdLimbs16` range premise.
+  - [ ] `NodeBinding` / `NativeCorrespondence` (lines 237-245, 557-584) — supplied correspondence between each path node and a native header/state (height, hashPrev, idLatest, old root, rLatest = header stateRoot, entering q = ring root at depth 7, qLatest = header ringRoot, nBits limbs).
+  - [ ] `GenesisAnchors` / `GenesisConfigAnchors` / `history_of_accepted_and_native` (lines 1858-1990) — top theorem: from Soundness, `WorkFieldTraceOf`, production POW layout/offsets, Blake3 identification, per-height `BlockEvidence`, header mapping and genesis anchors, concludes a chained history or a Blake3 collision.
+  - [ ] `control_unguarded_supply_forces_constant_bridge_root` (lines 2117-2128) — control theorem: a supplier quantified over every bridge state would force `bridgeRootM` constant, so bridge roots are not pinned by this composition.
+- [ ] `formal/Specie/Block/AggTipJoin.lean`
+  - [ ] `TipMatch` (lines 25-32) — supplied obligation that accepted tip values and a native history's exit agree on height, identifier bytes, state root, ring root and cum work; not derived from acceptance.
+  - [ ] `TipJoined` / `tip_joined_of_accepted` (lines 34-78) — from acceptance plus `TipMatch` and a `Chained` history, the aggregate's PIs describe the exit header; covers only the tip, not intermediate nodes, bridge commitments or `payloadRoot`.
+- [ ] `formal/Specie/Block/ChainComplete.lean`
+  - [ ] `modPremises_of_chain` (lines 35-140) — terminal completeness theorem (valid block on a `Chained` history yields a class and a trace satisfying `ModPremises` and `SigPermBlocks`); premises narrower than the node domain: `forkIdAt hdr.height = 0`, height <= 2^32−1, `MAX_BLOCK_LOAD = 512`, `MAXCB <= 2`, `CAPACITY <= 2^30`, constant pins, decoder = `decodeCheckedWire`, a `Room` (free-slot) premise and payload/load/payloadRoot formula pins.
+- [ ] `formal/Specie/Block/GenesisComplete.lean`
+  - [ ] `room_of_valid_chain` (lines 33-45) — discharges the state-capacity premise only for histories from empty genesis with `tip.height <= 16777214`, `CAPACITY = 2^30`, `MAX_BLOCK_LOAD = 512`, `FLOOR = 21000`; no free slot is proved beyond that horizon.
+  - [ ] `modPremises_from_genesis` (lines 53+) — history completeness from empty genesis through the occupancy horizon; inherits the fork-id-0 and fixed-constant premises of `modPremises_of_chain`.
+- [ ] `formal/Specie/Block/HeaderRanges.lean`
+  - [ ] fee parameter pin (line 36) — `⟨8, 16744448, 256, 2, 4294967295⟩ = Specie.Extracted.BaseFeeNext.P` by `rfl`, tying the extracted base-fee gate parameters to the model's DENOM/targets/F_FEE/BASE_FEE_MAX.
+  - [ ] `BFOk` / `bfOk_step` / `bfOk_of_chained` (lines 39-60+) — base fee in [2, 2^32−1] is invariant along a history once genesis is in range; the 2^32 height horizon is a pin, not derived.
+- [ ] `formal/Specie/Block/BlockSeam.lean`
+  - [ ] `NodeBlockValid` / `BlockProvable` / `block_provable_implies_node_valid` (lines 1-49) — block-structural provable-implies-node-valid for coinbase salt, header base fee = AIR fee PI, ring seed = matured leaf and boolean real flag; states class-VK selection is not in-circuit and is left to native proof verification.
+  - [ ] `nodeBaseFeeOk` / `provable_basefee_rule_seam` / `free_basefee_admits_divergence` / `free_basefee_admits_rule_divergence` (lines 51-75) — the node's BaseFeeWrong rule as a parametric seam; control theorems show header and AIR base fees can diverge without the fee weld or rule bind.
+- [ ] `formal/Specie/Block/BaseFeeNextSeam.lean`
+  - [ ] `provable_basefee_rule_seam_extracted` (lines 18-25) — generated by `formal/tools/gen_base_fee_next_proof.py`; plugs the extracted `block_tx24` base_fee_next gates into the seam on the final row (`lp 8 = 1`) over PIs 90/91 (header fee), 160/161 (parent fee), 162 (payload), 163 (load).
+  - [ ] mod-p variant (lines 27-41) — same seam over field values; states remaining premises outside Lean: `lp 8` is the preprocessed final-row selector, the fold welds `PI_PARENT_*` to the carried parent triple and `PI_FEE` to the header.
+- [ ] `formal/Specie/Block/BaseFeeRows.lean`
+  - [ ] `PP` (line 18) — canonical fee parameters: denominator 8, targets 16744448 and 256, floor 2, ceiling 2^32−1.
+  - [ ] `step` (lines 21-70) — one fee step over the circuit's signed-integer columns agrees with the rule for any used/target pair.
+  - [ ] `native_eq` (lines 71-92) — for b >= 2, `baseFeeNext PP b pl ld` = clamp(bfE(b, pl, ld), 2, 2^32−1); a parent fee < 2 is outside the theorem; the Verus base-fee lemma targets this theorem.
+- [ ] `formal/Specie/Machines/BlockPremises.lean`
+  - [ ] `Header` (lines 24-27) — the fold-step header view: height, payloadLen, has2 (second-coinbase flag).
+  - [ ] `FoldWelds` (lines 30-35) — what the production fold step is assumed to connect to the block STARK: preprocessed layout pinned, segs*h < T, height limb binding, `payloadLen = pub[158]`, `has2 = pub[144]`.
+  - [ ] `FoldWelds.height_weld` / `height_range` / `limbs_range` (lines 38-50) — header height = pub[118] + 65536*pub[119], height < p, limbs 16 and 15 bits (height < 2^31).
+  - [ ] `SatisfiedOverZ` (lines 53-59) — stated (not proved) that a verified STARK implies acb-bind, emission, occupancy, padding-tail, op-selector and last-row gates hold over Z.
+  - [ ] `block_emission_and_occupancy` (lines 62-77) — under the welds: coinbase sum = halving-table emission selected by one-hot SECBASE era flags (50e6 >> era, era-27 flag for zero emission) + accumulated secFee + end-row secFee + release fees, with era = height/210000 (or >= 27); and carried payloadLen = occSum + 13 + (1+has2)*56 + 152*relSum (in-circuit occupancy formula).
+- [ ] `formal/Specie/Machines/DecodeRefinement.lean`
+  - [ ] module doc (lines 5-15) — `decodeChecked` wraps an abstract structural parse with the concrete range gate the Rust `tx_wire::deserialize` performs; grammar remains abstract; matured commitments come from the ring, not the wire.
+  - [ ] `TxRanges` (lines 27-32) — every tx input/output amount in [0, 2^32-1], owner and salt limbs canonical (< p), slot < 2^30.
+  - [ ] `decodeChecked` / `txRanges_of_decodeChecked` / `wireRanges_of_decodeChecked` (lines 35-75) — reject a decoded body unless TxRanges holds.
+  - [ ] `BodyRanges` / `opSpecs_slots_lt` / `op_components_of_body_ranges` (lines 78-128) — body-level ranges: tx ranges, matured and release slots < 2^30, tx count < p-1, release gross in [0, 2^32-1]; implies all op-spec slots < 2^30.
+  - [ ] `BodyGate` / `decodeCheckedBody` / `bodyGate_of_decodeCheckedBody` / `bodyRanges_of_decode` / `wireRanges_of_decodeCheckedBody` (lines 130-181) — the decode used by `NativeBlock`; the gate is applied after the abstract base parse.
+  - [ ] `SectionFacts` / `CountLinks` / `tx_count_of_links` / `decodeCheckedBody_eq_base` (lines 183-230) — if the base parser already enforces the section ranges and tx count <= encoded bytes <= MAX_PAYLOAD (33,488,896), the gate is a no-op (these are hypotheses about the production parser).
+  - [ ] `zeroCoin` / `oneTx` / `countLinks_inhabited` (lines 232-271) — non-vacuity witnesses.
+- [ ] `formal/Specie/Machines/BaseFeeNextRelation.lean`
+  - [ ] `Params` / `baseFeeNext` (lines 17-31) — Lean native base-fee rule (mirrors `state_machine::base_fee_next`): cross-multiplied selector `pl·tLoad >= load·tPayload`, step of at least 1 over unbounded `Nat`, clamp to [fFee, bMax]; the 128-bit intermediate is not modelled.
+  - [ ] `WitnessRelation` / `base_fee_next_covered` / `obligation_discharged` (lines 33-83) — the abstract in-circuit relation (selector, divmod with rem < tau·denom, branch mux, floor/ceiling) determines next = baseFeeNext.
+- [ ] `formal/Specie/Machines/AuthorizationModP.lean`
+  - [ ] `ModPremises` (lines 82-165) — the 69-field premise bundle the block composition rests on: canonical cells, layout, `19 <= h <= 32`, `t.T <= 262144`, boolean columns, 49 gate-list fields (salt, cap, amount, opdigest, release fee, bridge suffix, placement, floor, emission, fee, conservation, merkle rails, sig, fork/expiry, state rail) and permutation/hash identifications (`E = EZ`, `P = PZ`).
+  - [ ] `ModPremises.hH` / `hT` (lines 168-178) — derived height bound `t.T <= 2^30` and `segs·h <= t.T` from the trace-length premise.
+- [ ] `formal/Specie/Machines/ModPremisesOf.lean`
+  - [ ] header comment (lines 1-15) — generated by `ci/lean/gen_modpremises.py`; states `ModPremises` rests exactly on `Discharged`, `Residuals` and `Owed`, and that `Residuals` and `Owed` are hypotheses nothing claims.
+  - [ ] `Owed` (lines 32-53) — 20 non-gate fields still owed: canonicity, layout, shape bounds, boolean columns, derived/maturation/accumulator gate bundles, `auth_path_idx` gate, lane mod, expand/rail/block permutation blocks, `E = EZ`, `P = PZ`.
+  - [ ] `modPremises_of` (lines 56-134) — assembles `ModPremises` from `GateLedger` discharges, residuals and `Owed`.
+- [ ] `formal/Specie/Machines/GateLedger.lean`
+  - [ ] header comment (lines 1-11) — generated by `ci/lean/gen_ledger.py`; 1153 gates discharged, per-field residual a hypothesis.
+  - [ ] `Discharged` (lines 92-101) — what the construction must hold of its own columns: AnchorsZero, BitsBool, GuardsBool, PubWelds, BuiltF, builder Env, WrapQuiet, HoldGuards, SelRec.
+  - [ ] `residual_*` / `Residuals` / `ResidualsC` (lines 103-300) — 216 named AIR gates still owed per field (e.g. Cap ogc0-1, Amount ogc0-1, OpDigest ogc12-23, ReleaseFeeAccum gross/range/pricing, BridgeSuffix ogc1, Floor ogc4-6), whose node-equivalence is assumed, not proved.
+- [ ] `formal/Specie/Machines/Completeness.lean`
+  - [ ] `modPremises_of_construction` / `modPremises_satisfiable` / `modPremises_at_free` (lines 1-140) — a trace satisfying `ModPremises` exists (`traceOfFree`); the free-assignment choice, residual gates and `Owed` fields remain hypotheses.
+- [ ] `formal/Specie/Machines/CompletenessAtBlock.lean`
+  - [ ] `modPremises_at_block` (lines 1-12, 225-285) — completeness with both trace halves computed from the block (public half = block PIs, witness half = selector record); closes the shape gap but has no validity hypothesis and still assumes welds, residual gates and canonicity.
+  - [ ] `placeRec_at_block` / `dischargedB` (lines 109-224) — the selector/placement record and `Discharged` facts computed from the block, given `1 <= n_cb` and `h >= 19`.
+- [ ] `formal/Specie/Machines/ChainHistory.lean`
+  - [ ] module doc (lines 1-13) — the `Chained` history starts at a supplied height-0 header not identified with the deployed genesis; the deployed verifier's binding of inner cum work is outside the module.
+  - [ ] `Chained` / `StepWork` / `chained_append` (lines 43-137) — inductive history: each step carries a ValidBlock, nonzero commitments, SpendsAgree, the 16-group work accumulator chain and the per-header work equation.
+  - [ ] `chainHistory_linked` / `heights_of_linked` (lines 171-200) — headers linked by `headerId` parent pointers with heights increasing by one.
+- [ ] `formal/Specie/Machines/WorkSpec.lean`
+  - [ ] `workFromTarget` / `cumWork` / `work_identity` / `work_unique` (lines 19-50) — per-block work `floor(2^256/(target+1))`, cum work as the sum; the division identity and remainder bound the work24 AIR enforces determine work uniquely.
+  - [ ] accumulator carry theorems / `workFromTarget_maxTarget` (lines 51-189) — the 16-bit-limb carry chain equals the unbounded sum; work at target 2^232 is 16777215; not connected to the AIR or fold itself.
+- [ ] `formal/Specie/Machines/PowSpec.lean`
+  - [ ] constants / `targetOfNBits` / `meetsTarget` (lines 29-60) — PREFIX_LEN 292, DOM_POW_OUTER 0x5350504F, DOM_POW 0x53505057, POW_LIMB_SLOTS 108, nBits decode and `hashPow <= target`.
+  - [ ] `RootCanonical` / `HeaderWF` / `serializePrefix` / `powLimbs` / `PW_OFF_*` (lines 110-330) — header limb packing, root canonicality (< p) and PI word offsets (nVersion 1, hashPrev 3, nBits 37, stateRoot 41, rulesVersion 53, ringRoot 59, execRoot 71, bridgeRoot 83, baseFee 95) that `ProductionPowOffsets` must equal.
+  - [ ] `powPreimage` / `powPreimage_length` / `powValid` (lines 1468-1660) — outer Blake3 preimage BE4(DOM_POW_OUTER) ‖ LE4(292) ‖ 292-byte prefix ‖ 48-byte Poseidon2 digest = 348 bytes; `powValid` parametric in `Blake3Prim`.
+- [ ] `formal/Specie/Machines/Blake3.lean`
+  - [ ] `IV` / `g` / `MSG_PERMUTATION` / chunk functions (lines 1-142) — concrete unkeyed single-chunk BLAKE3 (<= 1024 bytes) instantiating PowSpec's abstract Blake3; its doc comment states a 380-byte preimage, contradicting PowSpec's proved 348 (stale comment; both fit one chunk).
+- [ ] `formal/Specie/HoldSatResidual.txt`
+  - [ ] header summary (lines 1-6) — generated list (by `ci/lean/gen_hold_sat.py`) of 61 "hold" gates the `Machines/HoldSat` construction does not discharge: 21 columns with no recurrence definition, 16 whose hold guard is not the builder's load guard, 12 sum-guarded steps needing a one-hot discharge "which does not exist yet", 12 whose builder step is not syntactically `G*load + (1-G)*prev`. These are open obligations on the completeness side (honest trace satisfies the AIR).
+  - [ ] gate list (lines 8-68) — by module: BatchMsg (col 8005), Bridge ogc48-59 (cols 1989-2000, sum guards), LockContent ogc60-71 (cols 5408-5419), OpStructure (2953-2955, 2969, 4374-4376, 4608), PaddingTail (2953), Placement (5389-5392), ReleaseFeeAccum (6056-6059), Sig ogc12-23 (8491-8502), SlastOut (2966), SlfHost (5422), SloSeg (3458), TxVersion (4378, 4380).
+- [ ] `formal/Specie/DefBridgeResidual.txt`
+  - [ ] header summary (lines 1-12) — generated list (by `ci/lean/gen_def_bridge.py`) of 468 definitional gates the def-bridge does not discharge: 257 columns "the builder does not prove", 166 further constraints on cells defined by another gate, 41 second constraints the builder's lemma does not prove, 4 where the lemma solves the other row; notes cyclic last-row `pp`-guarded next-row reads (row 0 wrap) as unsound to bridge.
+  - [ ] gate list (lines 14-479) — concentrated in StateRail (100), LockContent (62), AuthSeam (60), Bridge (48), OpDigest (36), OpStructure/DigFold/BridgeOpDigest (24 each), TxSums (16), BatchMsg (13), Rails (12), ReleaseFeeAccum/Placement (8), AuthPath (6), TxVersion (5), HeadCounts (4), plus Amount, AcbBind, FeeCeilFull, SlfHost, SlastOut, TxEndCount, SloSeg, PaddingTail, OpSelectors, LastRowStxe, Grouping, BlockLoad, AnyDel; each is a gate an honest-witness construction has not been shown to satisfy (completeness evidence gap, not a soundness gap).
+- [ ] `formal/Specie/Gen/ExtractedBaseFeeNext.lean`
+  - [ ] `gc*` / `ogc*` — auto-generated from `BlockAir::eval` (`EXTRACT_WRITE=1`): base_fee_next gates as Int polynomials over main columns; input to `BaseFeeNextSeam` and `ExtractedBaseFeeNextProof`.
+- [ ] `formal/Specie/Gen/ExtractedForkDomain.lean`
+  - [ ] `gc0`-`gc136` / `ogc*_at` (lines 1-178) — extracted `block_tx24` fork_domain gates: bit decompositions of fork-activation comparison columns (5429-5528), a one-hot over 5425-5427 and muxes of 2987/2988 on selector 3444; the in-circuit fork-id schedule the node's `fork_id_at` must match.
+- [ ] `formal/Specie/Gen/ExtractedWork.lean`
+  - [ ] gates — auto-generated from `Work24Air::eval` (work = floor(2^256/(target+1))); consumed by `AggWorkWeld` through the trusted `WorkFieldTraceOf`.
+- [ ] `formal/Specie/Gen/ExtractedRing.lean`
+  - [ ] gates — auto-generated from `Ring24Air::eval` (ring_maturity); the only extraction of the ring AIR that the aggregate's ring wrap (modelled in `AggInterface.StepComponents`) relies on.
+- [ ] `formal/Specie/Gen/Poseidon2Consts.lean`
+  - [ ] `beg` / `part` / `end` / `sumCoeff` / `diag` (lines 8-28) — generated from Rust `poseidon2_w24.rs` (`Consts24::frozen`, `INTERNAL_SUM_COEFF24`, `INTERNAL_DIAG24`): 4+4 full-round rows, 23 partial-round constants, sum coefficient 1057030144, 24-entry diagonal; sourced from Rust only, not from the node's C++ `poseidon2_w24.hpp`/`poseidon2_constants.hpp`.
+- [ ] `formal/Specie/Gen/PubOfBlock.lean`
+  - [ ] header comment (lines 1-40) — generated by `ci/lean/gen_pub_of_block.py`; names `block_tx24` PI slots pinned against the AIR weld gates and states that `emission`, `ccb`, `opDigest` and `spentCin` are pinned only by the prefix total and position between welded neighbours (weaker).
+  - [ ] `PubVals` / `pubOf` / `pub_k` (lines 57-160+) — PI layout record and per-slot lemmas giving each PI as a function of the block; the source of the `PubWelds` obligations.
+- [ ] `formal/Specie/Gen/AirColumnSymbols.lean`
+  - [ ] header (lines 1-15) — generated by `ci/lean/gen_column_symbols.py` from `formal/extracted/block_tx24_column_table.txt`: 897 named `block_tx24` main-trace columns; hand-written proofs are tied to AIR column indices only through this table.
+- [ ] `formal/Specie.lean`
+  - [ ] import list (lines 1-719) — library root of the `Specie` lake target; the import closure covers all modules under `formal/Specie/`, so no folder module escapes type-checking.
+  - [ ] extraction coverage (Gen layer `Extracted*` imports) — gates are extracted from `BlockAir`, `BlockWotsAir`, `MultiWotsBatchAir`, `BalanceWeld24Air`, `ChainIdFold24Air`, `Membership24Air`, `MintCommitment24Air`, `MonoAdvance24Air`, `NonmemOrder24Air`, `RegistryTransition24Air`, `Ring24Air`, `WordCmp24Air`, `Work24Air`; there is no extraction of the plonky2 fold/aggregate circuit (hand-modelled in `AggInterface.StepConstraints`), `bridge_block24`, `bridge_release_coin24`, `bridge_pair24`, `nullifier_leaf24` or `header_pow24`.
+- [ ] `formal/wire/README.md`
+  - [ ] "How the result is built" (lines 9-25) — the Rust decoder `tx_wire::deserialize_producer_body_with_releases_and_witnesses_v2` is translated via Charon/Aeneas after `wire_rec_patch.py` replaces its loops by recursive twins (twin = production checked by Kani); the four tail parsers (`parse_matured`, `parse_tx`, `parse_releases`, `parse_release_witnesses`) and `word_from_bytes_checked_12` are left opaque (axioms).
+  - [ ] "What is assumed" (lines 32-44) — the word reader accepts exactly as the model, the tail agrees by assumption (`TailAgrees`), field values via abstract `fieldToInt`; so the proved content is only the body prefix (emission bound MAXCB*A_MAX, coinbase count/entries, per-coinbase A_MAX, emission = coinbase sum); tx/release/witness grammar is not verified. Says nothing about the C++ node parser.
+  - [ ] "Pinned tools" / hash guard (lines 67-81) — `wire_rec_patch.py` refuses a `tx_wire.rs` whose SHA-256 differs from the recorded one; records a past stale-emission-bound incident caused by re-pinning without re-deriving.
+- [ ] `formal/wire/twin_differential.rs`
+  - [ ] `kat_bodies` (lines 36-51) — loads bodies from `conformance/parse_boundary_kats.json` (body_hex) and `producer_body_kats.json` (serialized_hex).
+  - [ ] `raw_prefix` / `built_bodies` (lines 63-130) — coinbase sections with counts 0..MAXCB+1 over boundary amounts {0,1,A_MAX/2,A_MAX-1,A_MAX}, emissions sum, sum±1, A_MAX, A_MAX+1, MAXCB*A_MAX, +1; full bodies via production serializers with 0-2 matured, worked-example v1/v2/v3 txs, releases with/without witnesses and mismatched witness counts.
+  - [ ] `mutants` (lines 133-167) — truncations, one appended byte / empty u32, bit flips, emission and coinbase-count-byte rewrites.
+  - [ ] `twin_differential` (lines 169-222) — compares the Rust production decoder against the Rust recursive twin (the code the Lean proof is about) on ~25k+ inputs, requiring identical 6-tuple outputs; Rust-vs-Rust only: does not involve the C++ parser, the Lean model, or the AIR.
+- [ ] `formal/wire/wire_rec_patch.py`
+  - [ ] `ADD` block: `producer_body_prefix_rec` / `producer_body_prefix_loop` / `producer_body_v2_rec` (lines 14-133) — Rust twins of the coinbase and tx loops of `deserialize_producer_body_with_releases_and_witnesses_v2` for Aeneas; the Lean proof is about these twins, not the production loop, and the four tail parsers stay opaque.
+  - [ ] `#[cfg(kani)]` harness `at_len!` / `full_at_len!` / `emission_at_maxcb_amax_accepted` (lines 134-225) — Kani checks twin == loop only at fixed small lengths and one concrete `MAXCB*A_MAX` body; not an all-length equivalence.
+  - [ ] `PRISTINE_SHA256` guard (lines 227-245) — refuses to patch a `tx_wire.rs` whose SHA-256 differs from the recorded one; guards only the patch, not that the committed Aeneas output came from this text.
+- [ ] `formal/wire/integration/Compose.lean`
+  - [ ] `Accepts` / `tailStart` (lines 27-34) — acceptance by translated `tx_wire.producer_body_v2_rec`; tail starts at byte 9 + 56·n_cb.
+  - [ ] `TailAgrees` (lines 36-39) — assumption: the model's `tailOf` returns exactly the Rust tail components (matured, txs, releases, witnesses); the tx/release/witness grammar is assumed, not proved.
+  - [ ] `TailLocal` / `tailAgrees_satisfiable_of_local` (lines 41-66) — locality assumption plus a proof that `TailAgrees` is satisfiable; does not show it matches `decodeBody`'s actual tail decoder.
+  - [ ] `AcceptedShape` (lines 70-78) — accepted prefix shape: LE emission <= 8589934590 (hard-coded `MAXCB*A_MAX` literal), count byte = n_cb, coinbase decode, emission = coinbase sum.
+- [ ] `formal/wire/integration/Adapter.lean`
+  - [ ] `tailFrom` (lines 148-157) — builds the model tail decoder from the assumed `tailOf` via caller-supplied `mkTx`/`mkRel`/`mkWit` maps, absorbing field-by-field record correspondence into these maps.
+  - [ ] `rustDecode` (lines 159-181) — translated decoder as a function on model bytes; rejects bodies whose length + 56 overflows usize and maps Word limbs through an abstract `fieldToInt`.
+  - [ ] `WireCorrespondence` / `wire_correspondence_of_assumptions` (lines 183-214) — main theorem `DecodeCorrespondsToRust` for `aMax = 4294967295`, conditional on `hwordok`, `hfaith` (word reader = abstract `wordOf`), `hwagree`, `hmodel` and `TailAgrees`; canonical word decoding is a hypothesis.
+- [ ] `formal/wire/integration/FunsExternal.lean`
+  - [ ] `core.option…branch` / `from_residual` / `core.result.Result.ok` / `alloc.vec.Vec.is_empty` (lines 20-62) — hand-written trusted models of `core`/`alloc` items Aeneas leaves external.
+  - [ ] `poseidon2_w24.N2` (lines 63-67) — hand-written literal 12, not derived from source.
+  - [ ] axioms `word_from_bytes_checked_12`, `parse_tx`, `parse_matured`, `parse_releases`, `parse_release_witnesses` (lines 68-107) — opaque production functions entered as axioms; their cited source line numbers are off by 1–2 from current `tx_wire.rs`, suggesting the translation came from a different revision.
+- [ ] `formal/wire/integration/Funs.lean`
+  - [ ] committed Aeneas translation of `hash.A_MAX`, `state_machine.MAXCB`, `Cur` methods and `producer_body_v2_rec` (lines 28-239+) — checked-in snapshot whose `Source:` line references do not match current `tx_wire.rs`; no script regenerates it from current source.
+- [ ] `formal/wire/integration/expected_axioms.txt`
+  - [ ] per-theorem axiom pin (lines 1-72) — `accepted_shape`, `attestation` and `wire_correspondence_of_assumptions` rest on the five opaque Rust functions plus opaque field types; growth fails `check_wire_axioms.py`.
+- [ ] `formal/wire/integration/verify_repo_state.sh`
+  - [ ] `MODULES` / corpus-dependency hash check (lines 27-58) — builds the 11 hand-written modules over a pre-assembled tree and checks imported `formal/Specie` modules by SHA-256 prefix; Types/Funs/FunsExternal come from the assembled tree, not from translating current production.
+  - [ ] theorem manifest audit (lines 66-80) — `#print axioms` on every name in `expected_theorems.txt`.
+- [ ] `formal/wire/probe/src/lib.rs`
+  - [ ] `A_MAX` / `MAXCB` / `WORD_BYTES` / `Cur` (lines 8-30) — standalone probe crate hand-copying production constants and cursor for the coinbase prefix; `formal/wire/lean/WireProof.lean` is about this copy, linked to production only by Kani.
+- [ ] `formal/wire/lean/FunsExternal.lean`
+  - [ ] `Result.ok` / `Option.branch` / `Option.from_residual` (lines 1-38) — trusted hand-written core models for the probe translation.
+- [ ] `formal/cbmc/cbmc_asert_nbits.cpp`
+  - [ ] `stated_nbits_rule` (lines 24-48) — stated nBits decode: reject sign bit, zero mantissa, exp > 32, and exp <= 3 shifting to zero; big-endian 32-byte target.
+  - [ ] `proof_asert_exponent_split` (lines 50-57) — the C++ split (extracted verbatim from pow.cpp) satisfies shifts*65536 + frac = exponent over [-2^60, 2^60].
+  - [ ] `proof_asert_cubic_factor` (lines 59-71) — C++ cubic factor in [65536, 131072] for all u16 with exact endpoints.
+  - [ ] `proof_setcompact_nbits_rule` (lines 73-97) — C++ SetCompact/GetTargetFromBits equals the stated rule for exp <= 32; for exp > 32 C++ may return a nonzero target, proved >= 2^240 (relies on powLimit to reject). C++-only; no Rust/AIR comparison (the Lean `PowSpec.targetOfNBits` instead returns none for exp > 32 and some 0 for zero-mantissa nBits, a different decode function).
+- [ ] `formal/cbmc/cbmc_ledger_econ.cpp`
+  - [ ] `proof_base_fee_next` (lines 24-53) — over all u64: result in [F_FEE, BASE_FEE_MAX]; for in-range b: unchanged on target ties, decreases by >= 1 when both under target, increases by >= 1 when either over target, clamps at bounds.
+  - [ ] `proof_emission` (lines 55-74) — emission <= initial, zero at era >= 26, 50,000,000 at era 0, exact halving per interval, monotone.
+  - [ ] `proof_fees_and_release_net` (lines 76-106) — sec_fee_bps in [4,20], release_fee_bps = 2*sec bps, sec_fee <= amt, release_fee >= F_FEE; release_net accepted only with amt <= A_MAX, <= MAX_RELEASE_AMOUNT, net+fee = amt, net >= FLOOR; accepted for all amt in [MIN_LOCK_AMOUNT, MAX_RELEASE_AMOUNT]; rejects MIN_LOCK_AMOUNT-1 at era >= 11.
+  - [ ] `proof_vsize_load_capacity` (lines 108-143) — vsize = 19 + {0,156,200} + 7300*n_in + 104*n_out; `block_load` (base-fee load) = max(n_in, ceil(segs/8)) without matured; capacity class 128/256/512/0; payload_vbytes = 13 + 56*n_cb + sum_vsize + 152*n_rel. Does not cover `block_capacity_load` (s_real/8 + 1 with matured).
+  - [ ] `proof_realized_fee` (lines 145-155) — realized_fee is 0 when b or vsize is 0 and <= (b*vsz) >> 12 (no overflow); does not prove the exact floor(b*vsz/7527) value.
+- [ ] `formal/cbmc/cbmc_signing_domain.cpp`
+  - [ ] `proof_signing_domain` (lines 19-53) — for mainnet/testnet/regtest ids and any heights: `domain_limbs` gives four 16-bit limbs (lo/hi network id, lo/hi fork id), injective on (network, fork); `fork_id_at_in` test schedule activates at height 1000. C++-only.
+- [ ] `formal/verus/verify_all.sh`
+  - [ ] `SUITES` / `run_all` (lines 34-73) — runs the 14 Verus suites (plus `diff_tests` with `--with-diff-tests`); each step 1 fails closed on a pinned SHA-256 mismatch.
+  - [ ] evidence block (lines 80-154) — writes `verus-evidence.json` bound to HEAD, the only path by which Verus results reach a release (`ci/release_record.py attach-verus`); no CI lane runs it.
+- [ ] `formal/verus/base_fee/verify.sh`
+  - [ ] step 1 binding check — requires the `base_fee_next` body to be byte-identical to `prover/validity/src/state_machine.rs` plus nine constant lines; no whole-file SHA pin.
+- [ ] `formal/verus/base_fee/base_fee_next_verus.rs`
+  - [ ] `base_fee_next` (line 132) / `spec_base_fee_next` (line 58) — verbatim copy of the Rust base-fee update proved equal to the spec and within [F_FEE, BASE_FEE_MAX]; covers only the Rust reference, not C++ `base_fee.h` or the AIR.
+  - [ ] `lemma_agrees_with_lean_native_eq` (lines 163-200) — equality with Lean `BaseFeeRows.native_eq` for b >= 2, by hand transcription rather than cross-tool link.
+  - [ ] `lemma_payload_load_tie` (lines 205-240) — payload/load `>=` vs `>` selector equivalence because `TARGET_PAYLOAD = 65408·TARGET_LOAD`.
+- [ ] `formal/verus/state_machine_econ/verify.sh`
+  - [ ] SHA pins + `EXACT_FNS` (lines 27-115) — byte-matches 12 Rust bodies (`emission`, segment/capacity, `sec_fee_bps`, `sec_fee`, `release_fee_bps`, `release_fee`, `check_release_amount`, `vsize`, `realized_fee`, …); its `hash.rs` pin no longer matches the current file, so the suite fails step 1.
+- [ ] `formal/verus/state_machine_econ/state_machine_econ_verus.rs`
+  - [ ] `vsize` (lines 444-462) — requires `n_in <= 32`, `n_out <= 32`, not enforced inside the production callee.
+  - [ ] `realized_fee` (lines 464-473) — proves `fee = floor(b·vsize/VSIZE_REF)` only under `b <= A_MAX`, `vsize <= 1_000_000`.
+  - [ ] `sec_fee_bps` / `sec_fee` / `release_fee` / `check_release_amount` (lines 179-305) — era tables and release-amount partition under a `height / HALVING_INTERVAL <= usize::MAX` precondition.
+  - [ ] `coinbase_outputs_valid` / `block_capacity_class` (lines 331, 475) — verified models, not byte-bound, of the coinbase total and capacity class.
+- [ ] `formal/verus/fold_screen/verify.sh`
+  - [ ] `EXPECTED_SHAS` / `EXACT_FNS` (lines 31-110) — byte-binds `screen::code`/`from_code` and four `state_machine` fee functions; pins for `screen.rs` (`4ab25e…` vs current `b765ac…`) and `bridge_verify.rs` are stale, so the suite fails step 1.
+- [ ] `formal/verus/fold_screen/fold_screen_verus.rs`
+  - [ ] `cheap_checks_pass` / `accept_batch_release_inner` (lines 359-520) — model of the fold release batch screen (Foldable iff cheap checks pass and wrap result Ok; cheap rejects before crypto); proof deserialization and wrap result are abstract inputs.
+  - [ ] `accept_batch_release_self_cert` / `accept_batch_release_stateless` (lines 524-580) — models of the C-ABI stateless release-accept decision used by node release screening.
+- [ ] `formal/verus/bridge_release/verify.sh`
+  - [ ] binding check (lines 25-73) — SHA pins on `bridge_release.rs` / `state_machine.rs` plus required source lines including `if height <= crate::state_machine::AGG_LAG {` and checkpoint/revert lines.
+- [ ] `formal/verus/bridge_release/bridge_release_verus.rs`
+  - [ ] `apply_releases_12` (lines 279-530) — requires `releases.len() <= MAX_BRIDGE_PROOFS` and amounts `<= MAX_RELEASE_AMOUNT` (production uses `checked_add(..).expect(..)`, a panic); proves `height <= AGG_LAG` is an `Ok` no-op, in contrast with `rule:releaseheight` (reject).
+  - [ ] `lemma_global_reserve_conservation` (lines 667-688) — reserve conservation over the model's `Vec` registry, not the indexed-tree roots.
+- [ ] `formal/verus/difficulty_asert/difficulty_asert_verus.rs`
+  - [ ] `asert_target` (lines 749-800) — body bound verbatim to `difficulty.rs` but calling rewritten U256/U512 models; requires `height <= 1e9` and `|parent_time - anchor_time| <= 1e12`, not enforced in production; covers the Rust reference only.
+  - [ ] `cubic_factor` (lines 586-605) — byte-exact copy, requires `frac < 65536`.
+- [ ] `formal/verus/header_pow/header_pow_verus.rs`
+  - [ ] `target_from_nbits` (line 925) — byte-exact with `header.rs`.
+  - [ ] `serialize` / `deserialize` / `lemma_header_bytes_unique_header` (lines 455-560) — 292-byte header codec model with injectivity, not byte-bound.
+  - [ ] `header_pow_limbs` / `push_root` (lines 689-860) — model of the 108-limb PoW preimage; `push_root` fails on non-canonical roots.
+  - [ ] `nbits_from_target` / `meets_target` (lines 976, 1060) — models of compact encoding and the `hash <= target` predicate.
+- [ ] `formal/verus/domain_and_order/domain_and_order_verus.rs`
+  - [ ] `fork_schedule` / `fork_id_at` / `domain_limbs` (lines 119-160) — byte-exact copies of `signing_domain.rs`; `domain_limbs` injectivity over (network_id, fork_id) proved.
+  - [ ] `fork_id_at_in` (line 176) — model of the schedule lookup (greatest activation <= height).
+  - [ ] `resolve_network_of_genesis` (line 323) — model of `network_pins.rs` genesis-to-network resolution (injective, fail-closed).
+  - [ ] `slot_of` (line 567) — byte-exact `ring_w24` coinbase ring slot `h mod 2^depth`.
+- [ ] `formal/verus/fold_abi/fold_abi_verus.rs`
+  - [ ] `decode_aggregate_envelope` (line 171) — model of `encoding::decode_aggregate` (TooLarge > BadMagic > BadVersion).
+  - [ ] `parse_release_param_words` / `parse_release_batch_buffer` (lines 224-380) — strict `< P` canonicality, count 1..=32, exact length `4 + n·156`.
+  - [ ] `check_aggregate_pi_bindings` (lines 409-510) — model of `abi::verify_aggregate_impl`: Ok iff R_initial, R_latest, id_initial, id_latest, cum_work, height, the two `network_id` limbs and the history anchor equal node-supplied values; requires `pis.len() == num_public_inputs`.
+- [ ] `formal/verus/fold_abi/verify.sh`
+  - [ ] binding check (lines 27-90) — required layout lines (`NET_OFF_CLASSED`, `HIST_OFF_CLASSED`, `REC_LEN`) and SHA pins; `canonicity.rs` and `abi.rs` pins are stale, so the suite fails step 1.
+- [ ] `formal/verus/tx_wire/tx_wire_verus.rs`
+  - [ ] `Cur` readers / `parse_matured` / `parse_releases` / `parse_release_witnesses` / `parse_tx_header` / `parse_one_input` / `parse_one_output` / `parse_lock_fields` / `parse_reg_params` (lines 439-1760) — restructured models of the `tx_wire.rs` tail parsers the Aeneas track leaves opaque, linked to production only by SHA pin and `diff_03_tx_wire`; the `hash.rs` pin is stale.
+- [ ] `formal/verus/history_mmr/history_mmr_verus.rs`
+  - [ ] `Frontier::from_authenticated` / `append` / `covering_peak` / `verify_leaf_at` (lines 283-540) — 24-peak MMR model (count-derived occupancy, carry, `HIST_MAX_HEIGHT` bound); its `verify.sh` pin on `history_w24.rs` is stale.
+- [ ] `formal/verus/xmss_wots/xmss_wots_verus.rs`
+  - [ ] `digits_from_message` (line 211) — model of the 128 message digits plus 5-digit checksum of `digest_w24` (base 4).
+  - [ ] `serialize_xmss` (line 569) — wire-signature serializer model; WOTS chain and auth-path verification are not modelled.
+- [ ] `formal/verus/state_allocator_journal/state_allocator_journal_verus.rs`
+  - [ ] `Allocator::next_free` / `allocate` / `defer_free` / `commit_frees` (lines 328-560) — model of the `indexed_tree_w24` slot allocator (holes before fresh slots, `CapacityExhausted` at 2^30).
+- [ ] `formal/verus/diff_tests/tests/diff_all.rs`
+  - [ ] `diff_01..diff_13` (lines 89-1045) — runs production Rust crates against hard-coded expected values and in-test oracles, not against compiled Verus models; no C++ node code exercised.
+  - [ ] `diff_12_bridge_release` (lines 845-955) — oracle copies the Verus ramp-height no-op rule, so a production no-op at `height <= AGG_LAG` passes.
+- [ ] `formal/tools/gen_base_fee_next_proof.py`
+  - [ ] module (lines 1-30) — generates `ExtractedBaseFeeNextProof.lean` / `BaseFeeNextSeam.lean` proving that the 361 extracted base_fee_next gates imply header baseFee PI = `baseFeeNext` of the parent-triple PIs; `NGATES = 361` hard-coded.
+- [ ] `formal/tools/gen_base_fee_next_field_proof.py`
+  - [ ] module (lines 1-20) — field-to-integer lift (gates hold mod p on canonical values; |gate| < p gives integer zeros), checked numerically against `formal/extracted/block_tx24_base_fee_next_constraints.txt`.
+- [ ] `formal/drivers/Differential.lean`
+  - [ ] module — prints Lean grouping-model witness columns for small op-streams and fee corpora, compared to the real `build_trace` by `pq_w24_grouping_differential.rs` (`formal_audit.sh` lane).
+- [ ] `formal/drivers/BuilderGateCheck.lean`
+  - [ ] `owedGates` / main — evaluates every owed extracted AIR gate on every row of a real trace from the Lean or Rust builder and reports nonzero residues.
+- [ ] `formal/kat/gen_acceptkat.py`
+  - [ ] module docstring — `AcceptKat` uses verdicts exported from Rust `screen::accept_release_stateless` and kernel-checks the six `ReleaseAcceptedM` PI bindings at those values only; burn proof, registry/nullifier conjuncts and chain-id fold are named hypotheses.
+- [ ] `formal/kat/gen_digkat.py`
+  - [ ] module docstring — compares the Lean digest against Rust `tx_wire` decode exports; signatures erased (`Sig := Unit`); the C++ codec is not compared.
+- [ ] `formal/kat/check_fields.py`
+  - [ ] module — diffs the fields `dig` ignores (slots, last-output amount, v3 params, `fee_max`, `expiry`) between Lean and Rust exports.
+- [ ] `formal/kat/gen_execkat.py`
+  - [ ] module — proves the execution-root evaluator equals `Protocol.opLeaf`/`opTable`/fold; tests leaf bytes and digests only against `conformance/execution_kats.json` and Rust `lean_exec_export.rs`.
+- [ ] `formal/kat/gen_envkat.py`
+  - [ ] module — `envelopeOkB_iff` proves the decidable mirror equals the registration envelope rule; agreement with production tested at 6 exported cases.
+- [ ] `formal/instances/RefChainComplete.lean`
+  - [ ] module (lines 1-20) — `modPremises_of_valid` instantiated at real block 2 (coinbase-only) with production `Qprod`; tx-side premises hold vacuously, so it shows joint satisfiability, not completeness over the node domain.
+- [ ] `formal/instances/RefChainDecode.lean`
+  - [ ] module (lines 1-20) — decodes three real fixture bodies (genesis, 1, 2); never calls release/witness decoders and `midDecNoTx` rejects bodies with transactions.
+- [ ] `ci/lean/check_nativechecks_inventory.py`
+  - [ ] `structure_fields` (lines 51-61) — regex-parses the field names of `structure NativeChecks` from BlockComposition.lean (source of truth).
+  - [ ] `main` (lines 64-114) — checks the register `formal/docs/nativechecks-inventory.md` has a `## n. field` section for exactly those fields, contiguous numbering, and the stated field count (header and summary); explicitly does not verify the prose, i.e. does not check that the cited production code enforces the premise.
+  - [ ] `check_citations` (lines 23-48) — every cited source path must be a tracked file; line-number citations are rejected.
+- [ ] `prover/validity/tests/pq_w24_constraint_extract.rs`
+  - [ ] module doc / `write_or_check` (lines 1-8, 155-167) — runs the real `BlockAir::eval` and other width-24 AIRs over the symbolic builder, captures every `assert_zero`, and diffs the emitted text and Lean (`formal/extracted/*`, `formal/Specie/Gen/Extracted*.lean`) against goldens; drift fails unless regenerated with EXTRACT_WRITE=1. This is the link from the Rust AIR to the Lean gate algebra.
+  - [ ] `extract_grouping_constraints` (lines 573-1713) — instantiates `BlockAir { depth: 2, segs: 3, ops: [CoinbaseInsert, InputDelete, OutputInsert], economics: true, derive_emission: true, height: 0 }` and emits the full-constraint fingerprint, the PI column constants (FD_D, PI_FEE, PI_MATURED, PI_HEIGHT, PI_BRIDGE_OP_DIGEST, PI_CCB1, PI_HAS2, PI_MCB1, PI_HAS2MAT, PI_PAYLOAD_LEN, PI_BLOCK_LOAD, PI_PARENT_BF/PL/LD, PI_NETWORK, NUM_PIS) read by `ci/lean/check_lean_consts.py`, a public-input reference count asserting no prefix PI slot below PI_FEE is unreferenced, the full column table, and ~70 named gate regions; the extraction is at a small fixed shape, so agreement with production shapes (depth 30, class traces) relies on eval being shape-independent.
+  - [ ] `extract_ring24_constraints` (lines 1715-1734) — Ring24Air maturity-ring fold gates, including the seed weld ONODE[0] = pub[0] (old leaf).
+  - [ ] `emit_work24_families` / `extract_work24_constraints` (lines 1781-2067) — Work24Air gates for work = floor(2^256/(target+1)) with target and work PIs.
+  - [ ] `extract_other_airs` (lines 2069-2244) — Membership24, MultiWotsBatch (is_real), ChainIdFold24 (+ o13 variant), MintCommitment24, RegistryTransition24, NonmemOrder24, BalanceWeld24, MonoAdvance24, WordCmp24 (canon, lex) gate regions. The plonky2 fold/aggregate circuit (prover/fold) is not extracted.
+  - [ ] `free_selector_candidates` / `determinacy_scan_free_selectors` (lines 2416-2605) — scans for witness columns acting as selectors without a pinning constraint (selector freedom), with an allow-list that must not go stale.
+  - [ ] `last_row_reach` / `last_row_reach_scan_block_tx24` / `last_row_reach_scan_component_airs` (lines 2701-2869) — checks which columns' last-row values are reached/pinned, for padded and exact-fill shapes.
+  - [ ] `wots_group_layout_matches_lean_model` / `preprocessed_layout_matches_lean_model` / `batch_group_layout_matches_lean_model` (lines 2871-2998) — compare the AIR's preprocessed and group layouts with the Lean `Layout` model.
+  - [ ] `grounding_from` / `tail_grounding_scan_block_tx24` (lines 3076-3372) — ground every cell from inputs on the padding tail (depth from TAIL_SCAN_DEPTH, default 14).
+  - [ ] `PiClass` / `pi_class` (lines 3374-3398) — classification of block AIR public-input slots into Input, Commitment, ConsensusValue and Unconsumed (some PI ranges are declared unconsumed by the AIR).
+  - [ ] `raw_witness_inventory` / `raw_witness_influence_inventory_block_tx24` / `run_inventory_case` (lines 3539-4191) — witness-influence inventory at depth 30 (INVENTORY_DEPTH) over Honest, PaddingPin, LastRowBackstop, LastRowPair cases: which raw witness cells are constrained (feeds `formal/docs/raw-witness-inventory.md`).
+  - [ ] `PI_FREEDOM_JUSTIFIED` / `pi_absent_branch_freedom_scan_block_tx24` (lines 3923-4030) — scans PI slots for freedom on absent branches; justification list currently empty.
+  - [ ] `determinacy_scan_component_airs` (lines 4193-4286) — selector-determinacy scan for the component AIRs.
+  - [ ] `emit_poseidon2_lean_constants` (lines 4288-4316) — emits `formal/Specie/Gen/Poseidon2Consts.lean` from `Consts24::frozen` (4+23+4 rounds, internal sum coefficient and diagonal), tying the Lean hash to the prover's constants (not to the C++ node's).
+  - [ ] `extract_bad_signature_owner_weld` (lines 4318-4496) — extracts the BlockWotsAir owner weld (A_RSDL_ABS) gates linking signature roots to delete-row owners.
+
+## spec-artifacts
+
+- [ ] `docs/spec/generated/consts.tex`
+  - [ ] `\valMAXINPUTS`/`\valAMAX`/`\valFFEE`/`\valFLOOR`/`\valBASEFEEDENOM` lines 1-30 — generated LaTeX macros (from conformance/consensus_constants.json) for per-tx caps (32 inputs), A_MAX, fee floor constants (F_FEE 2, FLOOR 21000, base-fee denominator 8) quoted by the spec.
+  - [ ] history / vsize / framing macros (`\valHISTPEAKS` 24, `\valHISTMAXHEIGHT` 16,777,214, `\valVSIZEREF` 7527, framing 13/56/152) — spec values of the history-accumulator peak count, max height and virtual-size/framing parameters, rendered from the JSON export.
+  - [ ] security-bps ramp and emission macros (`\valSECBPS*`, 50e6 initial, halving 210000) — spec rendering of the per-era sec-fee schedule (4x7,12,16,18,19, terminal 20 from era 11) and the emission schedule.
+  - [ ] signature/tree macros (`\valTREEDEPTH` 30, XMSS 16, WOTS w=4/len3/133 chains, `\valSEGPERSIG` 8, `\valSIGCLASSES`, `\valMAXAGGSIZE` 524288) — spec values of the PQ signature parameters and capacity-class/aggregate-size constants.
+  - [ ] `\valRINGSLOTS` 128 / `\valRINGDEPTH` 7 — single ring-depth value (mainnet depth only); no per-network (regtest depth 3) macro.
+  - [ ] payload / lag / domain macros (`\valMAXPAYLOAD` 33,488,896, `\valAGGLAG` 6, `\valPOWDOM`) — spec values of max block payload, aggregation lag and PoW domain tag.
+  - [ ] genesis-root macros (`\valRGENESIS`, `\valQGENESIS`, `\valBRIDGEROOTGENESIS`, `\valREGISTRYROOTGENESIS`, `\valNULLIFIERROOTGENESIS`) — 96-hex genesis roots exported by the Rust generator, quoted in the spec App:kat table.
+  - [ ] bridge/registration macros (`\valREGISTRATIONFEE` 210000, `\valMAXBRIDGEPROOFS` 32, `\valMAXRELEASEBATCHES` 4, `\valMINLOCK` 21084) and header-offset / RulesVersion 1 macros — spec rendering of bridge-registration limits and fixed header byte offsets.
+- [ ] `docs/spec/generated/profile-consts.tex`
+  - [ ] release/profile macros lines 103-128 (`\valMAXCB` 2, `\valMAXRELEASEPROOFBYTES` 524288, `\valMAXRELEASEVKBYTES` 262144, envelope v1, release trace width 215 / 84 PIs) — generated by gen_spec_artifacts.py from Rust source literals and fixtures, rendering coinbase-count and release-proof size caps.
+  - [ ] BTC anchor / terminal-issued / state-occupancy macros — rendered values of the BTC anchor profile, terminal issued units and the state-capacity occupancy bound and margin.
+  - [ ] `\valMAXTARGET` (2^232, compact 0x1e010000), D_release first/last, publication genesis, network ids 1/2/3 — spec rendering of PoW limit, release commitment and signing network identifiers.
+- [ ] `docs/spec/tools/gen_spec_consts.py`
+  - [ ] `grp()` / `sci_approx()` — number formatting helpers for thousands-grouped and scientific rendering of constants.
+  - [ ] `sec_fee_schedule()` — renders the per-era SEC bps ramp from the JSON array into macros.
+  - [ ] `_kat_root()` / `registry_genesis_root()` / `nullifier_genesis_root()` — read the registry and nullifier genesis roots from conformance/registry_kats.json and nullifier_kats.json.
+  - [ ] `main()` lines 75-227 — builds the macro list from consensus_constants.json (Rust-generated), adds header offsets, requires spec VERSION / RulesVersion equality, and in `--check` mode fails if consts.tex is stale; it renders only the JSON and does not itself compare Rust or C++.
+- [ ] `docs/spec/tools/gen_spec_artifacts.py`
+  - [ ] `check_field_sum_bounds()` — asserts top*(2^16-1) < p and (8*top-1)*(2^16-1) < p, i.e. 16-bit limb sums cannot wrap in KoalaBear.
+  - [ ] `check_state_capacity_bound()` — asserts terminal_issued/FLOOR + MAXCB*hist_max + max block segments < state CAPACITY, bounding live-leaf occupancy.
+  - [ ] `conformance_scope()` — collects the abstract-check tags of placement_kats to publish which rules the conformance vectors cover.
+  - [ ] `literal()` — reads a Rust `pub const` literal from a named source file (source-of-truth extraction for the generated macros).
+  - [ ] `check_release_fri()` — requires release fixtures to use PROD_LOG_BLOWUP/NUM_QUERIES/POW_BITS from specie-fold config.rs.
+  - [ ] `outputs()` — cross-checks MAXCB (state_machine.rs) == 2, registration_kats envelope dims vs consensus_constants, MAX_BRIDGE_PROOFS == 32, WOTS (4,3,133), release proof/VK byte caps from tx_wire.rs, C++ MAINNET_POW_LIMIT (chainparams.cpp) == 2^232 == network-parameters.json, signing network ids from prover signing_domain.rs vs network-parameters with launch schedule [(0,0)], BTC profile, and refuses a mainnet genesis hash; only the mainnet PoW limit is compared to C++.
+  - [ ] `main()` — writes profile-consts.tex and the spec reference/manifest bundle (bundle_version 5) with digests, or fails on staleness in check mode.
+- [ ] `docs/spec/tools/check_domain_tags.py`
+  - [ ] registry parse (spec \S domainsep) and restatement agreement — every restatement of a domain tag in the spec must match the registry row.
+  - [ ] Rust comparison — each row compared to `pub const DOM_*: u32` in prover/validity/src and prover/fold/specie-fold/src; duplicates/unparsed rows flagged; every production tag needs a row unless in `NOT_IN_THIS_REGISTRY` (wallet KDF tags, retired DOM_BRIDGE_COIN, dead DOM_TXROOT); no comparison with C++ node tags.
+  - [ ] macro-sourced rows — rows quoting a \val macro must exist in consts.tex.
+  - [ ] selftest — five perturbations must each trip the check.
+- [ ] `docs/spec/tools/check_spec_proof_pis.py`
+  - [ ] `value()` / `constant()` / `block_offsets()` lines 17-44 — evaluate Rust `PI_*`/`NUM_PIS` offset expressions from prover/validity/src/air/block_tx24.rs (with N2 from poseidon2_w24.rs).
+  - [ ] `table()` / `span()` lines 47-59 — extract `$[a,b)$` intervals from the spec's block-AIR and chain-aggregate PI tables.
+  - [ ] `check()` lines 62-98 — requires block NUM_PIS == PI_NETWORK+2 and the spec's stated block PI count and network row to match source; for the aggregate, requires network/root(F_1)/hist_peaks/cyclic digest/constants-cap rows to match NET_OFF_CLASSED/HIST_OFF_CLASSED (canonicity.rs) and HIST_PEAKS layout, and the total to equal num_public_inputs in conformance mainnet and regtest fold_vk.json. Spec vs Rust/fixtures only.
+  - [ ] `main()` selftest lines 114-128 — changed PI count, network offset, or stale fold-key count must fail.
+- [ ] `docs/spec/tools/check_release_profile.py`
+  - [ ] `recorded_bins()` / `outside_recorded_build()` / `overlay_index()` / `production_changes()` / `committed_changes()` lines 23-83 — determine whether any file reachable by the recorded verifier build differs from the pinned Git tree objects (exemptions for tests/benches/unbuilt bins and overlays).
+  - [ ] `check()` lines 86-181 — verifies artifact sizes/SHA-256 in verifier-profile.json, reference binary digest, export metadata (release degree/PIs/d_release, depth7 and depth3 aggregate rows), testnet/regtest genesis bindings vs network_pins.rs with mainnet None, runtime FRI/extension constants vs config.rs, release wrapper PIs == statement PIs + NHO, and acceptance/validation records vs aggregate_kats and release_accept vectors. Binds the published Rust verifier artifact to source; no C++ involvement.
+- [ ] `docs/spec/tools/check_disabled_caps.py`
+  - [ ] `main()` spec checks lines 50-71 — requires one `RELEASE_EPOCH_CAP` parameter row saying UNLIMITED, no `MAX_BRIDGE_IN_PER_BLOCK` row, and presence of the structural "at most MAX_BRIDGE_PROOFS bridge operations" rule and the n_v2+n_v3+n_rel <= MAX_BRIDGE_PROOFS pin.
+  - [ ] `strip_mentions()` + code scan lines 39-95 — heuristic scan of Rust, C++ (node/consensus, node/src) and Lean for any definition/assignment/comparison of the two cap names; documents that the Lean model omits the epoch cap and is sound only while it is inert.
+- [ ] `docs/spec/tools/check_spec_genesis_roots.py`
+  - [ ] `main()` lines 47-94 — each of the five App:kat genesis-root rows (R, Q, registryRoot, nullifierRoot, bridgeRoot) must equal the Rust conformance export value or be its `\val*` macro.
+  - [ ] `selftest()` lines 26-44 — a one-nibble change in each hand-typed row must be detected.
+- [ ] `docs/spec/network-parameters.json`
+  - [ ] `max_target_hex` / compact `0x1e010000` — normative PoW limit 2^232 (cross-checked with C++ MAINNET_POW_LIMIT by gen_spec_artifacts.py).
+  - [ ] `signing_network_ids` (mainnet 1, testnet 2, regtest 3) and `launch_fork_schedule` [[0,0]] — normative signing-domain network ids and fork schedule, cross-checked with prover signing_domain.rs.
+  - [ ] `publication_genesis` — illustrative dummy genesis, explicitly not an operational pin.
+- [ ] `docs/spec/poseidon2-w24-profile.json`
+  - [ ] `field` / `permutation` (width 24, x^3, 4+23+4 rounds, initial external layer, 4x4 block matrix, internal diagonal + sum coefficient, schedule, round_constants) — normative KoalaBear Poseidon2 width-24 definition in canonical integers.
+  - [ ] `compression` — h2 = permutation of x||y (12+12 limbs), output lanes 0..12, no feed-forward.
+  - [ ] `digests` / `known_answer_tests` / `provenance` — SHA-256 of round constants, permutation and h2 KATs, upstream Plonky3 cf7bd91 provenance; checked by check_poseidon2_w24_profile.py against pure-Python recompute and the Rust poseidon2_w24.rs constants/KAT only (no C++ node comparison in that tool).
+- [ ] `docs/spec/spec-artifacts.json`
+  - [ ] `files[]` pins (sha256/bytes/`normative_scope`) — publishes the normative artifact set (registration_kats envelope dimensions normative, consensus_constants envelope `min_*` informative, both `fold_vk.bin`, `release-common.bin`, `verifier-profile.json`, designated reference verifier `.so.gz`, `release_accept.json`); `check_spec_artifact_pins.py` checks hashes only.
+  - [ ] `network_designation` — max target `0x1e010000`, signing network ids 1/2/3, launch fork schedule `[[0,0]]`, and a dummy all-zero publication genesis stated not to be an operational pin.
+- [ ] `docs/spec/verifier-profile.json`
+  - [ ] `entry_points` / `runtime` — designated verifier C ABI (`specie_verify_aggregate`, `specie_accept_batch_release_stateless`, `specie_verify_history_receipt`, `specie_fold_set_fri_mode`/`active_fri_mode`) and the requirement to set FRI mode 0, read back 0 and allow no later change (mirrors `SelectAndAssertReleaseFriMode`); inner-FRI values are the known stale pre-rebake profile.
+  - [ ] `release` — `statement_public_inputs` 49, `wrapper_public_inputs` 57 (matching `BATCH_NUM_PIS`/`BATCH_WRAP_NUM_PIS`), `degree_bits` 15, release common-data path/digest, proof/VK formats under `SpecieGateSerializer`.
+  - [ ] `reference_binary` / `build` / `source_tree_objects` — designated prebuilt `.so` and toolchain pin; nothing in the node checks that the linked `libspecie_fold` is this binary.
+  - [ ] `acceptance_scope` — native block validity, registered trust inputs and network selection are required separately; a local process failure is not an acceptance verdict.
+- [ ] `conformance/README.md`
+  - [ ] export description — the JSON vectors are generated by Rust `gen_conformance` in prover/validity; fold_vk per network (depth 7 mainnet, depth 3 regtest); regenerated/compared by ci/conformance.sh and vendor_integrity.sh.
+- [ ] `conformance/KAT-CONSUMERS.md`
+  - [ ] family-to-consumer table — maps each KAT family to its C++ consumer (check_*.cpp) and node byte/parser consumers, which is how Rust-generated vectors reach the C++ side.
+  - [ ] independence/coverage notes — check_kat_independence.sh only verifies listing/existence (not that consumers run or are independent); witness_bundle_v1 parity with the production emitter is not checked; execution_kats also consumed by pq_w24_exec_digest_vs_circuit.rs, occupancy_kats by occupancy_equivalence.rs.
+- [ ] `conformance/consensus_constants.json`
+  - [ ] scalar constants (fees, FLOOR, A_MAX, caps, history, emission, sec bps, signature params, max_payload, framing, ring_depth 7) — Rust-exported single source consumed by spec generator and C++ header generator.
+  - [ ] `reject_taxonomy` / `reject_reasons` (ordinals 0-30) / `block_rejects` (0-13, CoinbaseWrongEmission ... BridgeTxNotLast) — canonical reject names and ordinals shared between Rust and C++.
+  - [ ] `pow_dom`/outer, `aggregate_consensus`, `header_offsets`, `fee_model` (incl. dom_hist_leaf/node/bag), `dom_last_output` — domain tags, header layout and fee-model parameters.
+  - [ ] genesis roots, `parameter_digest_sha256`, bridge op codes 0-5, `dom_bridge_mint`, `registration` block (fee, max proofs 32, batches 4, min lock 21084, dom_burn_batch, dom_vk_commit, envelope) — bridge/registration consensus parameters; `genesis_constants` marked informative.
+  - [ ] `registration.envelope_conformance` (lines 143-150) — `release_trace_width` 215 and `release_num_pis` 84, the same stale count as `registration_kats.json`; `gen_conformance --constants-only` now emits 57.
+- [ ] `conformance/registration_kats.json`
+  - [ ] `envelope_conformance` (line 6) — `release_trace_width` 215 and `release_num_pis` 84 (declared normative by `spec-artifacts.json`), while current emitters (`bridge_register::kat_json_12`, `gen_conformance`) write `bridge_verify::BATCH_WRAP_NUM_PIS` = 57, matching verifier-profile `wrapper_public_inputs` 57.
+  - [ ] `supported_envelope_versions` / `registration_fee` / `pre_root` / `block` / `post_root` / `rejects` — registration vectors (envelope version, fee, duplicate rejects) consumed by C++ `check_registration_kats.cpp` and `bridge_register_gate_tests.cpp`.
+- [ ] `ci/constants_equivalence.sh`
+  - [ ] regeneration + cmp — reruns `gen_conformance --constants-only` and byte-compares consensus_constants.json, then regenerates node/src/consensus/consensus_constants.h via cmake/gen_consensus_constants.py and byte-compares; establishes Rust export == committed JSON == generated C++ header, but does not cover hand-written constants in node/consensus/*.hpp (e.g. ledger.hpp FLOOR, SEG_PER_SIG_EQUIV, poseidon2.hpp A_MAX, ring.hpp RING_DEPTH).
+- [ ] `ci/check_binding_coverage.py`
+  - [ ] `check_registered()` — presence check: test marker exists in fold tests, connect substring appears in `build_cyclic_ivc_canonicity_classed` body or testkit.rs, helper in gadgets.rs/testkit.rs.
+  - [ ] `test_fns()` / `gated_files()` / `manifest_scheduled()` — find test functions and whether their files are scheduled by ci/gate.sh -> prover-gate.sh.
+  - [ ] `check_consensus_coverage_citations()` — negative tests in consensus_coverage.rs must cite resolvable rows.
+  - [ ] `execution_record()` / `latest_local_verdict()` — read recorded run evidence for executed tier.
+  - [ ] `main()` — assigns tiers R/S/E/m/M per TSV row (registered/scheduled/executed/mutation) for fold-side bindings; no node or Lean side.
+- [ ] `ci/binding_coverage.tsv`
+  - [ ] bridge-weld rows B0-B8, welds 1-6, balance direction, mint chain/output, op4 type — fold-circuit bridge binding inventory.
+  - [ ] fold-bridge-carried rows (genesis-pin, thread, bd_out, bd_in NONE "closed by analysis") — carried-state bindings across fold steps.
+  - [ ] fold-step-pi rows (stateRoot, ringRoot, executionRoot, bridgeRoot, baseFee, hashPrev, height derivation, ring slot/leaf_new, matured leaf_old, class VK baked, preprocessed commitment pin, history exit frontier, history height gate) — which block-PI fields the fold binds.
+  - [ ] indexed-insert rows (nullifier/register predecessor, gap, successor, empty, root continuity, index, allocation) and rulesVersion/formatVersion limbs, lock/register op-fold slot zero — indexed-Merkle and version bindings inventory.
+- [ ] `ci/check_genesis_network_pins.py`
+  - [ ] `one()` — single-match regex helper.
+  - [ ] `check()` lines 32-80 — for testnet and regtest, C++ chainparams.cpp genesis display hash byte-reversed must equal the fold network_pins.rs genesis ID and appear in `genesis_network_table`; mainnet must be `(Network::Mainnet, None)`; unless `--source-only`, mainnet/regtest aggregate_kats vectors' live_genesis_id_hex must equal the testnet/regtest pin and genesis_id_hex the regtest pin.
+- [ ] `ci/consensus_pin_surface.txt`
+  - [ ] header list — 26 node/consensus/*.hpp headers whose hashes vendor_integrity.sh pins against ci/vendor_pin.manifest (content pin, not value equivalence with Rust).
+- [ ] `ci/check_reject_completeness.sh`
+  - [ ] `MANIFEST` lines 19-63 — classifies every reject name to a layer: EXPORTED_TX (30), EXPORTED_BLOCK (13), FOLD, NODE_BRIDGE_STATE, REGISTRY, ANCHOR, RESERVED (EXTERNAL empty).
+  - [ ] spec extraction lines 66-84 — collects CamelCase reject names from `\item` heads and "Separate diagnostic" rows in spec \label{sec:reasons}.
+  - [ ] `check()` lines 90-113 — spec rejects classified, manifest names in spec, EXPORTED_* present in consensus_constants reject_reasons/block_rejects and vice versa; name-level only, no ordinal or enforcement check.
+  - [ ] negative controls lines 118-134 — three mutations must trip the check.
+- [ ] `ci/check_reject_channels.sh`
+  - [ ] `variants_of()` + loop lines 14-31 — every `RejectReason`/`BlockReject` variant in prover/validity/src/state_machine.rs must be named somewhere in docs/reject-reasons.md (grep presence only; Rust enum vs doc, no C++).
+- [ ] `ci/check_pow_weld_completeness.sh`
+  - [ ] `MUST_WELD` / main loop — for each of STATEROOT, RINGROOT, EXECROOT, BRIDGEROOT, BASEFEE, NBITS and HASHPREV, requires a `PW_OFF_<field>` constant in `prover/validity/src/header.rs` and at least one textual `pow_words[...PW_OFF_<field>]` reference in `prover/fold/specie-fold/src/canonicity.rs`; this is a grep presence check that does not establish what the reference constrains.
+  - [ ] `waiver_reason()` — exempts PAYLOADROOT from the weld requirement ("light-client payload acceptance; repro: pipeline.rs [7u8;32]"), which documents that payloadRoot is deliberately not bound by the fold and is a native-only obligation.
+- [ ] `ci/check_fold_weld_faithfulness.sh`
+  - [ ] `MARKERS` / main loop — only checks that named rejection-test strings (sub-FLOOR net, registered VK commit, burn dest/nf/amount/anchor/contract mismatches, and a "gross=net+F_FEE" limb-carry positive) appear in `prover/fold/specie-fold/tests` and that `formal/docs/bridge-fold-bindings.md` exists. It does not run tests, and its own header says fold connects and `split_le` calls are outside the AIR extractor. The "gross=net+F_FEE" marker names the flat-fee release form, not the height-dependent `release_fee`.
+- [ ] `ci/check_stateless_seam.sh`
+  - [ ] main body — greps `fold_core.rs` for `self.{tree,ring,reg,null,matured_buf}` and fails if any is present, so the verifier-side `FoldCore` holds no chain state and takes every state value (ring slot, roots, matured buffer) from the bundle or public inputs.
+- [ ] `ci/formal_audit.sh`
+  - [ ] `plain_lane` roster (lines 96-135) — fold-weld faithfulness, premise controls, `check_lean_proofs.sh` with `SPECIE_NO_STAMPS=1`, Lean-vs-builder differentials, builder gate/wiring checks, refchain export freshness, wire attestation, twin differential; no Verus suite and no C++-node differential.
+  - [ ] `queue_lane` / `lean_lane` (lines 220-237) — `check_premise_boundary.sh`, `validate_refchain_regtest_tip.sh` (regtest only) and seven `validate_kat.sh` lanes; mainnet-depth refchain lanes only in the non-gating production tier.
+  - [ ] verdict (lines 2-5, 55-62) — GREEN / CONDITIONAL (exit 3, declared obligation `modpremises_supplied_by_production`) / FAILED; not on the release path.
+- [ ] `ci/check_lean_proofs.sh`
+  - [ ] source and structure layers (lines 68-284) — sorry/axiom scan, axiom boundary, module closure, generator enumeration, witness surface, NativeChecks inventory, refchain pins, identity/positional checks, premise obligations, gate lists, dead columns.
+  - [ ] constant drift layer (lines ~320-335) — runs `check_lean_consts.py` and `check_inline_consts.py`, both comparing against Rust `prover/validity/src` only.
+  - [ ] verdicts (lines 540-562) — CONDITIONAL when a declared obligation stands; GREEN possible with the PoW export not run (line 545).
+- [ ] `ci/lean/check_lean_consts.py`
+  - [ ] `RUST_DIRS` / `CONFORMANCE` / `QUALIFIED_PINS` / `ARRAY_PINS` (lines 18-40) — UPPERCASE Lean pins compared by name with Rust `pub const` in `prover/validity/src` and `conformance/consensus_constants.json`; C++ node constants never read.
+- [ ] `ci/lean/check_inline_consts.py`
+  - [ ] `EXEMPT` / `LOWER_PINS` / `LOWER_EXEMPT` (lines 29-60) — literals of 6+ digits in hand-written Lean equal to a Rust `pub const` must be pinned or exempted; small literals (MAXCB 2, depth 7, AGG_LAG 6) are outside the scan.
+- [ ] `ci/lean/check_no_positional_refs.py`
+  - [ ] module (lines 1-30) — rejects positional `gcN` references in consumers of identity-pinned regions (`gate_identity_regions.json`); the region list bounds what is checked.
+- [ ] `ci/lean/check_generator_enumeration.py`
+  - [ ] `main` / `PIN` (lines 27, 184-280) — checks the union of generator universes covers gates reachable from `ModPremises` and `Owed`; reachable counts pinned in `generator_enumeration.pin`.
+- [ ] `ci/lean/check_module_closure.py`
+  - [ ] module (lines 1-80) — every `formal/Specie/**` file must be imported from `formal/Specie.lean`; `formal/instances/`, `formal/wire/` and `formal/kat/` are outside the check.
+- [ ] `ci/lean/check_wire_axioms.py`
+  - [ ] `main` (lines 19, 67+) — compares the wire attestation's `#print axioms` with `expected_axioms.txt`; equal sets pass even though they include the five opaque production parsers.
+- [ ] `ci/lean/check_premise_obligations.py`
+  - [ ] module — pins the `ModPremises` field count and sibling assumption bundles, exit 3 when declared obligations remain; does not check that the node discharges any premise.
+- [ ] `ci/lean/validate_kat.sh`
+  - [ ] KAT table (lines 12-20) — expected success markers and counts per harness (dig, accept, bridge, env, exec, payload, pow); vectors are committed Rust-exported snapshots re-exported manually.
+- [ ] `ci/lean/validate_refchain_tip.sh`
+  - [ ] header (lines 2-10) — `ValidBlock` at height 130 of the mined mainnet-depth chain (36/39 fields discharged at the tip, 39/39 at 129); explicitly does not claim production op order, genesis work or wire-format inversion.
+- [ ] `ci/check_wire_attestation.sh`
+  - [ ] `evidence_check` / `real_run` (lines 33-80) — runs `verify_repo_state.sh`, requires ok lines, theorem count and no FAIL; does not re-run Charon/Aeneas on current `tx_wire.rs`.
+- [ ] `ci/assemble_wire_coexist.sh`
+  - [ ] `MAP` / `check` / `assemble` (lines 20-70) — copies committed `integration/{Funs,FunsExternal,Types_Template,TypesExternal_Template}.lean` into the build tree; checks compare against the repo copy, not a fresh translation.
+- [ ] `ci/check_vk_fresh.sh`
+  - [ ] main (lines 9-30) — re-derives the fold VK for mainnet (ring depth 7) and regtest (3) and diffs against `conformance/{mainnet,regtest}/fold_vk.*`; testnet has no separate check.
+- [ ] `ci/rebake.sh`
+  - [ ] VK and KAT bake (lines 84-91) — mainnet and regtest only, with `SPECIE_FOLD_PROD=1`.
+  - [ ] extraction cascade (lines 104-130) — `EXTRACT_WRITE=1 pq_w24_constraint_extract` and `component_field_census` regenerate `formal/extracted` goldens and `Gen/ExtractedConservation.lean`; the Lean proof lane is recorded `not_run` by default.
+- [ ] `ci/check_test_seams.py`
+  - [ ] `SEAM_DEF` / `GUARD_DEF` / `main` (lines 19-25, 204-296) — Rust seam scan over `prover/validity` and `prover/fold`: seams are recognised only by name pattern (`set_|build_|forge_…` with `_for_test`/`_forge`, `impl *Forge`) and must sit behind a test-only cfg (`test`, `test-fixtures`, `fault-injection`, `test-seams`) with no non-test caller; differently named seams are invisible to it.
+  - [ ] `check_cpp_seams()` (lines 324-389) — C++ check limited to the bridge/registry seam names in `CPP_SEAM_NAMES` and `RegistryTree::advance`, requiring an `#ifdef SPECIE_TEST_SEAMS` guard; chainstate/node test hooks (`Test*`, `*ForTest`) are not covered, and `SPECIE_TEST_SEAMS` is itself defined tree-wide whenever `BUILD_TESTING` is on.
+- [ ] `ci/check_panic_unwind.sh`
+  - [ ] main (lines 12-33) — fails if `prover/validity/Cargo.toml`, `prover/fold/Cargo.toml` or `prover/fold/specie-fold/Cargo.toml` sets `panic = "abort"`, preserving the `catch_unwind` mapping of verifier panics to return codes across the C ABI; a source-level check only.
+- [ ] `ci/check_spec_artifact_pins.py`
+  - [ ] `pinned()` / `run()` (lines 19-59) — every `path`+`sha256` (and `bytes`) pin in `docs/spec/spec-artifacts.json` must match the file; checks hashes only, not that pinned values (e.g. `release_num_pis`) agree with source.
+- [ ] `ci/kat_consumers.py`
+  - [ ] `--prover` / `--node` modes and `VECTOR_EXEMPTIONS` (lines 1-40) — checks every `conformance/*.json` file and derived-hex vector block has some reader (by key or transcribed value) in prover/node/build sources; establishes that a consumer exists, not that it compares the values.
+- [ ] `ci/vendor_integrity.sh`
+  - [ ] `vendored_files()` lines 17-31 — the pinned set is `ci/consensus_pin_surface.txt` (node consensus headers) plus `conformance/*.json`, `VERSION`, the per-network `fold_vk.{json,bin}` and `aggregate_kats/*`. Sources under `prover/fold/vendor/plonky2_goldibear` and `prover/validity/vendor` are not pinned, so a vendored proof-system edit does not trip this gate; only a stale `fold_vk_pin`/`check_vk_fresh` run would.
+  - [ ] verify loop lines 48-72 — compares `git hash-object` of each manifest path against the recorded blob hash, and in reverse fails on any surface file missing from the manifest.
+- [ ] `ci/vendor_pin.manifest`
+  - [ ] manifest rows — recorded git blob hashes of the consensus headers, conformance vectors, fold VKs and aggregate KATs; regenerated by hand with `--regen`.
+- [ ] `ci/prover_pin.sh`
+  - [ ] source pin lines 60-75 — compares the git tree of `prover/validity` with `prover_pin.manifest` and requires no uncommitted changes there. `prover/fold`, including the plonky2 fork and the `specie-fold` cdylib the node actually links, is not pinned.
+  - [ ] build check lines 76-105 — rebuilds and checks `prover/validity/target/release/libspecie_prover.a`, an archive `specied` does not link (it links `specie_fold`); `prover-gate.sh` runs only `--source-only`.
+- [ ] `ci/prover_pin.manifest`
+  - [ ] `prover_source_tree` / `prover_source_commit` / `prover_lib_relpath` — the recorded `prover/validity` tree and commit, and the archive path.
+- [ ] `ci/prover-gate.sh`
+  - [ ] "verifier profile and artifact pins" stage lines 213-218 — `check_release_profile.py`, genesis pins, `prover_pin.sh --source-only` and `vendor_integrity.sh` on every tier.
+  - [ ] packed-Poseidon2 SIMD stage lines 302-326 — full tier only: builds `poseidon2_packed` per host profile (AVX2; AVX-512 only if the CI host has `avx512f`; NEON on arm) and requires packed == scalar. No agreement evidence is produced for profiles the gate host lacks.
+  - [ ] fold VK pin stage lines 329-341 — full tier only: `fold_vk_pin` (ignored test) must check both production circuits against the committed VK pins. The fast tier never re-derives the VK from the current (possibly vendored-changed) source.
+  - [ ] `check_vk_fresh` / `check_op_stream_corpus_fresh` opt-in lines 509-512 — generator reproduction runs only with `VK_FRESH=1` / `OP_STREAM_FRESH=1`, otherwise it is printed as skipped.
+  - [ ] cargo test invocations lines 284-480 — all `--release` (debug assertions and overflow checks off, as shipped), but in the dev-dependency feature graph (`test-seams`, `test-fixtures`), so the feature set tested differs from the shipped `cargo build -p specie-fold --lib`.
+- [ ] `ci/node-gate.sh`
+  - [ ] CMake build args lines 91-104 — the gate builds Release with `-DBUILD_TESTING=ON` (which defines `SPECIE_TEST_SEAMS` tree-wide), `SPECIE_BUILD_WALLET/TOOLS=ON` and `SPECIE_FOLD_CPU_PROFILE=baseline`, so the tested `specied` is not the shipped `BUILD_TESTING=OFF` binary, and non-baseline CPU-profile daemons are not exercised.
+  - [ ] tripwires lines 107-118 — Word-width, thread-safety, exhaustive-switch and durable-write-ordering text and compile checks.
+  - [ ] CTest result policy lines 259-275 — fails on any skipped CTest (the allowed set is empty) and on a count mismatch.
+  - [ ] `run_tier "assert policy"` line 320 — runs `assert_policy.sh` on the gate build directory.
+- [ ] `ci/assert_policy.sh`
+  - [ ] embedded Python lines 13-41 — fails if any `node/src` or `miner/src` TU (including leveldb, excluding `third_party/`) has a last `NDEBUG` flag that is `-D`. It inspects the C++ compile database only, so Rust `debug_assert!` checks (e.g. `from_canonical_u32`) are outside it.
+- [ ] `ci/check_outcome_matrix.sh`
+  - [ ] main lines 8-43 — checks that `prover/docs/gate-outcomes.md` names every variant of `WrapReleaseError`, `ReleaseError`, `RegisterError` and `RegistryError`, and that cited test files exist. It checks names only, not how each outcome is classified (reject vs local fault) on the node side.
+- [ ] `node/test/equivalence/full_block_diff/README.md`
+  - [ ] "Covered Full-Block Seams" 1-4 — documents four C++ vs Rust seams: placed-block lifecycle (indexed_ledger.hpp vs indexed_tree_w24), BlockBody/bridge-in wire + executionRoot/bridgeOpDigest (block_transition.cpp vs tx_wire/exec_root_w24/block_tx24), validate_block rule matrix (ledger.hpp vs state_machine), and base_fee_next vs the Rust `base_fee_next_model` constraint model.
+- [ ] `node/test/equivalence/full_block_diff/full_block_diff_test.cpp`
+  - [ ] `CheckPlacedBlockCase()` lines 191-318 — seeds identical C++ `LedgerState` and Rust `State` (seed coinbase block + seed spend with revert/re-apply), then compares C++ `ledger_assign_placement`/`ledger_apply_block_placed`/`ledger_revert_placed` vs Rust `assign_placement`/`apply_block_placed`/`revert_block_placed`: reject code (by integer cast), auto-assigned slots, post-apply root, allocator `h` and free-list length, post-revert root/h/free length. Single-tx blocks only; free-list contents are compared by length only.
+  - [ ] `RunPlacedBlockMutations()` lines 320-397 — fixed case list (auto-assign valid/unknown input/empty output; explicit valid, IndexOutOfRange in/out at LEDGER_CAPACITY, InputSlotConsumed, InputSlotMismatch wrong-com and same-block matured, OutputSlotOccupied live/spent, empty matured) fed to `CheckPlacedBlockCase`.
+  - [ ] `BuildProducerBodyBytes()` lines 403-423 — re-encodes a C++ `BlockBody` into the Rust producer-body layout (emission sum, coinbases, matured slots, serialized txs, bridge-in sections) for the Rust side.
+  - [ ] `CheckBridgeInSuffixBytes()` lines 425-445 — compares C++ `ParseBridgeInSections` (full consumption) vs Rust `deserialize_releases_gross`+`deserialize_batch_witnesses` (via shim): accept/reject, release/witness counts, and canonical re-encoding bytes.
+  - [ ] `MakeWireTx()` lines 447-487 — builds v1/v2/v3 wire txs with random owner/salt, sequential slots and random filler signature bytes (signatures are not valid and are not verified by either side).
+  - [ ] `CheckFullBlockTransition()` lines 489-581 — builds random bodies (1-2 coinbases, 0-2 matured, v1 then optional v3/v2, 0-3 releases with one random-byte witness), checks C++ body round-trip, fuzzes the bridge-in suffix (bit flip/truncate/trailing), then compares C++ `BuildBlockOps`->`ComputeExecutionRoot`/`ComputeBridgeOpDigest` vs the Rust shim's executionRoot/bridge-op digest, and C++ vs Rust `payload_vbytes`. Release proofs/VKs are random and never verified; ledger state, fees and signatures are not involved.
+  - [ ] `CheckValidateBlockMatrix()` lines 587-765 — runs C++ `validate_block` on a valid v1+v3+v2 block and asserts None; compares Rust `coinbase_outputs_valid`/`bridge_tx_position_reject`/`expiry_ok`/`v2_lock_change_floor_ok` flags and `realized_fee`/`sec_fee`/`emission` values against C++ for the same parameters; BridgeTxNotLast checked on both sides. CoinbaseWrongEmission, CoinbaseBadSalt, ExpiredTx, BridgeLockUnregisteredChain and BelowFloor negative cases are asserted on C++ only against expected codes (no Rust validate_block equivalent is run).
+  - [ ] `CheckAirBaseFee()` lines 771-780 — compares C++ `base_fee_next` vs Rust `air::base_fee_next_model::{witness, check}` (a Rust constraint model, not the prover's committed AIR trace) on (b, payload_len, load); requires witness and check to succeed and outputs to match.
+  - [ ] `LLVMFuzzerTestOneInput()` lines 784-813 — fuzz modes: raw bridge-in suffix, base-fee tuples, full-block transition by seed, placed-block mutations + validate matrix.
+  - [ ] `main()` lines 817-885 — deterministic battery: 100x placed mutations, heights {0,1,6,7,100,210000} + 400 random block transitions, 200 validate matrices, base-fee edge grid (F_FEE..BASE_FEE_MAX, TARGET_PAYLOAD/MAX_PAYLOAD, TARGET_LOAD/TOP_SIG_CLASS) + 50000 random tuples.
+- [ ] `node/test/equivalence/full_block_diff/rust_shim/src/lib.rs`
+  - [ ] `reject_code()` lines 48-58 — maps Rust `indexed_tree_w24::Reject` to integers 1-7 compared against the C++ `LedgerReject` enum cast.
+  - [ ] `fb_rust_parse_bridge_in_suffix()` lines 62-106 — Rust parse (n_rel in 1..=32, 156-byte releases, batch witnesses) and canonical re-encode of the bridge-in suffix.
+  - [ ] `fb_rust_producer_body_exec_and_bridge()` lines 111-222 — parses a producer body with `deserialize_producer_body_batch_v2` and recomputes executionRoot inside the shim by folding `exec_leaf_12_txbound`/`exec_leaf_12_release` leaves (matured, inputs, outputs, v2 lock, v3 register, post-AGG_LAG releases with `check_release_amount`) with `hash_two_n12`, plus `bridge_op_digest_of_slots` over the built Seg stream and `payload_vbytes`; the leaf ordering is composed by the shim from production primitives.
+  - [ ] `fb_rust_placed_block_check()` lines 244-376 — seeds a Rust `State`, runs assign/apply/revert placed and writes reject code, root, allocator h, free-list length before/after revert.
+  - [ ] `fb_rust_state_machine_checks()` lines 379-418 — returns flag bits for four Rust state_machine predicates plus realized_fee, sec_fee and emission values.
+  - [ ] `fb_rust_air_base_fee_next()` lines 422-437 — runs `base_fee_next_model::witness` and `check` (limbs lo/hi 16-bit) and returns the reconstructed next base fee.
+- [ ] `node/test/equivalence/diff_consensus/README.md`
+  - [ ] "Covered Surfaces" 1-3 — documents C++ vs Rust (specie-prover, specie-relayer) comparison of pure math, wire codecs/digests, and stateful transitions incl. multi-block replay of five roots; notes the nBits domain (exp <= 32) and an exhaustive 2^32 nBits mode.
+- [ ] `node/test/equivalence/diff_consensus/diff_consensus_test.cpp`
+  - [ ] `CheckMathSample()` lines 236-283 — C++ vs Rust equality of `emission`, `base_fee_next`, `sec_fee_bps`, `sec_fee`, `release_fee_bps`, `release_fee`, `release_net` vs `check_release_amount` (accept + net/fee; Rust error kind not compared), `vsize` (v1-3, up to 32 in/out), `block_load`, `block_capacity_class` (load < 600; Rust None mapped to 0), `domain_limbs` for networks 1-3, and `CoinbaseRing::slot_of` for depths 1-12.
+  - [ ] `CheckNBitsSample()` lines 285-311 — for exp <= 32, compares nonzero-ness and 32-byte target of Rust `target_from_nbits` vs C++ `GetTargetFromBits`, and `GetCompact` vs `nbits_from_target`; for exp > 32 only requires Rust rejection (zero-target and negative-sign handling are normalized to "nonzero" comparisons).
+  - [ ] `CheckAsertSample()` lines 313-340 — compares C++ `CalculateASERT` vs Rust `asert_target` output and compact encoding, under the shared |dt| < 2^46 precondition and anchor target <= pow limit 2^232; skips height <= anchor.
+  - [ ] `CheckHeaderBytes()` lines 346-369 — compares 292-byte header re-encoding, root-canonicality accept, 108-limb `PowWords` and `PowHash` between C++ `CBlockHeader` and Rust `Header`.
+  - [ ] `CheckTxBytes()` lines 371-394 — compares tx parse accept (after normalizing C++ v2/v3 n_out != 1 to reject), canonical re-encode identity, and the 48-byte signing digest (`Txid` vs Rust `dig`) per network/height; signature validity is not compared.
+  - [ ] `CheckRelbatchSample()` lines 396-454 — compares C++ `SerializeUnplaced`/`ComputeBatchId` vs Rust relayer `encode_unplaced`/`compute_batch_id` bytes and id, and C++ decode round-trip of Rust bytes.
+  - [ ] `CheckHistoryMmr()` lines 460-477 — compares 24-peak history frontier root (C++ `HistFrontier` vs Rust `Frontier`) after up to 64 appends.
+  - [ ] `CheckNullifierReplay()` lines 479-503 — compares per-insert ok/duplicate result and final nullifier root.
+  - [ ] `CheckZeroChainId()` lines 505-527 — both sides reject register/lock/release for the zero chain id and leave registry/nullifier roots unchanged.
+  - [ ] `CheckBridgeReleaseReplay()` lines 529-596 — compares `apply_releases` vs `apply_releases_12` error code (Ok/NotRegistered/InactivePool/ReserveUnderflow/ReplayedNullifier) and post registry/nullifier roots, including ramp heights < 7 and unregistered chains.
+  - [ ] `CheckStateTreeReplay()` lines 598-642 — compares C++ `LedgerState` create/spend/commit vs Rust `BlockStateTree` insert/remove/commit_block: assigned slot indices and final root at depth 12.
+  - [ ] `RandomTx()` lines 644-683 — random v1/v2/v3 txs with arbitrary amounts and short filler signatures for codec tests.
+  - [ ] `CheckMultiBlockChain()` lines 685-823 — chained replay at ring depth 3 / state depth 12: ring pop/mature, spends/creates, register/credit (results ignored), releases, history append, base_fee_next; compares per block state, ring, registry, nullifier, history roots, next base fee and release rc. Does not include tx validation, fees/conservation, coinbase emission, execution root or proofs.
+  - [ ] `LLVMFuzzerTestOneInput()` lines 828-868 — six fuzz modes over the above checks.
+  - [ ] `RunExhaustiveNBits()` lines 872-966 — all 2^32 nBits: exp <= 32 exact target and compact round-trip agreement; exp > 32 Rust rejects and any C++ nonzero target must be >= 2^240.
+  - [ ] `main()` lines 969-1154 — edge matrix (heights/amounts around 21000/21084/210000 eras/payload limits) + random sweeps, nBits/ASERT, header (with non-canonical root limbs), tx mutation/truncation/garbage, RELBATCH, MMR, zero chain, nullifier/release/state, 40 multi-block chains.
+- [ ] `node/test/equivalence/diff_consensus/rust_shim/src/lib.rs`
+  - [ ] math exports lines 43-167 — thin wrappers over production Rust `emission`, `base_fee_next`, `sec_fee(_bps)`, `release_fee(_bps)`, `check_release_amount`, `vsize`, `block_load`, `block_capacity_class`, `target_from_nbits`, `nbits_from_target`, `asert_target`, `Network::domain_limbs`, `CoinbaseRing::slot_of`.
+  - [ ] `diff_rust_header_check()` / `diff_rust_tx_decode_and_digest()` / `diff_rust_relbatch_encode()` lines 175-279 — Rust header deserialize/re-encode/pow_words/pow_hash, tx deserialize/try_serialize/dig, relayer encode_unplaced/compute_batch_id.
+  - [ ] `diff_rust_history_mmr()` / `diff_rust_nullifier_replay()` / `diff_rust_zero_chain()` / `diff_rust_bridge_release_replay()` / `diff_rust_state_tree_replay()` lines 285-443 — Rust Frontier, Nullifier, Registry + `apply_releases_12`, and BlockStateTree replays returning roots and result codes.
+  - [ ] `ChainBlockStep` / `ChainBlockSnap` / `diff_rust_chain_replay()` lines 445-565 — Rust replay of the same multi-block step list producing per-block five roots, next base fee and release rc.
+- [ ] `node/test/equivalence/derust_equivalence_test.cpp`
+  - [ ] `CppH2()` / `RustH2()` / `H2Eq()` lines 75-116 — compares C++ `hash_two_n12` vs Rust FFI `specie_hash_h2` on 48-byte canonical words.
+  - [ ] `CppCommit()` / `RustCommit()` / `CommitEq()` lines 87-125 — compares C++ `commitment_12` vs Rust `specie_commit` for (amount, owner, salt).
+  - [ ] `main()` lines 128-196 — per-limb KoalaBear edge sweep (0,1,2,2^24-1,2^24,2^24+1,p-2,p-1) on each side against four operands, all-limb symmetric edges, commitment amounts up to 2^32-1, and 300000 random canonical pairs; only canonical limbs, only h2 and commit (other composed hashes assumed covered via h2).
+- [ ] `node/CMakeLists.txt`
+  - [ ] `specied` target (lines 255-275) — `main.cpp` + `init.cpp` + `aggregate_verifier_fold.cpp`, `release_verifier_fold.cpp`, `history_receipt_verifier_fold.cpp`, `prover_client.cpp`, linking `specie_fold` with `SPECIE_HAVE_FOLD`, `SPECIE_PROVERD_PATH`, `SPECIE_PROVERD_PROFILES` and `-UNDEBUG`.
+  - [ ] `specie_signer` (lines 310-328) — the only production-tree library compiling `wallet_abi_shim.cpp` (weak C ABI duplicates); `specied` does not link it and `tx_digest_abi.cpp` belongs to no production target, so in `specied` the Rust cdylib definitions are the only ones; test binaries linking `specie_signer` with `specie_fold` resolve to the executable's weak C++ copy.
+  - [ ] `blake3` (lines 8-17) — the node's C BLAKE3 for `hashPow`, built portable-only (no SSE/AVX/NEON), alongside the fold's pure-Rust blake3 in the same process.
+  - [ ] consensus library compile options (lines 18-37, 55-69, 91-157) — consensus libraries built with `-UNDEBUG` so `assert` stays active in release; `specie_chainstate` relies on per-source `-UNDEBUG` properties.
+- [ ] `cmake/Rust.cmake`
+  - [ ] in-tree source checks (lines 10-39) — `prover/validity` and `prover/fold` must be real in-tree directories with `Cargo.toml`, rejecting out-of-tree or symlinked prover sources.
+  - [ ] `SPECIE_FOLD_PREBUILT` (lines 43, 102-104) — when set, the fold library linked into `specied` comes from an arbitrary path with no version, digest or source check; agreement then rests only on startup checks (`CheckFoldVkDigest`, `CheckReleaseProfilePin`, FRI-mode assert).
+  - [ ] `specie_fold_build` (lines 105-124) — `cargo build --locked --release -p specie-fold [--features simd-avx512] --lib --bin specie-proverd` with RUSTFLAGS unset; linked verifier library and default daemon come from the same build.
+  - [ ] extra `specie_proverd_build_<profile>` / `SPECIE_PROVERD_PROFILE_TABLE` (lines 126-164) — daemon-only builds for other CPU profiles in separate target dirs (avx512 adds `simd-avx512`), so the spawned daemon can come from a different compilation than the linked verifier.
+  - [ ] `add_library(specie_fold SHARED IMPORTED)` (lines 166-177) — node links the fold as a shared library located by RPATH; the loaded `.so` is decided by the dynamic loader.
+- [ ] `cmake/GeneratedHeaders.cmake`
+  - [ ] configure-time drift checks (lines 1-104) — at CMake configure, regenerates `consensus_constants.h` from `conformance/consensus_constants.json`, `fold_vk.gen.h` from `conformance/{mainnet,regtest}/fold_vk.{bin,json}`, and `release_profile_pin.gen.h` from `docs/spec/verifier-profile.json` + `release-common.bin` into the build dir. Any byte difference from the committed headers is FATAL_ERROR, so the node's compiled-in constants, fold VK and release pin equal the conformance artifacts at build time.
+- [ ] `cmake/gen_fold_vk.py`
+  - [ ] `main()` / `emit_vk()` lines 18-72 — embeds the fold VK bytes and the `fold_vk_sha256` string copied from the JSON as `FOLD_VK` / `FOLD_VK_SHA256` (mainnet and regtest, or an empty regtest stub). It does not recompute or compare the SHA-256 of the `.bin`, so the embedded digest is only as consistent with the bytes as the JSON is.
+- [ ] `cmake/gen_release_profile_pin.py`
+  - [ ] `main()` lines 16-88 — checks `release-common.bin` length and SHA-256 against `verifier-profile.json` `release.common_data`, and that `d_release` has 8 canonical KoalaBear elements (`< 0x7F000001`); emits `RELEASE_COMMON_SHA256`, `RELEASE_COMMON_BYTES` and the `D_RELEASE` pin the node checks against the fold library at startup.
+- [ ] `cmake/gen_consensus_constants.py`
+  - [ ] `INT_KEYS` / `OFFSET_ORDER` / `main()` lines 19-165 — emits the C++ consensus constants (rules version, amounts, fees, emission, tree/ring depth, PoW layout, header offsets, `MAX_RELEASE_AMOUNT`) from the Rust-exported JSON. A key missing from the JSON is silently skipped (no error), which fails only if C++ code references it.
+- [ ] `cmake/with-cpu-profile.sh`
+  - [ ] profile → RUSTFLAGS mapping lines 24-31 — `baseline` (`x86-64` / `generic`), `avx2` (`+avx2`) and `avx512` (`x86-64-v4`, with the caller adding `simd-avx512`) set `CARGO_ENCODED_RUSTFLAGS`. This is what selects the compile-time packed KoalaBear/MontyField31 backend in the fold library or a profile daemon, so different CPU profiles produce different compiled field-arithmetic code for the same consensus circuit.
+  - [ ] guards lines 15-23 — refuses to run with RUSTFLAGS already set or a cross target.
+- [ ] `CMakeLists.txt`
+  - [ ] `if(BUILD_TESTING) add_compile_definitions(SPECIE_TEST_SEAMS)` (lines 37-40) — the test-seam macro is defined tree-wide, so a `specied` built in a `BUILD_TESTING=ON` tree compiles in the bridge seeding and snapshot-replace seams; no separate production-only guard.
+- [ ] `rust-toolchain.toml`
+  - [ ] `[toolchain] channel = "nightly-2026-10-08"` — pins the single Rust compiler for every Cargo workspace (needed for `specialization` in the plonky2 fork); `docs/spec/verifier-profile.json`'s reference verifier was built with it.

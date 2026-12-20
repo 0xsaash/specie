@@ -1,0 +1,52 @@
+The spec-statements agent is re-checking those drops. I'll continue with the properties finalize once it reports back, since all finalize agents write to `dropped.md`.
+
+The expansion ran all three rounds plus the finalize pass. It never reached a fixed point: round 3 still added 230 items, so the loop stopped at the 3-round cap. The lists are ready for you to review and hand-edit in `audits/aggregate-soundness/` before running `/audit-execute aggregate-soundness`.
+
+**Final counts (checkbox lines):**
+
+| List | Start | R1 | R2 | Blindspot pass | R3 | Final |
+|---|---|---|---|---|---|---|
+| security-properties | 0 | 93 | 118 | 122 | 144 | **144** |
+| failure-modes | 7 | 359 | 418 | 426 | 473 | **466** |
+| spec-statements | 0 | 254 | 325 | 326 | 361 | **345** |
+| code-locations | 0 | 1,449 | 1,683 | 1,724 | 1,858 | **1,822** (418 files) |
+
+New items per round, not counting reorganization: about 1,700 in round 1, about 380 in round 2 and 230 in round 3. The finalize pass moved 36 code-location lines and 7 failure modes to `dropped.md`, and 16 spec statements stayed dropped there. The property list dropped nothing. Every list grew substantially, so none looks starved.
+
+**Blindspot pass:** it applied 2 property revisions and 25 list additions (34 checkbox lines). The report is at `audits/aggregate-soundness/blindspots/2026-12-20-0250.md`; review it before running `/audit-execute`.
+- **The two revisions:**
+  - A false aggregate counts as a violation even when a full node's native re-execution would reject the blocks it covers.
+  - The adversary controls timing and ordering relative to reorgs, restarts and in-flight work.
+- **Main gaps it filled:**
+  - Concurrency, which had no items at all.
+  - Two different `CBlockIndex` definitions sharing one include guard.
+  - What a client that checks only the proof needs from served objects.
+  - CI checks that cover only part of the shipped binary.
+
+**Places where I overrode an agent, or where the lists disagree:**
+- **Spec finalize:** it first dropped 34 statements as liveness-only, including the tip-identity re-checks and the rule that assertions stay on in production. Several of those anchor sub-properties that are in scope, so I sent it back to re-check against the revised paragraph. It restored 18. 16 stay dropped, including `#changes-change-sh-test-map-routing`, even though a change-routing failure mode is still listed.
+- **Bridge items are inconsistent:** the failure-mode finalize dropped the bridge limit, same-block sequencing and release gross-amount patterns as belonging to supply-integrity and bridge-release. The property finalize kept the matching sub-properties ("Per-block bridge operation bound consistency", "Intra-block bridge sequencing consistency", "Release gross-amount binding"). Decide which side you want.
+- **Two code-location drops to reconsider:**
+  - `aggproof_retain_tests.cpp`: it is the concrete case of the "negative tests run only against mock verifiers" failure mode.
+  - `trace_check.rs`: dropped as liveness-only, though a failure mode exists for prover-side pre-checks being treated as the enforcing check.
+
+**New entries in `missing.md`:**
+- The papers the soundness analysis cites: soundcalc @ b325e30, ECCC TR25-169 and ePrint 2025/2166.
+- Source for three crates.io crates the verifier links: serde_cbor 0.11.2, sha2 0.10.9 and blake3 1.8.5.
+- Light-client code and a light-client/light-serve spec, plus the earlier public version from 2026-12-15.
+
+`targets/upstream/` (the pristine Plonky3 and plonky2 fork bases and `ADVISORIES.md`) still doesn't exist, despite your note saying you had placed it there. Until it does, fork divergence can only be judged from `PATCHES.md` and the `*-MODIFICATIONS.md` files. I'd otherwise have asked where it went.
+
+**Leads to look at first:** the enumerators reported these from reading code. None is confirmed yet.
+- **Aggregate verifier:** the C-ABI verifier doesn't compare the VK bytes to the pin and checks only some of the public inputs.
+- **FRI mode:** the fold defaults to dev FRI parameters unless an environment variable is set.
+- **Admission verdict:** it returns MATCH when no verifier is wired, and that memo is never cleared.
+- **Coverage latch:** it isn't cleared on reorg and is re-latched on restart without re-verifying.
+- **Body bytes:** the fold is built from a body read that skips the `payloadRoot` check.
+- **Field decoding:** both vendored stacks check that field elements are below p only in debug builds.
+- **CI:** several gates skip-as-pass or are never called.
+
+The 23/59/62 rebake mismatch is recorded once in each list, as known.
+
+Several agents left working copies in `/workspace/.scratch/`, including a pre-blindspot backup in `bak-r2/`, and `/tmp/cl/`. Both are outside the audit directory and safe to delete. Run `/audit-find-blindspots` again after the first `/audit-execute` wave, since this pass had no issues or auditor logs to work from.
+exit 0

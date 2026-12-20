@@ -1,0 +1,36 @@
+I ran the one batch. The auditor completed all three remaining sub-properties, found no case where the node and the circuit reach different verdicts, and filed one Info issue.
+
+**Batch:** only three items were still unticked in `security-properties.md`, all at the same depth under "Release proof and public-input binding agreement", so the batch was three items, not four. One sub-property-auditor took them as A, B and C. Its run log is `runs/sub-properties/release-pi-layout-registrant-vk-proofshape-children.md`.
+
+**What the auditor covered:**
+- **A (Release public-input vector layout agreement): audited.** The native verifier and the in-circuit verifier both fix 57 public inputs (49 + 8) using the same shared offsets. The spec and `verifier-profile.json` agree with them.
+- **B (Registrant-chosen verifying-key agreement): audited.** A registrant can only choose the verifier-only data (the cap and the circuit digest). Each native structural check either pins exactly what the circuit's verifier data admits, or only removes byte-level ambiguity the circuit cannot see. The native `vk_commit` field computation matches the circuit's.
+- **C (Native and recursive proof-shape agreement): audited, with a correction to the item's wording.** On the release path the native verifier is plonky2's, and it takes every shape count from the trusted common data, not from the proof. The only values it reads from the proof (Merkle path lengths and the public-input count) are checked against that common data. Both verifiers build the same shape and run the same transcript.
+- **Deferred or skipped:** none.
+
+I ticked exactly A, B and C after checking that each readback label and description matched the dispatch. No unticked items remain in `security-properties.md`.
+
+**Issue filed in `issues/plausible/`:**
+- `verifier-profile-release-dummy-table-rows-2-legacy-vs-batch-32.md` (Info). `docs/spec/verifier-profile.json` still says the table behind the release-domain public inputs (PI[49:57]) has 2 rows, which is the retired single-burn size. The code and spec use 32 rows. The script that regenerates the profile never rewrites this field, so the pending rebake will not fix it. No code reads the field today.
+
+**Out-of-batch findings (none filed):**
+- Nothing checks that the baked aggregate verifying key was built over the same release common data the node uses. Only the rebake process keeps them together. The auditor traced this to the same root cause as two existing issues and referenced them rather than filing a duplicate: `linked-fold-verifier-build-not-bound-to-designated-profile-build.md` and `fold-vk-digest-does-not-commit-to-gate-constraint-semantics-so-vk-neutral-is-not-circuit-neutral.md`.
+- The aggregate proof binds the release statement, not the proof and key bytes in the block body. A client that trusts only the aggregate could see the same state effects for a block the node rejects over bad release bytes. Spec line 347 suggests this is intended.
+- `wrap_real_batch_burn_cached` builds its cached circuit from whichever bundle calls it first. That is fragile but not a gap today, because only the dummy and test code call it.
+- The known pending rebake (21/54 in `release-common.bin` against 23/59 in the source) was recorded once and not filed. Until it lands, a production node refuses to start.
+
+**Proposed list additions:** none applied this run, as instructed; they are in the run log only.
+- **`security-properties.md`:** a new leaf requiring an actual check, not just the rebake process, that the node's `release-common.bin` equals the common data the aggregate key was built over.
+- **Failure mode:** a normative profile describes how a pinned value is derived differently from the code, and the regeneration tool refreshes the value but not the description.
+- **Code locations:** the vendored plonky2 proof readers, the plonk and FRI `validate_shape.rs` files, `c_vk_commit_field` and `refresh_verifier_profile.py:165-180`.
+- **Spec statement:** the `release.dummy_table` entry in the profile.
+
+**Needs your decision:** the auditor suggests rewording item C, since its description fits the fold's internal Plonky3 lanes rather than the plonky2 release verifier. The lists are append-only for me, so I left it as is.
+
+**Missing from targets:** nothing new, and `missing.md` is unchanged. With a toolchain, three runs would settle what is left:
+- After the rebake, assert that the dummy wrap's common data equals `release-common.bin`.
+- Compute the commitment for both the 2-row and 32-row tables to confirm the filed issue.
+- Submit a verifying key with cap height 3 and expect a native reject and an unprovable aggregate slot.
+
+**Next:** run `/audit-validate native-circuit`. Unticked items may remain in the other three lists; this run did not look at them.
+exit 0

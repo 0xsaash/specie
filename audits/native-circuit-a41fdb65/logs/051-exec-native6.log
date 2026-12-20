@@ -1,0 +1,52 @@
+I ran one batch and then stopped, as the operator instructed.
+
+**Batch:** Only one top-level sub-property was still unticked, so the batch was that single item. I dispatched it to a `sub-property-auditor` under label A.
+
+- **A** — "Node–prover trust boundary and build agreement" (`security-properties.md:200`).
+
+**Covered:** The auditor's readback for A matched my dispatch, so I ticked A and none of its children. Its finding is that the property holds on mainnet and testnet, by reading the code only; nothing was built or run. Four checks back this up:
+- The fold verifying-key digest is checked at startup and when the prover daemon connects, and it changes if any feature that alters the circuit is missing.
+- The proof-system (FRI) mode can be set only once per process and is read back afterwards, so a dev default fails startup instead of being used.
+- Network and ring depth are bound through the aggregate's public inputs and the verifying key.
+- A missing verifier stops startup, and an unavailable one holds the block back rather than accepting it.
+
+**Deferred** (still unticked, with re-dispatch hints in the run log):
+- **Linked code and ABI agreement:** the leaf most worth effort is "Loaded verifier code is the designated build". A prebuilt fold library (`SPECIE_FOLD_PREBUILT`) is not pinned, `SPECIE_PROVERD` accepts any binary, and the daemon can be compiled for a different CPU profile than the linked library.
+- **Parameter and verifier-mode agreement:** constant equality is enforced only by a ctest, not at build time or startup as the item claims.
+- **Verifier absence never yields acceptance:** regtest and the history-receipt path are still open.
+- **Build-configuration agreement:** only sampled. It needs a full sweep for `debug_assert`, `zip_eq` and unchecked arithmetic.
+
+**Skipped:** none.
+
+**Issue filed** in `issues/plausible/`:
+- `daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs.md` (Info). Each node checks aggregate proofs either in-process or in the prover daemon, depending on its local `-prove` flag, and the two paths disagree in two ways:
+  - The daemon ignores the block's `rulesVersion` and always uses its one built-in key, while the in-process check picks the key by `rulesVersion`.
+  - ABI return codes 1 and 2 land in different verdict classes on the two paths.
+
+  Nothing breaks today, because headers only accept `rulesVersion == 1`. At the first rules-version upgrade, nodes would split depending on whether they run with `-prove`.
+
+**Out-of-batch observations** (not filed; mostly liveness):
+- A caught panic in the release screen (code -3) halts the node instead of rejecting the block. If a registrant's proof or key can trigger it, any block producer could halt nodes.
+- `specie_fold_prove_bundle` treats every caught panic as permanent (code 15), so a temporary fault stops block production at that height.
+- With a prebuilt fold library, the daemon path can point at a stale or unbuilt target directory.
+- The spec names Rust `nightly-2026-08-16`, but the toolchain file and verifier profile use `nightly-2026-10-08`.
+- The query-count mismatch (spec 57 vs code 62) is the known pending rebake, recorded once.
+
+**Proposed list additions:** these are recorded in the run log only, not applied, per the operator's instructions.
+- A security-property leaf for verifier-path equivalence (daemon vs in-process).
+- A matching failure mode.
+- Code locations for `serve_verify`, `verify_frame`, the `set_fri_mode` / `active_fri_mode` / `fri_params` functions, `cmake/Rust.cmake` and `cmake/with-cpu-profile.sh`.
+
+**Missing from targets:** nothing new.
+
+**Audit state:** every top-level sub-property in `security-properties.md` is now ticked, but many children are still unticked and need their own dispatches. Issues filed across all runs so far, by auditor type: sub-property auditors 4, other auditor types 0.
+
+**Next steps:**
+- Re-run `/audit-execute native-circuit` for the remaining children and the other three lists.
+- Run `/audit-validate native-circuit` to confirm or reject the filed issues, and `/audit-variant-sweep` for any that are confirmed at Critical or High.
+- No unanchored findings came up, so `/audit-find-blindspots` isn't needed on this batch's account.
+
+Files are in `audits/native-circuit/`:
+- `runs/sub-properties/node-prover-trust-boundary-parent.md`
+- `issues/plausible/daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs.md`
+exit 0

@@ -1,0 +1,42 @@
+I ran the one batch the operator scoped and stopped there. The auditor read all four items fresh, and I ticked all four in `security-properties.md` (lines 76–79) because each readback matched the label I dispatched.
+
+**What the auditor reported**
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Insert-slot agreement (P3) | **Holds.** Both sides reject an insert into a slot that is occupied, or was emptied earlier in the same block. Delete-then-insert at the same slot is rejected on both sides. |
+| B | Operation-order agreement (P5) | **Gap, filed (Low).** The circuit doesn't force matured-coin inserts to come first. The second half of the claim, that reordering never changes a P2/P3 verdict, holds. |
+| C | State-root computation agreement | **Holds.** Both sides use the same tree depth (30), leaf, empty value and child order. This assumes the circuit's Poseidon2 hash matches the node's, which is a separate list item. |
+| D | Segment and padding neutrality | **Holds.** Real rows must form a prefix, padding rows change nothing, and the running root chains through every segment. |
+
+Nothing was deferred or skipped. Nothing was compiled or run; every conclusion comes from reading the code, with a test named to confirm each one.
+
+**Issue filed in `issues/plausible/`** (one, from the sub-property auditor):
+- `block-air-matured-insert-position-unconstrained-exec-root-off-p5.md`
+  - **The gap:** a prover can put matured inserts after the transactions, e.g. [coinbase, delete, output, matured]. The block circuit accepts this, and the proof then attests an `executionRoot` that no node computes.
+  - **Effect:** full nodes reject the header, because they recompute `executionRoot` in P5 order. But the aggregate proof still verifies, so a light client or spend layer that trusts aggregates alone would accept a header the full nodes reject. State, ring and bridge roots are unaffected.
+  - **Why Low:** `payloadRoot` is already checked only natively, so an aggregate on its own never guaranteed that a node accepts the block.
+  - **Suggested fix:** add constraints `smat·anydel = 0` and `smat·anyrel = 0` (no matured insert after any delete or release).
+  - **To confirm:** the test sketch is in `poc/block-air-matured-insert-position-unconstrained-exec-root-off-p5/README.md`. An existing test, `lock_seg_via_matured_separator_after_v1_tx_is_unprovable`, already builds this trace prefix.
+
+**Out-of-batch notes** (the auditor didn't file these):
+- An `executionRoot` or `ringRoot` mismatch maps to `BODY_MISMATCH`, so the node parks the block instead of marking it invalid. That belongs to the state-consistency audit.
+- A comment in `RefChainTipTwoMaturedCoins.lean` (lines 1101–1102) gives an ordering that contradicts its own execution fold. State is unaffected.
+- The spec says padding rows have zero amount limbs; the circuit only ensures they contribute nothing.
+
+**Proposed list additions** (recorded in the run log only, not applied, as you instructed):
+- **`security-properties.md`:** a "matured-insert prefix" child under P5.
+- **`failure-modes.md`:** an operation kind the prover chooses, with ordering constraints that leave some kinds out.
+- **`code-locations.md`:** `node_context.cpp` `DeriveCheckedEffects()` (lines 3851–3878), plus line anchors for `create_at_placed()` / `spend_at_placed()`.
+
+**Missing from targets:** nothing new beyond the toolchain we already know is absent, so `missing.md` is unchanged.
+
+The auditor didn't look at the known pending rebake of the fold verifying keys, since it didn't bear on these items.
+
+**Next:**
+1. Run the next `/audit-execute native-circuit` batch, which starts with the remaining depth-1 children (coinbase/emission).
+2. Run `/audit-validate native-circuit` to triage the plausible issues, including this one.
+3. Run `/audit-variant-sweep` on any finding confirmed at Critical or High.
+
+The run log is `runs/sub-properties/insert-order-root-padding-children.md`.
+exit 0

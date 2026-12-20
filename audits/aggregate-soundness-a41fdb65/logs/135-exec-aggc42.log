@@ -1,0 +1,37 @@
+I ran the one batch the operator scoped and stopped. All four items were audited directly from the code and ticked; one new Info-level issue was filed. Nothing was built or run, since there are no compilers in this container.
+
+**Batch:** the first four unticked items at the shallowest unticked depth (6-space indent) in `security-properties.md`. One sub-property auditor took them as labels A–D. Its readback matched every label, so I ticked exactly these four and nothing else:
+- **A (Absent-pin behaviour):** holds. A missing or unrecognised key, genesis, network or release-profile pin never leads to acceptance in any verifier in the tree.
+- **B (Runtime FRI mode fixation):** holds for `specied`, `specie-proverd` and the relayer. Each sets the FRI mode before first use and refuses a conflicting change later. The aggregate, history-receipt and light-serve paths never read the mode. The release screen defaulting to dev mode when nothing sets the mode is already filed in `release-screen-abi-runs-under-process-fri-mode-defaulting-to-dev.md`, so it wasn't filed again.
+- **C (Static configuration designation):** holds. Every fold and wrap path uses one outer degree (8), one inner config (`MyConfig2`, inner degree 8) and one recursion config (`standard_recursion_config_kb`). Verify paths take common data from pinned bytes, so the other configurations compiled alongside can't be chosen in production. The known pending rebake (23/59/62) is noted once in this item's argument.
+- **D (Memoized verifier-state keying):** holds. Every process-wide cache on a verifier path is either split by FRI mode or freezes the mode before it is first filled. None depends on ring depth or network. Prover-side caches keyed only by capacity class can at worst make a prove fail, and the in-circuit check and the node's key pin catch any mismatch.
+
+Nothing was deferred or skipped.
+
+**Issue filed:** `issues/plausible/daemon-production-fold-bake-skips-pin-anchor-without-cache-dir-or-pin.md` (Info, under A).
+- The prover daemon's production fold bake checks its key against the pinned digest only when the bake goes through the disk cache. It skips the check when `SPECIE_FOLD_CACHE_DIR` is unset or the ring depth has no pin.
+- The node's own key check (`CheckVerifyVk`) still rejects the result, so it fails closed.
+- This also corrects an earlier depth-2 run log, which said runtime bakes are always checked against the pin.
+
+**Out-of-batch findings (none of them lead to acceptance):**
+- The new issue also bears on "Bake-input integrity", which is still unticked. That item's own dispatch should take it into account.
+- The daemon ignores the request's `rules_version`. It can't be reached, because headers with any other rules version are rejected first. An issue with the same root cause appears to exist in another audit (`daemon-aggregate-verifier-ignores-rules-version-and-remaps-abi-rcs.md`; the auditor saw only the file name). Whether this audit needs its own copy is for validation to decide.
+- The function that reports the FRI mode reads the environment without fixing the mode, while the function that returns the FRI parameters does fix it. No process in the tree can reach the resulting mismatch.
+- The genesis root and id are checked for all-zero values only by a debug assertion. It still fails closed, because the genesis table lookup and the in-circuit pin reject zero values.
+- The daemon accepts dev FRI mode for mainnet on its command line. The node rejects the resulting key, and an earlier run already recorded this.
+
+**Missing from targets:** I added one entry to `missing.md`: the `nightly-2026-10-08` cargo toolchain, needed to run the confirming tests the auditor named.
+
+**Proposed list additions (recorded in the run log only; not applied, per the operator's notes):**
+- `failure-modes.md`:
+  - a pin check that runs on only one return path of a bake or load routine;
+  - an FRI-mode getter used to pick settings that doesn't fix the mode, while the parameter accessor does.
+- `security-properties.md`: "Library-side pin anchoring". Every production bake or load is checked against the pin on every path, and an unpinned parameter set is refused.
+- `code-locations.md`:
+  - `fold_cache.rs` `load_or_bake_fixed_point`, lines 461–483;
+  - `chainstate/validation.cpp:35`.
+
+Five items remain unticked at this depth: Pinned-artifact freshness, Bake-input integrity, Circuit-change key rotation, Verify-to-commit re-check and Verifier-state publication ordering.
+
+The run log is `runs/sub-properties/depth3-absentpin-frimode-staticcfg-memokey-A-B-C-D.md`. Next, run `/audit-validate aggregate-soundness`.
+exit 0

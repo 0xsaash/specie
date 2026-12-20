@@ -1,0 +1,31 @@
+I ran one batch: the first four unticked depth-1 nodes in `security-properties.md`, sent to a single sub-property-auditor as labels A–D. It argued three to a conclusion and deferred the fourth. Two new Info-level issues were filed. Everything was static reading; nothing was compiled or run.
+
+**Ticked (B, C, D):** the auditor's readback labels and descriptions matched the dispatch, so I ticked only these three parent nodes. None of their children were ticked.
+- **B, Chain continuity (line 79):** holds. On the recursive branch, every value a block starts from (state, ring, registry and nullifier roots, parent id, cumulative work, height, base fee, history) is read from the verified previous fold. On the genesis branch each is a circuit constant, except the genesis state root, which an earlier issue already covers.
+- **C, Proof-of-work and cumulative-work soundness (line 83):** the work arithmetic is exact. It is computed exactly, limbs cannot wrap, and the total matches the node's own chain-work figure. One gap was filed (below).
+- **D, Chain identity and genesis pinning (line 87):** holds for the verifiers in the tree. The genesis id is pinned inside the circuit and checked again by the node, and the network id comes from the pinned genesis table. Mainnet has no pin yet, but that fails closed: the node refuses to start on mainnet (`init.cpp:255-257`). One gap was filed (below).
+
+**Deferred (A), still unticked:** "Vendored proof-system fork integrity" (line 48). The container has no clean upstream copies of the two forks (Telos Plonky3 @ cf7bd91, plonky2_goldibear @ 3244adf7) and no advisory list, so the claim can't be settled. The auditor checked the parts it could from the tree, and the changes it reviewed all match documented modifications. It suggests re-running the two children separately once those sources are under `targets/specie/deps/`: one diffs each vendored crate against its base, the other sweeps a dated advisory list.
+
+**Skipped items:** none.
+
+**Issues filed in `issues/plausible/`** (both Info; both matter only to a consumer that checks the proof without its own chain data, such as a light client or bridge):
+- `fold-nbits-decode-omits-max-target-bound.md`: the circuit never checks the decoded difficulty target against MAX_TARGET. A very cheap chain is therefore provable under the testnet key, though cumulative work can't be inflated this way. The spec already says the aggregate doesn't attest the difficulty-adjustment rule, so this may turn out to be a documentation fix.
+- `fold-genesis-table-not-filtered-by-ring-depth.md`: both fold keys (ring depth 7 and 3) carry the same genesis table. As a result, the regtest key can prove a "testnet" chain running an 8-slot ring. Only the verifier choosing its key by its own ring depth prevents this.
+
+**Out-of-batch findings:** the stale fold keys / `verifier-profile.json` (predating the 23/59/62 raise) were hit once and recorded as known, not filed. The unpinned genesis state root was not re-filed. Two further observations were noted but not filed, as outside this audit's scope:
+- The testnet genesis header, and the provisional mainnet one, don't meet their own proof of work. Aggregates are unaffected.
+- The node's native target decode accepts exponents 33–34, which the spec rejects. Other checks mask this.
+
+**Unanchored findings:** none.
+
+**Missing from targets:** nothing new; the clean upstream bases, advisory list and light-client code were already in `missing.md`.
+
+**Proposed list additions:** these are in the run log only and were not applied, as instructed:
+- Two sub-properties: each key's genesis table should contain only networks with that key's ring depth; the decoded target should be checked as 0 < T ≤ MAX_TARGET in-circuit, or the spec should say it isn't.
+- Matching failure modes, plus one for a pinned genesis that breaks its own consensus rule.
+- Code locations: `work24.rs`, `work_inline_lab.rs`, `GetBitsProof`, `FoldVkFor`, and the genesis constants in `chainparams.cpp`.
+- Three spec statements.
+
+The run log is `runs/sub-properties/depth1-continuity-pow-genesis-fork-A-B-C-D.md`. Next steps: run `/audit-validate aggregate-soundness`. For any finding confirmed at Critical or High, run `/audit-variant-sweep aggregate-soundness <issue-file>`.
+exit 0

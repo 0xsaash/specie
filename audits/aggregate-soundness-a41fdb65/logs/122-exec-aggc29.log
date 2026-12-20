@@ -1,0 +1,30 @@
+This run audited three of the four items in the batch. The auditor filed no new issues, and "Upstream advisory coverage" (A) was deferred again.
+
+**Batch:** the first four unticked items at the shallowest unticked depth of `security-properties.md`, all sent to one sub-property-auditor as labels A–D. The labels and descriptions in its run log match what I sent, so I ticked B, C and D. I ticked only those three nodes, not D's children.
+
+**Audited and ticked:**
+- **B — Native/in-circuit history encoding agreement (l.106):** holds. The C++ archive and receipt code, the Rust history code and the fold circuit compute history leaves the same way: id bytes, 16-bit group order, leaf layout, node and bag hashing, merge order and Poseidon2 constants all agree.
+- **C — History archive branch consistency (l.107):** holds. The archive changes only through `HistoryService::Drive`, along one ancestry at a time. Each update marks the archive not ready before it changes anything, serving waits on the same lock the update holds, and `ServeProofAtTip` refuses a tip that isn't the archive's last leaf.
+- **D — Key-pin enforcement at verification (l.112):** holds for every verifier of untrusted proofs: the in-process fold verifier, history receipts, the prover-daemon client and daemon, and the release screen. Each checks the key bytes, digest, cap, public-input count and common data against the pins. Each fails closed when a pin is missing. The one pin mismatch it found is the known pending rebake: the pinned files still carry the old 57/54 FRI query counts. It was recorded once, and both effects fail closed.
+  - D's children (l.113–116) stay unticked. They need their own dispatches.
+
+**Deferred:**
+- **A — Upstream advisory coverage (l.50):** still blocked. `targets/upstream/` and `targets/specie/deps/` don't exist and there's no network, so "each published advisory" can't be checked. It has now been deferred in every run that carried it. The six advisory dispositions recorded in `prover/validity/vendor/PATCHES.md` all match the code.
+  - **What I would have asked you:** supply the GHSA/RustSec advisory exports and the pristine Plonky3/plonky2 bases, or approve moving A to `dropped.md` as unresolvable in this container. Re-dispatching it as is will keep deferring.
+
+**Skipped:** none. **Issues filed in `issues/plausible/`:** none (the directory still holds 21). **Unanchored findings:** none.
+
+**Out-of-batch findings (none filed):**
+- `CBlockHeader::GetHash` is defined twice: SHA256d in `bitcoin_shell/primitives/block.cpp:14` and BLAKE3 in `chainstate/block.cpp:33`. The auditor didn't check whether both are linked into the node binary. That question belongs to l.145 (Native expected-value fidelity); B is unaffected because history uses the BLAKE3 id.
+- `bridge_state.cpp:693` tolerates an unavailable release verifier when verification isn't required. That is the bridge-release audit's area.
+- Weak point under C: the public `HistoryService::OnConnect/OnReorg/Recover` and `HistoryAccumulator::OnConnect` don't check that a new range continues the archive's last leaf; only `Drive` does. Today only tests call them.
+
+**Bookkeeping:**
+- I added one entry to `missing.md`: the cargo toolchain and a C++ build, needed to run the tests the auditor proposed for B, C and D.
+- As instructed, I applied no list additions. The run log proposes:
+  - **security-properties:** a continuity check on every archive mutator; the daemon key re-check on reconnect.
+  - **failure-modes:** archive ids in a different byte order or from a shadowing `GetHash`; a non-`Drive` mutator producing a mixed-branch archive; a release key whose cap height or common data comes from the supplied bytes.
+  - **code-locations:** `PowHash`, the SHA256d `GetHash`, plonky2 `validate_shape.rs`, `cmake/gen_fold_vk.py`.
+
+The run log is at `audits/aggregate-soundness/runs/sub-properties/depth2-advisory-histencoding-archivebranch-keypin-A-B-C-D.md`. Nothing was built; static reading only. Since this run filed no issues, there is nothing new for `/audit-validate aggregate-soundness` from it, though the 21 earlier plausible issues are still waiting for it.
+exit 0

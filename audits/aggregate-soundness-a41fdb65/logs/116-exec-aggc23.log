@@ -1,0 +1,31 @@
+I ran the one batch the operator mandated: the first four unticked items at the shallowest unticked depth of `security-properties.md`, sent to one sub-property-auditor. It completed three of the four, deferred one, and filed no new issues.
+
+**Ticked** (the auditor's readback descriptions matched my dispatch labels):
+- **B – Fold witness authentication** (l.82). The argument holds after the first block. Every untrusted witness the fold uses is checked in-circuit against a root carried from the previous verified aggregate, or against a circuit constant:
+  - coin-state paths through the block's entering state root;
+  - the ring slot opening through the carried ring root;
+  - coinbase preimages through the ring slot's old leaf;
+  - registry and nullifier splices through the bridge proof's entering roots.
+
+  At the first block, the starting state root is not pinned in-circuit. That gap is already filed as `genesis-state-root-not-pinned-in-fold-circuit` and was not filed again.
+- **C – Per-block PoW check in-circuit** (l.84). The sign bit, exponent bound, mantissa placement and the full 256-bit `hashPow <= target` comparison are correct and match the native decode. Two weaker points:
+  - **Nonzero target:** holds only because the work circuit has no solution when the target is 0. That works today but is fragile.
+  - **MAX_TARGET:** not checked in-circuit. This is already filed as `fold-nbits-decode-omits-max-target-bound` (Info).
+- **D – Cumulative-work arithmetic exactness** (l.85). The argument holds. `work(B) = floor(2^256/(T+1))` is forced exactly. The running total is added in 16-bit pieces with range-checked carries, and the final carry must be zero, so an overflow can't be proven rather than silently wrapping.
+
+**Deferred, left unticked:**
+- **A – Upstream advisory coverage** (l.50). This is the ninth deferral. It needs the list of advisories published against Plonky3 and plonky2, and `targets/upstream/` and `targets/specie/deps/` don't exist in this container. The auditor spot-checked some advisory fixes the repo records against the code and found them consistent. A re-dispatch needs `ADVISORIES.md` or advisory exports plus the upstream history after each fork point, with A sent on its own. Since this can't progress without those files, dropping it to `dropped.md` or supplying them is your call.
+
+**Issues created in `issues/plausible/`:** none.
+
+**Out-of-batch finding (not filed):** at the first block, the prover's native pre-check skips the ring-root comparison, so a bad slot only fails later, during proving. That's a liveness concern, which is out of scope for this audit.
+
+**Missing from targets:** the auditor flagged `targets/upstream/` again. `missing.md` already has that entry, so I didn't add a duplicate.
+
+**Proposed list additions:** recorded in the run log only, as instructed:
+- two sub-properties: coinbase preimages are anchored through the ring slot's old leaf, and the nonzero target gets its own explicit constraint;
+- one failure mode: a check that holds only because a neighbouring component has no solution at a boundary value;
+- two code locations: the anchoring lines in `block_tx24.rs` and `ring_w24.rs leaf_of`.
+
+Run log: `runs/sub-properties/depth2-advisory-witnessauth-pow-cumwork-A-B-C-D.md`. The next batch at this depth starts with l.86 (Work-wrap cache binding), then l.88, l.90 and l.91, after A.
+exit 0

@@ -1,0 +1,29 @@
+I ran one batch of four security-property children through a single sub-property-auditor. The auditor argued all four through and found no gap, so I ticked all four and no new issues were filed. Everything was settled by reading the code; with no compilers in this container, nothing was built or run.
+
+**Ticked in `security-properties.md`** (each auditor label matched my dispatch description):
+- **A, line 43 (Canonical Word encoding of header roots):** both sides accept exactly the limb range [0, p−1]. The node rejects any root limb ≥ p in `PowWords`, which nulls the header id before PoW or any binding check. The Rust mirror applies the same rule, and in the circuit the limbs reach the hashed bytes only through `c_canonical_msg_word`, whose range check admits [0, p−1].
+- **B, line 44 (Header roots bound to computed post-state):** in the production fold, each of the five header fields is tied to the value the proof computes. The node recomputes them on every connect. Whether those computed values agree across the two sides (execution fold, ring, bridge digest, state tree, fee formula) is left to the sibling items.
+- **C, line 45 (Native-only header rules are complete and consistently placed):**
+  - ASERT nBits, MTP-11 and future-time are checked on every header path and again at submit.
+  - The only bypass is regtest-only.
+  - `payloadRoot` is checked at submit, connect and admission.
+  - The fold restricts only the nBits exponent and sign bit, and every nBits the node accepts passes that.
+- **D, line 47 (Byte-occupancy metric agreement):** the node's `13 + 56·n_cb + Σvsize + 152·n_rel` (with placement bytes excluded) matches the block AIR's formula and constants. Both sides count over data the roots commit to.
+
+**Deferred or skipped:** none.
+
+**Out-of-batch findings (the auditor filed neither):**
+- `BlockCommit::Connect` without bridge state accepts a header `bridgeRoot` of all zeros, a value no aggregate can prove. Production always attaches bridge state, so only unit tests reach this.
+- The C++ and Rust transaction parsers both accept a signature shorter than 7192 bytes, which the spec says a parser must reject. Signature verification then rejects it on both sides, so the verdicts still agree.
+- The pending rebake (fold verifying keys and `verifier-profile.json` older than the 23/59/62 raise) came up and was recorded once as known.
+
+**Proposed list additions:** as instructed, these stay in the auditor's run log and were not applied:
+- **Sub-properties:** "Production fold lane fixes the bridge weld" and "Occupancy shape is root-committed".
+- **Failure modes:** a no-bridge fold verifying key designated for a network whose node never produces a zero `bridgeRoot` (or the reverse), and a node committing blocks without bridge state accepting `bridgeRoot = 0`.
+- **Code locations:** `block_occupancy`, `GetPayload`, `ContextualCheckBlockHeader`, `c_canonical_msg_word` and `c_assert_lt_p_band`.
+- **Spec statements:** the vsize definition in `rule:validtx(4)` ("excluding placement fields") and the constants-table note about placement bytes.
+
+**Missing from targets:** nothing new. The confirmation tests the run log names for each item still need the cargo/cmake toolchain, which `missing.md` already records.
+
+The plausible-issue count is unchanged at 4, all from earlier runs. Unticked depth-1 children remain, starting at line 48 (load metric agreement), for the next batch. Once the list is finished, run `/audit-validate native-circuit`. The run log is `audits/native-circuit/runs/sub-properties/header-roots-native-only-occupancy-children.md`.
+exit 0

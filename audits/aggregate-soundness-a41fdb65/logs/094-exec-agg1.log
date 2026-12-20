@@ -1,0 +1,32 @@
+I ran one batch: the four top-level sub-properties in `security-properties.md`, sent to one sub-property-auditor with labels A–D. It reported all four as audited, deferred none and skipped none. Its readback matched the dispatch, so I ticked those four items and nothing else: none of their children were ticked. Nothing was built or run, because the container has no toolchain, so every conclusion comes from reading the code.
+
+**What the auditor found for each item** (run log: `runs/sub-properties/roots-A-B-C-D-composition.md`)
+- **A – Proof-system soundness:** the proof layers fit together, provided each child property holds. The fold circuit has the wrapper keys and the pinned commitments built in as constants, and the node verifies with its own pinned key bytes. The "documented soundness target" check hit the known stale profile (57 queries in the profile, 62 in the source). It was recorded once as the known pending rebake.
+- **B – Aggregate statement binding:** holds for the node's verifier. Every public input of the aggregate is compared against values the node derives itself, fixed inside the circuit, or tied to the tip block id through the header hash computed in the circuit. One gap was filed as Info (see below).
+- **C – Verifier designation and build integrity:** holds for how production picks its verifier. Mock verifiers only run on regtest, and the weak or disabled verifier settings are refused on networks that carry value. Two weak points were noted but not filed:
+  - The startup key check compares the key against a digest made by the same generator, so it catches corruption but not a weakened circuit.
+  - The key-freshness check is a CI script, not a build gate. The pending rebake is exactly that gap.
+- **D – Verifier input handling and node acceptance:** the node's acceptance path holds, but the serving paths do not. One gap was filed as Low (see below).
+
+**Issues filed in `issues/plausible/`** (2, both from the sub-property-auditor)
+- `aggregate-serving-selects-by-store-presence-not-verification.md` (Low): three paths hand out aggregates just because they are in the store: the peer message `GETAGGTIP`, the `getaggregatebytes` RPC and `/light/aggregate`. The store can hold unverified prover-daemon output, and aggregates that fail re-verification at restart are logged but not removed. After the pending rebake that will be every stored aggregate. The producer also announces newly folded heights to peers even when the top one failed verification.
+- `genesis-state-root-not-pinned-in-fold-circuit.md` (Info): the fold's starting state root is a free public input. Only the outside check in `verify_aggregate_impl` ties it to the real genesis. Every verifier in the tree does that check, but a consumer that checks only the proof could accept a chain built on a made-up starting coin state.
+
+**Out-of-batch findings (not filed):**
+- Relaying unverified producer output gets the relaying node penalised by honest peers. That belongs to the node-liveness audit.
+- Accounting for failed rounds uses the store-based coverage height, which only affects liveness bookkeeping.
+- The pinned key's digest does not cover the library's gate code, so a change to how a gate evaluates in the linked library would not change the pinned key.
+
+**Proposed list additions:** not applied, as instructed; they are written down in the run log only.
+- Two sub-properties: serving and relaying should select only verified aggregates, and the genesis state root should be fixed inside the circuit.
+- Two failure modes: a shared store where one writer stores unverified bytes but readers assume everything was verified, and a genesis value that only the outside verifier checks.
+- Code-location entries in `node_context.cpp`, `node_producer_env.hpp`, `server.rs`, `cmake/Rust.cmake` and `ci/check_vk_fresh.sh`.
+
+**Missing from targets:** nothing new. The auditor needed light-client code with a light-serve spec, and the original plonky2_goldibear source. Both are already in `missing.md`.
+
+**Questions the auditor flagged for you:**
+- It treated the prover daemon as untrusted for the "serve only what was verified" property.
+- The genesis state root is one constant across all networks, so fixing it inside the circuit looks easy, unless keeping it adjustable was deliberate.
+
+No unanchored findings. Per your instructions I stopped after this batch. Next steps are `/audit-validate aggregate-soundness`, then a later `/audit-execute` run for the child items, which are still unticked.
+exit 0
