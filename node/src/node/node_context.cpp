@@ -730,6 +730,9 @@ bool NodeContext::Startup() {
                     return a.btc_txid < b.btc_txid;
                   });
         m_anchor_conflict_unpersisted = false;
+      } else if (m_db->HasAnchorConflictKey()) {
+        LOG_ERROR("FATAL: the persisted Bitcoin anchor conflict record is unreadable or malformed. Refusing startup.");
+        return false;
       }
     }
     {

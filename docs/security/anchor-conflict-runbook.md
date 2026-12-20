@@ -27,6 +27,8 @@ local data**:
 - If `anchor_conflict_unpersisted` is `true`, a latched conflict could not be written to disk and would be
   lost on restart. Fix storage before restarting; resubmitting the anchor retries the write. `submitanchor`
   then reports `storage-error`.
+- If the stored conflict record is unreadable at startup, the node stops and preserves the record.
+  Keep the affected data directory for investigation.
 - At most 256 conflicts stay latched. Past that, `submitanchor` reports `conflict-cap-reached` and the new
   conflict is not latched; no latched alert is ever dropped without your ack.
 

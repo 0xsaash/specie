@@ -13,6 +13,7 @@
 #include <anchor/spv_chain.h>
 
 #include <arith_uint256.h>
+#include <dbwrapper.h>
 #include <uint256.h>
 
 #include <boost/test/unit_test.hpp>
@@ -48,6 +49,35 @@ BtcHeader MineRoot(const uint256& prev, const uint256& root, uint32_t time, cons
 }
 
 BOOST_AUTO_TEST_SUITE(btc_anchor_depth)
+
+BOOST_AUTO_TEST_CASE(startup_preserves_an_unreadable_anchor_conflict) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "specie-btc-anchor-conflict-corrupt";
+  fs::remove_all(dir);
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_REQUIRE(node->Startup());
+    BOOST_CHECK(node->GetAnchorConflicts().empty());
+  }
+  const DBParams params{.path = dir / "blockdb", .cache_bytes = size_t{1} << 20};
+  const std::string key{"AC"};
+  const std::vector<uint8_t> truncated{1, 0, 0, 0};
+  {
+    CDBWrapper db(params);
+    db.Write(key, truncated, true);
+  }
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_CHECK(!node->Startup());
+  }
+  {
+    CDBWrapper db(params);
+    std::vector<uint8_t> stored;
+    BOOST_REQUIRE(db.Read(key, stored));
+    BOOST_CHECK(stored == truncated);
+  }
+  fs::remove_all(dir);
+}
 
 BOOST_AUTO_TEST_CASE(depth_is_derived_from_the_nodes_own_chain_not_the_caller) {
   namespace fs = std::filesystem;
