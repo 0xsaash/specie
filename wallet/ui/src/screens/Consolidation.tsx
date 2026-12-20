@@ -1,17 +1,16 @@
-// Consolidation screen: shows how the wallet's spendable coins can be merged into one.
-// Reports coin count, rounds, transactions, total fee and projected final coin count, and lets
-// the user trigger consolidation. Fan-in per transaction is bounded, so many coins merge as a tree
-// across blocks.
+// Combine coins (Consolidation) screen — reachable from Settings -> Advanced or Home when fragmented.
+// Merges many small unspent coins into one larger coin to lower future fees.
 
 import { useState } from "react";
-import { coins } from "../app/format";
+import { coinsExact, ticker } from "../app/format";
 import { MAX_INPUTS } from "../app/consts";
 import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
 import type { ConsolidationStatus } from "../rpc/types";
 import { ErrText, Panel, Stat } from "../components/ui";
 
-export function Consolidation() {
+export function Consolidation({ network }: { network?: string }) {
+  const unit = ticker(network);
   const st = useAsync(() => wallet.consolidationstatus(), []);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<ConsolidationStatus>();
@@ -34,20 +33,20 @@ export function Consolidation() {
 
   return (
     <div className="stagger">
-      <Panel title="Consolidation status">
-        <p className="notice" style={{ marginBottom: 18 }}>
-          Fan-in is bounded to {MAX_INPUTS} inputs/tx, so more than {MAX_INPUTS} coins consolidate as a{" "}
-          {MAX_INPUTS}-ary tree across blocks (intra-block chaining is prohibited).
+      <Panel title="Combine small coins">
+        <p className="k" style={{ marginBottom: 16, lineHeight: 1.55 }}>
+          Merges smaller coins into a single coin so future payments are simpler and cheaper. Each transaction
+          combines up to {MAX_INPUTS} coins at a time across consecutive blocks.
         </p>
         <Stat k="Spendable coins" v={s ? s.coin_count : "—"} />
-        <Stat k="Rounds to one coin" v={s ? s.rounds : "—"} />
+        <Stat k="Blocks needed" v={s ? s.rounds : "—"} />
         <Stat k="Transactions" v={s ? s.txs : "—"} />
-        <Stat k="Total fee" v={s ? `${coins(s.total_fee_units)} spec` : "—"} />
-        <Stat k="Projected final coins" v={s ? s.projected_coin_count : "—"} />
+        <Stat k="Estimated fee" v={s ? `${coinsExact(s.total_fee_units)} ${unit}` : "—"} />
+        <Stat k="Final coin count" v={s ? s.projected_coin_count : "—"} />
         <ErrText msg={err ?? st.err} />
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: 18 }}>
           <button className="btn primary" onClick={run} disabled={busy || (s ? s.coin_count <= 1 : true)}>
-            {busy ? "Planning…" : "Consolidate now"}
+            {busy ? "Combining…" : "Combine coins now"}
           </button>
         </div>
       </Panel>

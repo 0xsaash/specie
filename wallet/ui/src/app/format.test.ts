@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coinsPlain, toUnits, UNITS } from "./format";
+import { coins, coinsExact, coinsPlain, networkLabel, splitAmount, ticker, toUnits, UNITS } from "./format";
 
 // Tests for the amount formatting and parsing helpers in format.ts.
 // Checks that coinsPlain output round-trips through toUnits, and that toUnits strictly rejects
@@ -43,5 +43,34 @@ describe("format: coins/coinsPlain/toUnits", () => {
     const grouped = (1234).toLocaleString("en-US");
     expect(grouped).toBe("1,234");
     expect(toUnits(grouped)).toBeNaN();
+  });
+
+  it("formats display amounts to at most 3 decimals and keeps exact precision for fees", () => {
+    expect(coins(0)).toBe("0");
+    expect(coins(50_000_000)).toBe("50");
+    expect(coins(21_000)).toBe("0.021");
+    expect(coins(12_345_678)).toBe("12.345");
+    expect(coins(1_000_500)).toBe("1");
+    expect(coins(400)).toBe("<0.001");
+    expect(coinsExact(400)).toBe("0.0004");
+    expect(splitAmount(50_000_000)).toEqual({ whole: "50", frac: "", zeros: "" });
+    expect(splitAmount(12_345_678)).toEqual({ whole: "12", frac: "345", zeros: "" });
+    expect(splitAmount(1_999_999)).toEqual({ whole: "1", frac: "999", zeros: "" });
+  });
+
+  it("maps networks to tickers and display labels", () => {
+    expect(ticker("mainnet")).toBe("SPC");
+    expect(ticker("spc")).toBe("SPC");
+    expect(ticker("testnet")).toBe("tSPC");
+    expect(ticker("tspc")).toBe("tSPC");
+    expect(ticker("regtest")).toBe("rSPC");
+    expect(ticker("rspc")).toBe("rSPC");
+    expect(networkLabel("mainnet")).toBe("Mainnet");
+    expect(networkLabel("testnet")).toBe("Testnet");
+    expect(networkLabel("rspc")).toBe("Regtest");
+    for (const unknown of [undefined, "", "signet"]) {
+      expect(ticker(unknown)).toBe("SPC");
+      expect(networkLabel(unknown)).toBe("Mainnet");
+    }
   });
 });

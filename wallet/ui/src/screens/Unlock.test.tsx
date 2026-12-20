@@ -15,7 +15,7 @@ describe("Unlock — single-signer transfer refusal and receiver activation", ()
     fireEvent.change(screen.getByPlaceholderText("Passphrase"), { target: { value: "hunter2!" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
 
-    expect(await screen.findByText(/Copied wallet directory refused\./)).toBeTruthy();
+    expect(await screen.findByText(/Copied wallet folder refused\./)).toBeTruthy();
     expect(screen.getByText(/DEVICE_TRANSFER_REQUIRED/)).toBeTruthy();
   });
 
@@ -26,10 +26,10 @@ describe("Unlock — single-signer transfer refusal and receiver activation", ()
     render(<Unlock onUnlocked={() => {}} />);
     fireEvent.change(screen.getByPlaceholderText("Passphrase"), { target: { value: "hunter2!" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
-    expect(await screen.findByText(/Prepared receiver awaiting activation\./)).toBeTruthy();
+    expect(await screen.findByText(/Waiting for transfer from your old device\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
-    expect(await screen.findByText(/This source signer has been retired\./)).toBeTruthy();
+    expect(await screen.findByText(/This device has been deactivated\./)).toBeTruthy();
   });
 
   it("retains a retired activation package across lock transition and supports redelivery", async () => {
@@ -42,18 +42,19 @@ describe("Unlock — single-signer transfer refusal and receiver activation", ()
     };
     setRetiredHandoffPackage(pkg);
     render(<Unlock onUnlocked={() => {}} />);
-    expect(screen.getByText(/Source retired — activation package ready\./)).toBeTruthy();
+    expect(screen.getByText(/This device is now deactivated — transfer package ready\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText(/Source retired — activation package ready\./)).toBeNull();
+    expect(screen.queryByText(/This device is now deactivated — transfer package ready\./)).toBeNull();
 
     const redeliver = vi.spyOn(wallet, "retirehandoff").mockResolvedValueOnce(pkg);
-    fireEvent.click(screen.getByRole("button", { name: "Redeliver package" }));
-    fireEvent.change(screen.getByPlaceholderText("Destination ID"), { target: { value: "dst-new" } });
-    fireEvent.change(screen.getByPlaceholderText("Receiver request (hex)"), { target: { value: "bb".repeat(32) } });
-    fireEvent.change(screen.getByPlaceholderText("Transfer ID (hex)"), { target: { value: "aa".repeat(32) } });
-    fireEvent.change(screen.getByPlaceholderText("Source passphrase"), { target: { value: "src-pw" } });
-    fireEvent.click(screen.getByRole("button", { name: "Retrieve activation package" }));
-    expect(await screen.findByText(/Source retired — activation package ready\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Finish device move" }));
+    fireEvent.click(screen.getByRole("button", { name: "Re-export package from old device" }));
+    fireEvent.change(screen.getByPlaceholderText("New device ID"), { target: { value: "dst-new" } });
+    fireEvent.change(screen.getByPlaceholderText("Pairing code"), { target: { value: "bb".repeat(32) } });
+    fireEvent.change(screen.getByPlaceholderText("Transfer ID"), { target: { value: "aa".repeat(32) } });
+    fireEvent.change(screen.getByPlaceholderText("Passphrase for this device"), { target: { value: "src-pw" } });
+    fireEvent.click(screen.getByRole("button", { name: "Export transfer package" }));
+    expect(await screen.findByText(/This device is now deactivated — transfer package ready\./)).toBeTruthy();
     expect(redeliver).toHaveBeenCalledWith("src-pw", "dst-new", "bb".repeat(32), "aa".repeat(32));
   });
 
@@ -70,23 +71,23 @@ describe("Unlock — single-signer transfer refusal and receiver activation", ()
       .mockResolvedValueOnce({ status: "activated" });
     render(<Unlock onUnlocked={() => {}} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Activate handoff" }));
-    fireEvent.change(screen.getByPlaceholderText(/source_id/), { target: { value: JSON.stringify(pkg) } });
-    fireEvent.change(screen.getByPlaceholderText("Receiver passphrase"), { target: { value: "wrong-pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Activate handoff" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish device move" }));
+    fireEvent.change(screen.getByPlaceholderText(/transfer package JSON/), { target: { value: JSON.stringify(pkg) } });
+    fireEvent.change(screen.getByPlaceholderText("Passphrase for this device"), { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete move" }));
     expect(await screen.findByText(/cannot authenticate/)).toBeTruthy();
-    expect((screen.getByPlaceholderText("Receiver passphrase") as HTMLInputElement).value).toBe("");
+    expect((screen.getByPlaceholderText("Passphrase for this device") as HTMLInputElement).value).toBe("");
 
-    fireEvent.change(screen.getByPlaceholderText("Receiver passphrase"), { target: { value: "typed-secret" } });
+    fireEvent.change(screen.getByPlaceholderText("Passphrase for this device"), { target: { value: "typed-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect((screen.getByPlaceholderText("Passphrase") as HTMLInputElement).value).toBe("");
 
-    fireEvent.click(screen.getByRole("button", { name: "Activate handoff" }));
-    fireEvent.change(screen.getByPlaceholderText(/source_id/), { target: { value: JSON.stringify(pkg) } });
-    fireEvent.change(screen.getByPlaceholderText("Receiver passphrase"), { target: { value: "recv-pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Activate handoff" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish device move" }));
+    fireEvent.change(screen.getByPlaceholderText(/transfer package JSON/), { target: { value: JSON.stringify(pkg) } });
+    fireEvent.change(screen.getByPlaceholderText("Passphrase for this device"), { target: { value: "recv-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete move" }));
 
-    expect(await screen.findByText(/Handoff activated — enter your passphrase to unlock/)).toBeTruthy();
+    expect(await screen.findByText(/Device move complete — enter your passphrase to unlock/)).toBeTruthy();
     expect(act).toHaveBeenLastCalledWith("recv-pass", pkg);
   });
 
@@ -94,12 +95,12 @@ describe("Unlock — single-signer transfer refusal and receiver activation", ()
     const act = vi.spyOn(wallet, "activatehandoff");
     render(<Unlock onUnlocked={() => {}} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Activate handoff" }));
-    fireEvent.change(screen.getByPlaceholderText(/source_id/), { target: { value: '{"source_id":"only"}' } });
-    fireEvent.change(screen.getByPlaceholderText("Receiver passphrase"), { target: { value: "recv-pass" } });
-    fireEvent.click(screen.getByRole("button", { name: "Activate handoff" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish device move" }));
+    fireEvent.change(screen.getByPlaceholderText(/transfer package JSON/), { target: { value: '{"source_id":"only"}' } });
+    fireEvent.change(screen.getByPlaceholderText("Passphrase for this device"), { target: { value: "recv-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete move" }));
 
-    expect(await screen.findByText(/complete JSON object returned by retirehandoff/)).toBeTruthy();
+    expect(await screen.findByText(/complete transfer package produced by your old device/)).toBeTruthy();
     expect(act).not.toHaveBeenCalled();
   });
 });

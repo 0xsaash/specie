@@ -1,17 +1,17 @@
-// Receive screen: build an invoice for an amount, or show and rotate the receiving address.
-// An invoice uses a recipient-chosen salt, so the wallet precomputes one commitment to watch for.
-// The New address button rotates to the next address through the daemon.
+// Receive screen: show or rotate the receiving address, or build a payment request (invoice).
+// Default view is the payment request or address toggled cleanly via segmented tabs.
 
 import { useState } from "react";
-import { toUnits } from "../app/format";
+import { ticker, toUnits } from "../app/format";
 import { useAsync } from "../app/useAsync";
 import { wallet } from "../app/wallet";
 import type { AddressResult, InvoiceResult } from "../rpc/types";
 import { Copy, ErrText, Field, Panel, Qr } from "../components/ui";
 import { INFO_POLL_MS } from "../app/consts";
 
-export function Receive() {
+export function Receive({ network }: { network?: string }) {
   const info = useAsync(() => wallet.getinfo(), [], INFO_POLL_MS);
+  const unit = ticker(network ?? info.data?.network);
   const [tab, setTab] = useState<"invoice" | "address">("invoice");
   const addr = useAsync(() => wallet.getaddress(), []);
 
@@ -19,6 +19,7 @@ export function Receive() {
   const [rotating, setRotating] = useState(false);
   const [rotErr, setRotErr] = useState<string>();
   const current = rotated ?? addr.data;
+
   const newAddress = async () => {
     setRotErr(undefined);
     setRotating(true);
@@ -39,13 +40,12 @@ export function Receive() {
     setErr(undefined);
     const units = toUnits(amount);
     if (!Number.isFinite(units) || units <= 0) {
-      setErr("Enter a valid amount — digits with up to 6 decimals, no thousands separators.");
+      setErr("Enter a valid amount (e.g. 1.5 or 0.021).");
       return;
     }
     try {
       const invoice = await wallet.createinvoice(units);
       setInv(invoice);
-      // Issuing an invoice can retire the active address.
       setRotated(undefined);
       await addr.reload();
     } catch (e) {
@@ -55,24 +55,32 @@ export function Receive() {
 
   return (
     <div className="stagger">
-      <div className="row" style={{ justifyContent: "flex-start", gap: 8, marginBottom: 4 }}>
-        <button className={`btn ${tab === "invoice" ? "primary" : "ghost"}`} onClick={() => setTab("invoice")}>
-          Invoice
+      <div className="seg-tabs">
+        <button
+          aria-pressed={tab === "invoice"}
+          className={`seg-tab${tab === "invoice" ? " active" : ""}`}
+          onClick={() => setTab("invoice")}
+        >
+          Request payment
         </button>
-        <button className={`btn ${tab === "address" ? "primary" : "ghost"}`} onClick={() => setTab("address")}>
+        <button
+          aria-pressed={tab === "address"}
+          className={`seg-tab${tab === "address" ? " active" : ""}`}
+          onClick={() => setTab("address")}
+        >
           Receiving address
         </button>
       </div>
 
       {tab === "invoice" && (
-        <Panel title="Invoice builder">
-          <p className="notice" style={{ marginBottom: 18 }}>
-            The recipient-chosen salt is the pivot: the wallet precomputes one commitment and watches for it —
-            no out-of-band note needed.
+        <Panel title="Request a specific amount">
+          <p className="k" style={{ marginBottom: 16 }}>
+            Create a shareable QR code and payment link for an exact amount. Your wallet automatically detects
+            when it is paid.
           </p>
           <div className="grid2">
             <div>
-              <Field label="Amount (coins)">
+              <Field label={`Amount (${unit})`}>
                 <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
               </Field>
               <button className="btn primary" onClick={make}>
@@ -82,34 +90,45 @@ export function Receive() {
               {inv && (
                 <div style={{ marginTop: 18 }}>
                   <div className="k">Pay-to URI</div>
-                  <div className="hash" style={{ margin: "8px 0" }}>
-                    {inv.uri}
-                  </div>
+                  <div className="hash" style={{ margin: "6px 0 10px" }}>{inv.uri}</div>
                   <Copy text={inv.uri} />
-                  <div className="k" style={{ marginTop: 16 }}>Watched commitment</div>
-                  <div className="hash">{inv.commitment}</div>
+                  {inv.commitment && (
+                    <details className="raw">
+                      <summary>Technical details</summary>
+                      <div className="k" style={{ marginTop: 6 }}>Watched commitment</div>
+                      <div className="hash" style={{ marginTop: 4 }}>{inv.commitment}</div>
+                    </details>
+                  )}
                 </div>
               )}
             </div>
-            <div style={{ display: "grid", placeItems: "center" }}>{inv && <Qr value={inv.uri} size={188} />}</div>
+            <div style={{ display: "grid", placeItems: "center" }}>
+              {inv && <Qr value={inv.uri} size={188} />}
+            </div>
           </div>
         </Panel>
       )}
 
       {tab === "address" && (
         <Panel title="Receiving address">
-          <p className="notice" style={{ marginBottom: 18 }}>
+          <p className="k" style={{ marginBottom: 16 }}>
             {current?.at_reserve
               ? "This address has reached its signing-key reserve. Choose New address for future payments."
-              : <>You can receive multiple payments at this address. For more privacy, choose <b>New address</b> after a payment appears on chain.</>}
+              : <>Share this address to receive {unit}. For stronger privacy, choose <b>New address</b> after receiving a payment.</>}
           </p>
           <div className="grid2">
             <div>
-              <div className="k">Address {current && <span className="muted">· #{current.address_index}</span>}</div>
-              <div className="hash" style={{ margin: "8px 0" }}>{current?.address ?? "—"}</div>
-              {info.data?.node?.trust && <div className="muted trust-note" data-testid="trust-note">{info.data.node.trust}</div>}
-              {current && <Copy text={current.address} />}
-              <div className="row" style={{ gap: 8, marginTop: 12 }}>
+              <div className="k">
+                Active address {current && <span className="muted">· #{current.address_index}</span>}
+              </div>
+              <div className="hash" style={{ margin: "8px 0 12px" }}>{current?.address ?? "—"}</div>
+              {info.data?.node?.trust && (
+                <div className="trust-note" style={{ marginBottom: 12 }} data-testid="trust-note">
+                  {info.data.node.trust}
+                </div>
+              )}
+              <div className="row" style={{ justifyContent: "flex-start", gap: 10 }}>
+                {current && <Copy text={current.address} />}
                 <button className="btn primary" onClick={newAddress} disabled={rotating}>
                   {rotating ? "Generating…" : "New address"}
                 </button>

@@ -307,6 +307,18 @@ export function fixtureCall(method: string, params: Record<string, unknown>): un
     case "exportmnemonic":
       return { mnemonic: DEV_MNEMONIC, words: 24 };
 
+    case "markbackupdone":
+      return { backup_pending: false };
+
+    case "walletunlock":
+      return { unlocked: true };
+
+    case "walletlock":
+      return { locked: true };
+
+    case "noteactivity":
+      return { ok: true };
+
     case "vaultstatus": {
       const bound = coins.filter((c) => c.spent).length;
       return { bindings: bound, vault_key_ready: true, vault_key_fp: fakeHex(4), autosaved: true };

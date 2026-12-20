@@ -21,16 +21,16 @@ let getinfo: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { vi.useFakeTimers(); getinfo = vi.spyOn(wallet, "getinfo"); });
 afterEach(() => { getinfo.mockRestore(); vi.useRealTimers(); cleanup(); });
 
-describe("VaultChip — re-polls so staleness advances with the tip", () => {
-  it("transitions ✓ synced -> ✕ stale as the tip crosses the freshness window on a later poll", async () => {
+describe("VaultChip — silent when healthy, surfaces alerts as staleness advances", () => {
+  it("stays hidden when synced and appears as out-of-date once the tip crosses the freshness window", async () => {
     getinfo.mockResolvedValueOnce(infoAtTip(0));
     render(<VaultChip onOpen={() => {}} />);
     await flush();
-    expect(screen.getByRole("button").getAttribute("aria-label")).toMatch(/Vault ✓ synced/);
+    expect(screen.queryByRole("button")).toBeNull();
 
     getinfo.mockResolvedValue(infoAtTip(FRESHNESS_WINDOW_W + 1));
     await flush(INFO_POLL_MS);
-    expect(screen.getByRole("button").getAttribute("aria-label")).toMatch(/Vault ✕ stale/);
-    expect(screen.getByText("Vault ✕ stale")).toBeTruthy();
+    expect(screen.getByRole("button").getAttribute("aria-label")).toMatch(/Backup out of date/);
+    expect(screen.getByText("Backup out of date")).toBeTruthy();
   });
 });

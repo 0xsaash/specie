@@ -43,7 +43,7 @@ const confirmBackup = async () => {
   for (const el of screen.getAllByPlaceholderText(/^word \d+$/)) fireEvent.change(el, { target: { value: "ridge" } });
   fireEvent.click(screen.getByRole("button", { name: /Confirm & continue/i }));
   await flush();
-  expect(screen.getByText(/Set up your vault/i)).toBeTruthy();
+  expect(screen.getByText(/How Specie is different/i)).toBeTruthy();
 };
 const resumeToPhrase = async () => {
   expect(screen.queryByRole("button", { name: /Create a new wallet/i })).toBeNull();
@@ -65,7 +65,7 @@ describe("onboarding latch, lock override, resume", () => {
     expect(screen.queryByText(/Your recovery phrase/i)).toBeTruthy();
     await confirmBackup();
     await poll();
-    expect(screen.queryByText(/Set up your vault/i)).toBeTruthy();
+    expect(screen.queryByText(/How Specie is different/i)).toBeTruthy();
   });
 
   it("resume: unlocked+backup_pending asks for the passphrase, re-exports, and stays mounted past the confirmation; completion releases only after the re-read", async () => {
@@ -74,12 +74,8 @@ describe("onboarding latch, lock override, resume", () => {
     await resumeToPhrase();
     await confirmBackup();
     await poll();
-    expect(screen.queryByText(/Set up your vault/i)).toBeTruthy();
+    expect(screen.queryByText(/How Specie is different/i)).toBeTruthy();
     d.backup_pending = false;
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.click(screen.getByRole("button", { name: /^Continue$/i }));
-    await flush();
-    expect(screen.getByText(/How Specie is different/i)).toBeTruthy();
     expect(screen.getByText(/point of no return/i)).toBeTruthy();
     expect(screen.getByText(/expires and the coins return to you/i)).toBeTruthy();
     let release: (v: WalletInfo) => void = () => {};

@@ -5,7 +5,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ACTIVITY_PING_MS, INFO_POLL_MS } from "./app/consts";
-import { NAV, TITLES, type View } from "./app/nav";
+import { ALL_VIEWS, TITLES, type View } from "./app/nav";
+import { useTheme } from "./app/theme";
 import { useAsync } from "./app/useAsync";
 import { wallet } from "./app/wallet";
 import { Sidebar } from "./components/Sidebar";
@@ -16,6 +17,7 @@ import { Consolidation } from "./screens/Consolidation";
 import { History } from "./screens/History";
 import { Onboarding } from "./screens/Onboarding";
 import { Receive } from "./screens/Receive";
+import { Restore } from "./screens/Restore";
 import { Send } from "./screens/Send";
 import { Settings } from "./screens/Settings";
 import { Unlock } from "./screens/Unlock";
@@ -23,12 +25,60 @@ import { Utxos } from "./screens/Utxos";
 
 const ONBOARD_KEY = "specie_dev_onboarded";
 
-function viewFromHash(): View {
-  const h = (typeof location !== "undefined" ? location.hash.slice(1) : "") as View;
-  return NAV.some((n) => n.id === h) ? h : "balance";
+type DevScreen = "wallet" | "onboarding" | "unlock" | "restore";
+
+function DevSwitcher({
+  screen,
+  setScreen,
+  floating = false,
+}: {
+  screen: DevScreen;
+  setScreen: (s: DevScreen) => void;
+  floating?: boolean;
+}) {
+  return (
+    <div
+      className={floating ? "devbar-float" : "devbar"}
+      title="DEV-only preview switcher — never shown when connected to a real wallet daemon"
+    >
+      <span className="devbadge">
+        <span className="dot" /> DEV preview
+      </span>
+      <div className="devbar-tabs" role="group" aria-label="Preview screen">
+        {([
+          ["wallet", "Wallet"],
+          ["onboarding", "Onboarding"],
+          ["unlock", "Lock"],
+          ["restore", "Restore"],
+        ] as [DevScreen, string][]).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`devbar-btn${screen === id ? " active" : ""}`}
+            onClick={() => setScreen(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
-function Shell({ onLocked }: { onLocked: () => void }) {
+function viewFromHash(): View {
+  const h = (typeof location !== "undefined" ? location.hash.slice(1) : "") as View;
+  return ALL_VIEWS.includes(h) ? h : "balance";
+}
+
+function Shell({
+  onLocked,
+  devScreen,
+  setDevScreen,
+}: {
+  onLocked: () => void;
+  devScreen: DevScreen;
+  setDevScreen: (s: DevScreen) => void;
+}) {
   const [view, setViewState] = useState<View>(viewFromHash);
   const setView = (v: View) => {
     setViewState(v);
@@ -52,18 +102,19 @@ function Shell({ onLocked }: { onLocked: () => void }) {
       <Sidebar view={view} setView={setView} network={network} lockable={lockable} onLock={lock} />
       <div className="main">
         <div className="topbar">
+          {!wallet.backendIsReal && <DevSwitcher screen={devScreen} setScreen={setDevScreen} />}
           <VaultChip onOpen={() => setView("settings")} />
         </div>
         <div className="content">
           {view !== "balance" && <h1 className="screen-title">{TITLES[view]}</h1>}
           {view === "balance" && <Balance onNav={setView} />}
-          {view === "send" && <Send onNav={setView} />}
-          {view === "bridge" && <Bridge onNav={setView} />}
-          {view === "receive" && <Receive />}
-          {view === "history" && <History />}
-          {view === "utxos" && <Utxos onNav={setView} />}
-          {view === "consolidate" && <Consolidation />}
-          {view === "settings" && <Settings />}
+          {view === "send" && <Send onNav={setView} network={network} />}
+          {view === "bridge" && <Bridge onNav={setView} network={network} />}
+          {view === "receive" && <Receive network={network} />}
+          {view === "history" && <History network={network} />}
+          {view === "utxos" && <Utxos onNav={setView} network={network} />}
+          {view === "consolidate" && <Consolidation network={network} />}
+          {view === "settings" && <Settings onNav={setView} network={network} />}
         </div>
       </div>
     </div>
@@ -71,9 +122,11 @@ function Shell({ onLocked }: { onLocked: () => void }) {
 }
 
 export default function App() {
+  useTheme();
   const info = useAsync(() => wallet.getinfo(), [], INFO_POLL_MS);
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem(ONBOARD_KEY) === "1");
   const [latched, setLatched] = useState<"fresh" | "resume" | null>(null);
+  const [devScreen, setDevScreen] = useState<DevScreen>("wallet");
   const real = wallet.backendIsReal;
   const d = info.data;
   const lockedNow = real && !!d?.locked && !d?.needs_setup;
@@ -101,19 +154,38 @@ export default function App() {
   }, [unlockedNow]);
 
   if (info.loading && !info.data) {
-    return <div className="center"><div className="card"><div className="notice">Connecting to walletd…</div></div></div>;
+    return <div className="center"><div className="card"><div className="notice">Connecting to wallet…</div></div></div>;
   }
   if (mode) return <Onboarding real resume={mode === "resume"} onDone={finishOnboarding} />;
   if (lockedNow) return <Unlock onUnlocked={() => info.reload()} />;
-  if (!wallet.backendIsReal && !onboarded) {
+  if (!real && devScreen !== "wallet") {
     return (
-      <Onboarding
-        onDone={() => {
-          localStorage.setItem(ONBOARD_KEY, "1");
-          setOnboarded(true);
-        }}
-      />
+      <>
+        <DevSwitcher screen={devScreen} setScreen={setDevScreen} floating />
+        {devScreen === "onboarding" && (
+          <Onboarding real onDone={() => { localStorage.setItem(ONBOARD_KEY, "1"); setOnboarded(true); setDevScreen("wallet"); }} />
+        )}
+        {devScreen === "unlock" && <Unlock onUnlocked={() => setDevScreen("wallet")} />}
+        {devScreen === "restore" && (
+          <Restore onDone={() => setDevScreen("wallet")} onCancel={() => setDevScreen("wallet")} />
+        )}
+      </>
     );
   }
-  return <Shell onLocked={() => info.reload()} />;
+  if (!real && !onboarded) {
+    return (
+      <>
+        <DevSwitcher screen="onboarding" setScreen={(s) => { localStorage.setItem(ONBOARD_KEY, "1"); setOnboarded(true); setDevScreen(s); }} floating />
+        <Onboarding
+          real
+          onDone={() => {
+            localStorage.setItem(ONBOARD_KEY, "1");
+            setOnboarded(true);
+            setDevScreen("wallet");
+          }}
+        />
+      </>
+    );
+  }
+  return <Shell onLocked={() => info.reload()} devScreen={devScreen} setDevScreen={setDevScreen} />;
 }

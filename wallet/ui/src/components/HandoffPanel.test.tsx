@@ -42,25 +42,25 @@ describe("HandoffPanel — planned single-signer handoff", () => {
     });
 
     render(<HandoffPanel />);
-    const stageBtn = () => screen.getByRole("button", { name: /2\. Stage snapshot/ }) as HTMLButtonElement;
+    const stageBtn = () => screen.getByRole("button", { name: /2\. Prepare transfer/ }) as HTMLButtonElement;
     expect(stageBtn().disabled).toBe(true);
 
-    fireEvent.change(screen.getByPlaceholderText(/destination_id/), { target: { value: DEST } });
-    fireEvent.change(screen.getByPlaceholderText(/receiver_request/), { target: { value: REQ } });
-    fireEvent.click(screen.getByRole("button", { name: /1\. Preview handoff/ }));
+    fireEvent.change(screen.getByPlaceholderText(/New device ID/), { target: { value: DEST } });
+    fireEvent.change(screen.getByPlaceholderText(/Pairing code/), { target: { value: REQ } });
+    fireEvent.click(screen.getByRole("button", { name: /1\. Verify new device/ }));
 
-    expect(await screen.findByText(/verified for regtest/)).toBeTruthy();
+    expect(await screen.findByText(/Verified · Regtest/)).toBeTruthy();
     expect(prev).toHaveBeenCalledWith(DEST, REQ);
     expect(stageBtn().disabled).toBe(false);
 
     fireEvent.click(stageBtn());
-    expect(await screen.findByText(/Snapshot staged/)).toBeTruthy();
+    expect(await screen.findByText(/Transfer ready/)).toBeTruthy();
     expect(stage).toHaveBeenCalledWith(DEST, REQ);
 
-    const retireBtn = () => screen.getByRole("button", { name: /3\. Retire source/ }) as HTMLButtonElement;
+    const retireBtn = () => screen.getByRole("button", { name: /3\. Deactivate this device/ }) as HTMLButtonElement;
     expect(retireBtn().disabled).toBe(true);
 
-    const pwInput = screen.getByLabelText(/Wallet passphrase to retire source signer/) as HTMLInputElement;
+    const pwInput = screen.getByLabelText(/Wallet passphrase to deactivate this device/) as HTMLInputElement;
     fireEvent.change(pwInput, { target: { value: "operator-pw" } });
     expect(retireBtn().disabled).toBe(true);
 
@@ -68,7 +68,7 @@ describe("HandoffPanel — planned single-signer handoff", () => {
     expect(retireBtn().disabled).toBe(false);
 
     fireEvent.click(retireBtn());
-    expect(await screen.findByText(/Source retired\./)).toBeTruthy();
+    expect(await screen.findByText(/This device is now deactivated\./)).toBeTruthy();
     expect(retire).toHaveBeenCalledWith("operator-pw", DEST, REQ, TID);
     expect(screen.getByText(new RegExp(`"authority_hex": "${"22".repeat(32)}"`))).toBeTruthy();
   });
@@ -90,11 +90,11 @@ describe("HandoffPanel — planned single-signer handoff", () => {
       paid_invoices: 0,
     });
     render(<HandoffPanel />);
-    fireEvent.change(screen.getByPlaceholderText(/destination_id/), { target: { value: DEST } });
-    fireEvent.click(screen.getByRole("button", { name: /1\. Preview handoff/ }));
-    expect(await screen.findByText(/unverified/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText(/New device ID/), { target: { value: DEST } });
+    fireEvent.click(screen.getByRole("button", { name: /1\. Verify new device/ }));
+    expect(await screen.findByText(/Unverified/)).toBeTruthy();
     await waitFor(() => {
-      expect((screen.getByRole("button", { name: /2\. Stage snapshot/ }) as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByRole("button", { name: /2\. Prepare transfer/ }) as HTMLButtonElement).disabled).toBe(true);
     });
   });
 });

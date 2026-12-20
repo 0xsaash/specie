@@ -1,27 +1,27 @@
 // Navigation model of the wallet UI.
-// Defines the set of top-level views, the sidebar entries in display order, and the page title
-// shown for each view.
+// Primary sidebar stays focused on everyday actions; Coins (UTXOs) and Consolidate remain
+// reachable from Settings -> Advanced and direct routes without cluttering top-level navigation.
 
-export type View = "balance" | "send" | "bridge" | "receive" | "history" | "utxos" | "consolidate" | "settings";
+export type View = "balance" | "send" | "receive" | "history" | "bridge" | "settings" | "utxos" | "consolidate";
 
 export const NAV: { id: View; label: string }[] = [
-  { id: "balance", label: "Balance" },
+  { id: "balance", label: "Home" },
   { id: "send", label: "Send" },
-  { id: "bridge", label: "Bridge" },
   { id: "receive", label: "Receive" },
-  { id: "history", label: "History" },
-  { id: "utxos", label: "UTXOs" },
-  { id: "consolidate", label: "Consolidate" },
+  { id: "history", label: "Activity" },
+  { id: "bridge", label: "Bridge" },
   { id: "settings", label: "Settings" },
 ];
 
+export const ALL_VIEWS: View[] = ["balance", "send", "receive", "history", "bridge", "settings", "utxos", "consolidate"];
+
 export const TITLES: Record<View, string> = {
-  balance: "Balance",
+  balance: "Home",
   send: "Send",
-  bridge: "Bridge out",
   receive: "Receive",
-  history: "History",
-  utxos: "UTXOs",
-  consolidate: "Consolidation",
+  history: "Activity",
+  bridge: "Bridge",
   settings: "Settings",
+  utxos: "Coins",
+  consolidate: "Combine coins",
 };

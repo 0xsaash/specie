@@ -411,9 +411,11 @@ int main(int argc, char** argv) {
       throw std::runtime_error("connection to 127.0.0.1:" + std::to_string(port) + " failed");
     if (r.code == 401)
       throw std::runtime_error("authentication failed (HTTP 401); cookie " + cookiefile);
+    if (r.code == 403)
+      throw std::runtime_error("method '" + method + "' is not permitted for this cookie role (HTTP 403)");
     UniValue reply;
     if (!reply.read(r.body) || !reply.isObject())
-      throw std::runtime_error("invalid JSON-RPC reply");
+      throw std::runtime_error("invalid JSON-RPC reply (HTTP " + std::to_string(r.code) + ")");
     const UniValue& err = reply.find_value("error");
     if (!err.isNull() && !err.isFalse()) {
       const UniValue& msg = err.isObject() ? err.find_value("message") : err;
