@@ -966,6 +966,55 @@ BOOST_AUTO_TEST_CASE(restart_restores_agg_active_from_disk) {
              "connect a branch it did not fold itself");
 }
 
+BOOST_AUTO_TEST_CASE(restart_discards_rejected_aggregate_and_accepts_replacement) {
+  const auto dir = fs::temp_directory_path() / "specie-agg-restart-replace";
+  fs::remove_all(dir);
+  auto params = specie::chainstate::ChainParams::CreateRegTest();
+  uint256 older, tip;
+  const std::vector<uint8_t> good{0x11}, damaged{0x22}, replacement{0x33};
+  {
+    specie::node::NodeContext node(*params, dir);
+    BOOST_REQUIRE(node.Startup());
+    BOOST_REQUIRE(node.MineTo(2));
+    LOCK(::cs_main);
+    tip = node.Chainstate().ActiveTip()->GetBlockHash();
+    older = node.Chainstate().ActiveTip()->pprev->GetBlockHash();
+  }
+  specie::chainstate::AggregateStore store(dir / "aggregates");
+  BOOST_REQUIRE(store.Write(older, good));
+  for (const int32_t initial :
+       {1, specie::consensus::fold::VERIFIER_UNAVAILABLE, specie::consensus::fold::VK_UNAVAILABLE}) {
+    BOOST_REQUIRE(store.Write(tip, damaged));
+    ScriptedVerifier verifier;
+    verifier.rc_by_agg = {{good, 0}, {damaged, initial}, {replacement, 0}};
+    specie::node::NodeContext node(*params, dir);
+    node.SetAggregateVerifier(&verifier);
+    BOOST_REQUIRE(node.Startup());
+    BOOST_CHECK_EQUAL(node.AggActiveHeightForTest(), 1);
+    if (initial == 1) {
+      BOOST_CHECK(!node.HasAggregate(tip));
+      BOOST_CHECK_EQUAL(node.CoverageHeight(), 1);
+      uint256 served;
+      std::vector<uint8_t> bytes;
+      BOOST_REQUIRE(node.ActiveAggregate(served, bytes));
+      BOOST_CHECK(served == older && bytes == good);
+    } else {
+      BOOST_CHECK(node.HasAggregate(tip));
+      BOOST_CHECK_EQUAL(node.VerifyAndStoreAggregate(tip, replacement), specie::chainstate::AGG_ALREADY_HELD);
+      std::vector<uint8_t> bytes;
+      BOOST_REQUIRE(store.Read(tip, bytes));
+      BOOST_CHECK(bytes == damaged);
+      verifier.rc_by_agg[damaged] = 1;
+    }
+    BOOST_CHECK_EQUAL(node.VerifyAndStoreAggregate(tip, replacement), 0);
+    BOOST_CHECK_EQUAL(node.AggActiveHeightForTest(), 2);
+    std::vector<uint8_t> persisted;
+    BOOST_REQUIRE(store.Read(tip, persisted));
+    BOOST_CHECK(persisted == replacement);
+  }
+  fs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_CASE(three_branches_pull_pair_is_matched_and_episode_tracks_it) {
   const auto dirA = std::filesystem::temp_directory_path() / "specie-3branch-A";
   const auto dirB2 = std::filesystem::temp_directory_path() / "specie-3branch-B2";

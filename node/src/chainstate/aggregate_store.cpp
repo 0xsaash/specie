@@ -32,6 +32,15 @@ fs::path AggregateStore::PathFor(const uint256& ancestor) const {
   return m_dir / (ancestor.GetHex() + ".agg");
 }
 
+bool AggregateStore::PublishedLocked(const uint256& ancestor) const {
+  if (m_unpublished.contains(ancestor))
+    return false;
+  // A prior process may have stopped between rename and directory sync.
+  if (!m_directory_confirmed)
+    m_directory_confirmed = DirectoryCommit(m_dir);
+  return m_directory_confirmed;
+}
+
 // Durably stores `agg` under `ancestor`; false if over the size cap or on I/O failure.
 bool AggregateStore::Write(const uint256& ancestor, std::span<const uint8_t> agg) {
   // Producers store their own bytes unverified; an over-cap aggregate would later fail verification
@@ -40,6 +49,7 @@ bool AggregateStore::Write(const uint256& ancestor, std::span<const uint8_t> agg
     return false;
   const fs::path final = PathFor(ancestor);
   const fs::path tmp = final.string() + ".tmp";
+  std::lock_guard lock(m_mutex);
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
     if (!f)
@@ -70,20 +80,30 @@ bool AggregateStore::Write(const uint256& ancestor, std::span<const uint8_t> agg
     std::fclose(fp);
   }
   std::error_code ec;
+  const auto [pending, inserted] = m_unpublished.insert(ancestor);
   fs::rename(tmp, final, ec);
   if (ec) {
+    if (inserted)
+      m_unpublished.erase(pending);
     std::error_code ig;
     fs::remove(tmp, ig);
     return false;
   }
   // The rename is atomic but not durable until the directory entry is committed.
-  DirectoryCommit(final.parent_path());
+  if (!DirectoryCommit(m_dir))
+    return false;
+  m_directory_confirmed = true;
+  m_unpublished.erase(pending);
   return true;
 }
 
 // Reads the aggregate for `ancestor` into `out`; false if absent, over-cap or unreadable.
 bool AggregateStore::Read(const uint256& ancestor, std::vector<uint8_t>& out) const {
+  std::unique_lock lock(m_mutex);
+  if (!PublishedLocked(ancestor))
+    return false;
   std::ifstream f(PathFor(ancestor), std::ios::binary | std::ios::ate);
+  lock.unlock();
   if (!f)
     return false;
   const std::streamoff n = f.tellg();
@@ -100,12 +120,16 @@ bool AggregateStore::Read(const uint256& ancestor, std::vector<uint8_t>& out) co
 
 // True if a file exists for `ancestor`.
 bool AggregateStore::Has(const uint256& ancestor) const {
+  std::lock_guard lock(m_mutex);
   std::error_code ec;
-  return fs::exists(PathFor(ancestor), ec) && !ec;
+  return PublishedLocked(ancestor) && fs::exists(PathFor(ancestor), ec) && !ec;
 }
 
 // Size in bytes of a servable aggregate, or nullopt if absent or over the cap.
 std::optional<uint64_t> AggregateStore::Size(const uint256& ancestor) const {
+  std::lock_guard lock(m_mutex);
+  if (!PublishedLocked(ancestor))
+    return std::nullopt;
   const fs::path p = PathFor(ancestor);
   std::error_code ec;
   const fs::file_status st = fs::status(p, ec);
@@ -121,8 +145,14 @@ std::optional<uint64_t> AggregateStore::Size(const uint256& ancestor) const {
 
 // Removes the aggregate for `ancestor`; true iff a file was removed.
 bool AggregateStore::Erase(const uint256& ancestor) {
+  std::lock_guard lock(m_mutex);
   std::error_code ec;
-  return fs::remove(PathFor(ancestor), ec);
+  const bool removed = fs::remove(PathFor(ancestor), ec);
+  if (ec)
+    m_unpublished.insert(ancestor);
+  else
+    m_unpublished.erase(ancestor);
+  return removed;
 }
 
 }

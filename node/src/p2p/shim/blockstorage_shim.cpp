@@ -15,7 +15,9 @@
 
 #include <chainstate/chainstate_manager.hpp>
 #include <chainstate/body_store.hpp>
+#include <ledger/payload_root.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -42,7 +44,9 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
     hdr = idx->GetBlockHeader();
   }
   std::vector<uint8_t> body;
-  if (!m_bodies->ReadBody(pos, body))
+  specie::tx::BlockBody parsed;
+  if (!m_bodies->ReadBody(pos, body) || !specie::tx::DeserializeBlockBody(body, parsed) ||
+      !std::ranges::equal(specie::ledger::ComputePayloadRoot(parsed), hdr.payloadRoot))
     return false;
   block.SetNull();
   static_cast<CBlockHeader&>(block) = hdr;
@@ -56,13 +60,7 @@ bool BlockManager::ReadBlock(CBlock& block, const CBlockIndex& index) const {
     LOCK(::cs_main);
     pos = index.GetBlockPos();
   }
-  std::vector<uint8_t> body;
-  if (!m_bodies || !m_bodies->ReadBody(pos, body))
-    return false;
-  block.SetNull();
-  static_cast<CBlockHeader&>(block) = index.GetBlockHeader();
-  block.m_specie_body = std::move(body);
-  return true;
+  return ReadBlock(block, pos, index.GetBlockHash());
 }
 
 std::optional<std::vector<std::byte>> BlockManager::ReadRawBlock(const FlatFilePos& pos,

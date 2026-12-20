@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_framework.test_framework import SpecieTestFramework
 from test_framework.miniwallet import F_FEE, realized_fee, sec_fee, vsize
-from test_framework.util import COINBASE_MATURITY, assert_equal, assert_greater_than, assert_raises_rpc_error
+from test_framework.util import COINBASE_MATURITY, assert_equal, assert_greater_than, assert_raises_rpc_error, chain_datadir_subdir
 
 
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -111,12 +111,23 @@ class MempoolRpcTest(SpecieTestFramework):
         print("  [confirmed] getrawtransaction resolves a mined tx through the session index")
 
         mined_hex, mined_block = conf["hex"], conf["blockhash"]
+        node.generatetoowner(fx["owner"], 1)
         self.restart_node(0)
         assert_equal(node.getblock(mined_block, 1)["hash"], mined_block)
         again = node.getrawtransaction(txid, True)
         assert_equal(again["hex"], mined_hex)
         assert_equal(again["blockhash"], mined_block)
         print("  [historical] getrawtransaction still resolves the tx after a restart")
+
+        # The tip is cached at startup. The confirmed payment one block back needs a disk read.
+        path = os.path.join(node.datadir, chain_datadir_subdir(node.chain), "blocks", "blk00000.dat")
+        os.rename(path, path + ".saved")
+        try:
+            assert_raises_rpc_error(-20, "block body", node.getrawtransaction, txid)
+            assert_raises_rpc_error(-5, "No such transaction", node.getrawtransaction, "00" * 48)
+        finally:
+            os.rename(path + ".saved", path)
+        assert_equal(node.getrawtransaction(txid), mined_hex)
 
 
 if __name__ == "__main__":

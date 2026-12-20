@@ -695,7 +695,10 @@ RPCMethod getrawtransaction() {
                        return o;
                      }
                      specie::node::NodeContext::ConfirmedTx ct;
-                     if (node.GetConfirmedTx(id, ct)) {
+                     const auto result = node.GetConfirmedTx(id, ct);
+                     if (result == specie::node::NodeContext::LookupResult::StorageError)
+                       throw JSONRPCError(RPC_DATABASE_ERROR, "Cannot read the indexed transaction's block body");
+                     if (result == specie::node::NodeContext::LookupResult::Found) {
                        const auto bytes = specie::tx::Serialize(ct.tx);
                        if (!verbose)
                          return ToHex(bytes.data(), bytes.size());
@@ -715,6 +718,17 @@ RPCMethod getrawtransaction() {
                    }};
 }
 
+void RequireBlockBody(specie::node::NodeContext& node,
+                      const std::string& hash,
+                      specie::tx::BlockBody& body,
+                      int& height) {
+  const auto result = node.GetBlockBodyForServing(hash, body, height);
+  if (result == specie::node::NodeContext::LookupResult::StorageError)
+    throw JSONRPCError(RPC_DATABASE_ERROR, "Cannot read or verify the stored block body");
+  if (result == specie::node::NodeContext::LookupResult::NotFound)
+    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
+}
+
 RPCMethod getblock() {
   return RPCMethod{
       "getblock",
@@ -732,8 +746,7 @@ RPCMethod getblock() {
         const std::string hh = req.params[0].get_str();
         specie::tx::BlockBody body;
         int height = 0;
-        if (!node.GetBlockBody(hh, body, height))
-          throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found (not in the session index)");
+        RequireBlockBody(node, hh, body, height);
         const int verbosity = req.params[1].isNull() ? 1 : req.params[1].getInt<int>();
         if (verbosity == 0) {
           const auto hi = node.GetBlockHeaderInfo(hh);
@@ -1943,8 +1956,7 @@ RPCMethod getblockstats() {
                      }
                      specie::tx::BlockBody body;
                      int height = 0;
-                     if (!node.GetBlockBody(hh, body, height))
-                       throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
+                     RequireBlockBody(node, hh, body, height);
                      const auto hdr = node.GetBlockHeaderInfo(hh);
 
                      std::vector<int64_t> fees, sizes, feerates;

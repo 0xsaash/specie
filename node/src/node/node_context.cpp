@@ -824,6 +824,13 @@ bool NodeContext::Startup() {
         LOG_INFO("aggproof: restored agg_active from disk at height {} (verified)", idx->nHeight);
         break;
       }
+      if (ClassifyAggCoverage({.present = true, .rc = rc}) == AggCoverage::Invalid) {
+        if (!EraseProvablyBadAggregateAt(idx)) {
+          LOG_ERROR("aggproof: cannot remove rejected aggregate at height {}. Refusing startup.", idx->nHeight);
+          return false;
+        }
+        continue;
+      }
       LOG_WARN("aggproof: stored aggregate at height {} did NOT verify on restart (rc={}) — trying an "
                "older one",
                idx->nHeight,
@@ -3194,24 +3201,24 @@ void NodeContext::UnindexBlock(const std::string& block_hash_hex) {
   }
 }
 
-bool NodeContext::GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out) const {
+NodeContext::LookupResult NodeContext::GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out) const {
   LOCK(::cs_main);
   if (!m_db)
-    return false;
+    return LookupResult::NotFound;
   std::array<uint8_t, 32> bh{};
   if (!m_db->ReadTxLocation(std::span<const uint8_t>(txid.data(), 48), bh))
-    return false;
+    return LookupResult::NotFound;
   uint256 block_hash;
   std::memcpy(block_hash.begin(), bh.data(), 32);
 
   const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(block_hash);
   if (!idx || !m_chainstate->ActiveChain().Contains(*idx))
-    return false;
+    return LookupResult::NotFound;
 
   specie::tx::BlockBody bb;
   int h = 0;
-  if (!GetBlockBody(block_hash.ToString(), bb, h))
-    return false;
+  if (GetBlockBodyForServing(block_hash.ToString(), bb, h) != LookupResult::Found)
+    return LookupResult::StorageError;
   for (const auto& tx : bb.txs) {
     specie::tx::Word id{};
     if (specie::tx::Txid(tx,
@@ -3220,10 +3227,26 @@ bool NodeContext::GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out)
                          id) &&
         id == txid) {
       out = ConfirmedTx{tx, block_hash.ToString(), h};
-      return true;
+      return LookupResult::Found;
     }
   }
-  return false;
+  return LookupResult::NotFound;
+}
+
+NodeContext::LookupResult NodeContext::GetBlockBodyForServing(const std::string& block_hash_hex,
+                                                              specie::tx::BlockBody& out,
+                                                              int& height) const {
+  LOCK(::cs_main);
+  const auto hash = uint256::FromHex(block_hash_hex);
+  const auto* idx = hash ? m_chainstate->LookupBlockIndex(*hash) : nullptr;
+  if (!idx)
+    return LookupResult::NotFound;
+  if (!GetBlockBody(block_hash_hex, out, height))
+    return (idx->nStatus & BLOCK_HAVE_DATA) ? LookupResult::StorageError : LookupResult::NotFound;
+  // Genesis has a synthetic empty body and a network-specific header commitment.
+  if (height != 0 && !std::ranges::equal(specie::ledger::ComputePayloadRoot(out), idx->payloadRoot))
+    return LookupResult::StorageError;
+  return LookupResult::Found;
 }
 
 bool NodeContext::GetBlockBody(const std::string& block_hash_hex, specie::tx::BlockBody& out, int& height) const {
@@ -4596,7 +4619,6 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
   AggVerifyInputs in;
   std::vector<uint8_t> held_agg;
   bool already_held = false;
-  bool need_readopt = false;
   bool held_already_verified = false;
   {
     LOCK(::cs_main);
@@ -4605,7 +4627,6 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
       already_held = true;
       if (!A || CoverageForBranch(A) >= A->nHeight)
         return specie::chainstate::AGG_ALREADY_HELD;
-      need_readopt = true;
       held_already_verified = m_agg_verified_ancestors.count(A) != 0;
       if (!held_already_verified) {
         if (!m_agg_store->Read(ancestor, held_agg))
@@ -4619,15 +4640,13 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
     }
   }
 
-  if (already_held && need_readopt) {
-    if (!held_already_verified) {
-      const int32_t rc = VerifyAggregateWithInputs(in, held_agg);
-      if (out_local_unavail &&
-          (rc == specie::consensus::fold::VK_UNAVAILABLE || rc == specie::consensus::fold::VERIFIER_UNAVAILABLE)) {
+  if (already_held) {
+    const int32_t held_rc = held_already_verified ? 0 : VerifyAggregateWithInputs(in, held_agg);
+    const auto verdict = ClassifyAggCoverage({.present = true, .rc = held_rc});
+    if (verdict == AggCoverage::TransientUnavailable || verdict == AggCoverage::ConfigUnavailable) {
+      if (out_local_unavail)
         *out_local_unavail = true;
-      }
-      if (rc != 0)
-        return specie::chainstate::AGG_ALREADY_HELD;
+      return specie::chainstate::AGG_ALREADY_HELD;
     }
     LOCK(::cs_main);
     const ::CBlockIndex* A = m_chainstate ? m_chainstate->LookupBlockIndex(ancestor) : nullptr;
@@ -4640,7 +4659,9 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
         bytes_still_match = m_agg_store && m_agg_store->Read(ancestor, now_held) && now_held == held_agg;
       }
     }
-    if (bytes_still_match) {
+    if (!bytes_still_match)
+      return specie::chainstate::AGG_ALREADY_HELD;
+    if (held_rc == 0) {
       m_agg_verified_ancestors.insert(A);
       const bool advanced = NoteAggregateAdopted(A);
       if (m_chainstate && advanced) {
@@ -4651,8 +4672,10 @@ int32_t NodeContext::VerifyStoreAggImpl(const uint256& ancestor,
         if (new_tip != old_tip)
           UpdateForReorg(old_tip, new_tip);
       }
+      return specie::chainstate::AGG_ALREADY_HELD;
     }
-    return specie::chainstate::AGG_ALREADY_HELD;
+    if (!EraseProvablyBadAggregateAt(A))
+      return specie::chainstate::AGG_STORAGE_ERROR;
   }
 
   const int32_t rc = VerifyAggregateWithInputs(in, agg);
@@ -4706,18 +4729,20 @@ void NodeContext::ObserveAggregate(const ::CBlockIndex* block) EXCLUSIVE_LOCKS_R
     LOG_DEBUG("aggproof: ancestor A@{} rc={} ({})", v.a_height, v.rc, mode);
 }
 
-void NodeContext::EraseProvablyBadAggregateAt(const ::CBlockIndex* a) {
+bool NodeContext::EraseProvablyBadAggregateAt(const ::CBlockIndex* a) {
   AssertLockHeld(::cs_main);
   if (!m_agg_store || !a)
-    return;
+    return false;
   m_agg_verified_ancestors.erase(a);
   m_agg_store_epoch.fetch_add(1, std::memory_order_relaxed);
   m_agg_gap_epoch.fetch_add(1, std::memory_order_relaxed);
-  if (m_agg_store->Erase(a->GetBlockHash()))
+  const bool erased = m_agg_store->Erase(a->GetBlockHash());
+  if (erased)
     LOG_WARN("aggproof: DROPPED the provably-invalid stored aggregate for A@{} — a peer's valid "
              "aggregate for that ancestor can now replace it",
              a->nHeight);
   RefreshAggEpisode();
+  return erased;
 }
 
 bool NodeContext::CommitAggregate(const uint256& id, std::span<const uint8_t> agg) {

@@ -136,14 +136,25 @@ bool FileCommit(FILE* file)
     return true;
 }
 
-void DirectoryCommit(const fs::path& dirname)
+// SPECIE: Propagate directory I/O failures to callers that depend on durable publication.
+bool DirectoryCommit(const fs::path& dirname)
 {
 #ifndef WIN32
-    FILE* file = fsbridge::fopen(dirname, "r");
-    if (file) {
-        fsync(fileno(file));
-        fclose(file);
-    }
+    int fd;
+    do {
+        fd = ::open(dirname.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return false;
+    int rc;
+    do {
+        rc = ::fsync(fd);
+    } while (rc < 0 && errno == EINTR);
+    // Some filesystems reject fsync on a read-only directory descriptor.
+    const bool sync_ok = rc == 0 || errno == EINVAL || errno == EBADF;
+    const int close_rc = ::close(fd);
+    return sync_ok && close_rc == 0;
+#else
+    return true;
 #endif
 }
 

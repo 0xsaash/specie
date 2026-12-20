@@ -658,7 +658,9 @@ public:
     std::string block_hash_hex;
     int height{0};
   };
-  bool GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out) const;
+  enum class LookupResult { Found, NotFound, StorageError };
+  LookupResult GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out) const;
+  LookupResult GetBlockBodyForServing(const std::string& block_hash_hex, specie::tx::BlockBody& out, int& height) const;
   int CoinIsLive(const uint8_t* commitment48) const;
   specie::ledger::Word EnginePersistedRoot() const;
   bool GetBlockBody(const std::string& block_hash_hex, specie::tx::BlockBody& out, int& height) const;
@@ -1020,7 +1022,7 @@ private:
       EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void ObserveAggregate(const ::CBlockIndex* block) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   bool AggproofAccept(const ::CBlockIndex* block, AggVerdict* out = nullptr) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
-  void EraseProvablyBadAggregateAt(const ::CBlockIndex* a) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  bool EraseProvablyBadAggregateAt(const ::CBlockIndex* a) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   // spec: rule:aggproof
   void DriveProducer(const ::CBlockIndex* new_tip) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void DriveFrontier(const ::CBlockIndex* fork) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
