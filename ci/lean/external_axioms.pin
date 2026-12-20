@@ -24,9 +24,8 @@ formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_release_witnesses
 formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_releases
 formal/wire/full/FunsExternal_Template.lean	tx_wire.parse_tx
 formal/wire/full/TypesExternal_Template.lean	p3_monty_31.monty_31.MontyField31
+formal/wire/integration/FunsExternal.lean	tx_wire.deserialize_batch_witnesses
 formal/wire/integration/FunsExternal.lean	tx_wire.parse_matured
-formal/wire/integration/FunsExternal.lean	tx_wire.parse_release_witnesses
-formal/wire/integration/FunsExternal.lean	tx_wire.parse_releases
 formal/wire/integration/FunsExternal.lean	tx_wire.parse_tx
 formal/wire/integration/FunsExternal.lean	tx_wire.word_from_bytes_checked_12
 formal/wire/integration/TypesExternal_Template.lean	p3_koala_bear.koala_bear.KoalaBearParameters
