@@ -21,8 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_framework.test_framework import SpecieTestFramework
-from test_framework.test_node import TestNode
-from test_framework.util import CANONICAL_OWNER, assert_equal, assert_raises_rpc_error, rpc_port, p2p_port
+from test_framework.util import CANONICAL_OWNER, assert_equal, assert_raises_rpc_error
 from test_framework import btc_anchor
 from test_framework.messages import hash256
 
@@ -33,21 +32,20 @@ SPECIE_DEPTH = 6
 
 def feed_txs(node, checkpoint80, txs, burial=2):
     """Feed one linked header per tx (merkle root = its txid) plus burial headers; return header hex per tx."""
-    hdrs, prev, out = [], btc_anchor.block_hash(checkpoint80), []
-    for tx in txs:
-        hdr = btc_anchor.grind_header(prev, hash256(tx))
-        hdrs.append(hdr)
-        out.append(hdr.hex())
+    headers = []
+    prev = btc_anchor.block_hash(checkpoint80)
+    timestamp = int.from_bytes(checkpoint80[68:72], "little")
+    roots = [hash256(tx) for tx in txs] + [b"\x00" * 32] * burial
+    for root in roots:
+        timestamp += 600
+        hdr = btc_anchor.grind_header(prev, root, time=timestamp)
+        headers.append(hdr.hex())
         prev = btc_anchor.block_hash(hdr)
-    for _ in range(burial):
-        hdr = btc_anchor.grind_header(prev, b"\x00" * 32)
-        hdrs.append(hdr)
-        prev = btc_anchor.block_hash(hdr)
-    fed = node.submitbtcheaders([h.hex() for h in hdrs])
-    assert_equal(fed["accepted"], len(hdrs))
-    assert_equal(fed["tip_height"], len(hdrs))
+    fed = node.submitbtcheaders(headers)
+    assert_equal(fed["accepted"], len(headers))
+    assert_equal(fed["tip_height"], len(headers))
     assert_equal(fed["tip_hash"], prev[::-1].hex())
-    return out
+    return headers[:len(txs)]
 
 
 def display_txid(tx_hex):
@@ -55,17 +53,15 @@ def display_txid(tx_hex):
 
 
 class BitcoinAnchorTest(SpecieTestFramework):
-    def setup_nodes(self):
+    def set_test_params(self):
+        self.num_nodes = 3
         self._checkpoint = btc_anchor.checkpoint_header()
-        self._anchor_args = btc_anchor.anchor_args(self._checkpoint)
-        for i in range(self.num_nodes):
-            dd = os.path.join(self.tmpdir, f"node{i}")
-            node = TestNode(i, dd, rpc_port(i), p2p_port(i))
-            node.start(self._anchor_args)
-            self.nodes.append(node)
+        retarget_args = btc_anchor.anchor_args(self._checkpoint, retarget_interval=2)
+        self.extra_args = [btc_anchor.anchor_args(self._checkpoint), retarget_args,
+                           retarget_args + ["-btcanchornoretarget"]]
 
     def run_test(self):
-        node = self.nodes[0]
+        node, retarget_node, fixed_bits_node = self.nodes
         # spec: rule:btcfinality
         node.generatetoowner(CANONICAL_OWNER, TIP)
         assert_equal(node.getblockcount(), TIP)
@@ -89,8 +85,8 @@ class BitcoinAnchorTest(SpecieTestFramework):
             (TIP - SPECIE_DEPTH, id_at_internal(TIP - SPECIE_DEPTH)),
         ]
         txs = [btc_anchor.anchor_tx(h, r) for h, r in anchors]
-        # A tx without the SPCA magic, included in its block.
-        no_anchor_tx = btc_anchor.anchor_tx(6, id_at_internal(6)).replace(b"SPCA", b"XPCA")
+        # A mainnet-tagged anchor in a verified Bitcoin block is foreign to regtest.
+        no_anchor_tx = btc_anchor.anchor_tx(6, id_at_internal(6), magic=b"SPCA")
         hdrs = feed_txs(node, self._checkpoint, txs + [no_anchor_tx])
         subs = [(hdrs[i], txs[i].hex()) for i in range(len(txs))]
         # Anchor block i sits at Bitcoin height i + 1; the tip is len(hdrs) + 2 (two burial headers).
@@ -187,7 +183,7 @@ class BitcoinAnchorTest(SpecieTestFramework):
         floor = TIP - SPECIE_DEPTH
         assert_equal(node.getfinalityinfo()["finality_floor"], floor)
 
-        self.restart_node(0, extra_args=self._anchor_args)
+        self.restart_node(0, extra_args=self.extra_args[0])
         assert_equal(node.getfinalityinfo()["finality_floor"], floor)
 
         fi = node.getfinalityinfo()
@@ -203,25 +199,26 @@ class BitcoinAnchorTest(SpecieTestFramework):
         assert not any("ANCHOR CONFLICT" in w for w in w_cleared)
         assert "ANCHOR CONFLICT" not in node.cli("-getinfo").send_cli()
 
-        btc_anchor.feed_linked_chunked(node, self._checkpoint, 0, 2001)
+        tip_header = btc_anchor.feed_linked_chunked(node, self._checkpoint, 0, 2001)
+        assert_equal(node.getfinalityinfo()["finality_floor"], floor)
+        self.restart_node(0, extra_args=self.extra_args[0])
+        persisted = node.submitbtcheaders([])
+        assert_equal(persisted["tip_height"], 2001)
+        assert_equal(persisted["tip_hash"], btc_anchor.block_hash(tip_header)[::-1].hex())
         assert_equal(node.getfinalityinfo()["finality_floor"], floor)
 
-        # Retargeting. With a 2-block interval, height 2 is a boundary; every header has the same
-        # timestamp, so the expected bits there are harder and an unchanged-bits header is refused.
-        # -btcanchornoretarget keeps the bits fixed, so the same header is accepted.
-        retarget2 = [a for a in self._anchor_args if not a.startswith("-btcanchorretarget=")]
-        retarget2.append("-btcanchorretarget=2")
-        h1 = btc_anchor.grind_header(btc_anchor.block_hash(self._checkpoint), b"\x00" * 32)
-        h2 = btc_anchor.grind_header(btc_anchor.block_hash(h1), b"\x00" * 32)
-        self.restart_node(0, extra_args=retarget2)
-        res = node.submitbtcheaders([h1.hex(), h2.hex()])
+        # Both fresh nodes start at the checkpoint. The short interval requires harder bits
+        # at height 2 on the retargeting node. The fixed-difficulty node accepts the same header.
+        start = int.from_bytes(self._checkpoint[68:72], "little")
+        h1 = btc_anchor.grind_header(btc_anchor.block_hash(self._checkpoint), b"\x00" * 32, time=start + 1)
+        h2 = btc_anchor.grind_header(btc_anchor.block_hash(h1), b"\x00" * 32, time=start + 2)
+        headers = [h1.hex(), h2.hex()]
+        res = retarget_node.submitbtcheaders(headers)
         assert_equal((res["accepted"], res["tip_height"]), (1, 1))
         assert_equal(res["tip_hash"], btc_anchor.block_hash(h1)[::-1].hex())
-        self.restart_node(0, extra_args=retarget2 + ["-btcanchornoretarget"])
-        res = node.submitbtcheaders([h1.hex(), h2.hex()])
+        res = fixed_bits_node.submitbtcheaders(headers)
         assert_equal((res["accepted"], res["tip_height"]), (2, 2))
         assert_equal(res["tip_hash"], btc_anchor.block_hash(h2)[::-1].hex())
-        assert_equal(node.getfinalityinfo()["finality_floor"], floor)
 
         print("  bitcoin-anchor: depth DERIVED from the node's own SPV chain; advance / already-final / "
               "conflict (durable contested-finality alert + ack) / not-yet-validated / awaiting-specie-depth / "

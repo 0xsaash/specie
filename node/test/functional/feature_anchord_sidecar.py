@@ -4,7 +4,7 @@
 """The specie-anchord daemon, end to end.
 
 Runs the real specie-anchord binary against a mock Bitcoin JSON-RPC server and a real specied.
-The mock serves a small easy-PoW header chain whose block 1 carries an SPCA anchor for the
+The mock serves a small easy-PoW header chain whose block 1 carries a regtest anchor for the
 node's own id_H at height 3, as the second of three transactions, so the daemon must compute a
 two-level Merkle branch from display-order txids. This exercises what unit tests cannot: the live poll loop, the
 Bitcoin RPC transport and getblock/getblockheader parsing, and the submitanchor call over
@@ -40,7 +40,7 @@ def free_port():
 
 
 def anchor_payload(height, id32):
-    return b"SPCA" + bytes([1]) + height.to_bytes(8, "little") + id32
+    return btc_anchor.REGTEST_MAGIC + bytes([1]) + height.to_bytes(8, "little") + id32
 
 
 def anchor_scriptpubkey(height, id32):
