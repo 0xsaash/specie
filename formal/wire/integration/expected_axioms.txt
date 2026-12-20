@@ -5,16 +5,16 @@
 #
 # Most theorems use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`). Some
 # also use the word reader `tx_wire.word_from_bytes_checked_12`. The attestation, `accepted_shape` and
-# the decoder-level results also use the four opaque tail parsers `parse_tx`, `parse_matured`,
-# `parse_releases` and `parse_release_witnesses`. An axiom of function type only asserts that some
+# the decoder-level results also use the three opaque tail parsers `parse_tx`, `parse_matured` and
+# `deserialize_batch_witnesses`. An axiom of function type only asserts that some
 # function of that type exists; it means these results are about the opaque symbols, with the
 # parsers' behaviour supplied by the `TailAgrees` assumption.
 #
 # Regenerate deliberately; a diff means the track assumes something new.
 
-Specie.AeneasWire.accepted_shape	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
-Specie.AeneasWire.attestation	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
-Specie.AeneasWire.attestation_not_vacuous	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.accepted_shape	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.attestation	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.attestation_not_vacuous	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
 Specie.AeneasWire.bind_eq_ok_inv	Classical.choice, Quot.sound, propext
 Specie.AeneasWire.bytesOf_eq_listBytesOf	propext
 Specie.AeneasWire.coinbase_contents	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.word_from_bytes_checked_12
@@ -39,8 +39,8 @@ Specie.AeneasWire.cur_word_spec	Classical.choice, Quot.sound, p3_koala_bear.koal
 Specie.AeneasWire.cur_word_value	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.word_from_bytes_checked_12
 Specie.AeneasWire.decodeCoinbaseLocal_rest	Quot.sound, propext
 Specie.AeneasWire.decodeCoinbase_listBytesOf	propext
-Specie.AeneasWire.decoder_rejects_large_emission	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
-Specie.AeneasWire.decoder_rejects_short_emission	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.decoder_rejects_large_emission	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.decoder_rejects_short_emission	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
 Specie.AeneasWire.drop_listBytesOf	propext
 Specie.AeneasWire.dspec_apply	Classical.choice, Quot.sound, propext
 Specie.AeneasWire.dspec_func2_admissible	Classical.choice, Quot.sound, propext
@@ -65,8 +65,8 @@ Specie.AeneasWire.sliceOf_val	Classical.choice, Quot.sound, propext
 Specie.AeneasWire.spec_apply	Classical.choice, Quot.sound, propext
 Specie.AeneasWire.sum_coinbase	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext
 Specie.AeneasWire.sum_lt_u128	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext
-Specie.AeneasWire.tailAgrees_satisfiable_of_local	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.tailAgrees_satisfiable_of_local	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
 Specie.AeneasWire.take_listBytesOf	propext
 Specie.AeneasWire.u8sOf_length	propext
 Specie.AeneasWire.u8sOf_listBytesOf	
-Specie.AeneasWire.wire_correspondence_of_assumptions	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.parse_matured, tx_wire.parse_release_witnesses, tx_wire.parse_releases, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
+Specie.AeneasWire.wire_correspondence_of_assumptions	Classical.choice, Quot.sound, p3_koala_bear.koala_bear.KoalaBearParameters, p3_monty_31.monty_31.MontyField31, propext, tx_wire.deserialize_batch_witnesses, tx_wire.parse_matured, tx_wire.parse_tx, tx_wire.word_from_bytes_checked_12
