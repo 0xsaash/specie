@@ -513,6 +513,10 @@ bool BlockDB::ReadAnchorConflicts(std::vector<AnchorConflictRecord>& out) const 
   return true;
 }
 
+bool BlockDB::HasAnchorConflictKey() const {
+  return m_impl->db.Exists(AnchorConflictKey());
+}
+
 bool BlockDB::WriteAnchorConflict(uint64_t height,
                                   std::span<const uint8_t> our_id32,
                                   std::span<const uint8_t> anchored_id32,

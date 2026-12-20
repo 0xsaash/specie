@@ -20,8 +20,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -71,6 +73,17 @@ public:
   // now_secs overrides wall-clock time for the future-time bound (default: current system clock).
   Accept AddHeader(const BtcHeader& h, std::optional<int64_t> now_secs = std::nullopt);
 
+  struct NewHeader {
+    const BtcHeader& header;
+    uint256 hash;
+    int64_t height;
+  };
+  // Counts the accepted prefix (including duplicates). If persisting its new headers throws,
+  // restore the original tip and remove every new header, including headers on side branches.
+  size_t AddHeaders(std::span<const BtcHeader> headers,
+                    int64_t now_secs,
+                    const std::function<void(std::span<const NewHeader>)>& persist);
+
   const uint256& Tip() const { return m_tip; }
   int64_t TipHeight() const;
   uint32_t TipTime() const;
@@ -105,6 +118,7 @@ private:
   };
 
   const Node* Find(const uint256& hash) const;
+  Accept AddHeader(const BtcHeader& h, std::optional<int64_t> now_secs, std::vector<NewHeader>* added);
   const Node* Ancestor(const Node* n, int64_t target_height) const;
   int64_t MedianTimePast(const Node& n) const;
   uint32_t ExpectedBits(const Node& parent) const;

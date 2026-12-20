@@ -11,8 +11,13 @@
 #include <anchor/anchor_watcher.h>
 #include <anchor/bitcoin_spv.h>
 #include <anchor/spv_chain.h>
+#include <storage/block_db.hpp>
+#include <test/util/rpc_setup.h>
 
 #include <arith_uint256.h>
+#include <crypto/hex_base.h>
+#include <dbwrapper.h>
+#include <rpc/protocol.h>
 #include <uint256.h>
 
 #include <boost/test/unit_test.hpp>
@@ -48,6 +53,35 @@ BtcHeader MineRoot(const uint256& prev, const uint256& root, uint32_t time, cons
 }
 
 BOOST_AUTO_TEST_SUITE(btc_anchor_depth)
+
+BOOST_AUTO_TEST_CASE(startup_preserves_an_unreadable_anchor_conflict) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "specie-btc-anchor-conflict-corrupt";
+  fs::remove_all(dir);
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_REQUIRE(node->Startup());
+    BOOST_CHECK(node->GetAnchorConflicts().empty());
+  }
+  const DBParams params{.path = dir / "blockdb", .cache_bytes = size_t{1} << 20};
+  const std::string key{"AC"};
+  const std::vector<uint8_t> truncated{1, 0, 0, 0};
+  {
+    CDBWrapper db(params);
+    db.Write(key, truncated, true);
+  }
+  {
+    auto node = specie::node::NodeContext::Create("regtest", dir);
+    BOOST_CHECK(!node->Startup());
+  }
+  {
+    CDBWrapper db(params);
+    std::vector<uint8_t> stored;
+    BOOST_REQUIRE(db.Read(key, stored));
+    BOOST_CHECK(stored == truncated);
+  }
+  fs::remove_all(dir);
+}
 
 BOOST_AUTO_TEST_CASE(depth_is_derived_from_the_nodes_own_chain_not_the_caller) {
   namespace fs = std::filesystem;
@@ -183,6 +217,64 @@ BOOST_AUTO_TEST_CASE(out_of_range_anchor_height_does_not_truncate_or_trigger_con
 
   node.reset();
   fs::remove_all(dir);
+}
+
+BOOST_FIXTURE_TEST_CASE(failed_header_batch_can_be_retried_and_survives_restart, RPCTestingSetup) {
+  const auto dir = m_path_root / "header-batch";
+  const uint256 pl = PowLimitFor(kEasyBits);
+  const BtcHeader cp = MineRoot({}, Val(1), 1000000, pl);
+  const BtcHeader original = MineRoot(cp.Hash(), Val(2), 1000600, pl);
+  const BtcHeader fork = MineRoot(cp.Hash(), Val(3), 1000600, pl);
+  const BtcHeader fork_tip = MineRoot(fork.Hash(), Val(4), 1001200, pl);
+  const BtcHeader side = MineRoot(cp.Hash(), Val(5), 1000600, pl);
+  const BtcHeader side_child = MineRoot(side.Hash(), Val(6), 1001200, pl);
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  node->ConfigureBtcAnchorChain(cp, 0, SpvChainParams{pl, 2016});
+  BOOST_REQUIRE(node->Startup());
+  BOOST_REQUIRE_EQUAL(node->SubmitBtcHeaders({original}), 1);
+  node->SetAggproofEnforce(false);
+  BOOST_REQUIRE(node->MineTo(20));
+  const auto floor_id = node->HeaderIdAtHeight(5);
+  BOOST_REQUIRE(floor_id);
+  BOOST_REQUIRE(node->RaiseFinalityFloorForBtcAnchor(5, *floor_id, original.Hash(), 1));
+
+  JSONRPCRequest request;
+  request.context = node.get();
+  request.strMethod = "submitbtcheaders";
+  UniValue headers(UniValue::VARR);
+  for (const auto& h : {original, fork, fork_tip, side, side})
+    headers.push_back(HexStr(BtcHeaderToBytes(h)));
+  request.params = UniValue(UniValue::VARR);
+  request.params.push_back(headers);
+  if (RPCIsInWarmup(nullptr))
+    SetRPCWarmupFinished();
+
+  node->Db().TestSetFailWrites(true);
+  BOOST_CHECK_EXCEPTION(tableRPC.execute(request), UniValue, [](const UniValue& error) {
+    return error.find_value("code").getInt<int>() == RPC_DATABASE_ERROR;
+  });
+  BOOST_CHECK(node->BtcAnchorTipHash() == original.Hash());
+  BOOST_CHECK_EQUAL(node->BtcAnchorDepth(original.Hash()).value_or(-1), 1);
+  BOOST_CHECK(!node->BtcAnchorDepth(fork_tip.Hash()));
+  BOOST_CHECK_EQUAL(node->BtcFloorBackingStatus(), "backed");
+  BOOST_CHECK_EQUAL(node->SubmitBtcHeaders({original}), 1);
+
+  node->Db().TestSetFailWrites(false);
+  BOOST_CHECK_EQUAL(node->SubmitBtcHeaders({fork_tip}), 0);
+  BOOST_CHECK_EQUAL(node->SubmitBtcHeaders({side_child}), 0);
+  const auto reply = tableRPC.execute(request);
+  BOOST_CHECK_EQUAL(reply.find_value("accepted").getInt<int>(), 5);
+  BOOST_CHECK_EQUAL(reply.find_value("tip_hash").get_str(), fork_tip.Hash().GetHex());
+  BOOST_CHECK_EQUAL(node->BtcFloorBackingStatus(), "unbacked");
+
+  node.reset();
+  node = specie::node::NodeContext::Create("regtest", dir);
+  node->ConfigureBtcAnchorChain(cp, 0, SpvChainParams{pl, 2016});
+  BOOST_REQUIRE(node->Startup());
+  BOOST_CHECK(node->BtcAnchorTipHash() == fork_tip.Hash());
+  BOOST_CHECK_EQUAL(node->BtcAnchorDepth(fork.Hash()).value_or(-1), 2);
+  BOOST_CHECK_EQUAL(node->BtcFloorBackingStatus(), "unbacked");
+  BOOST_CHECK_EQUAL(node->SubmitBtcHeaders({side_child}), 1);
 }
 
 BOOST_AUTO_TEST_CASE(spv_headers_persist_across_node_restart) {

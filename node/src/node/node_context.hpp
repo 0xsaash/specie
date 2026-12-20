@@ -776,6 +776,8 @@ public:
                                int64_t checkpoint_height,
                                const specie::spv::SpvChainParams& params);
   bool BtcAnchorChainConfigured() const { return m_btc_spv != nullptr; }
+  // Returns the accepted prefix length, or -1 if unconfigured. A database write failure throws
+  // dbwrapper_error and leaves the tracked chain unchanged.
   int64_t SubmitBtcHeaders(const std::vector<specie::spv::BtcHeader>& headers);
   std::optional<int64_t> BtcAnchorDepth(const uint256& btc_block_hash) const;
   int64_t BtcAnchorTipHeight() const;
