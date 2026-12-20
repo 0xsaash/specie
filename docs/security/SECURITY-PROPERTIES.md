@@ -6,7 +6,7 @@ and adds no acceptance rule. Protocol terms have the meanings defined in that sp
 
 Claims involving signatures, proofs or hash binding are conditional on the relevant cryptographic
 assumptions and verifier configuration. Formal proof coverage and production correspondence are
-tracked in the [reject coverage record](../../formal/docs/REJECT-COVERAGE.md).
+tracked in the [reject coverage record](../../formal/docs/reject-coverage.md).
 
 For `INV-SUPPLY`, let $S$ be the live-coin state, $Q$ the unmatured-coinbase ring,
 $\operatorname{balance}[c]$ the reserve of registered chain $c$, and $n_{v3}(h)$ the number
