@@ -3,11 +3,7 @@
 // Tests that condemning a block writes both durable records in one batch.
 // Marking a block FAILED has two halves: the index entry (FAILED status plus body position,
 // so the body is retained and the rejection survives a restart) and the durable failed-set mark.
-// The pair cannot be split: ReloadFailedBlocks iterates the set, so an entry without its mark is
-// not re-materialised at startup and its FAILED status is invisible. For a consensus-invalid block
-// this self-heals by re-validation, but a manual invalidateblock would be silently reversed by a
-// crash between the writes. No ordering of two writes fixes this, so the tests require both records
-// after one call, and both or neither after a call whose fsync failed.
+// The tests require both records after a successful call and both or neither after a failed sync.
 
 #include <storage/block_db.hpp>
 
@@ -99,11 +95,7 @@ BOOST_AUTO_TEST_CASE(condemning_a_block_writes_the_entry_and_the_mark_together) 
   std::vector<std::array<uint8_t, 32>> marks;
   db.ReadFailedMarks(marks);
   const bool marked = std::find(marks.begin(), marks.end(), hash) != marks.end();
-  BOOST_CHECK_MESSAGE(
-      marked,
-      "the durable failed-SET mark is missing. ReloadFailedBlocks iterates the SET, so this block is never "
-      "re-materialised at startup and its durable FAILED status is invisible — which silently reverses a "
-      "manual invalidateblock");
+  BOOST_CHECK_MESSAGE(marked, "the failed-block set must contain the hash of the committed entry");
 }
 
 BOOST_AUTO_TEST_CASE(condemning_the_same_block_twice_does_not_duplicate_the_mark) {

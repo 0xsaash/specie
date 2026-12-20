@@ -682,7 +682,6 @@ bool NodeContext::Startup() {
         return false;
       }
     }
-    specie::chainstate::ReloadFailedBlocks(*m_db, m_chainstate->BlockManagerForRecovery());
     m_chainstate->SeedCandidatesAfterRecovery();
   }
 
