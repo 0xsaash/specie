@@ -1018,7 +1018,7 @@ private:
       EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void ObserveAggregate(const ::CBlockIndex* block) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   bool AggproofAccept(const ::CBlockIndex* block, AggVerdict* out = nullptr) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
-  void EraseProvablyBadAggregateAt(const ::CBlockIndex* a) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+  bool EraseProvablyBadAggregateAt(const ::CBlockIndex* a) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   // spec: rule:aggproof
   void DriveProducer(const ::CBlockIndex* new_tip) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
   void DriveFrontier(const ::CBlockIndex* fork) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
