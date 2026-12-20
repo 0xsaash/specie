@@ -64,10 +64,10 @@
   <rect x="830" y="90" width="116" height="44" rx="8" fill="#fff" stroke="#111" stroke-width="1.5"/>
   <text x="888" y="119" text-anchor="middle" font-size="18" fill="#000"><tspan font-weight="bold">coin</tspan> + proof</text>
   <text x="888" y="184" text-anchor="middle" font-size="18" fill="#000">proof returns to</text>
-  <text x="888" y="209" text-anchor="middle" font-size="19" font-weight="bold" fill="#000">the object</text>
-  <text x="888" y="244" text-anchor="middle" font-size="18" font-style="italic" fill="#333">carries its history;</text>
+  <text x="888" y="209" text-anchor="middle" font-size="19" font-weight="bold" fill="#000">the holder</text>
+  <text x="888" y="244" text-anchor="middle" font-size="18" font-style="italic" fill="#333">backed by a reserve;</text>
   <text x="888" y="267" text-anchor="middle" font-size="18" font-style="italic" fill="#333">verified locally</text>
-  <text x="888" y="320" text-anchor="middle" font-size="18" fill="#000">trusts no one, private</text>
+  <text x="888" y="320" text-anchor="middle" font-size="18" fill="#000">auditable base, private</text>
 
   <!-- bottom rail -->
   <line x1="115" y1="396" x2="496" y2="396" stroke="#111" stroke-width="1.4" marker-end="url(#ar)"/>
@@ -75,5 +75,5 @@
 
   <line x1="612" y1="396" x2="882" y2="396" stroke="#111" stroke-width="2" marker-end="url(#arb)"/>
   <text x="747" y="432" text-anchor="middle" font-size="20" font-style="italic" font-weight="bold" fill="#000">&#8212; and returns</text>
-  <text x="747" y="458" text-anchor="middle" font-size="18" font-style="italic" fill="#333">first to the node, then to the holder</text>
+  <text x="747" y="458" text-anchor="middle" font-size="18" font-style="italic" fill="#333">first to the reserve, then to the holder</text>
 </svg>

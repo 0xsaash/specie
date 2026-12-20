@@ -3,7 +3,7 @@
     <marker id="ar" markerWidth="9" markerHeight="9" refX="7.5" refY="4" orient="auto">
       <path d="M0,0 L8,4 L0,8" fill="none" stroke="#111" stroke-width="1.4"/>
     </marker>
-    <marker id="ars" markerWidth="9" markerHeight="9" refX="1" refY="4" orient="auto-start-reverse">
+    <marker id="ars" markerWidth="9" markerHeight="9" refX="1" refY="4" orient="auto">
       <path d="M8,0 L0,4 L8,8" fill="none" stroke="#111" stroke-width="1.4"/>
     </marker>
     <marker id="ard" markerWidth="8" markerHeight="8" refX="6.5" refY="3.5" orient="auto">
@@ -12,7 +12,7 @@
   </defs>
   <rect x="28" y="8" width="944" height="744" fill="#fff"/>
 
-  <text x="960" y="32" text-anchor="end" font-size="20" font-style="italic" fill="#333">bearer instruments, peer to peer</text>
+  <text x="960" y="32" text-anchor="end" font-size="20" font-style="italic" fill="#333">independent spend layers</text>
 
   <!-- ============ reserve ============ -->
   <rect x="38" y="48" width="218" height="694" rx="10" fill="#2c4a6e" fill-opacity="0.04" stroke="#111" stroke-width="2"/>
@@ -55,9 +55,9 @@
   <text x="329" y="638" text-anchor="middle" font-size="19" fill="#000">lock &#8594; mint</text>
   <text x="329" y="684" text-anchor="middle" font-size="19" fill="#000">retire &#8594; release</text>
 
-  <!-- ============ spend layer A ============ -->
+  <!-- ============ spend layer A: bearer-coin cash network ============ -->
   <rect x="404" y="48" width="558" height="202" rx="10" fill="none" stroke="#111" stroke-width="1.3"/>
-  <text x="428" y="86" font-size="22" font-weight="bold" fill="#000">spend layer A <tspan font-weight="normal" font-style="italic" font-size="19" fill="#333">(open validator set)</tspan></text>
+  <text x="428" y="86" font-size="22" font-weight="bold" fill="#000">bearer-coin cash <tspan font-weight="normal" font-style="italic" font-size="19" fill="#333">(off-ledger, wallet to wallet)</tspan></text>
   <circle cx="476" cy="130" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
   <circle cx="592" cy="130" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
   <circle cx="708" cy="130" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
@@ -70,39 +70,33 @@
   <line x1="708" y1="145" x2="708" y2="176" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
   <text x="850" y="170" text-anchor="start" font-size="18" font-style="italic" fill="#333">fingerprints</text>
   <rect x="424" y="182" width="518" height="42" rx="5" fill="#edf1f5" stroke="#111" stroke-width="1.1"/>
-  <text x="683" y="210" text-anchor="middle" font-size="20" fill="#000">uniqueness oracle</text>
+  <text x="683" y="210" text-anchor="middle" font-size="20" fill="#000">blind uniqueness oracle</text>
 
-  <!-- ============ spend layer B ============ -->
+  <!-- ============ spend layer B: shielded ZK rollup ============ -->
   <rect x="404" y="278" width="558" height="202" rx="10" fill="none" stroke="#111" stroke-width="1.3"/>
-  <text x="428" y="316" font-size="22" font-weight="bold" fill="#000">spend layer B <tspan font-weight="normal" font-style="italic" font-size="19" fill="#333">(consortium)</tspan></text>
-  <circle cx="476" cy="360" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
-  <circle cx="592" cy="360" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
-  <circle cx="708" cy="360" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
-  <circle cx="824" cy="360" r="14" fill="none" stroke="#111" stroke-width="2.2"/>
-  <line x1="491" y1="360" x2="576" y2="360" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
-  <line x1="607" y1="360" x2="692" y2="360" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
-  <line x1="723" y1="360" x2="807" y2="360" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
-  <line x1="476" y1="375" x2="476" y2="406" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
-  <line x1="592" y1="375" x2="592" y2="406" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
-  <line x1="708" y1="375" x2="708" y2="406" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
-  <text x="850" y="400" text-anchor="start" font-size="18" font-style="italic" fill="#333">fingerprints</text>
+  <text x="428" y="316" font-size="22" font-weight="bold" fill="#000">shielded ZK rollup <tspan font-weight="normal" font-style="italic" font-size="19" fill="#333">(private L2 execution)</tspan></text>
+  <rect x="428" y="340" width="154" height="46" rx="6" fill="#fff" stroke="#111" stroke-width="1.2"/>
+  <text x="505" y="369" text-anchor="middle" font-size="18" fill="#000">encrypted txs</text>
+  <line x1="582" y1="363" x2="612" y2="363" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
+  <rect x="618" y="340" width="142" height="46" rx="6" fill="#fff" stroke="#111" stroke-width="1.2"/>
+  <text x="689" y="369" text-anchor="middle" font-size="18" fill="#000">ZK prover</text>
+  <line x1="760" y1="363" x2="790" y2="363" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
+  <rect x="796" y="340" width="146" height="46" rx="6" fill="#fff" stroke="#111" stroke-width="1.2"/>
+  <text x="869" y="369" text-anchor="middle" font-size="18" fill="#000">net burn proofs</text>
   <rect x="424" y="412" width="518" height="42" rx="5" fill="#edf1f5" stroke="#111" stroke-width="1.1"/>
-  <text x="683" y="440" text-anchor="middle" font-size="20" fill="#000">uniqueness oracle</text>
+  <text x="683" y="440" text-anchor="middle" font-size="20" fill="#000">shielded state &amp; batched settlement</text>
 
-  <!-- ============ spend layer C ============ -->
+  <!-- ============ spend layer C: clearing & liquidity rail ============ -->
   <rect x="404" y="508" width="558" height="202" rx="10" fill="none" stroke="#111" stroke-width="1.3"/>
-  <text x="428" y="546" font-size="22" font-weight="bold" fill="#000">spend layer C <tspan font-weight="normal" font-style="italic" font-size="19" fill="#333">(single operator)</tspan></text>
-  <circle cx="476" cy="590" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
-  <circle cx="592" cy="590" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
-  <circle cx="708" cy="590" r="13" fill="#d8dde4" stroke="#555" stroke-width="1.1"/>
-  <circle cx="824" cy="590" r="14" fill="none" stroke="#111" stroke-width="2.2"/>
-  <line x1="491" y1="590" x2="576" y2="590" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
-  <line x1="607" y1="590" x2="692" y2="590" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
-  <line x1="723" y1="590" x2="807" y2="590" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
-  <line x1="476" y1="605" x2="476" y2="636" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
-  <line x1="592" y1="605" x2="592" y2="636" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
-  <line x1="708" y1="605" x2="708" y2="636" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ard)"/>
-  <text x="850" y="630" text-anchor="start" font-size="18" font-style="italic" fill="#333">fingerprints</text>
+  <text x="428" y="546" font-size="22" font-weight="bold" fill="#000">clearing &amp; liquidity rail <tspan font-weight="normal" font-style="italic" font-size="19" fill="#333">(exchanges, LPs)</tspan></text>
+  <rect x="428" y="570" width="154" height="46" rx="6" fill="#fff" stroke="#111" stroke-width="1.2"/>
+  <text x="505" y="599" text-anchor="middle" font-size="18" fill="#000">retail wallets</text>
+  <line x1="582" y1="593" x2="612" y2="593" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
+  <rect x="618" y="570" width="142" height="46" rx="6" fill="#fff" stroke="#111" stroke-width="1.2"/>
+  <text x="689" y="599" text-anchor="middle" font-size="18" fill="#000">liquidity pools</text>
+  <line x1="760" y1="593" x2="790" y2="593" stroke="#111" stroke-width="1.3" marker-end="url(#ar)"/>
+  <rect x="796" y="570" width="146" height="46" rx="6" fill="#fff" stroke="#111" stroke-width="1.2"/>
+  <text x="869" y="599" text-anchor="middle" font-size="18" fill="#000">vault rebalances</text>
   <rect x="424" y="642" width="518" height="42" rx="5" fill="#edf1f5" stroke="#111" stroke-width="1.1"/>
-  <text x="683" y="670" text-anchor="middle" font-size="20" fill="#000">uniqueness oracle</text>
+  <text x="683" y="670" text-anchor="middle" font-size="20" fill="#000">high-throughput netted clearing</text>
 </svg>

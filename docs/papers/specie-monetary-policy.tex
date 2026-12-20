@@ -489,7 +489,9 @@ $\mathrm{MAXCB}=2$ slots per block; across the full 24-peak history
 accumulator horizon of $16{,}777{,}214$~blocks ($\approx 319$~years),
 that adds at most $33{,}554{,}428$~slots, giving a combined ceiling of
 $1{,}033{,}551{,}927$ slots---leaving $40{,}189{,}897$ slots ($3.74\%$)
-of headroom below $2^{30}$.
+of headroom below $2^{30}$ (and at least $23{,}010{,}030$ free slots,
+or $2.14\%$, under the tighter worst-case weighted-supply bound proved
+in the formal verification companion paper).
 
 Single-output version-1 consolidations and version-3 registrations
 ($n_{\mathrm{out}}=1$) are exempt from \fld{FLOOR} so sub-floor
@@ -837,11 +839,7 @@ creates two late-era tensions once block subsidies shrink:
   spend and favor large pools over small miners.
 \end{itemize}
 Both effects are negligible during the first two decades while subsidies
-dominate (4~bps holds for $\approx 28$~years before Era~7). If late-era
-variance or rebating materializes, a future consensus upgrade can route
-most of \fld{sec_fee} into a rolling fee-smoothing reservoir distributed
-over subsequent blocks while leaving a small direct share to cover
-marginal proving cost.
+dominate (4~bps holds for $\approx 28$~years before Era~7).
 
 \subsection{Rate-schedule step and encoding trade-offs}
 \begin{itemize}

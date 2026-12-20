@@ -27,18 +27,21 @@ proofs.
 
 ## Design highlights
 
-- **Post-quantum from genesis.** Custody keys are XMSS addresses built from one-time WOTS+ leaves
-  (up to 65,536 spends per address), and chain proofs rely solely on hash-based cryptography. The
-  proof system can be upgraded to higher post-quantum security margins later without changing
-  addresses or consensus rules.
+- **Post-quantum from genesis, with Banded XMSS recovery.** Custody keys are height-16 XMSS addresses
+  built from one-time WOTS+ leaves (65,536 leaves per address), and chain proofs rely solely on
+  hash-based cryptography. Wallets partition each address into disjoint normal (`0–48,127`),
+  end-of-life sweep (`48,128–49,151`) and disaster-recovery (`49,152–65,535`) leaf bands, enabling
+  seed-only evacuation after device loss with no leaf overlap against normal signing. The proof
+  system can be upgraded to higher post-quantum security margins later without changing addresses or
+  consensus rules.
 - **21M PoW monetary base, self-funding fees.** Proof-of-work uses a BLAKE3 combiner over a
   292-byte header with a 10-minute ASERT difficulty target, starting at 50 coins per block and
   halving every 210,000 blocks. Base congestion fees are burned; an automatic 0.04%–0.20%
   ad-valorem security fee (2× on bridge releases) funds miners permanently as the block subsidy
   declines.
-- **Fixed rules, no governance.** There is no scripting language or smart-contract VM—only three
-  transaction types (spend, lock, register) plus batched bridge releases. New features live on
-  external spend layers so base consensus rules can stay fixed.
+- **Designed for ossification, no governance.** There is no scripting language or smart-contract VM—only
+  three transaction types (spend, lock, register) plus batched bridge releases. New features live on
+  external spend layers so base consensus rules can ossify without ongoing protocol governance.
 - **Succinct chain proofs without GPUs or proving farms.** Every block fits a bounded proving
   class (128, 256 or 512 spends) that a single CPU server proves within the 10-minute block
   interval (under five minutes per block measured on a 64-core machine), and folds into a single
@@ -63,7 +66,7 @@ proofs.
 |---|---|
 | **Supply & issuance** | ~21M cap, zero premine; 50 coins/block halving every 210,000 blocks; 10-minute ASERT target |
 | **Proof-of-work** | BLAKE3 combiner over a 292-byte header |
-| **Ownership** | Hash-based XMSS addresses over one-time WOTS+ leaves (height 16; 65,536 spends/address) |
+| **Ownership** | Hash-based Banded XMSS addresses over WOTS+ leaves (height 16: 48,128 normal, 1,024 EOL, 16,384 recovery) |
 | **Proof system** | Plonky3 STARK + recursive fold over KoalaBear / Poseidon2; 128, 256 and 512 spend classes |
 | **Fees** | Burned base congestion fee + 0.04%–0.20% ad-valorem security fee (2× on bridge releases) |
 | **Bridges** | Permissionless registration, segregated per-layer reserves, up to 32 bridge ops/block |
@@ -75,8 +78,8 @@ specifications.
 ## Documentation
 
 Start with the [Whitepaper](docs/whitepaper/specie-whitepaper.pdf) for the overall architecture;
-see the specifications for normative rules and the four technical papers for formal verification,
-soundness, security and monetary policy.
+see the specifications for normative rules and the five technical papers for formal verification,
+soundness, security, monetary policy and Banded XMSS wallet recovery.
 
 | Document | Contents |
 |---|---|
@@ -90,6 +93,7 @@ soundness, security and monetary policy.
 | [Block validity in Lean](docs/papers/specie-block-validity.pdf) | Soundness and completeness of the block circuit against the formal ledger |
 | [Soundness analysis](docs/papers/specie-soundness-analysis.pdf) | Concrete soundness of the recursive proof system against classical and quantum adversaries |
 | [Security of the reserve ledger](docs/papers/specie-security.pdf) | Trust assumptions, custody, proof soundness, bridge isolation and anchoring |
+| [Banded XMSS wallet recovery](docs/papers/specie-banded-xmss.pdf) | Disjoint leaf partitioning, write-ahead recovery and single-signer device handoff |
 | [Monetary policy](docs/papers/specie-monetary-policy.pdf) | Issuance, fees and fee burning, with worked examples |
 | [Security documentation](docs/security/README.md) | Security properties, reject channels, the bridge-in trust record and operator runbooks |
 | [Node specifications](node/specs/README.md) | Chain state, fork choice, reorgs, restart recovery and proof handling in the node |
@@ -108,7 +112,7 @@ soundness, security and monetary policy.
 | `prover/validity/` | Block AIR and validity prover (Rust) |
 | `prover/fold/` | Recursive fold prover and verifier (Rust), linked into the node |
 | `prover/cuda-dft/` | Optional CUDA kernels for the prover |
-| `formal/` | Lean model of the consensus rules and proofs about the block circuit |
+| `formal/` | Lean model of the consensus rules and block circuit, plus the TLA+ model of Banded XMSS (`formal/banded-xmss/`) |
 | `conformance/` | Known-answer test vectors shared by the C++, Rust, wallet and Lean implementations |
 | `docs/` | Specifications and papers |
 | `provenance/` | Records of code derived from Bitcoin Core |
@@ -291,7 +295,9 @@ cd formal && lake build
 ```
 
 See [formal/ARCHITECTURE.md](formal/ARCHITECTURE.md) and [formal/docs/README.md](formal/docs/README.md)
-for the library layout, theorem index and circuit-change runbook.
+for the library layout, theorem index and circuit-change runbook. The Banded XMSS signer and
+handoff state machine is modeled separately in TLA+ under
+[formal/banded-xmss/](formal/banded-xmss/README.md).
 
 ## Security
 

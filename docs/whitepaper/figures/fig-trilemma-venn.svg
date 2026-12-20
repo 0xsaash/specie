@@ -11,24 +11,24 @@
   <text x="718" y="172" text-anchor="middle" font-size="33" font-weight="bold" fill="#000">Throughput</text>
   <text x="500" y="700" text-anchor="middle" font-size="33" font-weight="bold" fill="#000">Decentralization</text>
 
-  <!-- privacy + throughput (top lens): centralized -->
-  <text x="500" y="206" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">Centralized</text>
-  <text x="500" y="234" text-anchor="middle" font-size="20" font-style="italic" fill="#333">operator or</text>
-  <text x="500" y="258" text-anchor="middle" font-size="20" font-style="italic" fill="#333">sequencer</text>
+  <!-- privacy + throughput (top lens): custodial / committee -->
+  <text x="500" y="206" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">Custodial or</text>
+  <text x="500" y="232" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">committee</text>
+  <text x="500" y="258" text-anchor="middle" font-size="19" font-style="italic" fill="#333">mints, sequencers</text>
 
-  <!-- privacy + decentralization (left lens): shielded chains -->
+  <!-- privacy + decentralization (left lens): shielded ledgers -->
   <text x="364" y="432" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">Shielded</text>
-  <text x="364" y="458" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">chains</text>
-  <text x="364" y="486" text-anchor="middle" font-size="20" font-style="italic" fill="#333">Zcash, Monero</text>
+  <text x="364" y="458" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">ledgers</text>
+  <text x="364" y="486" text-anchor="middle" font-size="19" font-style="italic" fill="#333">heavy validation</text>
 
-  <!-- throughput + decentralization (right lens): transparent chains -->
+  <!-- throughput + decentralization (right lens): transparent ledgers -->
   <text x="636" y="432" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">Transparent</text>
-  <text x="636" y="458" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">chains</text>
-  <text x="636" y="486" text-anchor="middle" font-size="20" font-style="italic" fill="#333">Kaspa</text>
+  <text x="636" y="458" text-anchor="middle" font-size="23" font-weight="bold" fill="#000">ledgers</text>
+  <text x="636" y="486" text-anchor="middle" font-size="19" font-style="italic" fill="#333">public history</text>
 
-  <!-- decentralization only: Bitcoin -->
-  <text x="500" y="592" text-anchor="middle" font-size="25" font-weight="bold" fill="#000">Bitcoin</text>
-  <text x="500" y="622" text-anchor="middle" font-size="21" font-style="italic" fill="#333">public and slow</text>
+  <!-- decentralization only: reserve ledgers -->
+  <text x="500" y="592" text-anchor="middle" font-size="24" font-weight="bold" fill="#000">Reserve ledgers</text>
+  <text x="500" y="622" text-anchor="middle" font-size="20" font-style="italic" fill="#333">public and slow</text>
 
   <!-- center: empty -->
   <text x="500" y="346" text-anchor="middle" font-size="21" font-style="italic" fill="#111">no shared</text>
