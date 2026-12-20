@@ -24,12 +24,12 @@ node's native signer and hash implementation back the same ABI.
 |---|---|---|
 | Crypto ABI | `include/specie/wallet/specie_wallet.h`, `abi.h` | C interface to the signer, key generation and hashes |
 | Seed and keys | `bip39`, `kdf_derive`, `key_manager`, `keychain_manifest` | BIP39 seed, deterministic address roots, salt and nonce derivations, key generation and rotation, the public watch-only manifest |
-| One-time signing | `xmss_tree`, `leaf_cursor`, `binding`, `highwater`, `vault` | Leaf allocation and the bind-once signer (below); the vault replicates the binding map across devices |
+| One-time signing | `xmss_tree`, `leaf_cursor`, `binding`, `delegated_budget`, `highwater`, `vault` | Leaf allocation, the bind-once signer (below), durable delegated spending caps, and authenticated passive backups |
 | Storage | `atomic_file`, `at_rest`, `wallet_mac`, `secure_wipe` | Crash-safe file writes, passphrase encryption (Argon2id, XChaCha20-Poly1305), keyed integrity of safety-critical files |
 | Chain view | `chain_client.h`, `coin_tracker` | Node RPC interface; discovers owned coins, spends, maturity and balances |
-| Transactions | `tx_builder`, `fee_model`, `tx_sign`, `consolidation`, `sweep`, `salt_source` | Coin selection, fees, change, replace-by-fee, signing over the node's transaction digest, consolidation of many coins, the one-shot sweep of a reused address |
+| Transactions | `tx_builder`, `fee_model`, `tx_sign`, `consolidation`, `sweep`, `salt_source` | Coin selection, fees, change, signing over the node's transaction digest, consolidation of many coins, the one-shot sweep of a reused address |
 | Addresses | `address` | bech32m encoding with the `spc`, `tspc` and `rspc` prefixes |
-| Recovery | `recovery`, `recovery_scan` | Recovers all funds from the seed by scanning block bodies |
+| Recovery | `recovery`, `recovery_scan`, `recovery_journal`, `recovery_leaves`, `recovery_sign` | Chain-body discovery, disaster-band leaf reservations, exact replay and operator-confirmed recovery sweeps |
 | Constants | `consts.h` | Mirrors `conformance/consensus_constants.json`; `consts_test` checks that they match |
 
 ## Never signing a leaf twice
@@ -49,12 +49,13 @@ that was already used, and a corrupt high-water file is treated as tampering, no
 
 ## Tests
 
-`wallet/core/test/` holds 23 tests. Those that guard against leaf reuse:
+`wallet/core/test/` holds 29 tests. Those that guard against leaf reuse and delegated budget limits:
 
 - `binding_test`: bind-once behaviour, and crashes between the binding and tree writes;
+- `delegated_budget_test`: fee-inclusive per-payment and rolling-window spending caps;
 - `highwater_test`: the keyed high-water mark, including a corrupt file;
 - `key_manager_test`: write ordering when adopting recovered keys;
-- `leaf_cursor_test`, `vault_test`: cursor policy and multi-device ranges.
+- `leaf_cursor_test`, `vault_test`, `recovery_sign_test`: band policy, passive backups, conflict freezes, and disaster-band signing.
 
 `e2e_test` runs key generation, receiving, building, signing and re-syncing against the mock chain.
 Tests against a live node are under `wallet/walletd/test/`. The daemon's JSON-RPC is driven from a

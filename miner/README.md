@@ -96,6 +96,14 @@ proof coverage is too far behind for the next block to connect, and while the no
 reached (for example during a restart, after which it reloads the cookie). It resumes on its own.
 If it cannot log in at start-up, it exits instead.
 
+## Automated operation
+
+If an automated client or monitoring agent manages `specie-miner`, pass only public 96-hex
+`owner_root_hex` payout roots (ideally rotated via `-ownerfile` and `-rotateblocks`), keep
+wallet secrets and node cookies out of agent prompts, and treat `paused:` and `INCONCLUSIVE`
+lines as normal wait states rather than crash-looping the miner. See
+[docs/agent-operations.md](../docs/agent-operations.md).
+
 ## License
 
 MIT; see [COPYING](../COPYING).

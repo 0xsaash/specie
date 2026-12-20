@@ -34,9 +34,15 @@ RPC is available from a shell via `specie-wallet-cli`.
 
 ## Screens
 
-Onboarding, unlock and restore; balance (with maturing coins); send, with fee selection,
-expiry and rebroadcast; receive, with invoices and QR codes; history and receipts; coins (UTXOs);
-consolidation; bridge; settings.
+Onboarding, unlock, restore and receiver activation; balance (with maturing and settling coins);
+send, with fee selection, expiry and rebroadcast; receive, with invoices and QR codes; history and
+receipts; coins (UTXOs); consolidation; bridge; settings (backup location, planned handoff, and
+disaster recovery preview).
 
 Fees are shown as one total. By consensus, part of it (the congestion fee) is burned and the rest
 (the security fee) is paid to the miner.
+
+Automated agent credentials (`--observer-cookie` and `--delegated-payments`) are configured on
+`specie-walletd` rather than in the desktop UI; see
+[docs/agent-operations.md](../../docs/agent-operations.md) and
+[wallet/docs/operator-guide.md](../docs/operator-guide.md).
