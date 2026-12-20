@@ -32,6 +32,10 @@ use specie_relayer::rpc::{
 };
 use specie_relayer::wire::{batch_id_to_hex, compute_batch_id, word_to_hex};
 
+#[cfg(target_os = "linux")]
+#[path = "relayer_conformance/journal_durability.rs"]
+mod journal_durability;
+
 fn w(seed: u32) -> Word12 {
     core::array::from_fn(|i| F::new(seed.wrapping_add(i as u32)))
 }
