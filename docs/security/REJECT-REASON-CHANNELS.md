@@ -2,7 +2,7 @@
 
 This table identifies where each block or transaction reject rule is checked. A
 channel label identifies an enforcement point; it does not establish the
-soundness of the complete proof verifier. See [reject coverage](../../formal/docs/REJECT-COVERAGE.md)
+soundness of the complete proof verifier. See [reject coverage](../../formal/docs/reject-coverage.md)
 for the evidence status and remaining premises.
 
 The [specification](../spec/specie-data-structures-spec.tex) defines the rules and
@@ -102,4 +102,4 @@ are separate checks.
 The transaction and block [coverage registry](../../prover/validity/tests/consensus_coverage.rs)
 currently has no `Gap` or `Obligation` classifications. That count does not
 cover the separate bridge error enums or discharge the premises in the
-[reject coverage record](../../formal/docs/REJECT-COVERAGE.md).
+[reject coverage record](../../formal/docs/reject-coverage.md).
