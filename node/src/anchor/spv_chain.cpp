@@ -92,6 +92,12 @@ uint32_t SpvHeaderChain::ExpectedBits(const Node& parent) const {
 }
 
 SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h, std::optional<int64_t> now_secs) {
+  return AddHeader(h, now_secs, nullptr);
+}
+
+SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h,
+                                                 std::optional<int64_t> now_secs,
+                                                 std::vector<NewHeader>* added) {
   const uint256 hash = h.Hash();
   if (m_index.find(hash) != m_index.end())
     return Accept::Duplicate;
@@ -125,11 +131,37 @@ SpvHeaderChain::Accept SpvHeaderChain::AddHeader(const BtcHeader& h, std::option
   n.height = child_height;
   n.chain_work = parent->chain_work + GetBlockProof(h.bits);
   const arith_uint256 new_work = n.chain_work;
+  if (added)
+    added->push_back({h, hash, child_height});
   m_index.emplace(hash, std::move(n));
 
   if (new_work > TipWork())
     SetTip(hash);
   return Accept::Accepted;
+}
+
+size_t SpvHeaderChain::AddHeaders(std::span<const BtcHeader> headers,
+                                  int64_t now_secs,
+                                  const std::function<void(std::span<const NewHeader>)>& persist) {
+  const uint256 prior_tip = m_tip;
+  std::vector<NewHeader> added;
+  size_t accepted = 0;
+  try {
+    for (const auto& header : headers) {
+      const auto result = AddHeader(header, now_secs, &added);
+      if (result != Accept::Accepted && result != Accept::Duplicate)
+        break;
+      ++accepted;
+    }
+    if (!added.empty())
+      persist(added);
+  } catch (...) {
+    SetTip(prior_tip);
+    for (const auto& entry : added)
+      m_index.erase(entry.hash);
+    throw;
+  }
+  return accepted;
 }
 
 void SpvHeaderChain::SetTip(const uint256& new_tip) {

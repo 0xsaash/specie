@@ -40,6 +40,7 @@
 #include <kernel/cs_main.h>
 #include <sync.h>
 #include <storage/block_db.hpp>
+#include <dbwrapper.h>
 
 #include <chainstate/chainparams.hpp>
 #include <chainstate/pow.hpp>
@@ -1648,36 +1649,24 @@ int64_t NodeContext::SubmitBtcHeaders(const std::vector<specie::spv::BtcHeader>&
   if (!m_btc_spv)
     return -1;
   const int64_t now = GetTime<std::chrono::seconds>().count();
-  int64_t accepted = 0;
-  std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> to_persist;
-  for (const auto& h : headers) {
-    const auto acc = m_btc_spv->AddHeader(h, now);
-    if (acc == specie::spv::SpvHeaderChain::Accept::Accepted) {
-      ++accepted;
-      if (m_db) {
-        const uint256 hh = h.Hash();
-        if (const auto height = m_btc_spv->HeightOf(hh)) {
-          specie::storage::BlockDB::BtcSpvHeaderRecord rec;
-          rec.height = *height;
-          std::memcpy(rec.hash.data(), hh.begin(), 32);
-          const auto bytes = specie::spv::BtcHeaderToBytes(h);
-          if (bytes.size() == 80) {
-            std::memcpy(rec.header.data(), bytes.data(), 80);
-            to_persist.push_back(rec);
-          }
+  const auto accepted =
+      m_btc_spv->AddHeaders(headers, now, [this](std::span<const specie::spv::SpvHeaderChain::NewHeader> added) {
+        if (!m_db)
+          return;
+        std::vector<specie::storage::BlockDB::BtcSpvHeaderRecord> records;
+        records.reserve(added.size());
+        for (const auto& entry : added) {
+          auto& record = records.emplace_back();
+          record.height = entry.height;
+          std::copy(entry.hash.begin(), entry.hash.end(), record.hash.begin());
+          const auto wire = specie::spv::BtcHeaderToBytes(entry.header);
+          std::copy(wire.begin(), wire.end(), record.header.begin());
         }
-      }
-      continue;
-    }
-    if (acc == specie::spv::SpvHeaderChain::Accept::Duplicate) {
-      ++accepted;
-      continue;
-    }
-    break;
-  }
-  if (m_db && !to_persist.empty() && !m_db->WriteBtcSpvHeaders(to_persist)) {
-    LOG_ERROR("Bitcoin-anchoring: failed to persist {} SPV header(s) to BlockDB", to_persist.size());
-  }
+        if (!m_db->WriteBtcSpvHeaders(records)) {
+          LOG_ERROR("Bitcoin-anchoring: failed to persist {} SPV header(s) to BlockDB", records.size());
+          throw dbwrapper_error("Failed to persist Bitcoin headers. Retry the batch after storage is available.");
+        }
+      });
   UpdateFloorBackingLocked();
   return accepted;
 }

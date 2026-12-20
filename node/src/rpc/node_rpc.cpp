@@ -28,6 +28,7 @@
 #include <logging.h>
 #include <util/logging.hpp>
 #include <httpserver.h>
+#include <dbwrapper.h>
 
 #include <rpc/protocol.h>
 #include <rpc/request.h>
@@ -2788,7 +2789,11 @@ RPCMethod submitbtcheaders() {
           headers.push_back(*h);
         }
         UniValue o(UniValue::VOBJ);
-        o.pushKV("accepted", node.SubmitBtcHeaders(headers));
+        try {
+          o.pushKV("accepted", node.SubmitBtcHeaders(headers));
+        } catch (const dbwrapper_error& e) {
+          throw JSONRPCError(RPC_DATABASE_ERROR, e.what());
+        }
         o.pushKV("tip_height", node.BtcAnchorTipHeight());
         o.pushKV("tip_hash", node.BtcAnchorTipHash().GetHex());
         return o;
