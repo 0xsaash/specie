@@ -11,8 +11,21 @@
 #include <chainstate/block.hpp>
 
 #include <map>
+#include <vector>
 
 namespace specie::chainstate {
+
+// Durable fields of an index entry. Height, work and cumulative transactions follow its parent.
+struct StoredBlockIndex {
+  CBlockHeader header;
+  uint32_t status;
+  int file;
+  unsigned int data_pos;
+  unsigned int undo_pos;
+  unsigned int tx_count;
+
+  void Restore(CBlockIndex& index) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+};
 
 // Owns the block index map and the active chain.
 class BlockManager {
@@ -27,6 +40,12 @@ public:
   // Adds a header to the index with height and chain work; nullptr if its parent is unknown.
   CBlockIndex* AddToBlockIndex(const CBlockHeader& header);
 
+  // Keep a failed index entry until its parent can be linked to genesis.
+  void DeferFailedBlock(const StoredBlockIndex& entry);
+  // Append the parent's newly linked failed children in preparation for visiting their children.
+  void RestoreFailedChildren(const uint256& parent, std::vector<CBlockIndex*>& restored)
+      EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
   const CChain& ActiveChain() const { return m_active_chain; }
   CBlockIndex* GetTip() { return m_active_chain.Tip(); }
   const CBlockIndex* GetTip() const { return m_active_chain.Tip(); }
@@ -38,6 +57,7 @@ public:
 
 private:
   std::map<uint256, CBlockIndex> m_block_index;
+  std::multimap<uint256, StoredBlockIndex> m_deferred_failed;
   CChain m_active_chain;
   uint256 m_genesis_hash;
 };

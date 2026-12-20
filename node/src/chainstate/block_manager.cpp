@@ -6,8 +6,39 @@
 #include "block_manager.hpp"
 
 #include <algorithm>
+#include <cassert>
 
 namespace specie::chainstate {
+
+void StoredBlockIndex::Restore(CBlockIndex& index) const {
+  index.nStatus = status;
+  index.nFile = file;
+  index.nDataPos = data_pos;
+  index.nUndoPos = undo_pos;
+  index.nTx = tx_count;
+  if (!index.pprev)
+    index.m_chain_tx_count = tx_count;
+  else if (tx_count && index.pprev->HaveNumChainTxs())
+    index.m_chain_tx_count = index.pprev->m_chain_tx_count + tx_count;
+  else
+    index.m_chain_tx_count = 0;
+}
+
+void BlockManager::DeferFailedBlock(const StoredBlockIndex& entry) {
+  assert(entry.status & BLOCK_FAILED_VALID);
+  m_deferred_failed.emplace(entry.header.hashPrevBlock, entry);
+}
+
+void BlockManager::RestoreFailedChildren(const uint256& parent, std::vector<CBlockIndex*>& restored) {
+  const auto [first, last] = m_deferred_failed.equal_range(parent);
+  for (auto it = first; it != last; ++it) {
+    CBlockIndex* child = AddToBlockIndex(it->second.header);
+    assert(child);
+    it->second.Restore(*child);
+    restored.push_back(child);
+  }
+  m_deferred_failed.erase(first, last);
+}
 
 bool BlockManager::Initialize(const CBlockHeader& genesis) {
   if (!m_block_index.empty())

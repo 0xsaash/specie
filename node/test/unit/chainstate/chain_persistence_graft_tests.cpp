@@ -245,7 +245,6 @@ BOOST_AUTO_TEST_CASE(failed_block_reload_rejects_entry_that_does_not_hash_to_its
 
   chainstate::BlockManager bm2;
   BOOST_REQUIRE_MESSAGE(chainstate::RebuildBlockTreeFromSubstrate(db, bm2, gen_hash), "active chain rebuilds");
-  chainstate::ReloadFailedBlocks(db, bm2);
 
   BOOST_CHECK_MESSAGE(
       bm2.LookupBlockIndex(y.GetHash()) == nullptr,
@@ -477,7 +476,6 @@ BOOST_AUTO_TEST_CASE(reconsider_window_stale_failed_mark_does_not_refail_a_clear
 
   chainstate::BlockManager bm2;
   BOOST_REQUIRE(chainstate::RebuildBlockTreeFromSubstrate(db, bm2, gen_hash));
-  chainstate::ReloadFailedBlocks(db, bm2);
 
   ::CBlockIndex* ra = bm2.LookupBlockIndex(a.GetHash());
   BOOST_REQUIRE_MESSAGE(ra, "the reconsidered fork block is materialized (reachable from genesis)");

@@ -2129,9 +2129,7 @@ void RunMarkFailed(const char* point, bool expect_present) {
   const bool has_mark = std::find(marks.begin(), marks.end(), h) != marks.end();
 
   Out("    (entry=%d mark=%d)\n", (int)has_entry, (int)has_mark);
-  Check(has_entry == has_mark,
-        "entry and mark agree — a split state means the pair is not atomic, and an entry whose mark is "
-        "missing is never reloaded at startup (ReloadFailedBlocks iterates the SET)");
+  Check(has_entry == has_mark, "the failed index entry and failed-set marker commit together");
   Check(has_entry == expect_present, "durability matches the boundary");
   stdfs::remove_all(dir);
 }

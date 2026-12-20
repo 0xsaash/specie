@@ -4,20 +4,18 @@
 // RebuildBlockTreeFromSubstrate decodes every durable per-hash index entry, checks each entry hashes
 // to its key, and re-adds the blocks reachable from genesis parent-before-child, so off-main forks
 // and failed marks survive a restart. It then sets the active tip to the committed tip pointer.
-// ReloadFailedBlocks is a defense-in-depth pass that reloads failed-marked blocks still missing.
+// Failed entries whose parents are missing stay deferred until their parents arrive.
 
 #include <chainstate/chain_persistence_graft.hpp>
 
 #include <chain.h>
 #include <chainstate/block_manager.hpp>
 #include <chainstate/disk_index_codec.hpp>
-#include <util/logging.hpp>
 #include <uint256.h>
 
 #include <array>
 #include <cstring>
 #include <map>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -46,13 +44,6 @@ bool RebuildBlockTreeFromSubstrate(specie::storage::BlockDB& db,
   if (!db.ReadTip(tip))
     return false;
 
-  struct Node {
-    ::CBlockHeader header;
-    uint32_t nStatus;
-    int nFile;
-    unsigned int nDataPos;
-    unsigned int nTx;
-  };
   std::vector<std::pair<Hash32, std::vector<uint8_t>>> raw;
   bool complete = true;
   db.ReadAllIndexEntries(raw, &complete);
@@ -61,7 +52,7 @@ bool RebuildBlockTreeFromSubstrate(specie::storage::BlockDB& db,
   if (!complete)
     return false;
 
-  std::map<Hash32, Node> by_hash;
+  std::map<Hash32, StoredBlockIndex> by_hash;
   std::map<Hash32, std::vector<Hash32>> children;
   for (auto& [kh, bytes] : raw) {
     ::CDiskBlockIndex d;
@@ -72,7 +63,7 @@ bool RebuildBlockTreeFromSubstrate(specie::storage::BlockDB& db,
     if (ToArr(h.GetHash()) != kh)
       continue;
     children[ToArr(h.hashPrevBlock)].push_back(kh);
-    by_hash.emplace(kh, Node{h, d.nStatus, d.nFile, d.nDataPos, d.nTx});
+    by_hash.emplace(kh, StoredBlockIndex{h, d.nStatus, d.nFile, d.nDataPos, d.nUndoPos, d.nTx});
   }
 
   const Hash32 gen = ToArr(expected_genesis_hash);
@@ -81,13 +72,7 @@ bool RebuildBlockTreeFromSubstrate(specie::storage::BlockDB& db,
     return false;
   if (!bm.Initialize(git->second.header))
     return false;
-  if (::CBlockIndex* g = bm.LookupBlockIndex(expected_genesis_hash)) {
-    g->nStatus = git->second.nStatus;
-    g->nFile = git->second.nFile;
-    g->nDataPos = git->second.nDataPos;
-    g->nTx = git->second.nTx;
-    g->m_chain_tx_count = g->nTx;
-  }
+  git->second.Restore(*bm.GetTip());
 
   std::vector<Hash32> frontier{gen};
   while (!frontier.empty()) {
@@ -105,20 +90,11 @@ bool RebuildBlockTreeFromSubstrate(specie::storage::BlockDB& db,
       ::CBlockIndex* pidx = bm.AddToBlockIndex(nit->second.header);
       if (!pidx)
         continue;
-      pidx->nStatus = nit->second.nStatus;
-      pidx->nFile = nit->second.nFile;
-      pidx->nDataPos = nit->second.nDataPos;
-      pidx->nTx = nit->second.nTx;
+      nit->second.Restore(*pidx);
       // Only the fork root's failed mark is persisted; descendants must be re-marked to match
       // InvalidateBlock and the index consistency check.
       if (parent_failed)
         pidx->nStatus |= BLOCK_FAILED_VALID;
-      if (pidx->nTx > 0) {
-        if (pidx->pprev)
-          pidx->m_chain_tx_count = pidx->pprev->m_chain_tx_count > 0 ? pidx->pprev->m_chain_tx_count + pidx->nTx : 0;
-        else
-          pidx->m_chain_tx_count = pidx->nTx;
-      }
       frontier.push_back(ch);
     }
   }
@@ -130,54 +106,14 @@ bool RebuildBlockTreeFromSubstrate(specie::storage::BlockDB& db,
     return false;
   if (std::memcmp(tip_idx->stateRoot.data(), tip.root.data(), 48) != 0)
     return false;
+  // Reconsider writes the cleared index status before removing the separate failure marker.
+  for (const auto& [hash, entry] : by_hash) {
+    if ((entry.status & BLOCK_FAILED_VALID) && hash != Hash32{} && !entry.header.hashPrevBlock.IsNull() &&
+        !bm.LookupBlockIndex(ToU256(hash)))
+      bm.DeferFailedBlock(entry);
+  }
   bm.SetActiveTip(*tip_idx);
   return true;
-}
-
-// Reloads failed-marked blocks missing from the index; returns how many it had to add.
-int ReloadFailedBlocks(specie::storage::BlockDB& db, BlockManager& bm) {
-  AssertLockHeld(::cs_main);
-  std::vector<std::array<uint8_t, 32>> failed;
-  bool complete = true;
-  db.ReadFailedMarks(failed, &complete);
-  if (!complete)
-    LOG_WARN("recovery: the durable failed-mark ('F') scan was incomplete (iterator error / skipped key) — "
-             "orphan failed-marks may be missing; the block index rebuild already re-failed tree-reachable ones");
-  int reloaded = 0;
-  for (const auto& h : failed) {
-    uint256 hash;
-    std::memcpy(hash.begin(), h.data(), 32);
-    if (bm.LookupBlockIndex(hash))
-      continue;
-
-    std::vector<uint8_t> entry;
-    if (!db.ReadIndex(std::span<const uint8_t>(h.data(), 32), entry))
-      continue;
-    ::CDiskBlockIndex d;
-    if (!DecodeDiskIndex(entry, d))
-      continue;
-    ::CBlockHeader hdr = HeaderFromDisk(d);
-    if (hdr.GetHash() != hash)
-      continue;
-    if (!hdr.hashPrevBlock.IsNull() && !bm.LookupBlockIndex(hdr.hashPrevBlock))
-      continue;
-
-    ::CBlockIndex* pidx = bm.AddToBlockIndex(hdr);
-    if (!pidx)
-      continue;
-    pidx->nStatus = d.nStatus;
-    pidx->nFile = d.nFile;
-    pidx->nDataPos = d.nDataPos;
-    pidx->nTx = d.nTx;
-    if (pidx->nTx > 0) {
-      if (pidx->pprev)
-        pidx->m_chain_tx_count = pidx->pprev->m_chain_tx_count > 0 ? pidx->pprev->m_chain_tx_count + pidx->nTx : 0;
-      else
-        pidx->m_chain_tx_count = pidx->nTx;
-    }
-    ++reloaded;
-  }
-  return reloaded;
 }
 
 }

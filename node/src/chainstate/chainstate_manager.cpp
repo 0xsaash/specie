@@ -163,6 +163,16 @@ ChainstateManager::ChainstateManager(const uc::ChainParams& params)
   assert(changed && "IdxRaiseTree failed for newly added block");
   (void)changed;
 
+  std::vector<::CBlockIndex*> restored;
+  block_manager_.RestoreFailedChildren(hash, restored);
+  for (size_t i = 0; i < restored.size(); ++i) {
+    ::CBlockIndex* failed = restored[i];
+    if (failed->nTx && !failed->HaveNumChainTxs())
+      m_blocks_unlinked.emplace(failed->pprev, failed);
+    InvalidChainFound(failed);
+    block_manager_.RestoreFailedChildren(failed->GetBlockHash(), restored);
+  }
+
   if (!m_best_header || pindex->nChainWork > m_best_header->nChainWork) m_best_header = pindex;
 
   LOG_CHAIN_TRACE("accepted new block header: hash={}, height={}, log2_work={:.6f}", hash.ToString().substr(0, 16),
