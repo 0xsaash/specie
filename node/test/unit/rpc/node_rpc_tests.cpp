@@ -14,6 +14,8 @@
 #include <bitcoin-build-config.h>
 #include <chainstate/block.hpp>
 #include <chainstate/chainparams.hpp>
+#include <chainstate/chainstate_manager.hpp>
+#include <chainstate/body_store.hpp>
 #include <chainstate/pow.hpp>
 #include <consensus/bridge_release_gate.hpp>
 #include <consensus/consensus_constants.h>
@@ -22,7 +24,10 @@
 #include <consensus/genesis_roots.h>
 #include <ledger/i_coin_state.hpp>
 #include <ledger/word_codec.h>
+#include <kernel/cs_main.h>
+#include <sync.h>
 #include <node/node_context.hpp>
+#include <node/blockstorage.h>
 #include <node/warnings.h>
 #include <rpc/node_rpc.hpp>
 #include <rpc/protocol.h>
@@ -88,6 +93,39 @@ UniValue Params(std::initializer_list<UniValue> v) {
 }
 
 BOOST_FIXTURE_TEST_SUITE(node_rpc_tests, RPCTestingSetup)
+
+BOOST_AUTO_TEST_CASE(serve_only_the_body_committed_by_the_requested_header) {
+  const auto dir = m_path_root / "block-read";
+  auto node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+  BOOST_REQUIRE(node->MineTo(1));
+  const auto first = node->BestBlockHashHex();
+  specie::tx::Word other_owner{};
+  other_owner[0] = 3;
+  node->SetMiningOwner(other_owner);
+  BOOST_REQUIRE(node->MineTo(2));
+  node.reset();
+  node = specie::node::NodeContext::Create("regtest", dir);
+  BOOST_REQUIRE(node->Startup());
+
+  ::node::BlockManager peers;
+  peers.BindLive(node->Chainstate(), node->Bodies());
+  const auto* tip = WITH_LOCK(::cs_main, return node->Chainstate().ActiveTip());
+  const auto* prev = tip->pprev;
+  const auto pos = WITH_LOCK(::cs_main, return prev->GetBlockPos());
+  const auto other_pos = WITH_LOCK(::cs_main, return tip->GetBlockPos());
+  CBlock block;
+  BOOST_REQUIRE(peers.ReadBlock(block, *prev));
+  BOOST_REQUIRE_EQUAL(RpcErrorCode(node.get(), "getblock", Params({first})), 0);
+  BOOST_CHECK(!peers.ReadBlock(block, other_pos, prev->GetBlockHash()));
+
+  std::vector<uint8_t> other_body;
+  BOOST_REQUIRE(node->Bodies().ReadBody(other_pos, other_body));
+  BOOST_REQUIRE(node->Bodies().TestOverwriteBody(pos, other_body));
+  BOOST_CHECK(!peers.ReadBlock(block, *prev));
+  BOOST_CHECK_EQUAL(RpcErrorCode(node.get(), "getblock", Params({first})), RPC_DATABASE_ERROR);
+  BOOST_CHECK_EQUAL(RpcErrorCode(node.get(), "getblockstats", Params({first})), RPC_DATABASE_ERROR);
+}
 
 BOOST_AUTO_TEST_CASE(node_rpc_genesis_state) {
   BOOST_CHECK_EQUAL(CallRPC("getblockcount").getInt<int>(), 0);

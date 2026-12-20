@@ -3209,24 +3209,24 @@ void NodeContext::UnindexBlock(const std::string& block_hash_hex) {
   }
 }
 
-bool NodeContext::GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out) const {
+NodeContext::LookupResult NodeContext::GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out) const {
   LOCK(::cs_main);
   if (!m_db)
-    return false;
+    return LookupResult::NotFound;
   std::array<uint8_t, 32> bh{};
   if (!m_db->ReadTxLocation(std::span<const uint8_t>(txid.data(), 48), bh))
-    return false;
+    return LookupResult::NotFound;
   uint256 block_hash;
   std::memcpy(block_hash.begin(), bh.data(), 32);
 
   const ::CBlockIndex* idx = m_chainstate->LookupBlockIndex(block_hash);
   if (!idx || !m_chainstate->ActiveChain().Contains(*idx))
-    return false;
+    return LookupResult::NotFound;
 
   specie::tx::BlockBody bb;
   int h = 0;
-  if (!GetBlockBody(block_hash.ToString(), bb, h))
-    return false;
+  if (GetBlockBodyForServing(block_hash.ToString(), bb, h) != LookupResult::Found)
+    return LookupResult::StorageError;
   for (const auto& tx : bb.txs) {
     specie::tx::Word id{};
     if (specie::tx::Txid(tx,
@@ -3235,10 +3235,26 @@ bool NodeContext::GetConfirmedTx(const specie::tx::Word& txid, ConfirmedTx& out)
                          id) &&
         id == txid) {
       out = ConfirmedTx{tx, block_hash.ToString(), h};
-      return true;
+      return LookupResult::Found;
     }
   }
-  return false;
+  return LookupResult::NotFound;
+}
+
+NodeContext::LookupResult NodeContext::GetBlockBodyForServing(const std::string& block_hash_hex,
+                                                              specie::tx::BlockBody& out,
+                                                              int& height) const {
+  LOCK(::cs_main);
+  const auto hash = uint256::FromHex(block_hash_hex);
+  const auto* idx = hash ? m_chainstate->LookupBlockIndex(*hash) : nullptr;
+  if (!idx)
+    return LookupResult::NotFound;
+  if (!GetBlockBody(block_hash_hex, out, height))
+    return (idx->nStatus & BLOCK_HAVE_DATA) ? LookupResult::StorageError : LookupResult::NotFound;
+  // Genesis has a synthetic empty body and a network-specific header commitment.
+  if (height != 0 && !std::ranges::equal(specie::ledger::ComputePayloadRoot(out), idx->payloadRoot))
+    return LookupResult::StorageError;
+  return LookupResult::Found;
 }
 
 bool NodeContext::GetBlockBody(const std::string& block_hash_hex, specie::tx::BlockBody& out, int& height) const {
