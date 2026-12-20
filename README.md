@@ -115,7 +115,7 @@ soundness, security, monetary policy and Banded XMSS wallet recovery.
 | `formal/` | Lean model of the consensus rules and block circuit, plus the TLA+ model of Banded XMSS (`formal/banded-xmss/`) |
 | `conformance/` | Known-answer test vectors shared by the C++, Rust, wallet and Lean implementations |
 | `docs/` | Specifications and papers |
-| `audits/` | Security audit evidence: findings, method and full auditor output |
+| `audits/` | AI security audit evidence: findings, method and full auditor output |
 | `provenance/` | Records of code derived from Bitcoin Core |
 | `ci/` | Build gates and consistency checks |
 | `cmake/` | Build helpers and generated-header rules |
@@ -306,7 +306,8 @@ Do not report security issues in public issues, pull requests or discussions. Re
 privately through GitHub's **Security** tab (**Report a vulnerability**); see
 [SECURITY.md](SECURITY.md) for scope and disclosure policy.
 
-Security audits of the code, with every finding and the full audit record, are in [audits/](audits/README.md).
+AI security audits, run without a human in the loop and with no finding confirmed by running it, are in
+[audits/](audits/README.md), with every finding and the full audit record.
 
 ## Contributing
 
