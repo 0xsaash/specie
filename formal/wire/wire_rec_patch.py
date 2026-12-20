@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""Append Aeneas-translatable recursive twins of the production decoder to tx_wire.rs.
+"""Append Aeneas-translatable recursive twins of the production batch decoder to tx_wire.rs.
 
 Purely additive, and never applied to production. The originals are untouched, so even an
 accidental application changes no behaviour: the new items are `_rec` variants plus a
 `#[cfg(kani)]` harness that checks each equals its original.
-Aeneas rejects any early return inside any loop, so both loops of the v2 decoder (the coinbase
-loop and the tx loop) become recursion. The tail parsers stay opaque, mirroring the Lean model.
-Usage: wire_rec_patch.py <path to tx_wire.rs>. It refuses to patch a file whose SHA-256 differs
-from the recorded pristine source, and does nothing if already applied.
+Aeneas rejects any early return inside any loop, so the loops of
+`deserialize_producer_body_batch_v2` (the decoder the fold actually calls) become
+recursion: the coinbase loop, the tx loop and the gross-release record loop. The tail
+parsers (`parse_matured`, `parse_tx`) and the batch-witness reader
+(`deserialize_batch_witnesses`, called on the remaining bytes exactly as production
+calls it) stay opaque, mirroring the Lean model's tail.
+Usage: wire_rec_patch.py <path to tx_wire.rs>. It refuses to patch a file whose SHA-256
+differs from the recorded pristine source, and does nothing if already applied.
 """
 import sys, hashlib, pathlib
 
 ADD = r'''
 // ── AENEAS-TRANSLATABLE TWINS (additive; see formal/wire/README.md) ──────────────────────────────────
-// Recursive forms of the two loops inside `deserialize_producer_body_with_releases_and_witnesses_v2`.
-// Aeneas rejects an early return inside any loop, and both loops carry several (`?` plus the A_MAX
-// reject). The originals above are unchanged; `loop_equals_rec_*` below proves the forms agree.
+// Recursive forms of the loops inside `deserialize_producer_body_batch_v2`, the decoder the
+// fold calls. Aeneas rejects an early return inside any loop, and these loops carry several
+// (`?` plus the amount, count and slot rejects). The originals above are unchanged;
+// `loop_equals_rec_*` below proves the forms agree.
 
 /// recursive twin of the coinbase loop
 fn parse_coinbase_items_rec(c: &mut Cur, remaining: usize, v: &mut Vec<(u64, Word12)>) -> Option<()> {
@@ -43,27 +48,46 @@ fn parse_txs_rec(c: &mut Cur, remaining: usize, v: &mut Vec<WireTx>) -> Option<(
     parse_txs_rec(c, remaining - 1, v)
 }
 
-/// The CONCRETE PREFIX of the production entry point, loop-free. Everything the Lean model treats
-/// as `tail` is left to the opaque parsers, so this is exactly the part the model makes concrete:
-/// emission, its MAXCB * A_MAX reject, the u8 coinbase count, each coinbase pair, and the canonicity reject.
-pub fn producer_body_prefix_rec(bytes: &[u8]) -> Option<(u64, Vec<(u64, Word12)>)> {
+/// recursive twin of the gross-release record loop: chain id, gross under the release
+/// maximum, destination, nullifier, slot under the tree capacity.
+fn parse_releases_gross_rec(c: &mut Cur, remaining: usize, v: &mut Vec<WireReleaseGross>) -> Option<()> {
+    if remaining == 0 { return Some(()); }
+    let chain_id = c.word().ok()?;
+    let gross = c.u64().ok()?;
+    if gross > crate::state_machine::MAX_RELEASE_AMOUNT { return None; }
+    let dest = c.word().ok()?;
+    let nf = c.word().ok()?;
+    let idx = c.u32().ok()?;
+    if idx as u64 >= crate::indexed_tree_w24::CAPACITY { return None; }
+    v.push(WireReleaseGross { chain_id, gross, dest, nf, idx });
+    parse_releases_gross_rec(c, remaining - 1, v)
+}
+
+/// The CONCRETE PREFIX of the production batch entry point, loop-free: emission, its
+/// MAXCB * A_MAX reject, the u8 coinbase count with the native 1 <= n_cb <= MAXCB reject,
+/// each coinbase pair, and the canonicity reject. Everything the Lean model treats as
+/// `tail` is left to the opaque parsers, so this is exactly the part the model makes
+/// concrete.
+pub fn producer_body_batch_prefix_rec(bytes: &[u8]) -> Option<(u64, Vec<(u64, Word12)>)> {
     let mut c = Cur { b: bytes, i: 0 };
     let emission = c.u64().ok()?;
     if emission > (crate::state_machine::MAXCB as u64) * A_MAX { return None; }
     let n_cb = c.u8().ok()? as usize;
+    if n_cb == 0 || n_cb > crate::state_machine::MAXCB { return None; }
     let mut coinbase = Vec::new();
     parse_coinbase_items_rec(&mut c, n_cb, &mut coinbase)?;
     if emission as u128 != sum_coinbase_amounts(&coinbase, 0, 0) { return None; }
     Some((emission, coinbase))
 }
 
-/// the ORIGINAL prefix, lifted verbatim out of the production entry point for comparison. Kept
-/// beside the twin so Kani compares spellings rather than a transcription.
-pub fn producer_body_prefix_loop(bytes: &[u8]) -> Option<(u64, Vec<(u64, Word12)>)> {
+/// the ORIGINAL prefix, lifted verbatim out of the production entry point for comparison.
+/// Kept beside the twin so Kani compares spellings rather than a transcription.
+pub fn producer_body_batch_prefix_loop(bytes: &[u8]) -> Option<(u64, Vec<(u64, Word12)>)> {
     let mut c = Cur { b: bytes, i: 0 };
     let emission = c.u64().ok()?;
     if emission > (crate::state_machine::MAXCB as u64) * A_MAX { return None; }
     let n_cb = c.u8().ok()? as usize;
+    if n_cb == 0 || n_cb > crate::state_machine::MAXCB { return None; }
     let mut coinbase = Vec::with_capacity(n_cb);
     for _ in 0..n_cb {
         let amount = c.u64().ok()?;
@@ -74,23 +98,23 @@ pub fn producer_body_prefix_loop(bytes: &[u8]) -> Option<(u64, Vec<(u64, Word12)
     Some((emission, coinbase))
 }
 
-/// The FULL production entry point, loop-free. Mirrors
-/// `deserialize_producer_body_with_releases_and_witnesses_v2` line for line, with ONLY its two
-/// loops replaced by the recursive helpers above; every check, every ordering and every reject is
-/// the same, and the tail parsers are called exactly as production calls them.
+/// The FULL production batch entry point, loop-free. Mirrors
+/// `deserialize_producer_body_batch_v2` line for line, with ONLY its three loops replaced
+/// by the recursive helpers above; every check, every ordering and every reject is the
+/// same, and the tail parsers (`parse_matured`, `parse_tx`, `deserialize_batch_witnesses`)
+/// are called exactly as production calls them, including the remaining-bytes slice.
 ///
-/// This is what instantiates `rustDecode` in `Specie.Block.BodyWireDecode.DecodeCorrespondsToRust`. The prefix
-/// twin cannot: that obligation wants `Option (Decoded × rest)`, and the prefix has no cursor.
-/// Production's final `if c.i != bytes.len() { return None }` makes `rest` ALWAYS EMPTY on success
-/// -- the encoding is exact -- so the adapter needs no cursor either, only this 6-tuple.
+/// This is what instantiates `rustDecode` in
+/// `Specie.Block.BodyWireDecode.DecodeCorrespondsToRust`.
 #[allow(clippy::type_complexity)]
-pub fn producer_body_v2_rec(
+pub fn producer_body_batch_v2_rec(
     bytes: &[u8],
-) -> Option<(u64, Vec<(u64, Word12)>, Vec<u32>, Vec<WireTx>, Vec<WireRelease>, Vec<WireReleaseWitness>)> {
+) -> Option<(u64, Vec<(u64, Word12)>, Vec<u32>, Vec<WireTx>, Vec<WireReleaseGross>, Vec<WireBatchWitness>)> {
     let mut c = Cur { b: bytes, i: 0 };
     let emission = c.u64().ok()?;
     if emission > (crate::state_machine::MAXCB as u64) * A_MAX { return None; }
     let n_cb = c.u8().ok()? as usize;
+    if n_cb == 0 || n_cb > crate::state_machine::MAXCB { return None; }
     let mut coinbase = Vec::new();
     parse_coinbase_items_rec(&mut c, n_cb, &mut coinbase)?;
     if emission as u128 != sum_coinbase_amounts(&coinbase, 0, 0) { return None; }
@@ -98,26 +122,18 @@ pub fn producer_body_v2_rec(
     let n_tx = c.u32().ok()? as usize;
     let mut txs = Vec::new();
     parse_txs_rec(&mut c, n_tx, &mut txs)?;
-    let releases = if c.i == bytes.len() {
-        Vec::new()
-    } else {
-        let r = parse_releases(&mut c).ok()?;
-        if r.is_empty() { return None; }
-        r
-    };
-    let witnesses = if c.i == bytes.len() {
-        Vec::new()
-    } else {
-        let w = parse_release_witnesses(&mut c).ok()?;
-        if w.is_empty() { return None; }
-        w
-    };
-    if witnesses.len() != releases.len() { return None; }
-    if c.i != bytes.len() { return None; } // exact encoding
-    Some((emission, coinbase, matured, txs, releases, witnesses))
+    if c.i == bytes.len() {
+        return Some((emission, coinbase, matured, txs, Vec::new(), Vec::new()));
+    }
+    let n_rel = c.u32().ok()? as usize;
+    if n_rel == 0 || n_rel > crate::registry_w24::MAX_BRIDGE_PROOFS as usize { return None; }
+    let mut releases = Vec::new();
+    parse_releases_gross_rec(&mut c, n_rel, &mut releases)?;
+    let batches = deserialize_batch_witnesses(&bytes[c.i..], n_rel).ok()?;
+    Some((emission, coinbase, matured, txs, releases, batches))
 }
 
-// ── the equivalence proof for the twins above ───────────────────────────────────────────────────
+// ── the equivalence proof for the twins above ─────────────────────────────────────────────────────
 //
 // A rewrite made to suit a tool is not free: it must be shown behaviour-preserving, or any Lean
 // proof above it is about code production does not run. This harness lives in `tx_wire.rs` itself,
@@ -143,8 +159,8 @@ mod wire_twin_verification {
                 let raw: [u8; 66] = kani::any();
                 kani::assume(raw[8] <= 3); // the coinbase count byte
                 let bytes = &raw[..$len];
-                let old = producer_body_prefix_loop(bytes);
-                let new = producer_body_prefix_rec(bytes);
+                let old = producer_body_batch_prefix_loop(bytes);
+                let new = producer_body_batch_prefix_rec(bytes);
                 assert_eq!(old.is_some(), new.is_some());
                 if let (Some((e1, v1)), Some((e2, v2))) = (old, new) {
                     assert_eq!(e1, e2);
@@ -174,14 +190,44 @@ mod wire_twin_verification {
     at_len!(twin_eq_len_65, 65);
     at_len!(twin_eq_len_66, 66);
 
-    /// The FULL twin against PRODUCTION ITSELF -- not against a lifted copy. This is the comparison
-    /// that licenses instantiating `rustDecode` with the twin: if these agree, a theorem about the
-    /// twin is a theorem about `deserialize_producer_body_with_releases_and_witnesses_v2`.
+    /// The native coinbase-count bounds the batch decoder enforces and the v2 decoder does
+    /// not: zero and MAXCB + 1 are rejected, exactly MAXCB is accepted. Prefix level, where
+    /// the check lives.
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn batch_ncb_bounds() {
+        const N: usize = 9 + 2 * 56;
+        let mut base = [0u8; N];
+        let emission: u64 = 100;
+        base[..8].copy_from_slice(&emission.to_le_bytes());
+        base[9..17].copy_from_slice(&50u64.to_le_bytes());
+        base[65..73].copy_from_slice(&50u64.to_le_bytes());
+        let mut zero = base;
+        zero[8] = 0;
+        assert!(producer_body_batch_prefix_loop(&zero).is_none());
+        assert!(producer_body_batch_prefix_rec(&zero).is_none());
+        let mut over = base;
+        over[8] = 3; // MAXCB + 1
+        assert!(producer_body_batch_prefix_loop(&over).is_none());
+        assert!(producer_body_batch_prefix_rec(&over).is_none());
+        let mut exact = base;
+        exact[8] = 2; // exactly MAXCB
+        let l = producer_body_batch_prefix_loop(&exact);
+        let r = producer_body_batch_prefix_rec(&exact);
+        assert!(l.is_some());
+        assert!(r.is_some());
+        assert_eq!(l.unwrap().0, emission);
+        assert_eq!(r.unwrap().0, emission);
+    }
+
+    /// The FULL twin against PRODUCTION ITSELF -- not against a lifted copy. This is the
+    /// comparison that licenses instantiating `rustDecode` with the twin: if these agree, a
+    /// theorem about the twin is a theorem about `deserialize_producer_body_batch_v2`.
     ///
-    /// Short lengths only. The tail parsers (`parse_matured`, `parse_tx`, `parse_releases`,
-    /// `parse_release_witnesses`) are called by BOTH sides, so the harness does not have to explore
-    /// them to compare the two -- but CBMC still unwinds through them, so the bound stays small and
-    /// the coverage claim stays correspondingly narrow.
+    /// Short lengths only. The tail parsers (`parse_matured`, `parse_tx`,
+    /// `deserialize_batch_witnesses`) are called by BOTH sides, so the harness does not
+    /// have to explore them to compare the two -- but CBMC still unwinds through them, so
+    /// the bound stays small and the coverage claim stays correspondingly narrow.
     macro_rules! full_at_len {
         ($name:ident, $len:expr) => {
             #[kani::proof]
@@ -190,8 +236,8 @@ mod wire_twin_verification {
                 let raw: [u8; 18] = kani::any();
                 kani::assume(raw[8] <= 1);
                 let bytes = &raw[..$len];
-                let old = deserialize_producer_body_with_releases_and_witnesses_v2(bytes);
-                let new = producer_body_v2_rec(bytes);
+                let old = deserialize_producer_body_batch_v2(bytes);
+                let new = producer_body_batch_v2_rec(bytes);
                 assert_eq!(old.is_some(), new.is_some());
             }
         };
@@ -214,8 +260,8 @@ mod wire_twin_verification {
         raw[8] = 2;
         raw[9..17].copy_from_slice(&A_MAX.to_le_bytes());
         raw[65..73].copy_from_slice(&A_MAX.to_le_bytes());
-        let old = producer_body_prefix_loop(&raw);
-        let new = producer_body_prefix_rec(&raw);
+        let old = producer_body_batch_prefix_loop(&raw);
+        let new = producer_body_batch_prefix_rec(&raw);
         assert!(old.is_some());
         assert!(new.is_some());
         assert_eq!(old.as_ref().unwrap().0, emission);
@@ -228,7 +274,7 @@ PRISTINE_SHA256 = "16a887256a736c9e5ef9b50fcef95a248eece262e4a435123cd623c56d8ff
 
 p = pathlib.Path(sys.argv[1])
 s = p.read_text()
-if 'producer_body_prefix_rec' in s:
+if 'producer_body_batch_prefix_rec' in s:
     print('  already applied'); sys.exit(0)
 got = hashlib.sha256(s.encode()).hexdigest()
 if got != PRISTINE_SHA256:

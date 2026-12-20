@@ -1,13 +1,14 @@
-// Differential test: the recursive twin `producer_body_v2_rec` against the production decoder
-// `deserialize_producer_body_with_releases_and_witnesses_v2`, on whole block bodies.
+// Differential test: the recursive twin `producer_body_batch_v2_rec` against the production
+// decoder `deserialize_producer_body_batch_v2` -- the decoder the fold actually calls -- on
+// whole block bodies.
 //
 // The Lean correspondence is proved about the twin, so it says something about production only if
 // the two decode every input identically. The Kani harnesses in wire_rec_patch.py cover inputs of
-// at most 18 bytes. This test covers full bodies: the conformance KAT bodies, bodies built with the
+// at most 66 bytes. This test covers full bodies: the conformance KAT bodies, bodies built with the
 // crate's serializers (every coinbase count up to MAXCB + 1, emission at the A_MAX and MAXCB * A_MAX
-// boundaries, matured entries, every worked-example transaction, releases with witnesses), then
-// truncations, byte flips and field rewrites of each, then random bytes. For every input it requires
-// identical output, the whole 6-tuple, not only the same accept/reject.
+// boundaries, matured entries, every worked-example transaction, gross releases with batch
+// witnesses), then truncations, byte flips and field rewrites of each, then random bytes. For
+// every input it requires identical output, the whole 6-tuple, not only the same accept/reject.
 //
 // Never compiled into production. formal/wire/twin_differential.sh appends it, with the twin, to a
 // throwaway copy of tx_wire.rs and runs it there.
@@ -50,16 +51,16 @@ fn kat_bodies() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-fn release(k: u8) -> WireRelease {
-    WireRelease { chain_id: wd(10 + k), net: 1_000 + k as u64, dest: wd(20 + k), nf: wd(30 + k), idx: 5 + k as u32 }
+fn release(k: u8) -> WireReleaseGross {
+    WireReleaseGross { chain_id: wd(10 + k), gross: 1_000 + k as u64, dest: wd(20 + k), nf: wd(30 + k), idx: 5 + k as u32 }
 }
 
-fn witness(k: u8) -> WireReleaseWitness {
-    WireReleaseWitness { proof_bytes: vec![7 ^ k; 40 + k as usize], vk_bytes: vec![9 ^ k; 20], param_words: [wd(40 + k); 5] }
+fn witness(k: u8) -> WireBatchWitness {
+    WireBatchWitness { b_cnt: 1, proof_bytes: vec![7 ^ k; 40 + k as usize], vk_bytes: vec![9 ^ k; 20], param_words: [wd(40 + k); 5] }
 }
 
 /// The 9-byte header plus `n` coinbase pairs, with the emission written explicitly, so bodies the
-/// serializer would refuse (count above MAXCB, a wrong emission) are still produced.
+/// serializer would refuse (count zero or above MAXCB, a wrong emission) are still produced.
 fn raw_prefix(emission: u64, cb: &[(u64, Word12)]) -> Vec<u8> {
     let mut o = emission.to_le_bytes().to_vec();
     o.push(cb.len() as u8);
@@ -82,7 +83,8 @@ fn built_bodies() -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let amounts = [0u64, 1, A_MAX / 2, A_MAX - 1, A_MAX];
     // Coinbase sections: every count 0..=MAXCB+1 over the boundary amounts, so the coinbase total
-    // ranges across A_MAX and up to MAXCB * A_MAX.
+    // ranges across A_MAX and up to MAXCB * A_MAX. Count 0 and MAXCB+1 exercise the batch
+    // decoder's native 1 <= n_cb <= MAXCB reject.
     let mut cbs: Vec<Vec<(u64, Word12)>> = vec![vec![]];
     for n in 1..=maxcb + 1 {
         for (i, a) in amounts.iter().enumerate() {
@@ -105,25 +107,38 @@ fn built_bodies() -> Vec<(String, Vec<u8>)> {
             out.push((format!("cb{ci}:e{e}"), b));
         }
     }
-    // Full bodies through the production serializers.
+    // Full bodies through the production serializers: the batch tail is the gross-release
+    // section followed by the batch-witness section.
     let cb_ok = vec![(A_MAX, wd(1)), (A_MAX, wd(2))];
     let cb_one = vec![(50_000_000u64, wd(3))];
     for (cname, cb) in [("cb_max", &cb_ok), ("cb_one", &cb_one), ("cb_none", &vec![])] {
         for matured in [vec![], vec![7u32], vec![7u32, 9]] {
             for (tn, tx) in txs.iter() {
                 let one = std::slice::from_ref(tx);
-                out.push((format!("{cname}:m{}:{tn}", matured.len()),
-                          serialize_producer_body_v2(cb, &matured, one)));
-                out.push((format!("{cname}:m{}:{tn}:rel", matured.len()),
-                          serialize_producer_body_full_v2(cb, &matured, one, &[release(0)], &[witness(0)])));
+                let prefix = serialize_producer_body_v2(cb, &matured, one);
+                out.push((format!("{cname}:m{}:{tn}", matured.len()), prefix.clone()));
+                let mut b = prefix.clone();
+                b.extend_from_slice(&serialize_releases_gross(&[release(0)]));
+                b.extend_from_slice(&serialize_batch_witnesses(&[witness(0)]));
+                out.push((format!("{cname}:m{}:{tn}:rel", matured.len()), b));
+                // Two releases covered by one two-count batch witness.
+                let mut b = prefix.clone();
+                b.extend_from_slice(&serialize_releases_gross(&[release(0), release(1)]));
+                let mut w2 = witness(2);
+                w2.b_cnt = 2;
+                b.extend_from_slice(&serialize_batch_witnesses(&[w2]));
+                out.push((format!("{cname}:m{}:{tn}:rel2", matured.len()), b));
+                // Releases whose witness count does not add up (covered != n_rel) and an empty
+                // witness section against a nonzero release count.
+                let mut b = prefix;
+                b.extend_from_slice(&serialize_releases_gross(&[release(1)]));
+                let mut w = witness(1);
+                w.b_cnt = 2;
+                b.extend_from_slice(&serialize_batch_witnesses(&[w]));
+                out.push((format!("{cname}:m{}:{tn}:rel_bad", matured.len()), b));
             }
             let all: Vec<WireTx> = txs.iter().map(|(_, t)| t.clone()).collect();
             out.push((format!("{cname}:m{}:alltx", matured.len()), serialize_producer_body_v2(cb, &matured, &all)));
-            // Releases without witnesses, and witnesses that do not match the release count.
-            let mut b = serialize_producer_body_with_releases_v2(cb, &matured, &all[..1], &[release(1)]);
-            out.push((format!("{cname}:m{}:rel_nowit", matured.len()), b.clone()));
-            b.extend_from_slice(&serialize_release_witnesses(&[witness(1), witness(2)]));
-            out.push((format!("{cname}:m{}:rel_2wit", matured.len()), b));
         }
     }
     out
@@ -194,8 +209,8 @@ fn twin_differential() {
     let (mut both_accept, mut both_reject) = (0usize, 0usize);
     let mut diffs: Vec<String> = Vec::new();
     for (name, body) in &cases {
-        let prod = deserialize_producer_body_with_releases_and_witnesses_v2(body);
-        let twin = producer_body_v2_rec(body);
+        let prod = deserialize_producer_body_batch_v2(body);
+        let twin = producer_body_batch_v2_rec(body);
         match (&prod, &twin) {
             (Some(_), Some(_)) if prod == twin => both_accept += 1,
             (None, None) => both_reject += 1,
@@ -216,7 +231,9 @@ fn twin_differential() {
     for d in diffs.iter().take(20) { println!("  DIFF {d}"); }
     if diffs.len() > 20 { println!("  ... {} more", diffs.len() - 20); }
     // Not vacuous: real bodies must be accepted, and the corpus must exercise the reject paths.
-    assert!(both_accept >= n_kat / 2 + 100, "too few accepted bodies ({both_accept}): the corpus is not exercising acceptance");
+    // The batch decoder rejects n_cb = 0 and n_cb > MAXCB, so acceptance is concentrated in the
+    // one- and two-coinbase bodies.
+    assert!(both_accept >= n_built / 4 + 100, "too few accepted bodies ({both_accept}): the corpus is not exercising acceptance");
     assert!(both_reject >= 10_000, "too few rejected bodies ({both_reject})");
     assert!(diffs.is_empty(), "the twin and production decode {} input(s) differently", diffs.len());
 }

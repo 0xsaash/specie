@@ -22,8 +22,10 @@ set_option linter.unusedVariables false
 
 namespace Specie.Poseidon2
 
-/-- The KoalaBear prime. -/
-def p : Nat := 2130706433
+/-- The KoalaBear prime, `2^31 - 2^24 + 1`. This is the single definition of the field
+modulus; `Specie.Machines.KoalaLift.p` and the `P` of `LiftCore` and `ChainIdO13Lift`
+coerce it to `Int`. Transparent, so arithmetic tactics see the numeral. -/
+abbrev p : Nat := 2130706433
 abbrev K : Type := ZMod p
 
 /-- A permutation state: lane `i` for `i < 24`; lanes at or above 24 are never read. -/

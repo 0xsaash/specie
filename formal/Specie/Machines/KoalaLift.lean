@@ -1,5 +1,6 @@
 import Specie.Machines.TraceSemantics
 import Specie.Machines.MsgLane
+import Specie.Machines.Poseidon2Spec
 import Mathlib.Tactic
 import Mathlib.NumberTheory.LucasPrimality
 
@@ -19,8 +20,9 @@ mod-p satisfaction predicate (SatModP / SatAllModP) used by the block and work l
 namespace Specie.Lift
 open Specie.Trace
 
-/-- The KoalaBear prime, the modulus the AIRs are checked over. -/
-def p : Int := 2130706433
+/-- The KoalaBear prime, the modulus the AIRs are checked over (one definition, in
+`Specie.Poseidon2.p`, coerced). -/
+def p : Int := Specie.Poseidon2.p
 
 /-- A value gate congruent to zero and smaller in magnitude than p is zero. -/
 theorem lift_small (v : Int) (hv : -2130706433 < v ∧ v < 2130706433) (hm : v % 2130706433 = 0) : v = 0 :=

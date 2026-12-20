@@ -111,23 +111,24 @@ structure tx_wire.Cur where
   b : Slice Std.U8
   i : Std.Usize
 
-/-- [specie_prover::tx_wire::WireRelease]
-    Source: 'src/tx_wire.rs', lines 651:0-657:1
+/-- [specie_prover::tx_wire::WireReleaseGross]
+    Source: 'src/tx_wire.rs', lines 432:0-438:1
     Visibility: public -/
-structure tx_wire.WireRelease where
+structure tx_wire.WireReleaseGross where
   chain_id : Array (p3_monty_31.monty_31.MontyField31
     p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize
-  net : Std.U64
+  gross : Std.U64
   dest : Array (p3_monty_31.monty_31.MontyField31
     p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize
   nf : Array (p3_monty_31.monty_31.MontyField31
     p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize
   idx : Std.U32
 
-/-- [specie_prover::tx_wire::WireReleaseWitness]
-    Source: 'src/tx_wire.rs', lines 703:0-707:1
+/-- [specie_prover::tx_wire::WireBatchWitness]
+    Source: 'src/tx_wire.rs', lines 443:0-448:1
     Visibility: public -/
-structure tx_wire.WireReleaseWitness where
+structure tx_wire.WireBatchWitness where
+  b_cnt : Std.U32
   proof_bytes : alloc.vec.Vec Std.U8
   vk_bytes : alloc.vec.Vec Std.U8
   param_words : Array (Array (p3_monty_31.monty_31.MontyField31

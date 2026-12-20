@@ -24,7 +24,7 @@ open Specie.AirCol
 
 open Specie.Trace
 
-def P : Int := 2130706433
+def P : Int := Specie.Poseidon2.p
 
 /-- x is liftable: vanishing mod p implies vanishing over the integers. -/
 def Liftable (x : Int) : Prop := x % 2130706433 = 0 → x = 0

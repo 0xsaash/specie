@@ -146,7 +146,7 @@ theorem lt_length_of_drop_eq_cons {α : Type} {l : List α} {n : Nat} {x : α} {
 
 /-- The model's tail decoder, derived from production's tail parsers. -/
 noncomputable def tailFrom {Sig : Type} (mkTx : tx_wire.WireTx → Tx Sig)
-    (mkRel : tx_wire.WireRelease → Release) (mkWit : tx_wire.WireReleaseWitness → WireWitness)
+    (mkRel : tx_wire.WireReleaseGross → Release) (mkWit : tx_wire.WireBatchWitness → WireWitness)
     (tailOf : List Std.U8 → Option (TailTuple × List Std.U8)) :
     BodyBytes → Option (TailDecoded Sig × BodyBytes) := fun bs =>
   match tailOf (u8sOf bs) with
@@ -155,16 +155,17 @@ noncomputable def tailFrom {Sig : Type} (mkTx : tx_wire.WireTx → Tx Sig)
       some ({ maturedSlots := m.map (·.val), txs := txs'.map mkTx,
               releases := rels'.map mkRel, witnesses := wits'.map mkWit }, listBytesOf rest)
 
-/-- The translated decoder as a function on model bytes; bodies beyond usize range are rejected. -/
+/-- The translated batch decoder as a function on model bytes; bodies beyond usize range are
+rejected. -/
 noncomputable def rustDecode {Sig : Type}
     (fieldToInt : p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters → Int)
     (mkTx : tx_wire.WireTx → Tx Sig)
-    (mkRel : tx_wire.WireRelease → Release)
-    (mkWit : tx_wire.WireReleaseWitness → WireWitness)
+    (mkRel : tx_wire.WireReleaseGross → Release)
+    (mkWit : tx_wire.WireBatchWitness → WireWitness)
     (bs : BodyBytes) : Option (Decoded Sig × BodyBytes) :=
   if h : bs.length + 56 ≤ Std.Usize.max then
-    match (tx_wire.producer_body_v2_rec (sliceOf bs (by omega))).match with
+    match (tx_wire.producer_body_batch_v2_rec (sliceOf bs (by omega))).match with
     | .ok (some (e, cb, mat, txs, rels, wits)) =>
         some ({ emission := e.val
                 coinbase := cb.val.map (fun p => ((p.1.val : Int), wordOfArray p.2))
@@ -183,8 +184,8 @@ where
 def WireCorrespondence {Sig : Type}
     (fieldToInt : p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters → Int)
-    (mkTx : tx_wire.WireTx → Tx Sig) (mkRel : tx_wire.WireRelease → Release)
-    (mkWit : tx_wire.WireReleaseWitness → WireWitness)
+    (mkTx : tx_wire.WireTx → Tx Sig) (mkRel : tx_wire.WireReleaseGross → Release)
+    (mkWit : tx_wire.WireBatchWitness → WireWitness)
     (wordOf : BodyBytes → Word) (aMax : Nat)
     (tail : BodyBytes → Option (TailDecoded Sig × BodyBytes)) : Prop :=
   DecodeCorrespondsToRust wordOf aMax tail (rustDecode fieldToInt mkTx mkRel mkWit)
@@ -194,8 +195,8 @@ def WireCorrespondence {Sig : Type}
 theorem wire_correspondence_of_assumptions {Sig : Type}
     (fieldToInt : p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters → Int)
-    (mkTx : tx_wire.WireTx → Tx Sig) (mkRel : tx_wire.WireRelease → Release)
-    (mkWit : tx_wire.WireReleaseWitness → WireWitness)
+    (mkTx : tx_wire.WireTx → Tx Sig) (mkRel : tx_wire.WireReleaseGross → Release)
+    (mkWit : tx_wire.WireBatchWitness → WireWitness)
     (wordOf : Std.Array Std.U8 48#usize → Std.Array (p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)
     (wordOfBytes : List Std.U8 → Std.Array (p3_monty_31.monty_31.MontyField31
@@ -222,7 +223,7 @@ theorem wire_correspondence_of_assumptions {Sig : Type}
     case h_1 e cb mat txs rels wits hmatch =>
       have hshape := accepted_shape wordOf wordOfBytes hwordok hfaith hwagree (sliceOf bs (by omega))
         (by simpa [Std.Slice.length, u8sOf_length] using hlen) e cb mat txs rels wits hmatch
-      obtain ⟨hemis, hceil, hcount, hcontents, hcanon⟩ := hshape
+      obtain ⟨hemis, hceil, hcount, hnbounds, hcontents, hcanon⟩ := hshape
       simp only [Option.some.injEq, Prod.mk.injEq] at hrust
       obtain ⟨hd, hrest⟩ := hrust
       subst hrest
@@ -258,6 +259,11 @@ theorem wire_correspondence_of_assumptions {Sig : Type}
       rw [htake1]
       dsimp only
       rw [hleNat1]
+      rw [if_neg (by
+        have hmaxcb : Specie.Block.BodyWireDecode.MAXCB = 2 := rfl
+        have hb1 := hnbounds.1
+        have hb2 := hnbounds.2
+        omega)]
       have hcb := decodeCoinbase_listBytesOf modelWord wordOfBytes
         (rustDecode.wordOfArray fieldToInt) hmodel 4294967295 cb.val.length
         ((u8sOf bs).drop 9) _ _ hcontents

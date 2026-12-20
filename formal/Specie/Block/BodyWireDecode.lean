@@ -77,16 +77,20 @@ def decodeBody {Sig : Type} (wordOf : BodyBytes → Word) (aMax : Nat)
       match take? 1 r1 with
       | none => none
       | some (nb, r2) =>
-        match decodeCoinbase wordOf aMax (leNat nb) r2 with
-        | none => none
-        | some (cb, r3) =>
-          if (leNat eb : Int) ≠ (cb.map (·.1)).sum then none
-          else
-            match tail r3 with
-            | none => none
-            | some (td, r4) =>
-              some ({ emission := leNat eb, coinbase := cb, maturedSlots := td.maturedSlots,
-                      txs := td.txs, releases := td.releases, witnesses := td.witnesses }, r4)
+        -- spec: the batch decoder the fold calls enforces 1 <= n_cb <= MAXCB natively; the
+        -- model mirrors it here so the correspondence covers the same accept set.
+        if leNat nb = 0 ∨ MAXCB < leNat nb then none
+        else
+          match decodeCoinbase wordOf aMax (leNat nb) r2 with
+          | none => none
+          | some (cb, r3) =>
+            if (leNat eb : Int) ≠ (cb.map (·.1)).sum then none
+            else
+              match tail r3 with
+              | none => none
+              | some (td, r4) =>
+                some ({ emission := leNat eb, coinbase := cb, maturedSlots := td.maturedSlots,
+                        txs := td.txs, releases := td.releases, witnesses := td.witnesses }, r4)
 
 
 /-- A successful decode implies emission equals the coinbase sum, for any tail. -/
@@ -107,19 +111,22 @@ theorem decodeBody_emission_redundant {Sig : Type} {wordOf : BodyBytes → Word}
       · simp [hn] at h
       · obtain ⟨nb, r2⟩ := pn
         simp only [hn] at h
-        rcases hc : decodeCoinbase wordOf aMax (leNat nb) r2 with _ | pc
-        · simp [hc] at h
-        · obtain ⟨cb, r3⟩ := pc
-          simp only [hc] at h
-          by_cases hs : (leNat eb : Int) ≠ (cb.map (·.1)).sum
-          · simp [if_pos hs] at h
-          · simp only [if_neg hs] at h
-            rcases htl : tail r3 with _ | pt
-            · simp [htl] at h
-            · obtain ⟨td, r4⟩ := pt
-              simp only [htl, Option.some.injEq, Prod.mk.injEq] at h
-              rw [← h.1]
-              exact not_not.mp hs
+        by_cases hnb : leNat nb = 0 ∨ MAXCB < leNat nb
+        · simp [if_pos hnb] at h
+        · simp only [if_neg hnb] at h
+          rcases hc : decodeCoinbase wordOf aMax (leNat nb) r2 with _ | pc
+          · simp [hc] at h
+          · obtain ⟨cb, r3⟩ := pc
+            simp only [hc] at h
+            by_cases hs : (leNat eb : Int) ≠ (cb.map (·.1)).sum
+            · simp [if_pos hs] at h
+            · simp only [if_neg hs] at h
+              rcases htl : tail r3 with _ | pt
+              · simp [htl] at h
+              · obtain ⟨td, r4⟩ := pt
+                simp only [htl, Option.some.injEq, Prod.mk.injEq] at h
+                rw [← h.1]
+                exact not_not.mp hs
 
 
 /-- The decode succeeded and its projection is the body (identification assumed). -/
@@ -198,18 +205,22 @@ theorem decodeBody_tail_fields {Sig : Type} {wordOf : BodyBytes → Word} {aMax 
       · simp [hn] at h
       · obtain ⟨nb, r2⟩ := pn
         simp only [hn] at h
-        rcases hc : decodeCoinbase wordOf aMax (leNat nb) r2 with _ | pc
-        · simp [hc] at h
-        · obtain ⟨cb, r3⟩ := pc
-          simp only [hc] at h
-          by_cases hs : (leNat eb : Int) ≠ (cb.map (·.1)).sum
-          · simp [if_pos hs] at h
-          · simp only [if_neg hs] at h
-            rcases htl : tail r3 with _ | pt
-            · simp [htl] at h
-            · obtain ⟨td, r4⟩ := pt
-              simp only [htl, Option.some.injEq, Prod.mk.injEq] at h
-              exact ⟨r3, td, by rw [htl, h.2], by rw [← h.1], by rw [← h.1], by rw [← h.1], by rw [← h.1]⟩
+        by_cases hnb : leNat nb = 0 ∨ MAXCB < leNat nb
+        · simp [if_pos hnb] at h
+        · simp only [if_neg hnb] at h
+          rcases hc : decodeCoinbase wordOf aMax (leNat nb) r2 with _ | pc
+          · simp [hc] at h
+          · obtain ⟨cb, r3⟩ := pc
+            simp only [hc] at h
+            by_cases hs : (leNat eb : Int) ≠ (cb.map (·.1)).sum
+            · simp [if_pos hs] at h
+            · simp only [if_neg hs] at h
+              rcases htl : tail r3 with _ | pt
+              · simp [htl] at h
+              · obtain ⟨td, r4⟩ := pt
+                simp only [htl, Option.some.injEq, Prod.mk.injEq] at h
+                exact ⟨r3, td, by rw [htl, h.2], by rw [← h.1], by rw [← h.1], by rw [← h.1],
+                  by rw [← h.1]⟩
 
 /-- The release/witness count pairing follows from a successful decode. -/
 theorem decodeBodyFull_pairing {Sig : Type} {wordOf : BodyBytes → Word} {aMax : Nat}
@@ -377,22 +388,25 @@ theorem decodeBody_suffix {Sig : Type} {wordOf : BodyBytes → Word} {aMax : Nat
       · simp [hn] at h
       · obtain ⟨nb, r2⟩ := pn
         simp only [hn] at h
-        rcases hc : decodeCoinbase wordOf aMax (leNat nb) r2 with _ | pc
-        · simp [hc] at h
-        · obtain ⟨cb, r3⟩ := pc
-          simp only [hc] at h
-          by_cases hs : (leNat eb : Int) ≠ (cb.map (·.1)).sum
-          · simp [if_pos hs] at h
-          · simp only [if_neg hs] at h
-            rcases htl : tail r3 with _ | pt
-            · simp [htl] at h
-            · obtain ⟨td, r4⟩ := pt
-              simp only [htl, Option.some.injEq, Prod.mk.injEq] at h
-              obtain ⟨p1, e1⟩ := take?_suffix he
-              obtain ⟨p2, e2⟩ := take?_suffix hn
-              obtain ⟨p3, e3⟩ := decodeCoinbase_suffix _ hc
-              obtain ⟨p4, e4⟩ := ht r3 td r4 htl
-              exact ⟨p1 ++ p2 ++ p3 ++ p4, by rw [← h.2]; rw [e1, e2, e3, e4]; simp⟩
+        by_cases hnb : leNat nb = 0 ∨ MAXCB < leNat nb
+        · simp [if_pos hnb] at h
+        · simp only [if_neg hnb] at h
+          rcases hc : decodeCoinbase wordOf aMax (leNat nb) r2 with _ | pc
+          · simp [hc] at h
+          · obtain ⟨cb, r3⟩ := pc
+            simp only [hc] at h
+            by_cases hs : (leNat eb : Int) ≠ (cb.map (·.1)).sum
+            · simp [if_pos hs] at h
+            · simp only [if_neg hs] at h
+              rcases htl : tail r3 with _ | pt
+              · simp [htl] at h
+              · obtain ⟨td, r4⟩ := pt
+                simp only [htl, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨p1, e1⟩ := take?_suffix he
+                obtain ⟨p2, e2⟩ := take?_suffix hn
+                obtain ⟨p3, e3⟩ := decodeCoinbase_suffix _ hc
+                obtain ⟨p4, e4⟩ := ht r3 td r4 htl
+                exact ⟨p1 ++ p2 ++ p3 ++ p4, by rw [← h.2]; rw [e1, e2, e3, e4]; simp⟩
 
 /-- The body decode that also rejects a non-empty remainder. -/
 def decodeBodyExact {Sig : Type} (wordOf : BodyBytes → Word) (aMax : Nat)

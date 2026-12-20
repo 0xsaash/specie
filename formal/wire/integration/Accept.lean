@@ -1,4 +1,5 @@
 import Aeneas
+import Specie.Block.BodyWireDecode
 import FullV2W.Canon
 import FullV2W.Compose
 
@@ -156,13 +157,13 @@ theorem accepted_shape
     (hagree : ∀ a : Std.Array Std.U8 48#usize, wordOfBytes a.val = wordOf a)
     (b : Slice Std.U8) (hb : b.length + 56 ≤ Std.Usize.max)
     (e : Std.U64) (cb : alloc.vec.Vec CbPair) (mat : alloc.vec.Vec Std.U32)
-    (txs : alloc.vec.Vec tx_wire.WireTx) (rels : alloc.vec.Vec tx_wire.WireRelease)
-    (wits : alloc.vec.Vec tx_wire.WireReleaseWitness)
+    (txs : alloc.vec.Vec tx_wire.WireTx) (rels : alloc.vec.Vec tx_wire.WireReleaseGross)
+    (wits : alloc.vec.Vec tx_wire.WireBatchWitness)
     (hacc : Accepts b e cb mat txs rels wits) :
     AcceptedShape wordOfBytes b e cb := by
   unfold Accepts at hacc
   rw [Result.match.isOk] at hacc
-  unfold tx_wire.producer_body_v2_rec at hacc
+  unfold tx_wire.producer_body_batch_v2_rec at hacc
   obtain ⟨⟨r1, c1⟩, hu64, hacc⟩ := bind_eq_ok_inv hacc
   have hval := spec_apply
     (cur_u64_both_value { b := b, i := 0#usize } (by simp; scalar_tac)) hu64
@@ -208,6 +209,19 @@ theorem accepted_shape
         subst hcf1v
         simp only [] at hF
         obtain ⟨n_cb, hcast, hG⟩ := bind_eq_ok_inv hF
+        split at hG
+        · cases result_ok_inj hG
+        rename_i hc1
+        split at hG
+        · cases result_ok_inj hG
+        rename_i hc2
+        have hnz : n_cb.val ≠ 0 := by
+          intro h0
+          apply hc1
+          scalar_tac
+        have hle2 : n_cb.val ≤ 2 := by
+          have hm := maxcb_val
+          scalar_tac
         obtain ⟨⟨o2, c3, coinbase⟩, hloop, hH⟩ := bind_eq_ok_inv hG
         clear hacc hA hB hB2 hB3 hC hD hE hF hG
         have hp1 : c2.b.length + 56 ≤ Std.Usize.max := by
@@ -269,7 +283,7 @@ theorem accepted_shape
                 rw [u128_zero_val, drop_zero_usize, Nat.zero_add, vec_deref_val]
                 exact sum_lt_u128 _ hcblen⟩) hi2
             have hshape : AcceptedShape wordOfBytes b amt coinbase := by
-              refine ⟨?_, ?_, ?_, ?_, ?_⟩
+              refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
               ·
                 simpa only [drop_zero_usize] using hamtval
               ·
@@ -283,6 +297,10 @@ theorem accepted_shape
                   exact drop_eq_cons_of_getElem? hnbyte
                 · rw [hlen0, hnbv]
               ·
+                have hmc : Specie.Block.BodyWireDecode.MAXCB = 2 := rfl
+                rw [hlen0, hnbv]
+                omega
+              ·
                 obtain ⟨rest, suffix, hpref, hdec⟩ := hcontents hsome
                 have hc2b : c2.b = b := by rw [hcbeq, hb']
                 have hc2i : c2.i.val = 9 := by rw [hnadv, hi']
@@ -295,8 +313,11 @@ theorem accepted_shape
                 rw [← heq] at hsumv
                 rw [u128_zero_val, drop_zero_usize, vec_deref_val] at hsumv
                 omega
-            all_goals try close_none
-            simp only [Bool.false_eq_true, if_false] at hL
+            -- Walk the tail the decoder takes after the coinbase sum check: the matured set,
+            -- the tx count, and the tx loop, down to the end-of-bytes check. At end of bytes
+            -- the decoder accepts with empty release and witness tails; otherwise it reads the
+            -- release count, bounds it, parses the gross release records and then the batch
+            -- witnesses from the remaining bytes.
             obtain ⟨⟨r2, c3'⟩, hmat, hM⟩ := bind_eq_ok_inv hL
             obtain ⟨o3, ho3, hM2⟩ := bind_eq_ok_inv hM
             cases hr2 : r2 with
@@ -362,7 +383,6 @@ theorem accepted_shape
                   by_cases hend : c5.i = b.len
                   ·
                     simp only [hend, ite_true] at hP3
-                    simp only [bne_self_eq_false, Bool.false_eq_true, ite_false] at hP3
                     obtain ⟨he, hcb⟩ := leaf_ids hP3
                     subst he
                     subst hcb
@@ -381,81 +401,68 @@ theorem accepted_shape
                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
                         at hQ2
                       exact absurd hQ2 (by simp)
-                    | Ok rels2 =>
+                    | Ok nrel =>
                       rw [hr4] at ho6
                       simp only [core.result.Result.ok] at ho6
-                      have ho6v : o6 = some rels2 := (result_ok_inj ho6).symm
+                      have ho6v : o6 = some nrel := (result_ok_inj ho6).symm
                       subst ho6v
                       obtain ⟨cf6, hcf6, hQ3⟩ := bind_eq_ok_inv hQ2
                       simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch] at hcf6
                       have hcf6v := result_ok_inj hcf6
                       subst hcf6v
                       dsimp only at hQ3
-                      obtain ⟨emp, hemp, hR⟩ := bind_eq_ok_inv hQ3
-                      by_cases hempv : emp = true
-                      · simp only [hempv, ite_true] at hR
-                        exact absurd hR (by simp)
-                      ·
-                        simp only [hempv, ite_false] at hR
-                        simp only [Bool.false_eq_true, ite_false] at hR
-                        by_cases hend2 : c6.i = b.len
-                        ·
-                          simp only [hend2, ite_true] at hR
-                          have hrne := vec_ne_nil_of_is_empty_false hemp hempv
-                          by_cases hcnt :
-                              (alloc.vec.Vec.new tx_wire.WireReleaseWitness).len = rels2.len
-                          · exact absurd (vec_nil_of_len_eq_new hcnt) hrne
-                          ·
-                            have hbne : ((alloc.vec.Vec.new tx_wire.WireReleaseWitness).len
-                                != rels2.len) = true := bne_iff_ne.mpr hcnt
-                            rw [hbne] at hR
-                            exact absurd hR (by simp)
-                        ·
-                          simp only [hend2, ite_false] at hR
-                          obtain ⟨⟨r5, c7⟩, hwit, hS⟩ := bind_eq_ok_inv hR
-                          obtain ⟨o7, ho7, hS2⟩ := bind_eq_ok_inv hS
-                          cases hr5 : r5 with
-                          | Err e5 =>
-                            rw [hr5] at ho7
-                            simp only [core.result.Result.ok] at ho7
-                            have ho7v : o7 = none := (result_ok_inj ho7).symm
-                            subst ho7v
-                            simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
-                                       core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
-                              at hS2
-                            exact absurd hS2 (by simp)
-                          | Ok wits2 =>
-                            rw [hr5] at ho7
-                            simp only [core.result.Result.ok] at ho7
-                            have ho7v : o7 = some wits2 := (result_ok_inj ho7).symm
-                            subst ho7v
-                            obtain ⟨cf7, hcf7, hS3⟩ := bind_eq_ok_inv hS2
-                            simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch] at hcf7
-                            have hcf7v := result_ok_inj hcf7
-                            subst hcf7v
-                            dsimp only at hS3
-                            obtain ⟨emp2, hemp2, hT⟩ := bind_eq_ok_inv hS3
-                            by_cases hempv2 : emp2 = true
-                            · simp only [hempv2, ite_true] at hT
-                              exact absurd hT (by simp)
-                            · simp only [hempv2, ite_false] at hT
-                              simp only [Bool.false_eq_true, ite_false] at hT
-                              by_cases hwr : (wits2.len != rels2.len) = true
-                              · rw [hwr] at hT
-                                exact absurd hT (by simp)
-                              · rw [Bool.not_eq_true] at hwr
-                                rw [hwr] at hT
-                                simp only [Bool.false_eq_true, ite_false] at hT
-                                by_cases hcur : (c7.i != b.len) = true
-                                · rw [hcur] at hT
-                                  exact absurd hT (by simp)
-                                · rw [Bool.not_eq_true] at hcur
-                                  rw [hcur] at hT
-                                  simp only [Bool.false_eq_true, ite_false] at hT
-                                  obtain ⟨he, hcb⟩ := leaf_ids hT
-                                  subst he
-                                  subst hcb
-                                  exact hshape
+                      obtain ⟨nrelu, hnrel, hR⟩ := bind_eq_ok_inv hQ3
+                      split at hR
+                      · cases result_ok_inj hR
+                      rename_i hzrel
+                      obtain ⟨i6v, hi6v, hR2⟩ := bind_eq_ok_inv hR
+                      split at hR2
+                      · cases result_ok_inj hR2
+                      rename_i hcaprel
+                      obtain ⟨⟨o7, c7, releases⟩, hrel2, hS⟩ := bind_eq_ok_inv hR2
+                      obtain ⟨cf7, hcf7, hS2⟩ := bind_eq_ok_inv hS
+                      cases ho7 : o7 with
+                      | none =>
+                        rw [ho7] at hcf7
+                        simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch] at hcf7
+                        have hcf7v := result_ok_inj hcf7
+                        subst hcf7v
+                        simp only
+                          [core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+                          at hS2
+                        exact absurd (result_ok_inj hS2) (by simp)
+                      | some u7 =>
+                        rw [ho7] at hcf7
+                        simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch] at hcf7
+                        have hcf7v := result_ok_inj hcf7
+                        subst hcf7v
+                        obtain ⟨s1, hs1, hT⟩ := bind_eq_ok_inv hS2
+                        obtain ⟨r5, hr5, hT2⟩ := bind_eq_ok_inv hT
+                        obtain ⟨o8, ho8, hT3⟩ := bind_eq_ok_inv hT2
+                        cases hr5r : r5 with
+                        | Err e5 =>
+                          rw [hr5r] at ho8
+                          simp only [core.result.Result.ok] at ho8
+                          have ho8v : o8 = none := (result_ok_inj ho8).symm
+                          subst ho8v
+                          simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+                                     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+                            at hT3
+                          exact absurd hT3 (by simp)
+                        | Ok batches =>
+                          rw [hr5r] at ho8
+                          simp only [core.result.Result.ok] at ho8
+                          have ho8v : o8 = some batches := (result_ok_inj ho8).symm
+                          subst ho8v
+                          obtain ⟨cf8, hcf8, hT4⟩ := bind_eq_ok_inv hT3
+                          simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch] at hcf8
+                          have hcf8v := result_ok_inj hcf8
+                          subst hcf8v
+                          dsimp only at hT4
+                          obtain ⟨he, hcb⟩ := leaf_ids hT4
+                          subst he
+                          subst hcb
+                          exact hshape
 
       ·
         obtain ⟨hcerr, hcieq, hclt⟩ := hcshort

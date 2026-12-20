@@ -8,6 +8,15 @@ open CompactSoundness (Matrix)
 def extend (rows : Matrix T) (r j : Nat) : K :=
   if h : r < T then rows ⟨r,h⟩ j else 0
 
+/-- The ledger trace the compact-block theorems in `Specie.Block.CompactLedger` are about. A
+compact-block proof is a satisfying assignment of the compact AIR: `WideSat wide fixed pi`
+(`Specie.Block.CompactSoundness`) says the wide matrix `wide`, the preprocessed matrix `fixed`
+and the public-input vector `pi` satisfy every composed gate. The ledger reasons about
+`Int`-typed traces, so this definition lifts the assignment: every main and preprocessed cell
+is the canonical representative (`ZMod.val`) of the corresponding field element, which is the
+mod-p canonical lift, and `canonical` below records that each cell lies in `[0, p)`. Every
+`CompactLedger` theorem takes the trace in this shape and discharges the ledger's permutation
+obligations from `WideSat` alone. -/
 def trace (wide fixed : Matrix T) (pi : Nat → K) : Trace where
   T := T
   main r j := (extend wide r j).val
