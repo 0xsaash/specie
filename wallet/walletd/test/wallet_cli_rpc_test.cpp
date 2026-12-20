@@ -262,6 +262,11 @@ int main() {
   const CliRun observed = RunCli({dd, rp, observer, "getbalance"}, "");
   Check(observed.code == 0 && observed.out == bal.out, "the observer CLI reads the same unlocked wallet balance");
 
+  const CliRun forbidden = RunCli({dd, rp, observer, "getaddress"}, "");
+  Check(forbidden.code != 0 && forbidden.err.find("HTTP 403") != std::string::npos &&
+            forbidden.err.find("getaddress") != std::string::npos,
+        "a method disallowed for the observer cookie is reported as HTTP 403 naming the method");
+
   const CliRun help = RunCli({dd, rp, "help", "getbalance"}, "");
   Check(help.code == 0 && help.out.find("getbalance") != std::string::npos,
         "help getbalance lists the method from the server");
