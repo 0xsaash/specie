@@ -12,12 +12,12 @@ from test_framework.messages import hash256, uint256_from_compact
 
 EASY_BITS = 0x2000ffff
 RETARGET = 1_000_000
-_MAGIC = b"SPCR"
+REGTEST_MAGIC = b"SPCR"
 _VER = 1
 _BASE_TIME = 1_000_000
 
 
-def anchor_tx(height, id32, magic=_MAGIC):
+def anchor_tx(height, id32, magic=REGTEST_MAGIC):
     """Build a minimal non-witness Bitcoin tx carrying the network anchor in an OP_RETURN output."""
     assert len(id32) == 32
     assert len(magic) == 4
@@ -65,17 +65,17 @@ def checkpoint_header():
     return grind_header(b"\x00" * 32, b"\x00" * 32, time=_BASE_TIME)
 
 
-def anchor_args(checkpoint80, height=0):
+def anchor_args(checkpoint80, height=0, *, retarget_interval=RETARGET):
     """Return the -btcanchor* startup args that pin the SPV chain to a checkpoint header."""
     return [
         "-btcanchorcheckpoint=" + checkpoint80.hex(),
         "-btcanchorcheckpointheight=" + str(height),
         "-btcanchorpowlimit=" + powlimit_hex(),
-        "-btcanchorretarget=" + str(RETARGET),
+        "-btcanchorretarget=" + str(retarget_interval),
     ]
 
 
-def build_and_feed(node, checkpoint80, anchors, burial=2, magic=_MAGIC):
+def build_and_feed(node, checkpoint80, anchors, burial=2, magic=REGTEST_MAGIC):
     """Feed a linked chain with one anchor tx per block plus burial blocks; return (header, tx) hex pairs."""
     subs, headers = [], []
     prev = block_hash(checkpoint80)

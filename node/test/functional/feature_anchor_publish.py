@@ -6,7 +6,7 @@
 Checks that the getanchor RPC returns the right commitment (height tip minus confirmations,
 and its block id), cross-checked against getblockheader. Then checks that the real
 specie-anchorpublishd binary, driven by getanchor, publishes an OP_RETURN to a mock Bitcoin
-wallet whose payload is exactly the SPCA anchor for (H, id_H). Together with the consumer
+wallet whose payload is exactly the regtest anchor for (H, id_H). Together with the consumer
 tests this closes the producer, Bitcoin, consumer, finality loop. No bitcoind is needed: the
 mock stands in for the wallet RPCs (create raw, fund, sign, send).
 """
@@ -21,6 +21,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_framework.test_framework import SpecieTestFramework
+from test_framework import btc_anchor
 from test_framework.util import (CANONICAL_OWNER, assert_equal, assert_raises_rpc_error, get_auth_cookie,
                                  repo_root, wait_until)
 
@@ -111,10 +112,10 @@ class AnchorPublishTest(SpecieTestFramework):
 
         id_bytes = bytes.fromhex(expected_id)
         assert_equal(len(id_bytes), 32)
-        expected_payload = (b"SPCA" + bytes([1]) + H.to_bytes(8, "little") + id_bytes).hex()
+        expected_payload = (btc_anchor.REGTEST_MAGIC + bytes([1]) + H.to_bytes(8, "little") + id_bytes).hex()
         assert_equal(captured["data"], expected_payload)
 
-        print("  anchor-publish: getanchor returns id_H at tip-6; real publisher emits the exact SPCA payload")
+        print("  anchor-publish: getanchor returns id_H at tip-6 and the publisher emits the exact regtest payload")
 
 
 if __name__ == "__main__":
