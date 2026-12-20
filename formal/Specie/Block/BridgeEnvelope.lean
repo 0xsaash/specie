@@ -94,6 +94,6 @@ theorem envelopeOkB_iff {E : EnvelopeParams} {p : RegParams} : EnvelopeOkB E p =
 /-- Registration acceptance: chain id fold, envelope, new chain, and fee covered. -/
 def RegisterAcceptedM (Q : Params) (E : EnvelopeParams) (H : Prim)
     (r : RegistryM) (cid : Word) (p : RegParams) (feeBurned : Int) : Prop :=
-  cid = chainIdFold Q H p ∧ EnvelopeOk E p ∧ ¬ Registered r cid ∧ Q.REGISTRATION_FEE ≤ feeBurned
+  cid = chainIdFold Q H p ∧ EnvelopeOk E p ∧ KeyAbsent r cid ∧ Q.REGISTRATION_FEE ≤ feeBurned
 
 end Specie.Block.BridgeEnvelope

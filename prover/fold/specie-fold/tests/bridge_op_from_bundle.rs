@@ -27,6 +27,24 @@ fn entry_to_wire(e: &Entry) -> RegEntry {
 }
 
 #[test]
+#[should_panic(expected = "cid must be registered before lock")]
+fn held_tree_refuses_reserved_lock() {
+    use specie_prover::poseidon2_w24::{hexw, F};
+    let kat: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../conformance/bridge_lock_kats.json"
+    )).unwrap();
+    let word = |v: &serde_json::Value| serde_json::from_value::<[u32; 12]>(v.clone()).unwrap().map(F::new);
+    let mut reg = Registry::seeded();
+    let cid = word(&kat["registered"]["chain_id"]);
+    reg.register(&cid, &word(&kat["anchor_genesis"])).unwrap();
+    assert_eq!(hexw(&reg.root(&Consts24::frozen())), kat["pre_root"].as_str().unwrap());
+    let reserved = word(&kat["reserved"]["chain_id"]);
+    assert_eq!(reserved, ZERO12);
+    build_lock_op_on(&mut reg, &reserved, 0, &word_of(1), &word_of(2),
+                     kat["amount"].as_u64().unwrap(), &ZERO12, 1);
+}
+
+#[test]
 fn bundle_fed_lock_overflow_is_none_not_panic() {
     let reg_path = RegPath {
         index: 3,

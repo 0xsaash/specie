@@ -13,7 +13,7 @@ NAME="${1:-}"
 case "$NAME" in
   dig)     KAT=DigKat;     GEN="$KD/gen_digkat.py";     OKN=11; MARK='AGREEMENT ON 9 CASES' ;;
   accept)  KAT=AcceptKat;  GEN="$KD/gen_acceptkat.py";  OKN=14; MARK='1/1 VALUES AGREE, 8/8 VERDICTS RECORDED' ;;
-  bridge)  KAT=BridgeKat;  GEN="$KD/gen_bridgekat.py";  OKN=95; MARK='73/73 VALUES AGREE, 12/12 DISCRIMINATE, 9/9 RELATIONS KERNEL-CHECKED' ;;
+  bridge)  KAT=BridgeKat;  GEN="$KD/gen_bridgekat.py";  OKN=96; MARK='73/73 VALUES AGREE, 12/12 DISCRIMINATE, 10/10 RELATIONS KERNEL-CHECKED' ;;
   env)     KAT=EnvKat;     GEN="$KD/gen_envkat.py";     OKN=7;  MARK='6/6 CASES AGREE WITH PRODUCTION' ;;
   exec)    KAT=ExecKat;    GEN="$KD/gen_execkat.py";    OKN=47; MARK='42/42 VALUES AGREE, 5/5 DISCRIMINATE' ;;
   payload) KAT=PayloadKat; GEN="$KD/gen_payloadkat.py"; OKN=30; MARK='30/30 AGREE' ;;

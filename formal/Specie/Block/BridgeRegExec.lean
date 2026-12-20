@@ -52,7 +52,7 @@ theorem regOf_register (occ : List (Nat × Entry)) (cid anchor : Word) (j low : 
 def registerOne (Q : Params) (E : EnvelopeParams) (rocc : List (Nat × Entry))
     (pocc : List (Nat × RegParams)) (cid : Word) (p : RegParams) (feeBurned : Int) (j low : Nat)
     (e : Entry) : Option (List (Nat × Entry) × List (Nat × RegParams)) :=
-  if notRegisteredB rocc cid && freshIndexB rocc j && decide (j < 2 ^ 30)
+  if keyAbsentB rocc cid && freshIndexB rocc j && decide (j < 2 ^ 30)
      && lowLeafB rocc cid low e && decide (j ≠ low)
      && EnvelopeOkB E p && decide (Q.REGISTRATION_FEE ≤ feeBurned)
   then some ((j, ⟨cid, p.anchorGenesis, 0, 0, e.nextIndex, e.nextValue⟩)
@@ -74,7 +74,7 @@ theorem registerStepP_of_registerOne (Q : Params) (E : EnvelopeParams)
     obtain ⟨hr, hp⟩ := h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk
     obtain ⟨⟨⟨⟨⟨⟨hnr, hfr⟩, hcap⟩, hll⟩, hjl⟩, henv⟩, hfee⟩ := hchk
-    refine ⟨notRegisteredB_sound hnr, j, low, e, freshIndexB_sound hfr, hcap,
+    refine ⟨keyAbsentB_sound hnr, j, low, e, freshIndexB_sound hfr, hcap,
       lowLeafB_sound hll, ?_, ?_⟩
     · rw [← hr, regOf_register rocc cid p.anchorGenesis j low e hjl]
     · rw [← hp, paramsOf_extend pocc j p]
@@ -92,7 +92,7 @@ theorem registerAccepted_of_registerOne (Q : Params) (E : EnvelopeParams) (H : P
   case isTrue hchk =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk
     obtain ⟨⟨⟨⟨⟨⟨hnr, -⟩, -⟩, -⟩, -⟩, henv⟩, hfee⟩ := hchk
-    exact ⟨hcid, envelopeOkB_iff.mp henv, notRegisteredB_sound hnr, hfee⟩
+    exact ⟨hcid, envelopeOkB_iff.mp henv, keyAbsentB_sound hnr, hfee⟩
 
 /-- Registry uniqueness survives a registration. -/
 theorem registerOne_unique (Q : Params) (E : EnvelopeParams)

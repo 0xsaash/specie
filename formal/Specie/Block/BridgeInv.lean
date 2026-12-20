@@ -60,7 +60,7 @@ theorem bridgeInv_genesis (Q : Params) (H : Prim) : BridgeInv Q H genesisBridge 
   regDistinct := by
     intro k l k' l' hk hk' _
     obtain ⟨rfl, _⟩ := genesisReg_some k l hk; obtain ⟨rfl, _⟩ := genesisReg_some k' l' hk'; rfl
-  sentinel := ⟨sentinelEntry, by simp [genesisBridge, genesisReg], rfl⟩
+  sentinel := ⟨sentinelEntry, by simp [genesisBridge, genesisReg], rfl, rfl⟩
   anchor := by
     intro i e h hi; obtain ⟨rfl, _⟩ := genesisReg_some i e h; exact absurd rfl hi
   nullPrefix := ⟨1, fun k => by
@@ -73,8 +73,20 @@ theorem bridgeInv_genesis (Q : Params) (H : Prim) : BridgeInv Q H genesisBridge 
     intro k l k' l' hk hk' _
     obtain ⟨rfl, _⟩ := genesisNull_some k l hk; obtain ⟨rfl, _⟩ := genesisNull_some k' l' hk'; rfl
 
-/-- A balance rewrite at one slot, with the new balance in range, preserves the invariant. -/
-theorem bridgeInv_balance (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q H b) (i : Nat) (f : Int → Int)
+/-- No valid registry can resolve the reserved key to a registered chain. -/
+theorem zero_not_registered {Q : Params} {H : Prim} {b : BridgeM} (I : BridgeInv Q H b) :
+    ¬ Registered b.reg ZERO := by
+  rintro ⟨i, e, he, hc, hi⟩
+  obtain ⟨s, hs, hz, _⟩ := I.sentinel
+  exact hi (I.regDistinct i e 0 s he hs (hc.trans hz.symm))
+
+theorem no_lock_to_zero {Q : Params} {H : Prim} {b : BridgeM} (I : BridgeInv Q H b)
+    (a : Int) (r' : RegistryM) : ¬ LockStep b.reg ZERO a r' := by
+  rintro ⟨i, h, _⟩
+  exact zero_not_registered I ⟨i, h⟩
+
+/-- A balance rewrite at a registered slot preserves the invariant when the new balance is in range. -/
+theorem bridgeInv_balance (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q H b) (i : Nat) (hi : i ≠ 0) (f : Int → Int)
     (hf : ∀ e, b.reg i = some e → 0 ≤ f e.balance ∧ f e.balance < 18446744073709551616) (null' : NullifierM) (d : Word)
     (hn : BridgeInv Q H ⟨b.reg, null', b.params, d⟩) :
     BridgeInv Q H ⟨updateBalance b.reg i f, null', b.params, d⟩ where
@@ -82,25 +94,25 @@ theorem bridgeInv_balance (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q
   regPrefix := prefix_updateBalance b.reg I.regPrefix i f
   regSorted := sorted_updateBalance Q H ZERO b.reg I.regSorted i f
   regDistinct := distinct_updateBalance Q H ZERO b.reg I.regDistinct i f
-  sentinel := sentinel_updateBalance b.reg I.sentinel i f
+  sentinel := sentinel_updateBalance b.reg I.sentinel i hi f
   anchor := anchorInv_updateBalance Q H b.reg b.params I.anchor i f
   nullPrefix := hn.nullPrefix
   nullSorted := hn.nullSorted
   nullDistinct := hn.nullDistinct
 
 /-- A lock block's credit preserves the invariant. -/
-theorem bridgeInv_lock (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q H b) (i : Nat) (a : Int)
+theorem bridgeInv_lock (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q H b) (i : Nat) (a : Int) (hi : i ≠ 0)
     (hf : ∀ e, b.reg i = some e → 0 ≤ e.balance + a ∧ e.balance + a < 18446744073709551616) (d : Word) :
     BridgeInv Q H ⟨updateBalance b.reg i (· + a), b.null, b.params, d⟩ :=
-  bridgeInv_balance Q H b I i (· + a) hf b.null d { I with }
+  bridgeInv_balance Q H b I i hi (· + a) hf b.null d { I with }
 
 /-- A release block's debit and nullifier splice preserve the invariant. -/
-theorem bridgeInv_release (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q H b) (i : Nat) (gross : Int)
+theorem bridgeInv_release (Q : Params) (H : Prim) (b : BridgeM) (I : BridgeInv Q H b) (i : Nat) (gross : Int) (hi : i ≠ 0)
     (hf : ∀ e, b.reg i = some e → 0 ≤ e.balance - gross ∧ e.balance - gross < 18446744073709551616)
     (j low : Nat) (l : NLeaf) (v : Word) (hlow : b.null low = some l) (hj : b.null j = none) (hfresh : ∀ k, k < j → b.null k ≠ none)
     (habs : ∀ k l', b.null k = some l' → l'.v ≠ v) (hgap : Gap (nullOps H) l v) (hv : ¬ isInf v) (d : Word) :
     BridgeInv Q H ⟨updateBalance b.reg i (· - gross), spliceMap (nullOps H) b.null j low l v, b.params, d⟩ :=
-  bridgeInv_balance Q H b I i (· - gross) hf _ d
+  bridgeInv_balance Q H b I i hi (· - gross) hf _ d
     { I with
       nullPrefix := prefix_splice (nullOps H) b.null I.nullPrefix j low l v hj hfresh hlow
       nullSorted := sorted_splice (nullOps H) b.null I.nullSorted I.nullDistinct j low l v hj hlow hgap hv habs

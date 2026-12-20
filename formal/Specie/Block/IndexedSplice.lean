@@ -227,7 +227,7 @@ theorem registerStep_of_splice (Q : Params) (H : Prim) (r : RegistryM) (hp : Pre
     ∨ (∃ e'', r W.j = some e'' ∧ regLeaf Q H e'' = ZERO) := by
   rcases splice_root (regOps Q H anchor) r hp hs cid W with ⟨hlow, hj, hfresh, hcap, habs, hroot⟩ | h | h | h | h
   · left
-    refine ⟨⟨fun ⟨i, e, hi, hcid⟩ => habs i e hi hcid, W.j, W.low, W.l, ⟨hj, hfresh⟩, hcap, ⟨hlow, W.gap⟩, rfl⟩, ?_, hlow, hj, hfresh, hcap, habs⟩
+    refine ⟨⟨habs, W.j, W.low, W.l, ⟨hj, hfresh⟩, hcap, ⟨hlow, W.gap⟩, rfl⟩, ?_, hlow, hj, hfresh, hcap, habs⟩
     rw [hroot, rootOf_reg]
   · right; left; exact h
   · right; right; left; exact h

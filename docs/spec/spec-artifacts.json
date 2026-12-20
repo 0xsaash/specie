@@ -27,6 +27,17 @@
   },
   "files": [
     {
+      "path": "conformance/bridge_lock_kats.json",
+      "sha256": "59c5dc8690a650e92bfd23c54338b3c6e60bf0468b4fdb0dc3ab09eac4f10d36",
+      "bytes": 873,
+      "normative_scope": "conformance cases only; not network genesis or verifier designation",
+      "conformance": {
+        "outcome_scope": "normative for the stated check, not whole-block validity",
+        "reason_scope": "informative",
+        "abstract_checks": []
+      }
+    },
+    {
       "path": "conformance/bridge_release_kats.json",
       "sha256": "a7eec8349d753d0ee872a5e562a7efa9aab4700f87b355d802dd2d74f1f74b66",
       "bytes": 5300,

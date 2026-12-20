@@ -99,7 +99,7 @@ theorem releaseApply_of_stepOne (Q : Params) (H : Prim) (ps : Nat → Option Reg
     have hnl : nullOf nocc wt.low = some wt.l := optNLeafEqB_sound hll
     simp only [debitStepB, Bool.and_eq_true] at hdeb
     have hcid : wt.e.chainId = rl.chain := by
-      obtain ⟨e₀, hre₀, hcid₀⟩ := indexOfB_sound hdeb.1.1
+      obtain ⟨e₀, hre₀, hcid₀, _⟩ := indexOfB_sound hdeb.1.1
       rw [hre₀] at hre
       rw [Option.some_injective _ hre] at hcid₀
       exact hcid₀

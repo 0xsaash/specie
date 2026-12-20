@@ -194,18 +194,21 @@ theorem nAgreeOnB_sound {occ' : List (Nat × NLeaf)} {f : NullifierM} {keys : Li
   fun k hk => optNLeafEqB_sound ((List.all_eq_true.mp h) k hk)
 
 
-/-- Checks that slot `i` holds an entry with chain id `cid`. -/
+/-- Looks up a registered chain at a nonzero slot. -/
 def indexOfB (occ : List (Nat × Entry)) (cid : Word) (i : Nat) : Bool :=
   match regOf occ i with
   | none => false
-  | some e => wEqB e.chainId cid
+  | some e => wEqB e.chainId cid && decide (i ≠ 0)
 
 theorem indexOfB_sound {occ : List (Nat × Entry)} {cid : Word} {i : Nat} (h : indexOfB occ cid i = true) :
     indexOf (regOf occ) cid i := by
   simp only [indexOfB] at h
   cases hr : regOf occ i with
   | none => rw [hr] at h; simp at h
-  | some e => rw [hr] at h; exact ⟨e, hr, wEqB_iff.mp h⟩
+  | some e =>
+    rw [hr] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨e, hr, wEqB_iff.mp h.1, h.2⟩
 
 /-- Checks a lock step: the balance at slot `i` rises by `a` and nothing else changes. -/
 def lockStepB (occ occ' : List (Nat × Entry)) (cid : Word) (a : Int) (i : Nat) : Bool :=
@@ -229,17 +232,16 @@ theorem lockStepB_sound (occ occ' : List (Nat × Entry)) (cid : Word) (a : Int) 
 
 
 /-- Checks that no occupied slot carries the chain id. -/
-def notRegisteredB (occ : List (Nat × Entry)) (cid : Word) : Bool :=
+def keyAbsentB (occ : List (Nat × Entry)) (cid : Word) : Bool :=
   (occ.map Prod.fst).all (fun i => match regOf occ i with
                                    | none => true
                                    | some e => !wEqB e.chainId cid)
 
-theorem notRegisteredB_sound {occ : List (Nat × Entry)} {cid : Word} (h : notRegisteredB occ cid = true) :
-    ¬ Registered (regOf occ) cid := by
-  intro hreg
-  obtain ⟨i, e, hi, hc⟩ := hreg
+theorem keyAbsentB_sound {occ : List (Nat × Entry)} {cid : Word} (h : keyAbsentB occ cid = true) :
+    KeyAbsent (regOf occ) cid := by
+  intro i e hi hc
   have := (List.all_eq_true.mp h) i (mem_keys_of_regOf hi)
-  simp only [notRegisteredB, hi] at this
+  simp only [hi] at this
   rw [hc, wEqB_iff.mpr (rfl : cid = cid)] at this
   simp at this
 
@@ -276,7 +278,7 @@ def spliceReg (occ : List (Nat × Entry)) (cid anchor : Word) (j low : Nat) (e :
 
 /-- Checks a registration step against the model's `RegisterStepP`. -/
 def registerStepPB (occ occ' : List (Nat × Entry)) (cid : Word) (p : RegParams) (j low : Nat) (e : Entry) : Bool :=
-  notRegisteredB occ cid && freshIndexB occ j && decide (j < 2 ^ 30) && lowLeafB occ cid low e &&
+  keyAbsentB occ cid && freshIndexB occ j && decide (j < 2 ^ 30) && lowLeafB occ cid low e &&
   agreeOnB occ' (spliceReg occ cid p.anchorGenesis j low e) (bothKeys occ occ') &&
   decide (j ∈ occ'.map Prod.fst) && decide (low ∈ occ.map Prod.fst)
 
@@ -286,7 +288,7 @@ theorem registerStepPB_sound (occ occ' : List (Nat × Entry)) (cid : Word) (p : 
     RegisterStepP (regOf occ) ps cid p (regOf occ') (fun k => if k = j then some p else ps k) := by
   simp only [registerStepPB, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨hnr, hfr⟩, hcap⟩, hll⟩, hagree⟩, hj'⟩, hlow⟩ := h
-  refine ⟨notRegisteredB_sound hnr, j, low, e, freshIndexB_sound hfr, hcap, lowLeafB_sound hll, ?_, rfl⟩
+  refine ⟨keyAbsentB_sound hnr, j, low, e, freshIndexB_sound hfr, hcap, lowLeafB_sound hll, ?_, rfl⟩
   refine regOf_ext (keys := bothKeys occ occ') (fun k hk => ?_) (fun k h1 h2 => ?_)
   · exact agreeOnB_sound hagree k (match hk with
       | Or.inl hh => mem_bothKeys_right hh
@@ -375,7 +377,7 @@ theorem debitB_sound (occ occ' : List (Nat × Entry)) (cid : Word) (gross : Int)
       regOf occ' = updateBalance (regOf occ) i (· - gross) := by
   simp only [debitB, Bool.and_eq_true] at h
   obtain ⟨⟨hidx, hbal⟩, hagree⟩ := h
-  obtain ⟨e, he, hc⟩ := indexOfB_sound hidx
+  obtain ⟨e, he, hc, _⟩ := indexOfB_sound hidx
   have hi : i ∈ occ.map Prod.fst := mem_keys_of_regOf he
   refine ⟨i, e, he, hc, ?_, ?_⟩
   · rw [he] at hbal; exact of_decide_eq_true hbal
@@ -402,7 +404,7 @@ theorem coverOneB_sound (occ : List (Nat × Entry)) (Q : Params) (rels : List Re
       ((rels.filter (fun x => decide (x.chain = rl.chain))).map (fun x => x.gross)).sum ≤ e.balance := by
   simp only [coverOneB, Bool.and_eq_true] at h
   obtain ⟨hidx, hrest⟩ := h
-  obtain ⟨e, he, hc⟩ := indexOfB_sound hidx
+  obtain ⟨e, he, hc, _⟩ := indexOfB_sound hidx
   rw [he] at hrest
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hrest
   exact ⟨i, e, he, hc, hrest⟩

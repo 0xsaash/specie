@@ -136,7 +136,7 @@ theorem releaseStepPre_of_debitStepB (Q : Params) (H : Prim)
     ∃ e, ReleaseStepPre Q H ⟨regOf rocc, nullOf nocc, ps, dg⟩ chain gross nf i e := by
   simp only [debitStepB, Bool.and_eq_true] at hd
   obtain ⟨⟨hidx, hbal⟩, habs⟩ := hd
-  obtain ⟨e, hre, hcid⟩ := indexOfB_sound hidx
+  obtain ⟨e, hre, hcid, _⟩ := indexOfB_sound hidx
   refine ⟨e, ?_⟩
   rw [hre] at hbal
   simp only [decide_eq_true_eq] at hbal
@@ -159,7 +159,7 @@ theorem statefulAccept_of_statefulAcceptB (Q : Params) (H : Prim)
     ∃ e, StatefulAccept Q H ⟨regOf rocc, nullOf nocc, ps, dg⟩ a i e := by
   simp only [statefulAcceptB, Bool.and_eq_true] at hd
   obtain ⟨⟨hidx, hbal⟩, habs⟩ := hd
-  obtain ⟨e, hre, hcid⟩ := indexOfB_sound hidx
+  obtain ⟨e, hre, hcid, _⟩ := indexOfB_sound hidx
   refine ⟨e, ?_⟩
   rw [hre] at hbal
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hbal

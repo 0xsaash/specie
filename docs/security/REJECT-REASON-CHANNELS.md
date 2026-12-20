@@ -43,7 +43,7 @@ signature claims depend on their stated cryptographic assumptions.
 | `BridgeLockInvalidOutputs` | VK shape | A version 2 lock has exactly one output. |
 | `BridgeRegisterInvalidOutputs` | VK shape | A version 3 registration has exactly one output. |
 | `BridgeLockAmountOutOfRange` | AIR | `MIN_LOCK_AMOUNT ≤ a_lock ≤ A_MAX` (`21,084` units minimum). |
-| `BridgeLockUnregisteredChain` | AIR and fold | The lock requires membership of `chain_id` in the registry. |
+| `BridgeLockUnregisteredChain` | AIR and fold | An active lock requires a nonzero `chain_id` and a matching registered entry. The node returns this reason for the reserved zero key and for unknown chains. |
 | `BridgeLockReserveMismatch` | AIR and fold | The credit equals `a_lock` and updates only the selected reserve. |
 | `UnsupportedTxVersion` | VK shape and native | The decoder accepts versions 1–3; no other version has a valid operation shape. |
 | `ExpiredTx` | AIR | The signed expiry height is at least the block height. |

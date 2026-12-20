@@ -198,24 +198,22 @@ theorem anchorInv_updateBalance (Q : Params) (H : Prim) (r : RegistryM) (ps : Na
       exact ⟨p, hp, by rw [← h]; exact hfold, by rw [← h]; exact ha⟩
   · rw [updateBalance_ne r i k f hki] at h; exact hinv k e h hk0
 
-theorem sentinel_updateBalance (r : RegistryM) (hs : SentinelInv r) (i : Nat) (f : Int → Int) : SentinelInv (updateBalance r i f) := by
-  obtain ⟨e, h0, hc⟩ := hs
-  by_cases hi : 0 = i
-  · subst hi; refine ⟨{ e with balance := f e.balance }, ?_, hc⟩; rw [updateBalance_at, h0]; rfl
-  · refine ⟨e, ?_, hc⟩; rw [updateBalance_ne r i 0 f hi]; exact h0
+theorem sentinel_updateBalance (r : RegistryM) (hs : SentinelInv r) (i : Nat) (hi : i ≠ 0)
+    (f : Int → Int) : SentinelInv (updateBalance r i f) := by
+  simpa only [SentinelInv, updateBalance_ne r i 0 f (Ne.symm hi)] using hs
 
 /-- SentinelInv is preserved by a splice: slot 0 is occupied and a repoint keeps its key. -/
 theorem sentinel_splice (Q : Params) (H : Prim) (anchor : Word) (r : RegistryM) (hs : SentinelInv r) (j low : Nat) (e : Entry) (v : Word)
     (hlow : r low = some e) (hj : r j = none) : SentinelInv (spliceMap (regOps Q H anchor) r j low e v) := by
-  obtain ⟨e0, h0, hc⟩ := hs
+  obtain ⟨e0, h0, hc, hb⟩ := hs
   have hj0 : j ≠ 0 := by intro h; rw [h, h0] at hj; simp at hj
   by_cases hl : low = 0
   · subst hl
     refine ⟨(regOps Q H anchor).repoint e j v, ?_, ?_⟩
     · rw [spliceMap_at_low _ r j 0 e v hj0]
     · rw [h0] at hlow; simp at hlow; subst hlow
-      simp only [regOps]; exact hc
-  · refine ⟨e0, ?_, hc⟩; rw [spliceMap_other _ r j low e v 0 (Ne.symm hj0) (Ne.symm hl)]; exact h0
+      exact ⟨hc, hb⟩
+  · refine ⟨e0, ?_, hc, hb⟩; rw [spliceMap_other _ r j low e v 0 (Ne.symm hj0) (Ne.symm hl)]; exact h0
 
 /-- WF is preserved by the registry splice: the new entry and repointed low index are in range. -/
 theorem wf_splice (Q : Params) (H : Prim) (anchor : Word) (r : RegistryM) (hwf : WF r) (j low : Nat) (e : Entry) (v : Word)
