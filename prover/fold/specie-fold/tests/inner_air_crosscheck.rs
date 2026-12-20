@@ -6,7 +6,7 @@
 //! (operators, operand order, column indices, field constants). The content digest is implemented
 //! independently here on purpose, so two crates disagreeing about block_tx24 makes the strings differ.
 //! A constraint change trips the extractor goldens; repointing the fold at another inner AIR trips
-//! this test. It is cheap and runs on every push in the fold consensus lane of the prover gate.
+//! this test. It is cheap and runs in the fold consensus lane of the prover gate.
 
 use p3_air::BaseAir;
 use p3_matrix::Matrix as _;

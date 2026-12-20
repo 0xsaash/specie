@@ -37,7 +37,7 @@ report_rc() {
   if [ "$rc" -eq 137 ]; then
     echo "  !! $label ($net) was KILLED (signal 9 — almost certainly the OOM killer; its own log"
     echo "     will show no error). Check 'dmesg -T | grep -i oom'. Peak measured at degree 8:"
-    echo "     ~161 GB per prover on the class-1024 block. See $log"
+    echo "     ~161 GB per prover on the largest (since retired) class. See $log"
   else
     echo "  !! $label ($net) FAILED (rc=$rc) — see $log"; tail -20 "$log" | sed 's/^/     /'
   fi
