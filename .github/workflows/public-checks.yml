@@ -84,7 +84,7 @@ jobs:
       - name: Check compiled BIP39 dictionary and recovery vectors
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libsodium-dev
+          sudo apt-get install -y --no-install-recommends libsodium-dev libboost-dev libboost-test-dev
           cmake -S . -B "$RUNNER_TEMP/wallet-build" -DBUILD_TESTING=ON -DSPECIE_BUILD_WALLET=ON
           cmake --build "$RUNNER_TEMP/wallet-build" --target bip39_test --parallel 2
           ctest --test-dir "$RUNNER_TEMP/wallet-build" -R '^bip39_test$' --no-tests=error --output-on-failure
