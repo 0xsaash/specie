@@ -1,0 +1,1408 @@
+# Code Locations
+
+## node
+
+- [ ] `node/consensus/wots.hpp`
+  - [ ] `DOM_CHAIN` / `DOM_PK` / `DOM_DIGEST` constants — consensus WOTS+ tweak tags for chain steps, public-key compression and digest expansion; the wallet domain tags in `wots_wallet.hpp` must stay disjoint from these.
+  - [ ] `chain_tweak()` / `chain_step()` / `chain()` — tweaked Poseidon2 hash chain `h2(x, [DOM_CHAIN, chain_i, step_j, kp(5)])`; `chain(x, kp, i, from, to)` iterates steps `from..to-1`, the primitive both signing (0..digit) and verification (digit..L) use.
+  - [ ] `pk_tag()` / `compress_pk()` — sequentially folds the 133 chain ends and finally hashes with `[DOM_PK, kp(5)]`, defining the WOTS+ leaf public key that the XMSS tree hashes as a leaf.
+  - [ ] `expand_seed_to_message()` — expands a 48-byte digest Word to 16 16-bit message words via one `permute24` with `DOM_DIGEST` in limb 12; this is the only message encoding, so distinct digests that collide here would sign the same digit vector.
+  - [ ] `digits_from_message()` / `message_digits()` — 128 base-4 message digits plus a 5-digit base-4 checksum (`384 - sum`), the Winternitz checksum that prevents forging a larger-digit message from one signature; two different digests under one leaf reveal chain values from which other messages become forgeable.
+  - [ ] `Keypair` / `keygen()` — holds the 133 secret chain starts (`sk`), chain ends and compressed owner; the secrets are plain arrays with no wiping on destruction.
+  - [ ] `sign()` — stateless one-time sign: advances each secret chain to its message digit; has no notion of leaf, cursor or prior use, so one-time safety rests entirely on callers.
+  - [ ] `verify()` — leaf-level check that completes chains from the signature and compares the compression to a leaf public key (not the XMSS owner root).
+  - [ ] `serialize()` / `deserialize()` — 6404-byte WOTS+ wire (sigma[133] then kp[5], LE limbs); deserialize enforces exact length and canonical limbs (< p).
+- [ ] `node/consensus/wots_wallet.hpp`
+  - [ ] Wallet domain tags `DOM_WSK`, `DOM_WKP`, `DOM_DRV`, `DOM_SALT`, `DOM_BNCE`, `DOM_RSALT`, `DOM_VLT` — wallet derivation tags (sk_seed, tree randomizer, path derivation, own-output salt, bridge nonce, recipient salt, vault key) as limb-0 domain Words; distinctness from each other and from the consensus tags is the domain-separation argument.
+  - [ ] `dom_word()` — builds the domain Word `[tag mod p, 0...]` used as the second `h2` argument in every wallet derivation.
+  - [ ] `bytes_to_field_word()` / `bip39_half_to_field_word()` — read 48 seed bytes (or a 32-byte BIP39 half) as LE limbs each reduced mod p; reduction is lossy (limbs in [p, 2^32) alias lower values), so the effective secret entropy is below the raw byte length.
+  - [ ] `expand_seed()` — derives the bare-WOTS secret chains `sk[i] = h2(h2(base, DOM_WSK), [i,0..])` and kp from an address seed; this is the single-leaf (non-XMSS) derivation used only by `keypair_from_seed` / `sign_from_seed`.
+  - [ ] `expand_seed_xmss()` — derives the XMSS tree secret `sk_seed = h2(base, DOM_WSK)` and the 4-limb public `kp_tree` from `h2(base, DOM_WKP)`; the same `sk_seed` construction as `expand_seed`, so the bare-WOTS and XMSS keys of one address share their root secret.
+  - [ ] `derive_address_seed()` — BIP39 seed → address seed: `master = h2(lo_half, hi_half)`, then `h2(master, [DOM_DRV, account, change, index, 0...])`; `SPECIE_ENSURE` aborts (always-on) on account or index >= p and change > 1, which is the path-injectivity guard.
+  - [ ] `derive_salt()` — deterministic own-output salt `h2(h2(base, DOM_SALT), [leaf mod p,...])`, keyed by address seed and leaf only (not output index).
+  - [ ] `derive_bridge_nonce()` — deterministic bridge-lock nonce `h2(h2(base, DOM_BNCE), [leaf,...])`, unique per (address, spent leaf); a reused leaf would repeat the nonce.
+  - [ ] `derive_recipient_salt()` — salt for outputs paid to others, keyed by first input's address seed, first input's leaf and output index under `DOM_RSALT`.
+  - [ ] `derive_vault_key()` — wallet-global vault key from the second 32 bytes of the BIP39 seed under `DOM_VLT` only (no account/network input), so the vault key is shared across accounts and networks of one seed.
+  - [ ] `keypair_from_seed()` / `sign_from_seed()` — stateless bare-WOTS sign of a digest directly from an address seed (no tree, no leaf, no binding); a cursor-free signing entry point that must not be reachable from production wallet code.
+  - [ ] `encode_address()` / `bech32_polymod()` / `bech32_hrp_expand()` — bech32m encoding of the 48-byte owner under `spc`/`tspc`/`rspc`; there is no C++ decoder in this header.
+- [ ] `node/consensus/xmss_w24.hpp`
+  - [ ] `SPECIE_ENSURE` macro (lines 25-34) — always-on fprintf+abort check that survives NDEBUG; guards leaf-index range, tree height and exhaustion in signing.
+  - [ ] `H = 16`, `XKP`, `DOM_TREE` — fixed tree height (65536 leaves per address) and tree-node tweak tag; band boundaries in the wallet are carved out of this 2^16 leaf space.
+  - [ ] `wots_kp_for_leaf()` — per-leaf WOTS randomizer `h2([kp_tree,0..], [leaf mod p,...])[0..5]`, carried in the signature and giving each leaf distinct hash tweaks.
+  - [ ] `wots_sk()` — per-leaf WOTS chain secrets `sk[i] = h2(sk_seed, [leaf, i, 0...])`; no domain tag beyond the index layout distinguishes these from other `h2(sk_seed, ·)` uses.
+  - [ ] `wots_leaf_pk()` — computes a leaf's WOTS public key (chain ends compressed under its per-leaf kp), the Merkle leaf value.
+  - [ ] `tree_tweak()` / `tree_node()` — Merkle node `h2(h2(l, r), [DOM_TREE, height, index, kp_tree(4)])`, position-bound tweak per node.
+  - [ ] `fill_leaves_parallel()` — computes all 2^h leaf public keys, multithreaded with `std::thread` when n >= 1024; determinism of the root depends on each thread writing disjoint slots.
+  - [ ] `keygen()` — builds the full tree and returns (leaves, root); `SPECIE_ENSURE` on h in [0,32]; the root is the address owner, so keygen determinism is what makes restore reproduce the same address.
+  - [ ] `auth_path()` — computes a leaf's authentication path by re-folding the full leaf set; `SPECIE_ENSURE` on leaf < 2^h and leaf-set size.
+  - [ ] `verify()` — recomputes the leaf from sigma/wots_kp/digits, then folds the auth path using the *signature-supplied* leaf index and `kp_tree` and compares to the root; the leaf index in the signature therefore determines which tree position is authenticated.
+  - [ ] `XMSS_SIG_BYTES` / `WireSignature` — 7192-byte wire layout: WOTS prefix 6404, auth 16x48, `leaf_index` u32, `kp_tree` 4x4; the leaf index is carried explicitly, so the on-chain signature publicly reveals which leaf signed.
+  - [ ] `serialize()` — encodes a `WireSignature`; `SPECIE_ENSURE` auth size == H.
+  - [ ] `deserialize()` — strict parse: exact length, canonical limbs for sigma/kp/auth/kp_tree, `leaf_index < 2^H`, and full consumption; makes the encoding injective so one leaf cannot appear under two encodings.
+  - [ ] `verify_wire()` — the consensus check: auth size == H and leaf_index < 2^H, then `verify()`; this is what the wallet's verify-before-release must match.
+  - [ ] `sign_wire()` — stateless sign at an arbitrary caller-chosen `leaf_index` (rebuilds the whole tree for the auth path); an arbitrary-leaf signing primitive with no cursor or binding, used by `specie_sig_sign` at leaf 0.
+  - [ ] `build_levels()` — materializes all h+1 tree levels to seed BDS state.
+  - [ ] `Bds` class fields (lines 319-330) — stateful signer holding `sk_seed`, `kp`, `root`, the in-memory cursor `leaf_idx` and BDS traversal state (`auth`, `keep`, `treehash`, `retain`, `stack`); the cursor exists only in memory until `save()` is called.
+  - [ ] `Bds::Bds(h, k, sk_seed, kp)` — constructs at leaf 0 from the full tree; `SPECIE_ENSURE` 1<=h<=32, 2<=k<=h, (h-k) even.
+  - [ ] `Bds::sign()` — signs with the current `leaf_idx` (aborts if exhausted), sets `sig.leaf_index = leaf_idx` and the current auth path, then calls `advance()`; the cursor advance is in-memory only, so durability before release is entirely the caller's responsibility.
+  - [ ] `Bds::advance()` — increments `leaf_idx` and updates the auth path via `bds_round`/`bds_treehash_update`; at the last leaf it increments to 2^h and stops updating.
+  - [ ] `Bds::skip_to()` — forward-only cursor jump; `SPECIE_ENSURE` target > cursor and < 2^h, then repeatedly `advance()` (burning intermediate leaves).
+  - [ ] `Bds::save()` — serializes state `SPXB` v1 including the cleartext `sk_seed`, `kp`, root, cursor and traversal state; the output vector holds tree secrets and is not wiped.
+  - [ ] `Bds::load()` — strict restore: magic/version, k/h constraints, `leaf_idx <= 2^h`, canonical limbs, bounded retain allocation, stack-usage sum equals stack length, exact length; it does not recompute the root from `sk_seed`/`kp` nor check that `auth`/`treehash` correspond to `leaf_idx`, so a well-formed but inconsistent state yields signatures with a wrong auth path or root.
+  - [ ] `Bds::bds_round()` / `treehash_update()` / `bds_treehash_update()` — BDS traversal computing the next auth path in O(h); correctness of these determines whether `sign()` emits a path valid for `leaf_idx` (a fault produces an unverifiable signature from a now-burned leaf).
+- [ ] `node/consensus/signing_domain.hpp`
+  - [ ] `NetworkId` enum — designated network ids MAINNET=1, TESTNET=2, REGTEST=3 folded into every digest.
+  - [ ] `FORK_SCHEDULE_*` arrays — compile-time fork schedules (all `{0,0}` for real networks; a test-only `FORK_SCHEDULE_TEST_ACTIVATION` with a fork at 1000) that determine the fork id in the signing preimage.
+  - [ ] `fork_schedule_is_well_formed()` + static_asserts — compile-time check that schedules start at 0, have strictly increasing heights and pairwise distinct fork ids.
+  - [ ] `fork_schedule_of()` — maps network id to schedule; any unknown id falls through to the REGTEST schedule (callers must reject unknown ids first).
+  - [ ] `fork_id_at_in()` / `fork_id_at()` — fork id in force at a height (last entry with height <= h).
+  - [ ] `domain_limbs_for()` / `domain_limbs()` — split (network_id, fork_id) into four 16-bit limbs [N0,N1,D0,D1] that `StructWord` folds into dig(tx).
+- [ ] `node/consensus/wallet_abi.hpp`
+  - [ ] `DOM_SPX_SK` / `DOM_SPX_PRF` / `DOM_SPX_PKS` / `DOM_DRV` — legacy/alternate scheme domain tags declared alongside `DOM_DRV` (same value as in `wots_wallet.hpp`); part of the tag-disjointness surface.
+  - [ ] `word_from_bytes()` — parses 48 bytes into a Word reducing each limb mod p (never fails); used by the signer on the message digest, so a non-canonical digest is silently reduced before signing.
+  - [ ] `is_canonical_word_bytes()` / `word_from_bytes_checked()` — canonical-limb check (< p) for untrusted Words.
+  - [ ] `bytes_to_field_word()` — reduced read for secret seed bytes (duplicate of the `wots_wallet.hpp` helper).
+  - [ ] `word_to_bytes()` — LE limb encoding of a Word to 48 bytes (owner, address-seed outputs).
+  - [ ] `h2()` / `dom_word()` — local copies of the two-to-one hash and domain-word builder.
+- [ ] `node/consensus/poseidon2_w24.hpp`
+  - [ ] NDEBUG guard (lines 17-20) — `#error` if built with NDEBUG unless `SPECIE_ALLOW_NDEBUG`, so assertions in the signer headers stay live.
+  - [ ] `SPECIE_ENSURE` macro (lines 22-32) — always-on abort used by the signer and derivation code.
+  - [ ] `permute24()` — width-24 Poseidon2 permutation; `SPECIE_ENSURE` aborts on any non-canonical input limb, so a non-canonical owner/salt Word reaching a hash aborts the process rather than hashing.
+  - [ ] `hash_two_n12()` — two-to-one hash `permute24(a||b)[0..12]`, the only compression used by WOTS+, XMSS, the KDF and the digest fold.
+  - [ ] `amount_word_12()` / `commitment_12()` — amount limb encoding (aborts above A_MAX) and coin commitment `h2(h2(amount_word, owner), salt)` that the digest folds per input/output.
+  - [ ] `mint_commitment_12()` — bridge-lock mint commitment over chain id, selector, destination and nonce under `DOM_BRIDGE_MINT_W24`; the wallet's deterministic bridge nonce enters here.
+  - [ ] `wots_chain_step_12()` / `wots_chain_12()` / `wots_owner_12()` — limb-array duplicates of the WOTS chain and owner computation (`DOM_CHAIN_W24`/`DOM_PK_W24`); a second implementation of the same rule that must agree with `wots.hpp`.
+- [ ] `node/consensus/koalabear.hpp`
+  - [ ] `KB` struct — KoalaBear field p = 0x7F000001 and canonical-residue arithmetic; `KB::P` is the bound every canonicality check and seed-limb reduction uses.
+- [ ] `node/consensus/ledger.hpp`
+  - [ ] Wire-size constants `WIRE_SIG_LEN`, `WIRE_PER_INPUT`, `WIRE_PER_OUTPUT`, `WIRE_FIXED`, `WIRE_V2_EXTRA`, `WIRE_V3_EXTRA`, `VSIZE_REF` (lines 193-214) — consensus vsize terms that walletd's `node_tx.cpp` static_asserts its fee constants against, fixing the fee ceiling before binding.
+  - [ ] `vsize()` / `realized_fee()` — virtual size and burned-fee formula `floor(base_fee * vsize / VSIZE_REF)` the wallet's fee model must reproduce so a signed tx is not statically underfunded (burning a leaf).
+  - [ ] `SEC_FEE_BPS` / `sec_fee_bps()` / `sec_fee()` lines 152-166 — consensus security fee by halving epoch (`floor(sum_in * bps / 10000)`, 4 bps rising to 20 bps); the wallet's `security_fee_ceiling()` must cover the rate at the last height before expiry or the signed `fee_max` becomes insufficient after an epoch boundary.
+  - [ ] `validate_inner()` lines 331-405 — consensus tx check the wallet must satisfy before burning a leaf: input/output counts, amounts <= A_MAX, duplicate input slots, output floor (single-output exemption), base fee >= f_fee, `realized_fee + sec_fee <= fee_max` (FeeCeilingExceeded) and exact conservation `sum_in - sum_out - extra = realized + sec` (BadConservation), non-empty commitments.
+  - [ ] `validate()` lines 407-424 — v1 transfer validity: rejects expiry 0, expiry > A_MAX and inclusion height > expiry (ExpiredTx), then computes vsize from version and counts for `validate_inner`; this is the contingent-invalidity boundary used by the wallet's expiry/release classification.
+- [ ] `node/src/consensus/base_fee.h`
+  - [ ] `BaseFeeNext()` lines 24-67 — consensus base-fee update: rises by at least 1 (up to ~1/8 per block) when payload or signature load exceeds target, clamped to [F_FEE, BASE_FEE_MAX]; bounds how far base fee can grow between signing and expiry, which the wallet's signed fee ceiling must cover to avoid a contingently invalid, input-freezing transaction.
+- [ ] `node/src/consensus/consensus_constants.h`
+  - [ ] Generated consensus constants (`MAX_INPUTS`, `MAX_OUTPUTS`, `A_MAX`, `FLOOR_UNITS`, `COINBASE_MATURITY_BLOCKS`, `DOM_LAST_OUTPUT`, `TX_VERSION_BRIDGE_LOCK`, `WIRE_SIG_LEN`) — bounds the wallet must enforce before binding (counts, amount ceilings, output floor, coinbase maturity) and the floating-output tag folded into the digest.
+- [ ] `node/src/consensus/bridge_release_gate.hpp`
+  - [ ] `CheckRelease()` / `ReleaseSalt()` — used by walletd's `real_chain_client.cpp` to materialize bridge-released coins (net amount, derived salt) from node-supplied block bodies; determines which released coins the wallet believes it owns and can later spend.
+- [ ] `node/src/ledger/wallet_abi_shim.cpp`
+  - [ ] `secure_zero()` / `secure_wipe_bytes()` — volatile byte-wipe helpers used to clear seeds and tree secrets in the shim.
+  - [ ] `RdCanonicalWord()` — raw LE read followed by a < p check per limb; used by hash/commit/verify entry points to reject non-canonical inputs.
+  - [ ] `specie_hash_h2()` / `specie_commit()` / `specie_mint_commitment()` — weak C ABI wrappers for the hash, coin commitment and mint commitment (strong Rust definitions win if the prover library is linked); commitment refuses amounts > A_MAX.
+  - [ ] `specie_derive_seed()` — C ABI for BIP39 seed → address seed via `derive_address_seed`; copies the BIP39 seed into a local array wiped on scope exit, but the out-of-range path aborts the process via `SPECIE_ENSURE` rather than returning an error.
+  - [ ] `specie_sig_verify()` — weak C ABI verify: rejects a non-canonical msg (RC_ERR), then calls `VerifyTxSig`, i.e. the same `VerifyXmssSig` consensus uses; this is the verify-before-release entry point.
+  - [ ] `specie_sig_keygen()` — builds the full tree from an address seed and returns the root owner; wipes `sk_seed`/`kp_tree` locals on exit.
+  - [ ] `specie_sig_sign()` — stateless sign of a message at fixed leaf 0 via `sign_wire` (no handle, no cursor, no binding); every call for a given seed reuses leaf 0, so any production caller signing two different messages with it reuses a one-time key.
+  - [ ] `kBdsK = 2` — BDS parameter for stateful handles (h=16, k=2).
+  - [ ] `specie_xmss_keygen()` — creates a stateful `Bds` handle at leaf 0 from an address seed and returns the owner root; the handle carries the cleartext `sk_seed` in heap memory.
+  - [ ] `specie_xmss_sign()` — signs with the handle's current leaf and advances its in-memory cursor; checks h == H and not exhausted; reduces the msg mod p via `word_from_bytes` (no canonical check); it neither persists state nor verifies the signature, so commit-before-release and verify-before-release are entirely the caller's job.
+  - [ ] `specie_xmss_cursor()` — returns the handle's next leaf (`leaf_idx`).
+  - [ ] `specie_xmss_skip_to()` — forward-only cursor jump that refuses targets <= cursor or >= 2^H with RC_INVALID before calling `Bds::skip_to`.
+  - [ ] `specie_xmss_exhaust()` — sets `leaf_idx = 2^H` so all further signs fail (terminal cursor).
+  - [ ] `specie_xmss_state_save()` — serializes the handle (including cleartext `sk_seed`) into the caller's buffer; the intermediate `std::vector` holding secrets is freed without wiping.
+  - [ ] `specie_xmss_state_load()` — strict `Bds::load` plus h == H check; does not cross-check the loaded root or cursor against anything external (cursor monotonicity across loads is the caller's job).
+  - [ ] `specie_xmss_root()` — returns the handle's stored root without recomputation.
+  - [ ] `specie_xmss_free()` — wipes `sk_seed` and `kp` then deletes the handle; BDS auth/treehash/retain buffers (public tree data) and the leaf secrets computed during signing are not wiped.
+  - [ ] `specie_xmss_sig_bytes()` / `specie_xmss_height()` — expose 7192 and H=16 to the wallet.
+  - [ ] `specie_wots_verify()` — bare WOTS+ leaf verify (self-test only); not the owner-root check.
+- [ ] `node/src/chainstate/wallet_abi.h`
+  - [ ] `specie_sig_sign()` declaration — Second public C declaration of the stateless signer entry (seed, msg) with no leaf index, cursor or binding parameter; it is included only by node test and fixture code, but it exposes the fixed-leaf signer outside the wallet's bind-once gate.
+  - [ ] `specie_sig_keygen()` / `specie_wots_verify()` declarations — Duplicate declarations of the owner-root keygen and the wallet-side self-test verify, documented as "consensus verifies elsewhere", which bears on whether verify-before-release has consensus parity.
+- [ ] `node/src/ledger/sig_scheme.h`
+  - [ ] `kSigBytes` / `VerifyTxSig()` — the single consensus signature gate, forwarding to `VerifyXmssSig`; the wallet's `specie_sig_verify` and the node use the same function, giving verify parity.
+- [ ] `node/src/ledger/xmss_verify.h`
+  - [ ] `VerifyXmssSig()` declaration — documents the 7192-byte layout and strict parse contract (exact length, canonical Words, leaf_index < 2^16).
+- [ ] `node/src/ledger/xmss_verify.cpp`
+  - [ ] `VerifyXmssSig()` — exact-length check, strict `specie_xmss::deserialize`, digits from the raw (unreduced) seed Word, then `verify_wire` against the owner root; owner/seed are read without a canonicality check here.
+- [ ] `node/src/ledger/wots_verify.h`
+  - [ ] `VerifyWotsSig()` declaration — leaf-level WOTS verify contract (6404 bytes); not the consensus scheme.
+- [ ] `node/src/ledger/wots_verify.cpp`
+  - [ ] `VerifyWotsSig()` — exact-length + strict deserialize + leaf compression compare; compiled into `specie_signer` but only a leaf-level check.
+- [ ] `node/src/ledger/word_codec.h`
+  - [ ] `WordFromBytes()` / `WordToBytes()` — raw LE limb codec with no reduction or canonicality check; used by the shim and verifiers, so callers must do canonical checks separately.
+- [ ] `node/src/ledger/payload_root.cpp`
+  - [ ] `ComputePayloadRoot()` (lines 58-97) — RFC-6962 root over coinbase, always-present matured-slot, transaction and release leaves; walletd recomputes it over the parsed raw body and requires it to equal the header's `payloadRoot`, which is what binds node-served outputs, matured slots and input leaf indices to the block header.
+  - [ ] `MaturedLeaf()` / `ReleaseLeaf()` (lines 29-55) — leaf encodings for the matured-slot list and each bridge release (statement plus batch-witness digest), so tampered placement slots or releases change the root walletd checks.
+- [ ] `node/src/tx/transaction.hpp`
+  - [ ] `TxInput` / `TxOutput` — openings (amount, owner, salt) plus a placement `index` documented as unsigned and outside the txid; `TxInput::sig` holds the per-input signature.
+  - [ ] `SpecieTransaction` — consensus tx: version, `fee_max`, `expiry_height`, inputs/outputs and bridge-lock fields (`chain_id`, `a_lock`, `mint_selector`, `dest`, `nonce`) — the fields that must be fixed before binding.
+  - [ ] `IsKnownTxVersion()` / limits `MAX_INPUTS`, `MAX_OUTPUTS`, `A_MAX` — the versions and bounds the digest and parser accept.
+  - [ ] `Txid()` / `TxidWithDomain()` / `VerifyTxSignatures()` / `Serialize()` / `Deserialize()` declarations — the digest, verification and wire-codec API walletd's `node_tx.cpp` calls.
+- [ ] `node/src/tx/transaction.cpp`
+  - [ ] `DOM_DIGEST` / `DOM_LAST_OUTPUT` constants (lines 40-43) — digest domain tag and floating-output tag, static_asserted against the conformance export.
+  - [ ] `StructWord()` — first digest Word: `[DOM_DIGEST, version, n_in, n_out, fee lo/hi, expiry lo/hi, N0, N1, D0, D1]`; this is where the network id and fork id enter the signed message (fee and expiry are split into 16-bit limbs of their low 32 bits; callers must bound them to A_MAX).
+  - [ ] `SpecieTransaction::derived_mint_commitment()` — computes the bridge-lock mint commitment from chain id, selector, dest and nonce for folding into the digest.
+  - [ ] `Serialize()` — canonical wire encoding; casts input/output counts to `uint8_t` without range checks and writes placement indices and signatures (not part of the digest).
+  - [ ] `ReadTxFrom()` / `Deserialize()` — strict parse: known version, counts <= 32, fee/expiry/amounts <= A_MAX, canonical Words, slot index < ledger capacity, sig length <= 7192, bridge-lock fields canonical, exactly one output for v2/v3, no trailing bytes.
+  - [ ] `Commitment()` — coin commitment wrapper refusing amount > A_MAX; aborts via `permute24` on non-canonical owner/salt.
+  - [ ] `TxidWithDomain()` — dig(tx): checks domain limbs <= 0xFFFF, counts, fee/expiry/a_lock bounds and version; folds `StructWord`, then each input commitment, then each output commitment except the last which folds as `h2(h2([DOM_LAST_OUTPUT], owner), salt)` (floating change, amount not signed); bridge locks additionally fold mint commitment, chain id and lock word. Placement indices and signatures are not folded, so two wires differing only in slots share a digest.
+  - [ ] `Txid()` — rejects network ids other than 1/2/3, derives domain limbs from the fork in force at `height`, then `TxidWithDomain`.
+  - [ ] `VerifyTxSignaturesWithDomain()` / `VerifyTxSignatures()` — verifies every input's signature over the same txid under that input's owner via `VerifyTxSig`; inputs sharing an owner must therefore carry signatures over one digest.
+  - [ ] `Reader` (lines 106-134) — bounds-checked little-endian cursor (`take` refuses `off + k > n`) used by every body and transaction decoder that walletd runs on node-served raw blocks.
+  - [ ] `DeserializeBlockBody()` (lines 621-674) — parses the raw block body walletd fetches in `RealChainClient::get_block`: 1..MAXCB coinbase outputs with amount <= A_MAX and canonical owners, up to MAXCB matured slots each < LEDGER_CAPACITY, up to 0xFFFF length-prefixed transactions each passed to the strict `Deserialize`, then bridge sections and a full-consumption check; it does not tie the matured-slot count to the coinbase count of the maturing block.
+  - [ ] `ReadBridgeInSections()` (lines 687-756) — parses release statements (index < LEDGER_CAPACITY, gross <= MAX_RELEASE_AMOUNT_UNITS, canonical words) and batch witnesses, capping proof and vk lengths by `MAX_RELEASE_PROOF_BYTES` / `MAX_RELEASE_VK_BYTES` and remaining input before resizing, and requires witness batch counts to cover exactly the releases.
+  - [ ] `CoinbaseSalt()` (lines 493-500) — deterministic coinbase output salt `H2(height mod p, index mod p)`; walletd uses it to reconstruct coinbase coin openings from the block body, so it must match the consensus gate limb for limb.
+- [ ] `node/src/tx/tx_digest_abi.cpp`
+  - [ ] `specie_tx_digest()` — weak C ABI: strict `Deserialize` then `Txid(network_id, height)`; deliberately kept out of `specie_signer`, used by the Python functional shared lib.
+- [ ] `node/src/chainstate/block.hpp`
+  - [ ] `CBlockHeader` / `HEADER_SIZE` / `SERIALIZE_METHODS` (lines 33-106) — fixed 292-byte header layout that walletd deserializes from the front of every node-served raw block (`reader >> header`) to read `payloadRoot` and `hashPrevBlock` and to recompute the block id.
+- [ ] `node/src/chainstate/block.cpp`
+  - [ ] `CBlockHeader::GetHash()` (lines 33-38) — returns the PoW hash, or the null id for a non-canonical header; walletd's raw-block identity check compares this id with the node-supplied block hash string, so a header that maps to the null id matches only a served all-zero hash.
+- [ ] `node/src/util/specie_networks.h`
+  - [ ] `IsSpecieNetwork()` / `SpecieChainTypeFromString()` — accept only mainnet/testnet/regtest and refuse signet/testnet4 rather than mapping them to another network; walletd's `wallet_server.cpp` uses the parser to pick its chain type.
+- [ ] `node/src/bitcoin_shell/httprpc.cpp`
+  - [ ] `CheckUserAuthorized()` — compares user and HMAC-SHA256(salt, password) against registered rpcauth entries with `TimingResistantEqual`; walletd's role cookies are registered here as salted verifiers.
+  - [ ] `RPCAuthorized()` — parses `Basic` auth, base64-decodes `user:pass` and checks it; sets `jreq.authUser`, which drives method whitelisting.
+  - [ ] `ExecuteHTTPRPC()` — per-user method whitelist enforcement for singleton requests and for every element of a batch (method looked up before execution); users with no whitelist are refused only when `g_rpc_whitelist_default` is true.
+  - [ ] `HTTPReq_JSONRPC()` — POST-only, requires an Authorization header, 250 ms sleep on bad credentials, then dispatches.
+  - [ ] `InitRPCAuthentication()` — generates the `__cookie__` operator credential (or plaintext rpcuser/rpcpassword), appends walletd's `extra_users` rpcauth verifiers and whitelists, and sets `g_rpc_whitelist_default` from `-rpcwhitelistdefault` (default true whenever any whitelist exists); multiple whitelist entries for one user are intersected.
+- [ ] `node/src/bitcoin_shell/httpserver.cpp`
+  - [ ] `HTTPServer::InitHTTPAllowList()` / `HTTPServer::ClientAllowed()` — Source-address ACL for the HTTP server walletd starts via `StartHTTPServer()`: always admits 127.0.0.0/8 and ::1, plus any `-rpcallowip` subnets; this is the network-level gate in front of cookie authentication on the walletd RPC surface.
+  - [ ] `GetBindAddresses()` — Binds to loopback unless both `-rpcallowip` and `-rpcbind` are given, so walletd's RPC listener is localhost-only by default and exposure requires two explicit options.
+  - [ ] `MaybeDispatchRequestToWorker()` / `RegisterHTTPHandler()` — Routes each HTTP request to the handler registered for its path prefix (walletd registers the JSON-RPC handler through `StartHTTPRPC`); any additional handler registered here would sit outside `HTTPReq_JSONRPC` authentication.
+  - [ ] `HTTPRequest::LoadControlData()` / `HTTPRequest::LoadHeaders()` / `HTTPHeaders::Read()` / `HTTPRequest::LoadBody()` — pre-authentication parsing of every request to walletd's RPC listener (request line, headers bounded by `MAX_HEADERS_SIZE`, body length and chunking); runs on bytes from any local process or browser before cookie authentication.
+  - [ ] `HTTPRemoteClient::ReadRequest()` — per-connection receive loop feeding `LineReader` over the receive buffer; decides how partial, oversized or pipelined requests are handled before dispatch.
+- [ ] `node/src/bitcoin_shell/rpc/request.cpp`
+  - [ ] `GenerateAuthCookie()` — writes `__cookie__:<32 random bytes hex>` to `.cookie.tmp` then renames; file permissions come from the process umask (set to 0077 in `common/system.cpp`'s environment setup) unless `-rpccookieperms` is given, so walletd must establish that umask.
+- [ ] `node/src/bitcoin_shell/crypto/hmac_sha256.h`
+  - [ ] `CHMAC_SHA256` — HMAC-SHA256 used by walletd `issue_role_cookie()` and by `CheckUserAuthorized()` to derive/verify salted cookie verifiers.
+- [ ] `node/src/bitcoin_shell/univalue/lib/univalue_read.cpp`
+  - [ ] `UniValue::read()` / `UniValue::read_impl()` — JSON reader walletd applies to every node RPC response body (`node_rpc_transport.cpp` `resp.read(r.body)`) and to incoming walletd JSON-RPC requests; parses adversary-controlled bytes inside the process that holds the seed and signer state.
+  - [ ] `getJsonToken()` / `hatoui()` — tokenizer and number/escape scanning over raw pointers into the input buffer; bounds handling here decides whether a malicious node response or local request can read or write out of bounds.
+  - [ ] `MAX_JSON_DEPTH` — nesting limit (512) that bounds recursion/stack use when parsing node-supplied JSON.
+- [ ] `node/src/bitcoin_shell/util/strencodings.cpp`
+  - [ ] `TryParseHex()` (lines 49-67) — hex-to-bytes decoder walletd applies to the node's `getblock <hash> 0` raw-block string; it skips whitespace, rejects odd or non-hex characters, and has no length cap beyond the already size-capped HTTP response.
+- [ ] `node/src/bitcoin_shell/serialize.h`
+  - [ ] `ReadCompactSize()` (lines 332-363) — canonical CompactSize decoder; walletd calls it with `range_check = false` to read the raw block's body length, then requires the value to equal the remaining byte count.
+- [ ] `node/CMakeLists.txt`
+  - [ ] `specie_signer` target (lines 312-325) — static library of `wallet_abi_shim.cpp`, `wots_verify.cpp`, `xmss_verify.cpp` (shim compiled with `-w`), with public include of `wallet/core/include`; this is the only signer walletd links.
+  - [ ] `specie_signer` POST_BUILD command (lines 326-329) — deletes `${CMAKE_BINARY_DIR}/test-tree-cache` on relink so the `SPECIE_TEST_TREE_CACHE` keygen cache cannot serve trees from an older signer build.
+  - [ ] `-UNDEBUG` compile options (top-level `CMakeLists.txt` line 50 and per-target) — keep `assert` live in release; `specie_signer` relies on the global option plus the `poseidon2_w24.hpp` NDEBUG `#error`.
+  - [ ] `specie_tx` library lines 55-69 — compiles `wots_verify.cpp` and `xmss_verify.cpp` a second time (alongside `transaction.cpp`); walletd links `specie_tx` transitively through `specie_rpc` -> `specie_chainstate` and also links `specie_signer`, so two archives define `VerifyWotsSig`/`VerifyXmssSig` and which object the linker uses is decided by archive order rather than by an explicit single definition.
+  - [ ] `specie_rpc` library and link line lines 172-197 — walletd's `specie_walletd` links `specie_rpc`, which publicly pulls in `specie_chainstate`, `specie_peerstack`, `specie_node`, `specie_anchor` (and through them `specie_ledger`, `specie_mempool`, `specie_storage` with `crash_inject.cpp`); the production wallet binary therefore carries the node's ledger, storage and any `SPECIE_TEST_SEAMS` code compiled into those archives.
+  - [ ] `set_source_files_properties` for `wallet_abi_shim.cpp` / `tx_digest_abi.cpp` lines 312-315 — `tx_digest_abi.cpp` gets compile options here but is added to no production library in this file (only to test targets in `node/test/CMakeLists.txt`), so walletd's digest comes from walletcore's own digester, not the weak `specie_tx_digest` ABI.
+  - [ ] `specie_translation_shim` interface library lines 330-337 — injects `translation_shim.cpp` directly into every consumer's sources (walletd links it) although the same file is also compiled into `specie_chainstate` and `specie_net`, another duplicate-definition point resolved by link composition.
+- [ ] `CMakeLists.txt`
+  - [ ] `option(BUILD_TESTING ...)` / `add_compile_definitions(SPECIE_TEST_SEAMS)` lines 34-40 — a global switch: any configure with `BUILD_TESTING=ON` compiles every target, including `specie-walletd`, `specie-wallet-cli` and `specie_signer`, with `SPECIE_TEST_SEAMS` defined; only the documented release command sets `BUILD_TESTING=OFF`, so a binary built in a test tree carries the node's test seams.
+  - [ ] `add_compile_options(-UNDEBUG)` line 50 — keeps `assert` live in every build type for all targets, so wallet and signer `assert`s abort (rather than vanish) in release; abort points therefore act as crash points for durability reasoning.
+  - [ ] `SPECIE_BUILD_WALLET` option and `add_subdirectory(wallet/...)` lines 35, 73-77 — the wallet (walletcore, walletd, indexer) is built by default from the same tree and with the same global definitions as the node.
+  - [ ] `include(cmake/Dependencies.cmake)` / `include(cmake/Rust.cmake)` lines 41-47 — dependency checks (system libsodium) and Rust prover wiring run before any wallet target is defined; the Rust `specie_prover` static library that exports strong twins of the shim's weak ABI symbols is built only for tests.
+- [ ] `cmake/Dependencies.cmake`
+  - [ ] libsodium check lines 6-13 — requires only that `pkg-config` finds some `libsodium` when the wallet or tests are built; no minimum version or pin, so the Argon2id, XChaCha20-Poly1305, HMAC-SHA512 and `randombytes` implementation the wallet's at-rest and BIP39 code use is whatever the build host provides.
+
+## wallet-core
+
+- [ ] `wallet/core/CMakeLists.txt`
+  - [ ] `add_library(walletcore ...)` lines 40-74 — Defines the production `walletcore` static library (bip39, binding/signer, cursor, vault, KDF, tx builder/sign, recovery, at-rest) linked against system libsodium (pkg-config, unpinned) and vendored utf8proc; contains no mock or testutil sources, and leaves the `specie_*` ABI symbols unresolved so the linker picks either `specie_signer` (walletd) or `specie_mocks` (tests).
+  - [ ] `if(BUILD_TESTING)` block lines 76-150 — Builds `specie_mocks` (mock ABI, mock chain client, mock tx digest) and links it only into the wallet-core test executables; also sets `SPECIE_AT_REST_FAST_KDF=1` and `SPECIE_TEST_TREE_CACHE` only as CTest environment properties, so the switches are runtime env vars rather than compile-time flags and are not compiled out of production builds.
+  - [ ] `CMAKE_BUILD_TYPE` default lines 22-24 — Standalone configuration defaults to `Debug` when no build type is given, which affects whether asserts are active in a standalone walletcore build.
+- [ ] `wallet/core/include/specie/wallet/binding.h`
+  - [ ] `Path` — (change, index, leaf) signing coordinate and binding-map key; `valid()` checks only `change <= 1` and `leaf < LEAF_CAPACITY`, not the index or the account (the account is not part of the key).
+  - [ ] `ReplayBlob` — frozen unsigned-transaction fields (version, network_id, fork_id, fee_max, expiry, bridge-lock chain_id/a_lock/mint_selector/dest/nonce, input commitments, outputs) stored with each binding so a re-broadcast rebuilds the same digest; the last output amount is omitted.
+  - [ ] `Binding` — one bound-path record: the signed digest `dig`, the replay blob, optional wire input slots and an optional `PaymentRequest` (payment ID, terms hash, delegated charge).
+  - [ ] `DelegatedLimits` / `DelegatedCharge` / `PaymentRequest` — delegated-credential caps (per payment, per rolling window) and the per-binding charge record (units, UTC reservation time) that is persisted inside the binding.
+  - [ ] `SigningFreezes` — durable set of frozen branches and frozen (change, index) owners; `valid()` only bounds the branch to 0/1.
+  - [ ] `MergeConflict` / `VaultReplayConflict` — a same-path/different-digest double-sign alarm, and the exception thrown when records for the same path agree on digest but disagree on replay, slots or payment request (carries freezes and recovery leaves to latch).
+  - [ ] `SigningJournalSnapshot` / `decode_signing_journal()` / `recovery_coverage()` declarations — the complete durable signing record set (bindings, recovery leaves, freezes) used for backup export, and the coverage fingerprint over disaster-band records.
+  - [ ] `AlreadyBoundToOther` / `Unbound` / `UnbindableVersion` / `StaleFreshness` — exception types that implement the refuse cases of the bind-once gate (different digest, resign of unbound path, non-v1/v2 replay, stale freshness gate).
+  - [ ] `SeedStoreMatch` / `binding_store_seed_matches()` declaration — four-way classification (Match, Foreign, Absent, Unreadable) of an existing bindings.dat against a seed, used by restore/import to detect same-seed or wrong-seed state.
+  - [ ] `BindOnceSigner` class — the bind-once gate: public `bind_and_sign`, `resign`, `next_leaf_for`, `adopt_bindings`, `freeze_conflicts`, `sign_recovery_leaf`, `checkpoint_journal`, `has_input_reservation`, `find_request`; private `bind_inputs` reachable only via friend `sign_tx`.
+  - [ ] `BindOnceSigner::checkpoint_journal()` (inline) — persists the full journal (including empty) under the lock before a handoff receiver is admitted; refuses if a recovery journal write previously failed.
+  - [ ] `BindOnceSigner::needs_reopen()` (inline) — exposes `storage_failed_`, the latch set when a durable write was ambiguous.
+  - [ ] `BindOnceSigner` private state `sig_cache_` — in-memory (non-durable) map from Path to the last emitted signature, reused by replay after re-verification.
+- [ ] `wallet/core/src/binding.cpp`
+  - [ ] `BindOnceSigner::BindOnceSigner()` — constructs the signer; when a recovery head is given it requires a recovery destination and a store path, builds the `RecoveryJournal` and runs `reconcile()` before `load()`.
+  - [ ] `BindOnceSigner::has_input_reservation()` — scans all bindings and reports a commitment as reserved unless the binding's expiry is non-zero and at or below `settled_expiry` (zero expiry is reserved forever).
+  - [ ] `BindOnceSigner::find_request()` — looks up a payment ID across all bindings, throws when storage has failed or when two bindings with the same ID disagree on digest or request (PAYMENT_ID_CONFLICT).
+  - [ ] `BindOnceSigner::expected_owner()` — returns the owner root for (change, index) from `owner_for_` if set, otherwise by keygen from `seed_for_(change, index, 0)` with the seed wiped; this is the root verify-before-release checks against.
+  - [ ] `BindOnceSigner::freeze_conflicts()` — adds branch/owner freezes in memory, then persists; `freezes_pending_` stays set if the persist throws so signing remains blocked until a retry succeeds.
+  - [ ] `BindOnceSigner::journal_snapshot()` — exports bindings, recovery leaves and freezes for backup, refusing while storage has failed or a freeze write is pending.
+  - [ ] `BindOnceSigner::require_unfrozen()` — refuses signing when storage failed, a freeze is pending, the branch is frozen (throws NoLeafRange) or the owner is frozen (VAULT_BINDING_CONFLICT).
+  - [ ] `BindOnceSigner::next_leaf_for()` — refuses in recovery-only mode; computes candidate ranges (whole tree if no device enrolment, otherwise `effective_ranges`), and per range the max of range low bound, highest bound leaf in that range + 1, tree cursor and `floor_for_` (anti-rollback/chain floor); throws `LeafRangeExhausted` when no range has room.
+  - [ ] `BindOnceSigner::next_leaf_for()` lines 169-186 — highest bound leaf is computed only from bindings inside the current range; with the unenrolled whole-tree range [0, 2^16) any disaster-band binding in the map raises the floor past the normal and sweep bands.
+  - [ ] `BindOnceSigner::permits_replay()` — on a recovery installation only permits replay of disaster-band leaves whose v1 replay pays every output to the recovery destination; ordinary installations permit any replay.
+  - [ ] `BindOnceSigner::checked_cached_signature()` — returns a cached signature only after `verify_signed_leaf` against owner, digest and leaf, evicting it on failure.
+  - [ ] `BindOnceSigner::regenerate_()` — exact replay: on recovery installations delegates to `sign_bound_recovery`; otherwise rebuilds a fresh XmssTree from the address seed and signs the bound digest at the bound leaf with a no-op persist callback, without touching the live cursor.
+  - [ ] `BindOnceSigner::resign()` — under the lock, requires the path to be unfrozen and bound (throws `Unbound`), then regenerates the signature for the stored digest only; no freshness check.
+  - [ ] `BindOnceSigner::recovery_records_for()` — returns recovery-band leaves and disaster-band bindings for one address, refusing while the journal is not durable.
+  - [ ] `BindOnceSigner::adopt_bindings()` — vault import: stages a set-union merge via `stage_binding_records`, latches freezes on replay conflicts, applies additions and completions without overwriting, adds owner freezes for digest conflicts, merges observed recovery leaves, then persists with `storage_failed_` held true across the write.
+  - [ ] `BindOnceSigner::is_address_used()` lines 190-197 — true iff the in-memory binding map holds any leaf of (change, index); it consults only local and merged bindings, not chain-observed leaves or high-water cursors, and is the evidence walletd's `coin_vault_cleared` uses to lift a restore quarantine.
+- [ ] `wallet/core/src/binding_record.hpp`
+  - [ ] `BindingMerge` / `stage_binding_records()` / record codec declarations — shared interface for staged merges, freeze/recovery-leaf codecs, replay/slot validation and delegated budget checking used by both the local journal and the vault.
+- [ ] `wallet/core/src/binding_merge.cpp`
+  - [ ] `stage_binding_records()` — for each incoming record: validates replay and slots; new paths are added; a different digest is recorded as a `MergeConflict` (local kept); same digest but differing replay, slots or request marks the whole merge inconsistent and throws `VaultReplayConflict` before any change; missing slots or payment request are completed from the incoming copy.
+  - [ ] `BindingMerge::apply_to()` — merges new paths into the local map and overwrites only the staged completions (same digest and replay, added slots/request).
+- [ ] `wallet/core/src/binding_sign.cpp`
+  - [ ] `validate_replay()` — accepts only v1/v2 replay blobs and requires that the blob round-trips through serialize/deserialize so the binding is readable after restart.
+  - [ ] `BindOnceSigner::require_fresh()` — throws `StaleFreshness` unless a freshness callback is installed and returns true; an absent callback fails closed.
+  - [ ] `require_spend_leaf()` — refuses any leaf at or above `DISASTER_LEAF_BEGIN` and refuses sweep-band leaves unless the caller is sweeping out.
+  - [ ] `BindOnceSigner::bind_and_sign()` — single-path gate: refuses in recovery-only mode and when frozen; a bound path with a different digest throws `AlreadyBoundToOther`, same digest regenerates; an unbound path must equal `next_leaf_for` exactly (lower throws `LeafBehindCursor`), must be a normal-band leaf (sweeping_out=false), passes freshness, then `reserve` persists before `sign_reserved`.
+  - [ ] `BindOnceSigner::bind_inputs()` lines 150-168 — transaction gate setup: refuses recovery-only mode and an already-recorded payment ID, validates replay/slots and input count, and for end-of-life sweeps requires a v1 replay whose every output pays the designated change-branch sweep target.
+  - [ ] `BindOnceSigner::bind_inputs()` lines 169-178 — selects one leaf per distinct input address via `next_leaf_for`, allowing sweep-band leaves only for addresses other than the sweep target, so all inputs at one address share one leaf under one digest.
+  - [ ] `BindOnceSigner::bind_inputs()` lines 179-195 — freshness gate, then delegated-payment charging: requires a durable payment ID, bounds amount and fee by A_MAX, reads wall-clock time (fails if non-positive) and computes the charge via `check_delegated_budget` under the signer lock.
+  - [ ] `BindOnceSigner::bind_inputs()` lines 196-211 — builds one binding per selected path, runs `prepare_change` and the batch `reserve` (single journal write), runs `on_reserved`, then signs each distinct path once and duplicates the signature for repeated inputs at the same address.
+  - [ ] `BindOnceSigner::reserve()` — refuses a batch containing an already-bound path, sets `storage_failed_` before merging into the map and persisting, and clears it only after `persist()` returns, so an ambiguous write latches the signer until reopen.
+  - [ ] `BindOnceSigner::sign_reserved()` — signs the bound digest at the reserved leaf through the live tree's `sign_at`, whose persist callback writes the advanced tree state with `storage_failed_` latched; caches the verified signature in memory.
+- [ ] `wallet/core/src/binding_store.cpp`
+  - [ ] `store_fingerprint()` — bindings.dat fingerprint = sha256("SPCBINDFP" || address seed of path (0,0,0)); a different definition from `seed_fingerprint()` in vault.cpp.
+  - [ ] `binding_store_seed_matches()` — classifies bindings.dat: non-regular or short/bad-magic files are Unreadable; valid MAC with matching fingerprint is Match; MAC failure with non-matching fingerprint is Foreign; any other combination is Unreadable.
+  - [ ] `ReplayBlob::serialize()` — canonical little-endian encoding of the replay blob, throwing above MAX_INPUTS/MAX_OUTPUTS; the last output's amount is omitted.
+  - [ ] `ReplayBlob::deserialize()` — strict decoder: only v1/v2, fee/expiry/a_lock/amounts bounded by A_MAX, mint_selector below the field prime, canonical field words for chain_id, dest, nonce, commitments, owners and salts, input/output counts bounded, and no trailing bytes.
+  - [ ] `ReplayBlob::operator==()` — compares header fields, v2 bridge fields only for version 2, inputs, and each output's owner and salt plus all amounts except the last.
+  - [ ] `validate_input_slots()` — requires a delegated charge to have non-zero units and reservation time, and recorded input slots (if any) to match the replay input count and MAX_INPUTS.
+  - [ ] `append_binding_record()` / `read_binding_record()` — binding record codec (digest, length-prefixed replay, flag byte with slot count plus payment-request/charge bits, slots, ID, terms, charge); the reader rejects a charge flag without a request, zero charge fields, slot-count mismatch and truncation.
+  - [ ] `append_signing_freezes()` / `read_signing_freezes()` — freeze codec; reader rejects more than two branches, branch > 1, duplicate entries and truncation.
+  - [ ] `append_journal()` / `SigningJournalSnapshot::append_to()` — serializes bindings (path + record), freezes and recovery-leaf bitmaps as the signing journal body.
+  - [ ] `decode_signing_journal()` — parses a journal body, rejecting invalid paths, malformed records and duplicate paths, then re-derives recovery-band leaves from every disaster-band binding.
+  - [ ] `BindOnceSigner::persist_records()` — builds header MAGIC || fingerprint, seals the journal body with `wallet_seal` (header as AAD), appends the seed-keyed MAC, and writes via the recovery journal's `commit` when present, otherwise `atomic_write`; returns silently when `store_path_` is empty (in-memory signer).
+  - [ ] `BindOnceSigner::load()` — fails closed: only an absent file yields an empty map; Unreadable, MAC failure, bad magic/size, fingerprint mismatch or AEAD open failure all throw; on success replaces bindings, freezes and recovery leaves.
+- [ ] `wallet/core/src/delegated_budget.cpp`
+  - [ ] `check_delegated_budget()` — requires valid limits, non-zero units and clock; enforces the per-payment cap; walks all bindings with a charge, throws on any charge dated in the future (clock regression), counts each payment ID once within the window (throwing if two records for one ID disagree) and refuses when the rolling-window cap would be exceeded.
+- [ ] `wallet/core/include/specie/wallet/signer.h`
+  - [ ] `Seed` / `Msg` — 48-byte address-seed and digest types used across the signer.
+  - [ ] `verify_signed_leaf()` declaration — full XMSS wire check against owner, message and leaf.
+- [ ] `wallet/core/src/signer.cpp`
+  - [ ] `verify_signed_leaf()` — verify-before-release: requires both the reported and actual size to equal `SPECIE_SIG_BYTES`, reads the little-endian leaf index at `SPECIE_SIG_LEAF_OFFSET` and requires it equal to the reserved leaf, and requires `specie_sig_verify(owner, msg, sig)` to return valid.
+- [ ] `wallet/core/include/specie/wallet/leaf_cursor.h`
+  - [ ] `LEAF_TREE_HEIGHT` / `LEAF_CAPACITY` / `DISASTER_LEAF_BEGIN` / `SWEEP_LEAF_BEGIN` — band constants: height 16 (65536 leaves), disaster band = top 16384 leaves, end-of-life sweep band = the 1024 leaves below it, normal band = the rest.
+  - [ ] `TIER2_RESTORE_LEAF_STRIDE` / `TIER2_RESTORE_RESERVE_STRIDE` / `TIER2_RESTORE_MIN_SWEEP_LEAVES` and `tier2_restore_leaf_fence()` — vault-less restore fence: chain floor + 1024 clamped to `SWEEP_LEAF_BEGIN` in the normal band, + 64 clamped to keep 16 sweep leaves inside the sweep band, unchanged at or above that cap.
+  - [ ] `LeafRange` / `RangeRecord` — half-open per-device per-branch leaf intervals; `valid()` requires non-empty, within capacity, non-empty device id and branch 0/1.
+  - [ ] `NoLeafRange` / `LeafRangeExhausted` / `AddressSweepOnly` / `DisasterLeafReserved` / `CursorUnavailable` — fail-closed exception types for unenrolled devices, exhausted ranges, sweep-only reserve leaves, disaster-band use by ordinary signing, and an unavailable cursor.
+  - [ ] `observed_leaf_floor_in()` / `next_leaf()` / `carve_range()` / `effective_ranges()` / `signing_range()` declarations — the pure leaf-selection and range-grant API.
+- [ ] `wallet/core/src/leaf_cursor.cpp`
+  - [ ] `observed_leaf_floor_in()` — one past the highest observed leaf that falls inside any valid device range, so observations outside the device's own ranges do not raise its floor.
+  - [ ] `next_leaf()` — returns max(range.lo, highest bound + 1, handle cursor), throwing `NoLeafRange` for an invalid range and `LeafRangeExhausted` when the highest bound is the last leaf or the result reaches range.hi or capacity; never wraps.
+  - [ ] `carve_range()` — grants a sub-interval at the top of the granter's normal-band range plus the sweep tail; refuses self-grants, zero leaves, a grantee already holding a range, consuming the whole normal range, a split at or below the granter's cursor, and overlap/nesting with other devices' claims.
+  - [ ] `nested_in()` / `ranges_conflict()` — strict nesting test and conflict rule: same-device records conflict on any non-identical overlap; different devices conflict on overlap unless one strictly nests the other.
+  - [ ] `effective_ranges()` / `effective_range()` — a device's records with the upper part removed where another device's nested grant begins, sorted by lo; empty means not enrolled.
+  - [ ] `signing_range()` — lowest effective interval with room at or above the cursor, throwing NoLeafRange/LeafRangeExhausted.
+  - [ ] `range_for()` — device's lowest recorded range on a branch, throwing `NoLeafRange` when absent or invalid (no default to whole tree).
+- [ ] `wallet/core/include/specie/wallet/xmss_tree.h`
+  - [ ] `LeafBehindCursor` / `TreeExhausted` — exceptions for a leaf at or behind the cursor and for an exhausted or out-of-range tree.
+  - [ ] `XmssTree` class — owns one specie_signer XMSS handle per address; a recursive mutex serializes cursor reads, skip and sign.
+- [ ] `wallet/core/src/xmss_tree.cpp`
+  - [ ] `tree_cache_suffix()` / `tree_cache_path()` — names test-cache files by sha256 of the address seed plus a sanitized 4-byte state prefix.
+  - [ ] `XmssTree::XmssTree()` lines 145-164 — SPECIE_TEST_TREE_CACHE read path: when the env var is set, loads any cached state file whose name ends in the seed's hash suffix and whose cursor is 0, without checking that its root matches the seed.
+  - [ ] `XmssTree::XmssTree()` lines 165-176 — full keygen via `specie_xmss_keygen`; when SPECIE_TEST_TREE_CACHE is set, writes the saved tree state (which encodes the tree's secret material) unencrypted into the cache directory, swallowing errors.
+  - [ ] `XmssTree::owner_root_for_seed()` — returns the owner root via the cache-backed tree constructor when SPECIE_TEST_TREE_CACHE is set, otherwise via `specie_sig_keygen`.
+  - [ ] `XmssTree::from_state()` — reloads a tree from saved bytes via `specie_xmss_state_load`, returning nullopt on empty or invalid state; does not itself check the state against a path or seed.
+  - [ ] `XmssTree::cursor()` / `XmssTree::save()` — read the next unused leaf (fails on negative) and serialize the handle state for persistence.
+  - [ ] `XmssTree::skip_to()` — refuses targets behind the cursor, is a no-op at the cursor, and otherwise advances via `specie_xmss_skip_to`, mapping failure to `TreeExhausted`.
+  - [ ] `XmssTree::exhaust()` — moves the cursor to the terminal state without signing.
+  - [ ] `XmssTree::sign_at()` — refuses a leaf behind the cursor, skips forward if ahead, signs via `specie_xmss_sign`, then persists the post-sign state via the caller callback before `verify_signed_leaf` against the expected owner (or own root) and returning; a persist or verify failure burns the leaf.
+- [ ] `wallet/core/include/specie/wallet/highwater.h`
+  - [ ] `HighWater` — persisted anti-rollback record: birthday, last scanned height/hash and per-address high-water leaf counts; `raise()` only increases a value.
+  - [ ] `highwater_load()` / `highwater_store()` / `highwater_serialize()` / `highwater_deserialize()` declarations — MAC'd high-water file API.
+- [ ] `wallet/core/src/highwater.cpp`
+  - [ ] `valid_floor()` — accepts only branch 0/1 and a cursor at most LEAF_CAPACITY.
+  - [ ] `highwater_mac_key()` — returns the shared `wallet_mac_key` (same key as every other wallet MAC).
+  - [ ] `highwater_serialize()` — encodes magic, birthday, scan height/hash and all floors, rejecting invalid floors, then appends the seed-keyed MAC.
+  - [ ] `highwater_deserialize()` — verifies the MAC first, then magic, framing, valid and unique floors and exact length; any failure returns nullopt.
+  - [ ] `highwater_load()` — absent file returns nullopt; Unreadable or MAC/parse failure throws (fail closed rather than an empty floor).
+  - [ ] `highwater_store()` — atomic_write of the MAC'd record; silently no-op on an empty path.
+- [ ] `wallet/core/include/specie/wallet/recovery.h`
+  - [ ] `FenceKey` / `RecoveredCoin` / `RecoveryResult` — recovery-scan outputs: touched roots, spendable/immature/quarantined coins, per-address leaf fence (absent = unknown, refuse), observed recovery leaves and `unfenced_spent` addresses.
+  - [ ] `RECOVERY_DESTINATION_PROBE` / `RecoveryDestinationOwned` — probes at least 4 indices per branch and throws if the recovery destination is derived from the recovered seed.
+  - [ ] `RecoveryChainView` — chain interface for recovery with fail-safe defaults: `highest_leaf_used` defaults to nullopt (unknown), `recovery_leaves` to empty, `has_pending_spend` and `spent_without_leaf_index` to false.
+  - [ ] `owner_cache_retains_seed()` declaration — test hook that the owner cache holds no raw seed.
+- [ ] `wallet/core/src/recovery.cpp`
+  - [ ] `owner_cache()` / `derive_owner()` — process-lifetime memo of derived owner roots keyed by sha256(BIP39 seed) and (account, change, index); the digest of the master seed stays in memory after lock.
+  - [ ] `derive_owner_uncached()` — derives the address seed via `specie_derive_seed` (wiped after use) and computes the owner root.
+  - [ ] `recover()` lines 217-224 — gap-limited walk of both branches per account (default gap 1), extended to `RECOVERY_DESTINATION_PROBE` indices when a destination is excluded, throwing if a derived owner equals it.
+  - [ ] `recover()` lines 225-234 — sets the per-address leaf fence to highest observed leaf + 1 (saturating) for any address with a reported leaf, including untouched ones.
+  - [ ] `recover()` lines 235-269 — touched = received outputs or ever-signed; records touched roots, highest index, disaster-band leaves (rejecting out-of-band values), `unfenced_spent` for spends without leaf index, and spendable/immature coins, adding a coin to quarantine when its owner has any pending spend.
+- [ ] `wallet/core/include/specie/wallet/recovery_approval.h`
+  - [ ] `RecoveryUse` — First, Resume, BlindRepeat, Unverified classification of a recovery draw.
+  - [ ] `ReservedRecoveryLeaf` / `RecoveryBackend` — capability object (constructible only by BindOnceSigner) granting a native backend the seed, digest and leaf of a durable recovery reservation.
+  - [ ] `RecoveryApproval` — move-only single-use operator approval bound to one signer, a use class, the review-terms hash and a request ID; only `RecoveryOperator` and the signer can construct it.
+  - [ ] `RecoveryOperator::confirmed()` declaration — protected factory used by operator front ends after display.
+- [ ] `wallet/core/include/specie/wallet/recovery_journal.h`
+  - [ ] `RecoveryJournal` — installation-held authenticated head (hash of the committed journal file and optional coverage hash) for a recovery installation's encrypted journal, with `initialize`, `reconcile`, `verify` and `commit`.
+- [ ] `wallet/core/src/recovery_journal.cpp`
+  - [ ] `JournalLock` — exclusive flock on `<head>.lock` (O_NOFOLLOW) serializing compare-and-commit; failure throws RECOVERY_JOURNAL_UNVERIFIED.
+  - [ ] `prefix()` — head header "SPCRECHD" || destination owner || head filename || 0, binding the head to its destination and installation id.
+  - [ ] `file_hash()` / `publish_candidate()` — sha256 of a journal file (absent → nullopt, unreadable → unverified) and rename of `<store>.next` over the store followed by directory sync.
+  - [ ] `RecoveryJournal::initialize()` — creates an empty MAC'd head only if none exists; otherwise verifies the existing head and syncs the directory.
+  - [ ] `RecoveryJournal::read()` — requires a readable head with valid seed MAC, exact prefix, field count ≤ 2 and exact length; anything else is unverified.
+  - [ ] `RecoveryJournal::write()` — writes the MAC'd head (file hash, optional coverage) via atomic_write.
+  - [ ] `RecoveryJournal::reconcile()` — on open, if the store's hash differs from the head, accepts only a `.next` candidate whose hash equals the head and publishes it; otherwise throws unverified.
+  - [ ] `RecoveryJournal::verify()` — requires the on-disk head to equal the cached state and the store hash to equal the head's file hash.
+  - [ ] `RecoveryJournal::commit()` — under the lock: verify, write `<store>.next`, write the new head naming its hash (and new/kept/cleared coverage), then rename the candidate into place.
+- [ ] `wallet/core/include/specie/wallet/recovery_leaves.h`
+  - [ ] `RecoveryLeafSet` / `RecoveryLeafMap` — 16384-bit per-address bitmap of observed or reserved disaster-band indices; a clear bit means only "not observed".
+  - [ ] `sample_recovery_leaf()` / `merge_recovery_leaves()` declarations — uniform draw of an unset index and monotone union merge.
+- [ ] `wallet/core/src/recovery_leaves.cpp`
+  - [ ] `record_recovery_path()` — sets the recovery bit for any disaster-band binding path, rejecting invalid paths.
+  - [ ] `merge_recovery_leaves()` — rejects branches > 1 and ORs incoming bitmaps into the destination, never clearing bits; reports growth.
+  - [ ] `append_recovery_leaves()` / `read_recovery_leaves()` — bitmap codec (branch, index, 2048 bytes); the reader requires the remainder to be a multiple of the record size, branch ≤ 1, unique addresses and non-empty bitmaps.
+- [ ] `wallet/core/include/specie/wallet/recovery_scan.h`
+  - [ ] `recovery_mempool()` / `pending_spend_commitments()` — fail closed (MEMPOOL_UNAVAILABLE) when the node's mempool cannot be read completely; collect pending input commitments.
+  - [ ] `ScanRecoveryView::ScanRecoveryView()` — single linked pass from genesis to tip over one node: recomputes each output commitment with `specie_commit`, tracks slot-aware spends (equal commitments disambiguated by slot), coinbase maturity slots and bridge releases, then adds mempool spends as pending leaf evidence and pending owners.
+  - [ ] `ScanRecoveryView::observe_leaf()` — records the highest leaf per owner, disaster-band leaves and pending leaves for inputs carrying an in-range leaf index; inputs without one mark the owner `spent_without_leaf`.
+  - [ ] `ScanRecoveryView::pending_leaf_floor()` — mempool-observed leaf floor restricted to the device's ranges via `observed_leaf_floor_in`.
+  - [ ] `ScanRecoveryView::ever_signed()` / `highest_leaf_used()` / `checkpoint_hash()` — touched-by-signing test, highest leaf (nullopt if unseen) and the checkpoint hash on the same linked history.
+- [ ] `wallet/core/src/recovery_sign.cpp`
+  - [ ] `review_terms()` — hash binding a recovery approval to the digest, quoted tip, each input's slot, amount and commitment, and each output amount; rejects unplaced inputs.
+  - [ ] `sample_recovery_leaf()` — Band-3 allocation: draws a uniform rank over unset bits using libsodium `randombytes_uniform`, throws RECOVERY_BAND_EXHAUSTED when no index remains.
+  - [ ] `recovery_coverage()` — sha256 over "SPCRCOV1", the recovery-leaf bitmaps and every disaster-band binding's path and digest; used to distinguish Resume from BlindRepeat.
+  - [ ] `RecoveryOperator::confirmed()` — refuses Unverified and creates a `RecoveryApproval` carrying `review_terms`.
+  - [ ] `BindOnceSigner::recovery_use()` — Unverified unless recovery-only with a journal and durable storage; verifies the journal; Resume if stored coverage equals the current coverage, BlindRepeat if it differs or if history exists without coverage, First if no recovery leaves exist.
+  - [ ] `BindOnceSigner::sign_bound_recovery()` — recovery replay/sign: requires a recovery installation, a permitted replay to the destination, the recovery bit set for the leaf, unfrozen owner, a verified journal (before and after), and source ≠ destination; signs via the native backend or a fresh XmssTree and verifies before release.
+  - [ ] `BindOnceSigner::sign_recovery_leaf()` lines 299-315 — consumes the approval (must name this signer), requires recovery-only mode and a verified use, accepts an approval use equal to the current use or BlindRepeat, rejects destinations owned by this seed, and requires a v1 funded transfer with expiry > tip and no bridge fields.
+  - [ ] `BindOnceSigner::sign_recovery_leaf()` lines 316-366 — requires every output to pay the fixed destination within amount bounds; each input must be a distinct confirmed wallet slot whose opening recomputes its commitment, unfrozen, not reserved (beyond the settle window), and owned by the derived address; checks conservation, recomputes the digest and matches the approval terms; refuses an already-recorded request ID.
+  - [ ] `BindOnceSigner::sign_recovery_leaf()` lines 367-386 — draws one fresh Band-3 leaf per input address without replacement against the bitmap and map, computes coverage (cleared for blind repeat), and commits bindings plus bitmap atomically through the recovery journal with `storage_failed_` latched, before any signature; does not call `require_fresh()`.
+  - [ ] `BindOnceSigner::sign_recovery_leaf()` lines 387-397 — signs each distinct address once via `sign_bound_recovery` and reuses the signature for further inputs at the same address.
+- [ ] `wallet/core/include/specie/wallet/atomic_file.h`
+  - [ ] `CrashHook` / `set_crash_hook()` / `clear_crash_hook()` — global test hook fired at pre_rename, post_rename and pre_dirsync, compiled into the production library.
+  - [ ] `ReadStatus` / `read_file_status()` declaration — distinguishes Absent (ENOENT only) from Unreadable so loaders can fail closed.
+- [ ] `wallet/core/src/atomic_file.cpp`
+  - [ ] `flush_and_close()` — fsync (F_FULLFSYNC on macOS) with EINTR retry, then close, throwing on either error.
+  - [ ] `atomic_write()` — writes a unique `.tmp.<pid>.<seq>` file with O_CREAT|O_EXCL|O_NOFOLLOW mode 0600, fsyncs, renames over the target and fsyncs the parent directory; the temp is unlinked on failure before rename.
+  - [ ] `sync_directory()` — opens the directory and fsyncs it.
+  - [ ] `read_file_status()` — O_NOFOLLOW open; ENOENT is Absent, any other open error is Unreadable; a read error throws.
+  - [ ] `read_file_status()` read loop lines 124-135 — appends 4 KiB chunks until EOF with no size cap and no `fstat` regular-file check, so every signing-state, vault, marker and imported-file read buffers the whole file (or blocks on a FIFO) before any authentication or length validation.
+  - [ ] `read_file()` lines 139-142 — boolean wrapper that collapses Absent and Unreadable into `false`; callers using it (e.g. `at_rest_read`, `load_vault_fresh`, `resolve_no_restore_marker`) cannot distinguish a missing file from an unreadable one.
+- [ ] `wallet/core/include/specie/wallet/at_rest.h`
+  - [ ] `at_rest_seal()` / `at_rest_open()` / `at_rest_write()` / `at_rest_read()` declarations — passphrase-sealed blob API used for seed.enc.
+- [ ] `wallet/core/src/at_rest.cpp`
+  - [ ] `write_kdf_cost()` — Argon2id SENSITIVE preset for new blobs; if the env var SPECIE_AT_REST_FAST_KDF is set (any value, no network check here) uses the INTERACTIVE preset with a one-time stderr warning.
+  - [ ] `MAX_OPS` / `MAX_MEM` — caps on KDF parameters read from an untrusted blob at the SENSITIVE preset (prevent compute DoS); there is no floor above libsodium's MIN, so a blob can carry minimal parameters.
+  - [ ] `at_rest_seal()` — random salt and random 24-byte nonce per seal, Argon2id key, XChaCha20-Poly1305 with the full header (magic, version, ops, mem, salt, nonce) as AAD; wipes the key.
+  - [ ] `at_rest_open()` — checks size, magic and version, bounds ops/mem to [MIN, SENSITIVE], derives the key and AEAD-decrypts with the header as AAD; returns nullopt on any failure; the decrypted plaintext vector is not wiped by this function.
+  - [ ] `at_rest_write()` / `at_rest_read()` — seal then atomic_write; read_file then open (missing file and wrong passphrase both return nullopt).
+- [ ] `wallet/core/include/specie/wallet/secure_wipe.h`
+  - [ ] `secure_wipe()` — zeroizes a contiguous buffer with `sodium_memzero`.
+  - [ ] `ScopeWipe` — RAII guard that wipes the referenced buffer on any scope exit.
+  - [ ] `Zeroizing` — array wrapper that wipes on destruction; copy/move copy the secret without wiping the source.
+- [ ] `wallet/core/include/specie/wallet/wallet_mac.h`
+  - [ ] `WALLET_MAC_LEN` and API declarations — single seed-keyed MAC and seed-keyed AEAD used for highwater, tree, binding and journal files.
+- [ ] `wallet/core/src/wallet_mac.cpp`
+  - [ ] `MAC_DOMAIN` / `SEAL_DOMAIN` / `derive_record_key()` — MAC key = sha256("SPCHWMAC" || seed(0,0,0)), seal key = sha256("SPCTREEK" || seed(0,0,0)); both derived from the address seed of path (0,0,0), wiping intermediates.
+  - [ ] `wallet_mac_key()` — returns the MAC key as a plain array (copy not wiped by the callee).
+  - [ ] `wallet_mac_append()` / `wallet_mac_verify_strip()` — HMAC-SHA512-256 (`crypto_auth`) over the whole body appended/verified as a trailing 32-byte tag; verification failure leaves the body unchanged.
+  - [ ] `wallet_seal()` — XChaCha20-Poly1305 under the seal key with a fresh random 24-byte nonce per call and caller AAD; output nonce || ciphertext.
+  - [ ] `wallet_open()` — decrypts with the caller AAD, returning nullopt on failure and wiping the plaintext buffer on failure paths (the returned plaintext is moved out to the caller).
+- [ ] `wallet/core/include/specie/wallet/vault.h`
+  - [ ] `DOM_VLT` / `derive_vault_key()` declaration — vault key domain tag "VLT0" and derivation from BIP39 seed bytes 32..64.
+  - [ ] `seed_fingerprint()` declaration — installed-wallet fingerprint over all 64 seed bytes.
+  - [ ] `VaultScope` / `VaultScopeMatch` — (fingerprint, network, account) scope bound into each vault blob, and the Matching/Unrelated/Indeterminate result of the scope tag check.
+  - [ ] `VaultWriter` / `VaultSequences` — authenticated writer id, sequence and scan checkpoint per snapshot, and per-writer sequence floors.
+  - [ ] `VaultContent` — vault replica: bindings, pending address allocations (leaf 0 only), device range claims, writer, recovery leaves and freezes.
+  - [ ] `RangeConflict` / `UnhandledRangeConflict` — overlapping range claims and the refusal to merge silently when the caller has no conflict sink.
+- [ ] `wallet/core/src/vault.cpp`
+  - [ ] `serialize_content()` — encodes writer (non-zero sequence, consistent checkpoint), bindings (adding disaster-band bits), pending allocations (leaf must be 0), ranges, and for writer snapshots freezes and recovery-leaf bitmaps; ranges are encoded as u32 lo/hi.
+  - [ ] `parse_content()` — strict decoder matching the expected magic (writer vs plain), rejecting invalid paths, duplicate bindings, non-zero pending leaves and invalid ranges; writer snapshots must carry valid freezes and recovery leaves and have bitmaps re-derived from bindings; plain content must have no trailing bytes.
+  - [ ] `seed_fingerprint()` — sha256("SPCSEEDFP" || 64-byte BIP39 seed), wiping the preimage.
+  - [ ] `derive_vault_key()` — reduces bytes 32..63 of the BIP39 seed mod the KoalaBear prime into 8 limbs and hashes with `specie_hash_h2` under DOM_VLT, returning the big-endian-per-limb 48-byte key.
+  - [ ] `Vault::encode_ranges()` / `Vault::decode_ranges()` — local range record with per-writer sequence floors; decode rejects duplicate writers and any bindings or pending allocations.
+  - [ ] `vault_scope_tag()` — 16-byte keyed BLAKE2b (key = raw 48-byte vault key) over magic, the blob's nonce, fingerprint, network and account.
+  - [ ] `Vault::scope_match()` — legacy unscoped magic "SPCVAULF" returns Indeterminate; other magics Unrelated; otherwise compares the scope tag.
+  - [ ] `Vault::seal()` — requires a writer checkpoint; AEAD key = sha256(vault_key); fresh random nonce; header (magic, nonce, scope tag) as AAD.
+  - [ ] `Vault::open()` — requires a Matching scope tag, then AEAD-decrypts with the header as AAD and parses as a writer snapshot; unscoped/legacy blobs are not opened here.
+  - [ ] `Vault::merge()` lines 508-537 — unions recovery observations (including bits from both binding sets), validates incoming pending allocations and freezes, and appends unseen range claims while recording any conflict with existing claims.
+  - [ ] `Vault::merge()` lines 538-548 — on `VaultReplayConflict` from binding staging, attaches incoming freezes, range-conflict branch freezes and recovery observations to the exception before rethrowing, with no local change.
+  - [ ] `Vault::merge()` lines 549-573 — refuses range conflicts without a sink; otherwise applies the binding union, ranges, observations and pending allocations, unions incoming freezes, freezes owners of digest conflicts and branches of range conflicts, and returns digest conflicts.
+  - [ ] `Vault::usable_after_conflicts()` — drops every claim on a branch that has any range conflict.
+- [ ] `wallet/core/include/specie/wallet/specie_wallet.h`
+  - [ ] `specie_derive_seed()` declaration — C ABI for BIP39-seed + (account, change, index) to 48-byte address seed; the wallet's only path from master seed to per-address seed.
+  - [ ] `specie_sig_sign()` declaration — Stateless signing at fixed leaf 0 with no cursor or binding ("safe for one spend per address"); exported by the production signer ABI and therefore a stateless fixed-leaf entry point that bypasses the bind-once gate if any production code calls it.
+  - [ ] `specie_xmss_keygen()/specie_xmss_sign()/specie_xmss_state_save()` declarations — Stateful handle API; the comment mandates persisting `state_save` output before releasing the signature, i.e. the commit-before-release ordering is a caller obligation, not enforced by the ABI.
+  - [ ] `specie_xmss_skip_to()/specie_xmss_exhaust()/specie_xmss_cursor()/specie_xmss_state_load()` declarations — Forward-only cursor advance, exhaustion, cursor read and state reload primitives the wallet's fence and restore logic depend on.
+  - [ ] `specie_sig_verify()/specie_wots_verify()` declarations — Verify entry points used for verify-before-release self-checks.
+  - [ ] `specie_commit()/specie_mint_commitment()/specie_hash_h2()` declarations — Commitment, bridge mint commitment and two-to-one hash used by salt/nonce derivation, coin tracking and bridge-lock construction.
+- [ ] `wallet/core/include/specie/wallet/abi.h`
+  - [ ] size macros lines 18-30 — Fix owner/seed (48 B), BIP39 seed (64 B), message (48 B) and wire signature (7192 B = 6404-B WOTS leaf + 16 auth nodes + leaf index + tree id) sizes, and `SPECIE_SIG_LEAF_OFFSET` where the leaf index sits in the signature.
+  - [ ] return-code enum lines 32-39 — Defines VALID=1 / INVALID=0 / EINVAL=-1, the convention every wallet caller must check (a caller testing `!= 0` would treat EINVAL as success).
+- [ ] `wallet/core/include/specie/wallet/owner.h`
+  - [ ] `OwnerRoot` — 48-byte XMSS root type identifying an address and keying cursors, bindings and coin ownership.
+- [ ] `wallet/core/include/specie/wallet/consts.h`
+  - [ ] consensus amount/count constants lines 17-22 — `A_MAX`, `F_FEE_UNITS`, `FLOOR_UNITS`, `MIN_LOCK_AMOUNT_UNITS`, `MAX_INPUTS`, `MAX_OUTPUTS` used for pre-binding consensus bound checks; drift against `conformance/consensus_constants.json` is caught only at test time.
+  - [ ] `g_coinbase_maturity` line 25 — Mutable global coinbase maturity set from the chain at startup (default 128); a node-supplied value that controls when coinbase coins become signable.
+  - [ ] `CONFIRM_DEPTH_D`, `RECOVERY_SETTLE_BLOCKS` lines 27-29 — Confirmation depth (6) before an input may be signed and post-restore settle horizon (128) for reappeared coins.
+  - [ ] `FRESHNESS_WINDOW_W`, `EXPIRY_DELTA_BLOCKS` lines 33-35 — Freshness window (2016 blocks since last vault sync) before new bindings are refused and the expiry delta fixed into every built tx.
+  - [ ] `GAP_LIMIT` line 37 — Gap limit of 1 consecutive untouched address at which seed restore stops scanning.
+  - [ ] `XMSS_TREE_HEIGHT`, `XMSS_MAX_LEAF` lines 38-39 — Tree height 16 / 65536 leaves bounding cursor values.
+- [ ] `wallet/core/include/specie/wallet/address.h`
+  - [ ] `Network` enum — Mainnet/Testnet/Regtest selector used for HRPs, manifest network binding and seed-boot policy.
+  - [ ] `canonical_word()` / `WORD_FIELD_PRIME` — Declares the check that every u32 limb of a 48-byte Word is below p, required before any Word is signed over.
+- [ ] `wallet/core/src/address.cpp`
+  - [ ] `canonical_word()` lines 77-85 — Returns false if any little-endian limb is >= 0x7F000001; called by `sign_tx` on output owners/salts so a node-rejected non-canonical Word does not burn a leaf.
+  - [ ] `convertbits()` lines 47-70 — Strict 5/8-bit regrouping that rejects out-of-range values, leftover groups of >= `from` bits and non-zero pad bits.
+  - [ ] `decode_address()` lines 122-165 — Rejects uppercase, wrong HRP (network), bad charset, bad bech32m checksum, payload length other than 77 groups/48 bytes, and non-canonical owner limbs; determines which owner a payment goes to.
+  - [ ] `encode_address()` / `hrp_for()` lines 87-120 — Encode owner roots under the network HRP (spc/tspc/rspc); `hrp_for` falls back to "spc" for an unknown enum value.
+  - [ ] `bech32m_encode()` lines 99-115 — builds the address string from an HRP and 5-bit groups (throwing on a value >= 32), computing the bech32m checksum over the expanded HRP; the HRP it receives is whatever `hrp_for` returned, including the "spc" fallback.
+- [ ] `wallet/core/include/specie/wallet/bip39.h`
+  - [ ] header comment lines 1-6 — States only the English wordlist is supported "so NFKD normalization is the identity", while `bip39.cpp` actually applies utf8proc NFKD to mnemonic and passphrase.
+  - [ ] `bip39_canonicalize()` declaration lines 34-37 — Documents that validation accepts any whitespace run while the seed hashes raw bytes, so callers must canonicalize before sealing or two different seeds result from one mnemonic.
+- [ ] `wallet/core/src/bip39.cpp`
+  - [ ] `bip39_to_entropy()` lines 112-146 — Accepts only 12/15/18/21/24 words, maps each through the wordlist (exact-match, no NFKD), and checks the SHA-256 checksum bits; splitting is on any whitespace.
+  - [ ] `bip39_canonicalize()` lines 154-162 — Rejoins whitespace-split words with single spaces without validating; the canonical form fed to the seed KDF.
+  - [ ] `nfkd()` lines 164-183 — utf8proc STABLE|DECOMPOSE|COMPAT mapping (NFKD), throws on invalid UTF-8, wipes the utf8proc buffer before free; the returned std::string copy is wiped only by the caller.
+  - [ ] `bip39_to_seed()` lines 186-205 — NFKDs mnemonic and passphrase, builds salt "mnemonic"+passphrase, runs PBKDF2-HMAC-SHA512 2048 rounds (single block), and wipes normalized copies and salt via a scope guard; the input `mnemonic`/`passphrase` strings are not wiped here.
+  - [ ] `pbkdf2_hmac_sha512_1block()` lines 54-79 — Hand-rolled one-block PBKDF2 over libsodium HMAC-SHA512 (output = exactly 64 bytes), wiping U/T and HMAC state.
+  - [ ] `bip39_generate()` lines 208-218 — Draws 128-256 bits of entropy from libsodium `randombytes_buf` and wipes the entropy buffer; the returned mnemonic string is unwiped.
+  - [ ] `bip39_from_entropy()` lines 88-109 — Entropy to words with SHA-256 checksum; uses the non-wiping `sha256()` on secret entropy and leaves an unwiped `data` copy of the entropy.
+- [ ] `wallet/core/src/bip39_wordlist.cpp`
+  - [ ] `BIP39_WORDLIST` — Fixed 2048-word English list (sha256-pinned in the header comment); its order defines word indices and checksums, so any edit changes derived seeds.
+- [ ] `wallet/core/include/specie/wallet/sha256.h`
+  - [ ] `sha256()` — Declares the self-contained SHA-256 used for keychain/tree fingerprints, manifest checksums and BIP39 checksums (not the consensus hash).
+- [ ] `wallet/core/src/sha256.cpp`
+  - [ ] `sha256()` lines 69-96 — FIPS 180-4 implementation used on secret inputs (BIP39 entropy, seed-fingerprint preimages containing address seed (0,0)); it does not wipe its message schedule or tail buffer on the stack.
+- [ ] `wallet/core/include/specie/wallet/kdf_derive.h`
+  - [ ] `DOM_SALT`/`DOM_BNCE`/`DOM_RSALT` lines 22-26 — Wallet domain tags for own-output salt, bridge nonce and recipient salt; their disjointness from each other and from consensus/other wallet tags is what keeps the derivations from aliasing.
+  - [ ] `derive_output_salt()/derive_bridge_nonce()/derive_recipient_salt()` declarations — Leaf-keyed deterministic derivations; the header states the leaf is load-bearing for bridge-nonce uniqueness across reuses of one address.
+- [ ] `wallet/core/src/kdf_derive.cpp`
+  - [ ] `field_word()` lines 22-32 — Reduces each seed limb mod p before hashing, so the seed is mapped (non-injectively for limbs >= p) into canonical field form.
+  - [ ] `derive_output_salt()` lines 60-62 — h2(h2(field(seed), [DOM_SALT,0..]), [leaf,0..]): own-output salt depends only on seed and leaf, so two different txs signed at the same leaf would share salts.
+  - [ ] `derive_bridge_nonce()` lines 65-67 — Same construction with DOM_BNCE; uniqueness per lock rests entirely on the leaf being fresh for each lock.
+  - [ ] `derive_recipient_salt()` lines 70-72 — h2(h2(field(seed0), [DOM_RSALT]), [output_index, leaf_0]); keyed by first input's seed, leaf and output index.
+  - [ ] `h2_le()` lines 50-55 — Wraps `specie_hash_h2` and throws unless it returns exactly VALID.
+- [ ] `wallet/core/include/specie/wallet/salt_source.h`
+  - [ ] `SaltSource` / `UrandomSalt` — Abstract salt provider with a /dev/urandom production implementation; used by TxBuilder and ConsolidationPlanner when a deterministic salt is not supplied.
+- [ ] `wallet/core/src/salt_source.cpp`
+  - [ ] `UrandomSalt::next()` lines 21-46 — Reads 48 bytes from /dev/urandom (looping on short reads, throwing on error) and reduces each limb mod p; random salts are not reproducible from the seed, so outputs using them are not recoverable by deterministic derivation.
+- [ ] `wallet/core/include/specie/wallet/key_manager.h`
+  - [ ] `SecretSeed` / `Bip39Seed` lines 35-38 — Zeroizing per-address seed type and plain 64-byte BIP39 master seed type.
+  - [ ] `KeyManager` class lines 40-176 — Owns the master BIP39 seed for one account, derives (change, index) address seeds, persists the keychain and per-address sealed tree cursor files, and hands out receive/change addresses.
+  - [ ] `derive_path_seed()` line 64 — Public accessor returning a path's address seed to callers (signer, testutil), the means by which per-address secrets leave KeyManager.
+  - [ ] `peek_change()` / `ChangePeek` lines 74-85 — Previews the change address without recording it; comment warns that losing the coordinates causes a random salt to replace the deterministic one and breaks recovery.
+  - [ ] private state lines 164-175 — `seed_`, active indices, root maps, live `trees_`, `unpersisted_fences_` (addresses whose fenced cursor is not yet durable) and `mlocked_`.
+- [ ] `wallet/core/src/key_manager.cpp`
+  - [ ] `KeyManager::~KeyManager()` / constructor lines 25-32 — Destructor calls `sodium_munlock` (which zeroes) on the master seed; constructor zeroes its by-value seed copy.
+  - [ ] `KeyManager(KeyManager&&)` lines 34-41 — Copies (not moves) the seed array and re-mlocks if the source was pinned; the source's copy is zeroed only by its own destructor.
+  - [ ] `mlock_seed()` lines 43-48 — Pins the seed in RAM; silently does nothing if `sodium_init` fails, and ignores the `sodium_mlock` return value.
+  - [ ] `seed_for()` lines 50-56 — Derives a path's address seed via `specie_derive_seed` with the account, wiping the local copy, and throws unless the ABI returns 1.
+  - [ ] `load_tree()` lines 62-75 — Returns a cached tree, else reads the sealed state, else (only if the file is absent) builds a fresh tree at leaf 0 and durably persists it before use.
+  - [ ] `durable_cursor()` lines 77-85 — Reads the authenticated saved cursor and throws HANDOFF_SOURCE_INCOMPLETE if any fence is unpersisted or the live cached cursor differs from the saved one; used before handoff export.
+  - [ ] `apply_leaf_fence()` lines 88-106 — Forward-only fence: clamps to `LEAF_CAPACITY`, advances via `skip_to`/`exhaust` only if above the live cursor, persists, and tracks a pending fence so a retry re-persists after a failed write.
+  - [ ] `active_receive_at_reserve()` lines 117-120 — Reports whether the active receive tree's cursor has reached `SWEEP_LEAF_BEGIN` (end-of-life reserve) without creating a tree.
+  - [ ] `active_receive_address()` lines 122-140 — Rotates the receive address while the cursor is at/after the reserve start or rotation is requested, requiring a `require_receipt` callback (throws if absent) and rolling back `active_` if persist fails.
+  - [ ] `adopt_handoff_addresses()` lines 146-164 — Requires the transfer to include the active receive index and all existing roots, re-derives every root from the local seed and rejects mismatches, then replaces the address inventory and persists.
+  - [ ] `generate()` / `change_root_for()` / `generate_change()` lines 166-195 — Fold an address tree to get its root (memoizing unrecorded change roots) and persist the keychain when a root is recorded.
+  - [ ] `active_change_index()` / `commit_change_address()` lines 197-217 — Move change to the next index once the change tree's cursor reaches `SWEEP_LEAF_BEGIN`, then record and persist that change root.
+  - [ ] `locate()` lines 237-245 — Maps an owner to (change, index) by linear search over recorded receive then change roots; the signer's only owner-to-path resolution.
+  - [ ] `recover_against()` lines 276-281 — Runs the seed-only recovery scan over the master seed with the given gap limit, coinbase maturity and excluded destination.
+  - [ ] `adopt_recovered()` lines 284-311 — Applies every recovered leaf fence before recording any recovered root, then records touched/spendable roots; sets `active_ = max(active_, idx)` for receive but `change_active_ = max(.., idx+1)` for change, and persists.
+  - [ ] `export_manifest()` lines 314-326 — Builds a public manifest of roots and active index with leaf range hard-coded to [0, 2^16).
+- [ ] `wallet/core/src/key_manager_store.cpp`
+  - [ ] `tree_fp()` / `key_fp()` lines 19-30 — Seed fingerprints SHA-256("SPCTREEFP"||seed(0,0)) and SHA-256("SPCKEYFP"||seed(0,0)) stamped into tree and keychain files; the preimage vector is wiped, the SHA-256 internals are not.
+  - [ ] `tree_path()` lines 45-48 — Per-address tree file name `tree<change>` or `tree<change>_<index>`; distinct paths for each (change, index).
+  - [ ] `read_tree()` lines 50-97 — Fails closed on an unreadable path, a failed seed-keyed MAC, wrong magic or fingerprint, or AEAD open failure (AAD binds magic+fingerprint+change+index, so a cursor cannot be swapped between addresses), wipes the plaintext, and only an absent file returns empty (fresh tree).
+  - [ ] `persist_tree_state()` lines 99-111 — Seals tree state with `wallet_seal` under AAD (magic, fingerprint, change, index), appends a seed-keyed MAC, and writes with `atomic_write`.
+  - [ ] `persist()` lines 113-133 — Writes the keychain (magic, key fingerprint, account, active indices, receive and change roots) MAC-authenticated but unencrypted via `atomic_write`.
+  - [ ] `verify_durable_keychain()` lines 140-145 — Reloads the keychain from disk and throws HANDOFF_SOURCE_INCOMPLETE if active indices or root maps differ from memory.
+  - [ ] `open_keychain()` lines 147-212 — Fails closed on unreadable/corrupt/forged/foreign-seed keychain, account mismatch, non-canonical or duplicate roots, truncation or trailing bytes; creates and persists a fresh keychain only when absent and `create_if_missing`.
+- [ ] `wallet/core/include/specie/wallet/keychain_manifest.h`
+  - [ ] `KeychainManifest` / `ManifestRoot` — Public watch-only/backup manifest (network, account, active index, leaf range, roots); the header states it holds no secret and is protected only by an unkeyed SHA-256 checksum, so a datadir writer can plant foreign roots.
+  - [ ] `KeychainManifest::net` default line 33 — the manifest's network field defaults to `Network::Regtest` when not set by the exporter.
+- [ ] `wallet/core/src/keychain_manifest.cpp`
+  - [ ] `serialize_manifest()` lines 74-93 — Encodes magic, version 2, network byte, account, active index, range bounds and roots with a trailing SHA-256; contains only public data.
+  - [ ] `deserialize_manifest()` lines 96-145 — Rejects bad magic, version, checksum, unknown network byte, branch > 1, duplicate (branch,index), non-canonical owners, count/length mismatch and trailing bytes; does not validate `range_lo < range_hi` or bounds.
+- [ ] `wallet/core/include/specie/wallet/coin.h`
+  - [ ] `WInput` lines 34-40 — Block-reported input with spent commitment, owner and optional `leaf_index`/`slot`; the node-supplied leaf index feeds chain-observed leaf floors.
+  - [ ] `Coin::placement_slot()` lines 96-100 — Throws INPUT_SLOT_REQUIRED if the coin has no confirmed placement slot, so unplaced coins cannot be bound.
+  - [ ] `Coin::mature()` / `Coin::confirmed()` lines 102-113 — Overflow-safe depth checks: `confirmed` requires depth >= d (or >= coinbase maturity for coinbase) before a coin may be signed.
+- [ ] `wallet/core/include/specie/wallet/chain_client.h`
+  - [ ] `node_sync_ok()` lines 35-37 — Sync heuristic: not IBD, blocks == headers and connections >= min_peers, all self-reported by the same (possibly hostile) node.
+  - [ ] `ChainClient::node_network_synced()` / `node_prune_height()` lines 63-69 — Pure virtuals so every client must decide the sign-gate sync posture rather than inheriting a permissive default.
+  - [ ] `ChainClient::get_linked_block()` lines 74-79 — Rejects a block whose height or prev_hash does not extend the scanned chain (CHAIN_SCAN_CHANGED).
+  - [ ] `ChainClient::get_mempool()` line 98 — Default throws so a client that cannot read the full mempool fails closed for mempool-based exclusions.
+- [ ] `wallet/core/include/specie/wallet/coin_tracker.h`
+  - [ ] `CoinTracker` private state lines 110-121 — `observed_leaves_` (per-owner on-chain leaf indices), `unindexed_spends_` (spends with missing/invalid leaf index), coins multimap and reorg hash window.
+  - [ ] `CoinTracker::reset()` lines 99-109 — Clears all scan-derived state including `observed_leaves_`, discarding chain-observed leaf evidence that `rewind_scan()` deliberately retains.
+- [ ] `wallet/core/src/coin_tracker.cpp`
+  - [ ] `CoinTracker::process_block()` lines 70-167 — For watched owners, records input leaf indices `< LEAF_CAPACITY` into `observed_leaves_` and otherwise flags an unindexed spend; marks a matching earlier unspent coin (by commitment and slot) spent, records outputs whose commitment computes (skipping malformed ones), assigns coinbase maturity slots, and records bridge release outputs.
+  - [ ] `CoinTracker::disconnect_block()` lines 170-197 — Reorg rollback: drops coins created at the height, un-spends coins spent there, clears unindexed spends and invoice payment at that height; leaves `observed_leaves_` intact.
+  - [ ] `CoinTracker::sync()` lines 242-280 — Walks back from the last scanned height disconnecting blocks whose hash differs from the node's, forces a full rescan if the reorg exceeds the 2016-block tracked window, then scans forward bounded by count/deadline.
+  - [ ] `CoinTracker::rewind_scan()` lines 228-239 — Rebuilds the chain view from genesis while retaining `observed_leaves_` and watched owners.
+  - [ ] `CoinTracker::retain_owners()` lines 38-63 — Drops non-kept owners together with their coins, observed leaves and unindexed-spend flags.
+  - [ ] `CoinTracker::spendable()` lines 297-312 — Returns unspent coins only when every coin sharing the commitment is spent or confirmed to `CONFIRM_DEPTH_D`, so twin commitments are offered together.
+  - [ ] `CoinTracker::observed_leaf_floor()` lines 349-354 — Computes an owner's leaf floor from observed on-chain leaves restricted to the device's leaf ranges.
+  - [ ] `CoinTracker::observed_recovery_leaves()` lines 356-368 — Builds the Band-3 used-leaf bitset from observed leaves at or above `DISASTER_LEAF_BEGIN`.
+  - [ ] `CoinTracker::has_unindexed_spend()` lines 370-374 — True if any scanned spend by the owner lacked a valid leaf index (used to block new bindings).
+  - [ ] `CoinTracker::distinct_spend_txids_for()` lines 377-385 — Counts distinct spending txids of the owner's coins as a lower bound on leaves used.
+  - [ ] `CoinTracker::has_chain_receipt()` lines 314-319 — True if any coin to the owner sits in a block still on the node's active chain; the receipt check gating receive-address retirement.
+  - [ ] `CoinTracker::poll_invoices()` lines 399-411 — Marks invoices paid on the node's say-so via `get_coin`.
+  - [ ] `try_commit_of()` / `commit_of()` lines 18-31 — recompute an output's commitment with `specie_commit`; the `try_` form returns nullopt so a foreign output whose commitment cannot be computed is skipped rather than throwing.
+  - [ ] `CoinTracker::process_block()` `record_output` lambda lines 85-118 — for every output (and bridge release) to a watched owner, inserts a `Coin` into the unbounded `coins_` multimap keyed by commitment, de-duplicating only on identical (height, tx position, txid, vout); equal-commitment outputs from third parties are kept as separate entries and an output of an unwatched owner still marks a matching invoice paid.
+  - [ ] `CoinTracker::process_block()` coinbase maturation block lines 71-84 — when a block reports `matured_slots`, assigns each coinbase coin created `g_coinbase_maturity` blocks earlier its placement slot via `matured_slots.at(coin.vout)`, which throws (aborting the block's ingestion) if the node supplies fewer slots than the coinbase had outputs.
+  - [ ] `CoinTracker::process_block()` spend-matching block lines 131-153 — marks as spent the first unspent coin with the input's commitment that was created earlier (and matches the input's slot when given), so with twin commitments the node-supplied slot, not the commitment, decides which coin is recorded spent.
+  - [ ] `CoinTracker::process_block()` bridge-release loop lines 160-162 — records release outputs under the block hash with tx position `txs.size()` and vout after the coinbase outputs, giving release coins a synthetic outpoint.
+  - [ ] `CoinTracker::watch_owner()` lines 33-35 — adds an owner root to the watched set; every watched owner's outputs, spends and observed leaves are tracked with no cap on the number of owners or coins.
+  - [ ] `CoinTracker::live_count()` / `duplicate_sightings()` / `duplicate_commitments()` lines 321-340 — count unspent entries per commitment and commitments seen more than once; the colliding-commitment (twin) signals used by selection and status display.
+  - [ ] `CoinTracker::balance()` lines 283-295 — sums unspent coins at or below the tip into confirmed versus immature-coinbase totals, counting every third-party dust and twin coin.
+- [ ] `wallet/core/include/specie/wallet/fee_model.h`
+  - [ ] `FEE_*_VBYTES` / `vsize_for()` / `fee_for()` lines 25-78 — Size-based fee (base 19 B + 7300 B/input + 104 B/output + version extras) floored at `F_FEE_UNITS`.
+  - [ ] `sec_fee_*()` / `security_fee_ceiling()` lines 42-62 — Security fee in bps by halving epoch; the ceiling evaluates at min(tip, A_MAX) + `EXPIRY_DELTA_BLOCKS` so the signed fee covers the last valid block.
+  - [ ] `fee_ceiling_for()` lines 90-96 — Signed fee ceiling = max(size fee, realized fee at base fee plus one block of growth), capped at A_MAX; determines whether a signed tx stays includable as base fee rises.
+- [ ] `wallet/core/include/specie/wallet/tx.h`
+  - [ ] `Tx` struct lines 29-60 — Unsigned tx including `fee` (signed ceiling), `expiry_height` (0 = coinbase sentinel), and signing domain `network_id`/`fork_id` (0/0 = unset, refused by the digester), plus v2 bridge fields `chain_id`, `a_lock`, `mint_selector`, `dest`, `nonce`.
+  - [ ] `Tx::conserves()` line 59 — Checks inputs == outputs + a_lock + fee using unchecked uint64 sums.
+- [ ] `wallet/core/include/specie/wallet/tx_builder.h`
+  - [ ] `BuildRequest` / `BridgeLockRequest` lines 24-47 — Build inputs; `recipient_salt`/`change_salt` are optional, and when absent the builder draws random salts.
+  - [ ] header comment lines 1-8 — States there is no fee bump because re-signing a one-time key would be unsafe, and that the recipient is never the node-recomputed last output.
+- [ ] `wallet/core/src/tx_builder.cpp`
+  - [ ] `payment_fee()` lines 20-31 — Rejects fee < F_FEE or > A_MAX and amount < FLOOR or > A_MAX before any binding.
+  - [ ] `check_capacity_2out()` lines 33-40 — Rejects fee_max > A_MAX, self-change able to exceed A_MAX, and aggregate inputs > 2*A_MAX + fee.
+  - [ ] `TxBuilder::build()` lines 43-102 — Greedy largest-first selection keeping equal-commitment coins together (TWIN_INPUT_LIMIT), requires change >= FLOOR + security fee, folds the security-fee ceiling into the signed fee, sets expiry = height + EXPIRY_DELTA, uses caller salts or random `salts_.next()`, and checks conservation.
+  - [ ] `TxBuilder::build_autosized()` lines 104-119 — Iterates fee ceiling to an input-count fixpoint, pre-filling missing recipient/change salts with all-zero `Salt{}` placeholders that the caller must overwrite before signing.
+  - [ ] `TxBuilder::build_from()` lines 121-158 — Coin-control build from caller-chosen inputs with the same fee, dust-change, capacity and expiry rules; does not group twins or check spent/confirmed status of the selection.
+  - [ ] `TxBuilder::build_bridge_lock()` lines 160-217 — Version-2 lock: enforces fee floor, `a_lock >= MIN_LOCK_AMOUNT`, non-zero mint commitment (ignoring the `specie_mint_commitment` return code), single floating change >= FLOOR + sec, and A_MAX bounds; the nonce is taken from the request as given.
+- [ ] `wallet/core/include/specie/wallet/tx_sign.h`
+  - [ ] `SigningReservation` lines 33-40 — Carries the payment request (payment ID), delegated limits, and callbacks run after input reservations commit (`on_reserved`) and before the durable reservation (`prepare_change`).
+  - [ ] `sign_tx()` declaration lines 43-50 — Single production tx-signing entry, requiring a `BindOnceSigner`; `allow_reserve` is meant only for sweeps; the header comment states the raw leaf-0 path lives only in testutil.
+- [ ] `wallet/core/src/tx_sign.cpp`
+  - [ ] `sign_tx()` canonical-output check lines 23-25 — Rejects non-canonical output owners or salts before any binding so the node cannot reject a signed tx for that reason.
+  - [ ] `sign_tx()` binding construction lines 26-59 — Records input placement slots, computes `dig(tx)` once via the injected digester, and fills the binding's replay blob (version, network/fork id, fee_max, expiry, bridge fields, outputs, input commitments) from the same Tx.
+  - [ ] `sign_tx()` sweep target check lines 60-66 — With `allow_reserve`, requires the first output to be a recorded change-branch (change=1) address of this wallet, else throws `AddressSweepOnly`.
+  - [ ] `sign_tx()` delegation restriction lines 67-73 — For delegated payments, requires version 1, no lock, exactly two outputs, no reserve, and a last output that is a wallet change address or the current peeked change.
+  - [ ] `sign_tx()` bind call line 74 — Delegates every input signature to `BindOnceSigner::bind_inputs` with the per-input (change, index) addresses.
+- [ ] `wallet/core/include/specie/wallet/consolidation.h`
+  - [ ] `ConsolidationPlanner` / `ConsolidationBudget` — Pure planner producing MAX_INPUTS-ary consolidation txs to one destination owner under tx-count and fee caps.
+- [ ] `wallet/core/src/consolidation.cpp`
+  - [ ] `ConsolidationPlanner::plan()` batching lines 46-72 — Groups commitment-sorted coins into batches of <= MAX_INPUTS within A_MAX, never splitting equal-commitment groups (TWIN_INPUT_LIMIT), and carries singletons forward.
+  - [ ] `ConsolidationPlanner::plan()` fee/dust lines 76-92 — Fee = size fee ceiling + security-fee ceiling; batches whose output would fall below FLOOR are carried forward unconsolidated rather than signed.
+  - [ ] `ConsolidationPlanner::plan()` output salt lines 93-104 — Draws a random salt from `salts_.next()` for each consolidation output, so outputs are not seed-derivable.
+- [ ] `wallet/core/include/specie/wallet/sweep.h`
+  - [ ] header comment lines 1-7 — States a reused/planted owner's coins may only be spent in one transaction under a single signature, and an unbuildable signed sweep strands every input.
+- [ ] `wallet/core/src/sweep.cpp`
+  - [ ] `sweep_output_count()` lines 23-25 — Number of self outputs needed so each is <= A_MAX.
+  - [ ] `plan_sweep_amounts()` lines 27-47 — Rejects empty/over-MAX_INPUTS selections, per-coin amounts > A_MAX, outputs > MAX_OUTPUTS and value not clearing fee + FLOOR; splits value evenly and charges the fee ceiling (using `security_fee_ceiling` at tip + expiry delta) to the last output.
+  - [ ] `select_sweep()` lines 50-90 — Deduplicates coins, skips any commitment group with an unconfirmed member, keeps twin groups whole, drops groups not worth their marginal fee, and caps total at n_out*A_MAX + security fee evaluated at `tip` (not at the expiry-height ceiling used by `plan_sweep_amounts`).
+
+## walletd
+
+- [ ] `wallet/walletd/CMakeLists.txt`
+  - [ ] `specie_walletd` library lines 12-72 — lists every production source compiled into walletd/CLI (installation, handoff, RPC, vault store, unlock, spend, recovery) and links `walletcore`, `specie_rpc`, `specie_libevent`, `specie_signer`; compiled with `-UNDEBUG` so asserts stay live.
+  - [ ] `specie-walletd` / `specie-wallet-cli` executables lines 74-81 — production binaries built only from `src/main.cpp` and `src/wallet_cli.cpp` over `specie_walletd`; no test fixture objects linked.
+- [ ] `wallet/walletd/src/installation.hpp`
+  - [ ] `SigningIdentity` — per-session identity (ticket id, primary flag, reclaiming flag, range owner, signing lease, pinned recovery destination, recovery head path, handoff predecessor) that gates whether this installation may sign ordinarily or only recover.
+  - [ ] `SigningLeaseLost` — exception raised when the signing lease on the installation record is lost; forces lock-and-reopen instead of continuing to sign.
+  - [ ] `ExclusiveSource` — capability class whose private `retire()` can only be invoked inside `with_exclusive_source` / `retire_handoff`, restricting source retirement to an exclusive, account-checked callback.
+  - [ ] `DeviceRegistration` enum — Open / Reclaim / Receiver / Disaster modes selecting how `register_wallet_device` grants or withholds signing authority.
+- [ ] `wallet/walletd/src/installation_record.hpp`
+  - [ ] `InstallationRecord` — authenticated seed-wide installation identity bytes plus the ordered inventory of (account, ticket) signing accounts and a `known_history` flag distinguishing legacy records.
+- [ ] `wallet/walletd/src/installation_record.cpp`
+  - [ ] `InstallationRecord::encode()` — serializes `SPCINST2` magic, 16-bit identity length, data, known_history byte and ordered account inventory, then appends a seed-keyed wallet MAC.
+  - [ ] `InstallationRecord::save()` — writes the MAC-authenticated encoding via `atomic_write` and caches it as `authenticated`.
+  - [ ] `read_installation_record()` — treats only `not_found` as absent; non-regular files, unreadable files, MAC failures and malformed layout throw; legacy `SPCINST1` records load with `known_history=false` and no inventory; account entries must be strictly increasing.
+- [ ] `wallet/walletd/src/installation.cpp`
+  - [ ] `primary_at()` (anonymous) lines 27-42 — requires the local device ticket's placement and primary id to match the installation record, `known_history`, and exactly one signing account equal to `account` owned by the primary; otherwise HANDOFF_SOURCE_REQUIRED.
+  - [ ] `check_selection()` lines 43-47 — validates receiver destination id format and that the transfer id is 64 lowercase hex characters.
+  - [ ] `ExclusiveSource::retire()` lines 50-69 — under the exclusive source, verifies the record is in an active state (Assigned/Reclaimed/Activated/RecoveryOnly/ActivatedRecovery), the caller is the current primary and destination differs, then truncates the record to the header, sets state Retired with destination+transfer id, and saves atomically.
+  - [ ] `retired_handoff_source()` lines 71-90 — under the directory lock, checks the record is Retired for exactly this destination+transfer id and that the caller is the primary, then re-syncs the directory to cover a rename that was not yet directory-synced.
+  - [ ] `has_ticket_tag()` / `has_handoff_receiver_ticket()` / `has_recovery_ticket()` lines 94-107 — unauthenticated peek at `device.ticket` tag byte, used only to deny replacement (comment says authority decisions use the authenticated record).
+  - [ ] `prepare_wallet_handoff()` lines 109-143 — under the directory lock moves an Unclaimed record (fresh, no ticket) to AwaitingHandoff with a random receiver id and placement and saves it before writing the receiver ticket; refuses if a non-receiver ticket exists, the record is not AwaitingHandoff, or placement/ticket mismatch; retries return the same id.
+  - [ ] `install_retired_handoff()` lines 145-199 — receiver side: requires AwaitingHandoff/Installing/Activated state, receiver ticket, matching placement and destination id; on first call runs `check_empty`, adds the account and pins source+transfer id (+recovery destination) and saves Installing before `install()`; later calls must match the pin; sets Activated after install; returns false if already activated.
+  - [ ] `reserve_wallet_network()` lines 201-209 — takes the directory lock and calls `active_network_record` to bind the seed to this network before signing state is created or replaced.
+  - [ ] `register_wallet_device()` lines 211-289 — central device registration: Disaster mode delegates to `open_disaster_recovery`; Receiver mode requires a receiver ticket; Activated records only accept the matching receiver; a missing or misplaced ticket is replaced by a new random ticket whose bootstrap flag is set only if the record is Unclaimed and no `device_id`/`ranges.dat` exist (copy protection); Unclaimed records become Assigned (primary) or Closed; primary is decided by ticket id equal to recorded primary; Reclaim mode yields a non-primary reclaiming lease.
+  - [ ] `register_wallet_device()` lines 248-259 — copy-detection block: a ticket whose placement does not match this directory is never allowed to bootstrap sole-writer authority.
+  - [ ] `finish_wallet_reclaim()` lines 291-317 — after reclaim scan, verifies the ticket is still the reclaiming one, rotates the installation salt (invalidating every old ticket incl. backups at the same path), rewrites the ticket placement, then saves Reclaimed with the range owner and shares the lease; ticket written before record so a crash leaves the old primary in charge.
+- [ ] `wallet/walletd/src/installation_directory.cpp`
+  - [ ] `installation_directory()` — locates the per-OS-account installation directory as `~/.specie-wallet-installation` from `getpwuid(geteuid())` (not `$HOME`), refusing non-absolute home; replaced by a fixture only in the test boot binary.
+- [ ] `wallet/walletd/src/installation_lock.hpp`
+  - [ ] `DirectoryLock` — creates the installation directory 0700, opens it `O_NOFOLLOW|O_DIRECTORY`, requires owner == euid and no group/other mode bits, and takes an exclusive `flock` serializing all installation-record changes across processes.
+  - [ ] `SigningLease` constructor — opens `<record>.lock` and takes a non-blocking shared (or exclusive for reclaim) flock; failure yields SIGNER_BUSY so a reclaim cannot run while another process holds a signer for the seed.
+  - [ ] `SigningLease::prepare_account()` — records the SHA-256 of the authenticated record, inserts the (account, ticket) scope and precomputes the MAC'd replacement, and sets `fully_covered` only for a known-history record with exactly one account.
+  - [ ] `SigningLease::observe_recovery_account()` — for activated recovery receivers, records the expected record hash and full coverage only if the sole account equals the selected account.
+  - [ ] `install_retired_handoff()` declaration — receiver activation transaction; caller must authenticate retirement and snapshot before calling.
+- [ ] `wallet/walletd/src/installation_lock.cpp`
+  - [ ] `SigningLease::exclusive()` — under the directory lock upgrades the lease to exclusive (SIGNER_BUSY if other signers hold it), runs the inspection, then downgrades; if the downgrade (or failed upgrade's re-share) fails it throws `SigningLeaseLost`.
+  - [ ] `SigningLease::admit_account()` — under the directory lock, atomically replaces the record with the proposed inventory only if the on-disk record still hashes to the expected value (else SIGNER_BUSY), or re-syncs the directory if already admitted.
+  - [ ] `SigningLease::require_account()` — refuses handoff unless the account was admitted, the record is fully covered, the account matches and the on-disk record hash is unchanged (HANDOFF_ACCOUNT_COVERAGE).
+  - [ ] `admit_signing_account()` — commits this account to the seed inventory before the configured signer is exposed.
+  - [ ] `with_exclusive_source()` — requires a primary (or recovery) non-reclaiming lease, takes the exclusive lease and verifies account coverage before handing out the `ExclusiveSource` capability used for retirement.
+- [ ] `wallet/walletd/src/installation_storage.hpp`
+  - [ ] `Bootstrap` enum — installation state machine (Unclaimed, Assigned, Closed, Reclaimed, AwaitingHandoff, Retired, Installing, Activated, RecoveryOnly, InstallingRecovery, ActivatedRecovery) governing who holds ordinary or recovery signing authority.
+  - [ ] ticket layout constants (`ticket_magic` "SPCDEVC1", `id_size`, `placement_size`, `receiver_ticket`, `recovery_ticket`, `identity_header`, `retirement_tail`) — fix the encoded sizes that `network_record` validates per state.
+- [ ] `wallet/walletd/src/installation_storage.cpp`
+  - [ ] `read_record()` — loads a magic-prefixed, seed-MAC'd identity record; absent only if `not_found`; non-regular, unreadable, MAC-failing or wrong-size records throw rather than being treated as absent.
+  - [ ] `write_record()` — appends a seed-keyed wallet MAC and writes the record with `atomic_write`.
+  - [ ] `installation_seed()` — derives installation MAC keys from the BIP39 seed at account 0 for any path, so changing the active account cannot create a separate network reservation for the same seed.
+  - [ ] `installation_record_path()` — names the record file by a seed-keyed MAC of `SPCINDX1`, so each seed maps to one record per installation without revealing the seed.
+  - [ ] `network_record()` lines 305-346 — creates (when allowed) a fresh record bound to `net` with a random salt; rejects records bound to another network (SEED_NETWORK_MISMATCH); enforces exact per-state sizes, known-history and single-account invariants; inactive states may not list signing accounts.
+  - [ ] `placement()` — SHA-256 of the record salt, canonical data-directory path and st_dev/st_ino, binding tickets to a specific physical directory so copies are detected.
+  - [ ] `read_ticket()` — reads the authenticated `device.ticket`, rejects a ticket for another network and unknown tag values.
+  - [ ] `active_network_record()` — refuses ordinary signing for recovery tickets, RecoveryOnly and Retired records, receivers without an existing record, and AwaitingHandoff/Installing states; only matching receiver tickets may open Activated records.
+  - [ ] `require_separate_installation()` — requires the installation directory to lie outside the wallet data directory so copying the data directory does not copy the installation record.
+- [ ] `wallet/walletd/src/installation_recovery.cpp`
+  - [ ] `destination_accounts()` — set of accounts (0, the requested account and every inventoried account) that must all be examined before pinning a seed-wide recovery destination.
+  - [ ] `recovery_ticket_bytes()` — builds the recovery ticket payload bound to network, directory placement and a SHA-256 of placement+account, so a recovery ticket cannot be reused for another account or directory.
+  - [ ] `destination_of()` — reads the pinned recovery destination from a RecoveryOnly record and rejects non-canonical words.
+  - [ ] `initialize_recovery_head()` — creates the recovery journal head for this recovery identity keyed with the account-derived seed and pinned destination.
+  - [ ] `identify_recovery_source()` — for retiring a recovery installation, requires known history, exactly one account equal to this (account, placement) scope and a matching recovery ticket, then rewrites the inventory into ticket form for retirement.
+  - [ ] `prepare_disaster_recovery()` lines 95-145 — under the directory lock, latches an Unclaimed record (fresh, no ticket) to RecoveryOnly with the destination (durable before any Band-3 draw), refuses changed account sets, mismatched destination or tickets, and a second account per directory; initializes the recovery head before saving the account and only then writes the ticket.
+  - [ ] `open_disaster_recovery()` lines 147-170 — opens a recovery identity only for a non-Retired RecoveryOnly record with matching ticket and scope, syncs both directories, and returns a non-primary lease carrying the pinned destination and existing recovery head.
+- [ ] `wallet/walletd/src/handoff_request.hpp`
+  - [ ] `make_handoff_request()` / `verify_handoff_request()` declarations — receiver-side account-scoped request redeliverable across restarts and checked by the source against the operator-selected destination.
+- [ ] `wallet/walletd/src/handoff_request.cpp`
+  - [ ] `valid_destination_id()` — accepts only 32 lowercase hex characters as a receiver identity.
+  - [ ] `make_handoff_request()` — serializes `SPCHNDRQ` + network + account + destination and appends a wallet MAC keyed by the account-derived seed.
+  - [ ] `verify_handoff_request()` — on the source, checks the hex length and that the marker frame MAC (under the source's marker key) verifies and the body equals (source network, source account, selected destination).
+- [ ] `wallet/walletd/src/handoff_retirement.hpp`
+  - [ ] `RetiredHandoff` — retirement result carrying source/destination ids, the staged transfer and the MAC'd authority record the receiver needs to activate.
+- [ ] `wallet/walletd/src/handoff_retirement.cpp`
+  - [ ] `authority_body()` — `SPCHNDAU` domain + seed fingerprint + network + account + source + destination + transfer id, the body authenticated as the activation authority.
+  - [ ] `verify_handoff_authority()` — validates ids (distinct source/destination, 64-hex transfer id), exact length, and the wallet MAC under the account-derived key; equality to the expected body binds it to scope and the pinned pair.
+  - [ ] `redeliver_retired_handoff()` — re-authenticates the durable retirement via `retired_handoff_source`, re-opens and verifies the pinned staged package, and regenerates the authority record without opening a signing wallet.
+  - [ ] `retire_handoff()` lines 348-371 — under the exclusive source, checks the seed fingerprint matches the open wallet and the current stage, retires via `ExclusiveSource::retire`, then always locks the wallet (also on failure after commit started) before returning the package via redelivery (retire-before-export).
+- [ ] `wallet/walletd/src/handoff_stage.hpp`
+  - [ ] `StagedHandoff` — staged transfer (id = SHA-256 of the saved package, bytes) that carries reviewed signing state but grants no activation authority.
+- [ ] `wallet/walletd/src/handoff_stage.cpp`
+  - [ ] `scope_header()` — AEAD associated data: `SPCHNDST` (or recovery `SPCHNDRS`) magic + seed fingerprint + network + account + source + destination; rejects invalid or equal participants.
+  - [ ] `open_body()` — checks the magic prefix and opens the sealed body with `wallet_open` under the marker key and scope header, returning nullopt on any authentication failure.
+  - [ ] `encode_snapshot()` — serializes the handoff state (recovery destination/role, active indices, allocated roots, high-water floors, scan checkpoint, used coins, pending spends, paid invoices, cached wires, signing journal) carried to the receiver.
+  - [ ] `read_stage()` — reads the saved stage file; only `not_found` is empty, other types or read errors throw HANDOFF_STAGE_UNREADABLE.
+  - [ ] `open_staged_handoff()` — authenticates a staged package against expected scope and participants, validates the recovery destination/role byte, decodes floors and the signing journal, and wipes the plaintext body.
+  - [ ] `read_pinned_handoff()` — loads the stage file only if its SHA-256 equals the requested transfer id and syncs its directory.
+  - [ ] `require_current_stage()` — at retirement, re-encodes the live source state and requires it to equal the pinned staged body (HANDOFF_STAGE_STALE otherwise), so retirement exports exactly the reviewed state.
+  - [ ] `stage_handoff()` lines 154-194 — a retry with id only re-reads and re-authenticates the pinned bytes; otherwise, under the exclusive source, encodes the current snapshot, reuses an identical prior stage, or seals a new package with `wallet_seal` and `atomic_write`s it; returns the package hash as id.
+- [ ] `wallet/walletd/src/handoff_state.hpp`
+  - [ ] `HandoffAccountState` — complete per-account transfer state (scope, participants, recovery role, active indices, roots, high-water floors, signing journal, used coins, pending spends, paid invoices, cached wires) a receiver needs so it cannot reselect a used leaf.
+- [ ] `wallet/walletd/src/handoff_state.cpp`
+  - [ ] `require_source_ranges()` — requires every range record to be whole-tree `[0, LEAF_CAPACITY)` on branches 0/1 owned by this writer, covering both branches (sole whole-tree ownership).
+  - [ ] `require_backup_coverage()` — requires every binding, recovery leaf and freeze in the authenticated backup to be present identically in the local journal before handoff.
+  - [ ] `collect_handoff_state()` lines 300-372 — verifies keychain durability, that durable and live binding journals and high-water agree, raises floors to one past each bound leaf, folds durable cursors and chain-observed floors per allocated address, refuses unindexed confirmed spends, merges observed recovery leaves, checks recovery coverage and that the recovery destination is not owned by the seed, and checks saved vs live payment holds.
+  - [ ] `collect_handoff_state()` lines 324-350 — per-address floor computation: max of bound leaf+1, durable cursor and `observed_leaf_floor`; zeroed for recovery installations.
+  - [ ] `require_handoff_participants()` — requires an unlocked primary (or recovery) signer with a lease, a valid destination distinct from self, and a request MAC verifying for this destination/account/network when supplied.
+  - [ ] `with_handoff_source()` lines 391-439 — for ordinary sources requires no restore-history gap, vault key ready and replica expected, sole vault writer, whole-tree ranges, durable ranges matching, the own backup present from this writer with sequence not ahead and full binding coverage, and all pending allocations in the keychain; runs under `with_exclusive_source`; on lease loss locks the wallet.
+  - [ ] `inspect_handoff_source()` — read-only preview of the source state under the exclusive lease.
+- [ ] `wallet/walletd/src/handoff_activation.hpp`
+  - [ ] `activate_handoff()` / `require_empty_handoff_receiver()` declarations — receiver activation (exact redelivery returns false without rewriting state) and the empty-receiver precondition.
+- [ ] `wallet/walletd/src/handoff_activation.cpp`
+  - [ ] `receiver_vault_path()` — forces the receiver's vault to `<datadir>/vault.bin`, refusing a configured vault directory or other path.
+  - [ ] `require_empty_handoff_receiver()` — requires an installation, a creation-state data directory with no vault, watch-only, vault-location, invoices, backup-pending, created-pending or vault-fresh files, and a keys directory containing only `device.ticket`.
+  - [ ] `require_synced_chain()` / `require_checkpoint_height()` / `require_checkpoint_hash()` — activation requires a synced unpruned node on the wallet's network, a tip at or above the transferred checkpoint, and the same block hash at the checkpoint height (NODE_FORKED otherwise).
+  - [ ] `materialize()` lines 71-187 — opens the KeyManager for the seed, scans the chain, merges previous local high-water, raises floors to one past the highest observed leaf, refuses addresses without a floor or with spends lacking a leaf index, adds observed recovery leaves, applies leaf fences, stores high-water, adopts addresses and installs bindings/recovery leaves/freezes into a new `BindOnceSigner` journal.
+  - [ ] `materialize()` lines 137-145 — for a started recovery transfer, reconciles and commits the recovery journal head only for exactly the transferred coverage.
+  - [ ] `materialize()` lines 146-186 — writes whole-tree ranges for the receiver, writer sequence 1, invoices, used coins, cached wires, recovery markers, and seals the receiver vault with the seed's vault key, then re-checks the tip did not change (HANDOFF_CHAIN_CHANGED).
+  - [ ] `activate_handoff()` lines 190-215 — requires the transfer id to equal SHA-256 of the package and the retirement authority MAC to verify for this scope/source/destination/id, opens the staged state, then runs `install_retired_handoff` with the empty-receiver check and `materialize`.
+- [ ] `wallet/walletd/src/handoff_replay.cpp`
+  - [ ] `check_wire()` lines 242-292 — validates a cached pending wire against its binding: deserializes, recomputes Txid under the stored network/fork domain and requires it equal the bound digest, checks input commitments and slots, verifies each input signature at the bound leaf, rebuilds the replay blob and requires exact equality and value balance.
+  - [ ] `collect_handoff_wires()` lines 295-357 — groups bindings by digest, refuses payments without usable replay intent in this signing domain, disagreeing bindings or payment IDs, multiple leaves per owner, and pending inputs without reservations; reads `<pending>/<digest>.wire` cached signed wires (stored signed transactions) for transfer; slotless payments need a wire or settled status.
+- [ ] `wallet/walletd/src/main.cpp`
+  - [ ] `main()` lines 80-87 — sets umask 077, ignores SIGPIPE and sets RLIMIT_CORE to 0 so crashes do not write core dumps containing secrets.
+  - [ ] `main()` lines 101-106 — the in-memory seed buffer is pre-filled with the compiled-in public demo seed before option parsing, so any path that does not overwrite it uses the demo seed.
+  - [ ] `main()` lines 156-163 — `--observer-cookie` and `--delegated-payments=<payment>,<total>,<seconds>` enable the lesser credentials passed to the RPC server options.
+  - [ ] `main()` lines 172-192 — `--seed-hex` and `--passphrase` accept secrets on argv (warned as visible in `ps`); `--passphrase-file` reads through `read_passphrase_file`; argv itself is never scrubbed.
+  - [ ] `main()` lines 224-230 — refuses `--seed-hex`/`--passphrase` on non-regtest networks and zeroes the parsed seed and passphrase.
+  - [ ] `main()` lines 255-267 — refuses plaintext node RPC to a non-loopback host unless `--allow-insecure-node-rpc`, since the node's answers feed anti-rollback gates.
+  - [ ] `main()` lines 269-289 — refuses a symlinked datadir, creates `keys/` and `pending/`, chmods the datadir 0700 and takes the exclusive datadir lock (`lock_datadir`) before any state is touched.
+  - [ ] `main()` lines 291-293 — default anti-rollback sign-gate peer floor (regtest 0 / testnet 1 / mainnet 3), operator-overridable via `--min-peers` down to 0 on any network.
+  - [ ] `main()` lines 294-302 — unsets `SPECIE_TEST_TREE_CACHE` and `SPECIE_AT_REST_FAST_KDF` only when the network is Mainnet; on testnet (and regtest) both switches remain honored by walletcore.
+  - [ ] `main()` lines 310-361 — fixes all signing-state file paths (seed.enc, keys/, bindings.dat, keys/highwater, fence.applied, origin.fresh, vault.bin, vault.location, recovered.marker, backup.pending, vault.synced, vault.fresh, used.dat, invoices.dat, pending/) and loads recovery/vault-synced markers.
+  - [ ] `main()` lines 364-373 — `demo_seed_boot_forbidden` check: refuses to boot a signing wallet from the compiled-in demo seed on non-regtest unless `--i-know-this-is-insecure`.
+  - [ ] `main()` lines 379-417 — boot with a passphrase: if no seed.enc, refuses to seal the demo seed off regtest or over a datadir carrying history, declares wallet creation, seals `'S'||seed` with `at_rest_write`, wipes the seed, then unlocks via `wallet_unlock` and wipes the passphrase.
+  - [ ] `main()` lines 418-423 — seed.enc present without passphrase: boots LOCKED with only watch-only roots loaded.
+  - [ ] `main()` lines 424-472 — legacy seed-hex/demo boot (regtest or `--i-know-this-is-insecure`): registers the device, opens the KeyManager, sets the vault key, declares creation on first keygen, wipes the seed, mlocks, builds the bind-once signer and loads durable state — an unlocked signing wallet without seed.enc.
+  - [ ] `main()` lines 484-496 — main loop drives `wallet_idle_lock_tick` (when `--idle-lock` > 0) and `wallet_sync_tick` every 100 ms until SIGINT/SIGTERM.
+  - [ ] `ParseNet()` / `NetChain()` lines 54-72 — map `--chain=` to the wallet network (unknown strings exit with an error) and the network back to the node chain name, with every non-mainnet, non-testnet value falling through to "regtest".
+  - [ ] default network and `--chain=` parsing lines 88, 136-143 — the daemon's network defaults to Regtest when `--chain` is not given, so address encoding, the signing domain and the node-chain check all use the regtest prefix and ids unless the operator selects a network explicitly.
+- [ ] `wallet/walletd/src/seed_boot_policy.hpp`
+  - [ ] `demo_seed_boot_forbidden()` — true when neither `--seed-hex`, an existing seed.enc nor `--await-setup` supplies a seed (i.e. the demo seed would be used) on a non-regtest network without the insecure opt-in.
+  - [ ] `fill_demo_seed()` — writes the public demo seed (byte 0 = 0x42, rest zero) compiled into the production binary.
+  - [ ] `is_demo_seed()` — exact comparison against the demo seed pattern; used at boot and unlock to refuse it on real networks.
+  - [ ] `DEMO_SEED_REFUSED_PREFIX` / `unlock_failure_is_demo_refusal()` — tag distinguishing a demo-seed refusal from a wrong passphrase at unlock.
+  - [ ] `is_ipv4_loopback()` / `is_loopback_host()` / `node_rpc_insecure_forbidden()` — strict loopback recognition gating plaintext node RPC.
+- [ ] `wallet/walletd/src/wallet_boot_secrets.hpp`
+  - [ ] `parse_hex_seed()` / `read_passphrase_file()` declarations — startup secret inputs.
+- [ ] `wallet/walletd/src/wallet_boot_secrets.cpp`
+  - [ ] `parse_hex_seed()` — parses exactly 128 hex characters into the 64-byte BIP39 seed; the source string (argv copy) is not wiped.
+  - [ ] `read_passphrase_file()` — opens `O_NOFOLLOW|O_NONBLOCK`, requires a regular file owned by euid with no group/other bits, reads it, wipes the stack buffer (growing `std::string` reallocations are not wiped), and trims trailing newline/CR/space.
+- [ ] `wallet/walletd/src/wallet_cli.cpp`
+  - [ ] `ReadLine()` / `PromptSecret()` / `PromptOptionalSecret()` / `PromptNewPassphrase()` lines 94-144 — read passphrases and mnemonics from stdin with terminal echo disabled (fails if echo cannot be disabled on a TTY), confirm new passphrases on a TTY, and wipe mismatched copies.
+  - [ ] `IsSecretMethod()` lines 146-149 — hard-coded list of methods whose secrets must be prompted (createwallet, walletunlock, exportmnemonic, importmnemonic, vaultsetlocation, retirehandoff, activatehandoff); any other passphrase-taking RPC is not covered by the refusal.
+  - [ ] `RefuseSecretArgs()` lines 169-220 — for secret methods, rejects named `passphrase=`/`mnemonic=` and positional arguments in passphrase/mnemonic positions (shape-checks each method's allowed public args), so secrets cannot be passed on argv.
+  - [ ] `WipeJsonStrings()` / `JsonWipeGuard` lines 48-62 — wipe UniValue string buffers holding secrets after the request is serialized.
+  - [ ] `main()` lines 354-409 — prompts for secrets per method, inserts them into params, serializes the request, wipes passphrase/mnemonic/params/request/body; the HTTP response body (e.g. an `exportmnemonic` result) is printed to stdout and not wiped.
+  - [ ] `HttpPost()` lines 241-259 — sends the request over plaintext HTTP to 127.0.0.1 only with `Authorization: Basic <cookie>`.
+  - [ ] `ReadCookie()` / `HomeDatadir()` lines 64-69, 261-271 — reads the operator cookie from `<datadir>/.cookie` (default `$HOME/.specie-walletd`) or `--rpccookiefile`.
+- [ ] `wallet/walletd/src/wallet_cli_convert.hpp`
+  - [ ] `kWalletCliArgs` — typing table for non-string parameters (e.g. `importmnemonic` overwrite/sole_device/prepare_handoff, `send`/`bridgelock`/`sweepowner` allow_recovery_risk, `bumpfee` new_fee) that determines how safety flags reach the daemon.
+  - [ ] `WalletCliConvertValues()` / `WalletCliConvertNamed()` — map positional/named CLI args to typed JSON params with the start index offset used after injected secrets.
+- [ ] `wallet/walletd/src/wallet_server.hpp`
+  - [ ] `delegated_user` / `WalletServerOptions` — fixed delegated-credential user name and server options (loopback bind default, observer and delegated-limit switches).
+- [ ] `wallet/walletd/src/wallet_server.cpp`
+  - [ ] `observer_user` / `observer_methods` lines 88-89 — the observer credential's method allowlist (`getinfo,getbalance,gethistory,getpaymentstatus,listpending`), enforced by the vendored HTTP-RPC framework before dispatch.
+  - [ ] `issue_role_cookie()` lines 92-115 — generates a 32-byte strong-random password, writes `user:password` to the role cookie file via `atomic_write` (permissions rely on the process umask), and registers only a salted HMAC-SHA256 verifier plus the method allowlist; secret buffers are wiped.
+  - [ ] `parse_delegated_limits()` — parses exactly three positive comma-separated integers (per-payment, per-window, window seconds) and requires `DelegatedLimits::valid()`.
+  - [ ] `StartWalletRpcServer()` lines 141-210 — forces loopback bind/allowip, owner-permission operator cookie at `<datadir>/.cookie`, issues or unlinks observer/delegate cookies (delegate allowlist `send,getpaymentstatus`), registers wallet RPC methods and starts HTTP-RPC with the role verifiers; aborts and removes role cookies on failure.
+  - [ ] `StopWalletRpcServer()` — interrupts node I/O, stops HTTP-RPC and removes the operator and role cookies for this run.
+- [ ] `wallet/walletd/src/wallet_rpc.hpp`
+  - [ ] `WalletContext` lines 47-128 — the daemon's shared wallet state (KeyManager, bind-once signer, binding/high-water/vault paths, installation identity, writer ranges and sequences, frozen branches, vault key and seed fingerprint, unlock cooldown, pending/used coins, restore markers, recovery console) mutated by every RPC under the wallet lock.
+  - [ ] `WalletContext::set_vault_key()` / `vault_scope()` — derive and cache the 48-byte vault key and seed fingerprint from the seed, and expose the (fingerprint, network, account) vault scope.
+  - [ ] declared helpers lines 130-287 — exported state/guard API (`require_sign_freshness`, `trusted_highwater_present`, `declare_wallet_creation`, `build_bind_signer`, `autosave_vault`, `wallet_unlock`, `wallet_lock`, `wallet_idle_lock_tick`, `import_vault`, `lock_datadir`, `seed_from_blob`, quarantine guards) whose definitions live in the rpc/state source files.
+  - [ ] `WalletContext::unlock_fails` / `unlock_cooldown_until` lines 94-95 — passphrase-attempt counter and cooldown deadline held only in process memory (steady clock), so the brute-force cooldown the header comment promises resets on daemon restart.
+  - [ ] restore-tier and Tier-1 marker declarations lines 139-141, 213-222 — header contracts that tier 0 means never restored, 1 vault-assisted and 2 a vault-less blanket cool-down, and that `persist_vault_synced(advance_clock)` stamps the tip only on evidence of newer peer writes.
+  - [ ] `load_fence_applied()` / `load_recovered()` contract comments lines 210-217 — an absent or unauthenticated restore-fence marker reads as not applied and an absent restore-warning marker sets `recovered_height = -1`; the permissive-on-absence direction of these loaders is stated here.
+  - [ ] pre-restore spend guard declarations lines 246-253 — contracts for `guard_inputs_not_quarantined` (always throws on a quarantined input), `guard_withheld_risk` (overridable by the armed hazardous mode) and `guard_inputs_no_pending_spend` (refuses on a visible mempool spend).
+  - [ ] `VaultImportResult` / `import_vault()` lines 279-288 — result of merging an imported vault blob, including `tier1_armed` (whether the import upgraded the wallet to vault-synced Tier 1) and frozen coins from conflicts.
+  - [ ] `WalletContext::net` line 48 — the network every address encoder, decoder and signing-domain stamp in walletd reads; it defaults to `Network::Regtest` rather than an unset state.
+- [ ] `wallet/walletd/src/wallet_rpc.cpp`
+  - [ ] `RegisterWalletRpc()` — the complete wallet RPC method table (incl. `send`, `bridgelock`, `bumpfee`, `sweepowner`, `consolidate`, `exportmnemonic`, `importmnemonic`, `createwallet`, `walletunlock`, vault import/export/location, recovery preview/review/sign, handoff preview/stage/retire/activate, `minetowallet`, `generatetoaddress`); every method is reachable by the operator cookie, while role cookies are filtered by the framework allowlist.
+- [ ] `wallet/walletd/src/wallet_rpc_context.hpp`
+  - [ ] `RpcTrace` — RAII guard holding the global daemon wallet mutex for the lifetime of an RPC handler; serializes reservations only for handlers that construct it.
+  - [ ] `RpcTrace::wait_without_wallet_lock()` declaration — documents that the caller must recheck session and quote after human input because the lock is released.
+- [ ] `wallet/walletd/src/wallet_rpc_context.cpp`
+  - [ ] `g_wallet_mtx` / `g_last_activity` lines 58-59 — the single process-wide wallet mutex and idle clock.
+  - [ ] `RpcTrace::RpcTrace()` / `~RpcTrace()` — lock the wallet mutex per RPC and log only method name and timing at debug level (no parameters).
+  - [ ] `RpcTrace::wait_without_wallet_lock()` lines 72-81 — releases the wallet mutex during a human-confirmation wait and reacquires it (also on exceptions), letting other RPCs and the idle-lock/sync ticks interleave.
+  - [ ] `require_unlocked()` / `require_keys()` — refuse with RPC_WALLET_UNLOCK_NEEDED when no KeyManager is loaded; `require_keys` also resets the idle clock.
+  - [ ] `armed_recovery_risk()` — reads an optional boolean param opting into recovery-risk spends.
+  - [ ] `note_wallet_activity()` — the only writer of the idle clock.
+  - [ ] `wallet_idle_lock_tick()` lines 111-121 — with try-lock of the wallet mutex, locks the wallet (`wallet_lock`) when idle time exceeds the configured threshold; skipped while any RPC holds the mutex.
+  - [ ] `wallet_sync_tick()` lines 123-158 — background scan under try-lock that advances the chain scan (`sync_logged`) and runs `sweep_ready_twins` when caught up; backs off on node errors.
+- [ ] `wallet/walletd/src/wallet_rpc_methods.hpp`
+  - [ ] RPC method factory declarations — index of all handler factories grouped by source file (sweeps/recovery/handoff, history/replay, bridge, receive, payment, balances, mining, setup, session, vault).
+- [ ] `wallet/walletd/src/wallet_rpc_session.cpp`
+  - [ ] `walletunlock()` lines 46-76 — refuses when already unlocked or during the passphrase cooldown, calls `wallet_unlock`; demo-seed and installation refusals are reported without counting a passphrase miss, other failures count a miss; the passphrase arrives as an RPC string param.
+  - [ ] `walletlock()` lines 78-95 — aborts in-flight node I/O, takes the wallet lock and calls `wallet_lock` to drop key material.
+  - [ ] `walletreconcile()` — no-op that never moves the cursor (documents that the cursor is durable and reloads at unlock).
+  - [ ] `noteactivity()` — resets the idle clock only while unlocked; never unlocks.
+  - [ ] `rescan()` lines 147-183 — requires keys and runs `scan_wallet`, in restore mode when `restore=true` or the signer is a recovery installation (restore mode verifies cursors and arms fences).
+  - [ ] `exportwatchonly()` lines 185-234 — exports the public keychain manifest (network, account, active index, range, owner roots); requires unlock and contains no secret.
+- [ ] `wallet/walletd/src/wallet_rpc_setup.cpp`
+  - [ ] `vet_new_passphrase()` — refuses an empty passphrase and only warns (WEAK_PASSPHRASE) for passphrases under 8 characters; no further strength requirement.
+  - [ ] `createwallet()` lines 117-171 — refuses when unlocked, in legacy seed-hex mode or when seed.enc exists; generates a 12/24-word BIP39 mnemonic, declares creation and backup-pending markers with the derived seed (wiped), seals `'M'||mnemonic` with `at_rest_write`, unlocks, and returns the mnemonic in the RPC response; the local `passphrase`/`mnemonic` strings are not wiped.
+  - [ ] `prepare_receiver()` lines 173-209 — handoff receiver preparation: requires an empty receiver directory; if seed.enc exists it must decrypt to an `'H'`-tagged blob of the same seed; calls `prepare_wallet_handoff` and seals `'H'||phrase` (tag that keeps the seed unusable for ordinary unlock) before returning the destination id and MAC'd receiver request.
+  - [ ] `importmnemonic()` lines 211-296 — requires a locked wallet with at-rest storage, canonicalizes and validates the mnemonic (wiped on scope exit); dispatches `recovery_destination` to `prepare_recovery_wallet` (excluding overwrite/sole_device/handoff), `prepare_handoff` to `prepare_receiver`, else `restore_from_mnemonic` with the overwrite and sole_device flags.
+  - [ ] `exportmnemonic()` lines 298-339 — requires unlock, passphrase re-authentication with cooldown accounting, decrypts seed.enc, treats `'H'` blobs as exportable only for a primary or recovery installation and `'R'` only for recovery, and returns the mnemonic in the RPC response (local copy not wiped).
+  - [ ] `markbackupdone()` — clears the backup-pending marker after unlock.
+  - [ ] `generatemnemonic()` / `startkeygen()` / `keygenstatus()` — informational stubs; no secret returned (`generatemnemonic` returns an empty phrase).
+- [ ] `wallet/walletd/src/wallet_unlock.hpp`
+  - [ ] `installation_refuses_unlock()` / `unlock_seed_wallet()` declarations — classify installation-level refusals and unlock with a given device registration mode.
+- [ ] `wallet/walletd/src/wallet_unlock.cpp`
+  - [ ] `installation_refuses_unlock()` — error-prefix allowlist (SEED_NETWORK_MISMATCH, DEVICE_TRANSFER_REQUIRED, SIGNER_BUSY, SOLE_DEVICE_CONFLICT, HANDOFF_*, RECOVERY_ONLY, RECOVERY_INSTALLATION_*) reported verbatim and not counted as passphrase misses.
+  - [ ] `seed_from_blob()` — decodes the at-rest payload: `'S'` + 64-byte raw seed, or `'M'` + mnemonic validated and converted with BIP39 (copied to `out_mnemonic` when requested); other tags yield nullopt.
+  - [ ] `wallet_unlock()` lines 78-105 — decrypts seed.enc with `at_rest_read`, maps `'H'` (handoff receiver) and `'R'` (disaster recovery) tags to Receiver/Disaster registration modes, wipes the blob and the seed on scope exit, and calls `unlock_seed_wallet`.
+  - [ ] `unlock_seed_wallet()` lines 107-117 — refuses the compiled-in demo seed on non-regtest unless `allow_insecure_seed`, wiping it.
+  - [ ] `unlock_seed_wallet()` lines 118-146 — registers the device under the installation (enforcing network binding, copy detection, retired/awaiting states), requires a recovery destination for Disaster mode and the full set of regular state files for an activated receiver, opens the KeyManager, sets the vault key, wipes the seed, mlocks, and builds the bind-once signer.
+  - [ ] `unlock_seed_wallet()` lines 147-169 — rewrites the seed-fingerprint file if changed (errors swallowed) and reconciles the tracker's watch set to seed-derivable roots, dropping injected watch-only owners.
+  - [ ] `unlock_seed_wallet()` lines 171-202 — first keygen checks the authenticated creation sentinel: a planted or replayed (datadir not in creation state) sentinel, or none, sets `provenance_unknown` (signing refused until a recovery scan) instead of granting fresh provenance.
+  - [ ] `unlock_seed_wallet()` lines 203-211 — any exception wipes the seed, locks the wallet and clears used coins, labeling non-installation errors as a safety-critical integrity failure.
+  - [ ] `lock_datadir()` — non-blocking exclusive `flock` on the datadir directory fd, held for the process lifetime, so two daemons cannot share one datadir.
+  - [ ] `persist_watchonly()` / `load_watchonly()` — write the public manifest atomically; at locked boot, load it only if well-formed and for the same network and account, watching public roots only.
+  - [ ] `wallet_lock()` lines 270-280 — cancels any recovery console prompt, destroys the KeyManager (seed), signer and installation identity/lease, and zeroes the vault key and fingerprint.
+  - [ ] `load_durable_state()` — loads outbound history, recovers paid invoices from bindings and outbound records, and loads restore-fence and recovered markers.
+  - [ ] `throw_if_passphrase_cooldown()` / `note_passphrase_miss()` / `note_passphrase_ok()` — in-memory exponential unlock cooldown after 3 misses (capped at 300 s), reset on success and on daemon restart.
+- [ ] `wallet/walletd/src/wallet_signer_setup.cpp`
+  - [ ] `frozen_branches_of()` — union of signer-recorded frozen branches, context frozen branches and any branch with conflicting (overlapping) range records.
+  - [ ] `whole_tree_claim()` / `has_sole_whole_tree()` — a range record is a whole-tree claim only if owned by this writer with `[0, LEAF_CAPACITY)`; sole ownership requires all records to be such claims covering branches 0 and 1.
+  - [ ] `usable_ranges()` — returns no ranges (no ordinary signing) unless sole whole-tree ownership holds, and drops frozen branches.
+  - [ ] `single_device_topology()` — true only for no ranges or sole whole-tree ranges, and false during an unsettled Tier-2 restore cool-down; lets autosave count as a vault sync.
+  - [ ] `save_range_assignment()` — stores ranges then a required vault autosave, locking the wallet if either fails.
+  - [ ] `vault_replica_fresh()` — vault replica is fresh while the tip is within `FRESHNESS_WINDOW_W` of the recorded sync height.
+  - [ ] `ensure_sole_device_ranges()` lines 94-138 — refuses to self-claim when any branch is frozen or existing ranges are foreign/partial; for a previously claimed wallet with no ranges, or any allocated tree with a non-zero cursor, throws; otherwise records whole-tree ranges on both branches and forces a vault save.
+  - [ ] `backup_needs_refresh()` — triggers a required autosave when the own vault differs from the live journal in bindings, recovery leaves, freezes or range count.
+  - [ ] `adopt_tracker_observations()` — folds chain-observed leaves into recovery-leaf exclusions and raises/persists high-water floors.
+  - [ ] `build_bind_signer()` lines 161-200 — loads the authenticated high-water, constructs the `BindOnceSigner` over `bindings.dat` (with recovery destination/head and native recovery signer for recovery installations), and installs the tree provider whose persist callback writes tree state then raises and checkpoints high-water.
+  - [ ] `build_bind_signer()` lines 201-214 — recovery installations: refuse shared vault directories, disable vault replica/sync, use the installation id as device id, and skip ordinary range setup.
+  - [ ] `build_bind_signer()` lines 215-249 — ordinary installations: refuse a `device_id` without a range record and any `vault.location` file, compute `previously_claimed`, derive device id from the installation identity, and locate the own (or writer-specific) vault replica.
+  - [ ] `build_bind_signer()` lines 250-308 — reclaim path collects predecessor replicas and requires every recorded range (local, own vault, predecessors) to be a whole-tree claim of one owner (SOLE_DEVICE_CONFLICT otherwise); non-primary, non-reclaiming installations are refused (DEVICE_TRANSFER_REQUIRED); a primary whose device_id file differs is refused.
+  - [ ] `build_bind_signer()` lines 309-333 — a previously claimed wallet without its own vault is refused unless it is a new writer; loads own/predecessor vault contents, reconciles conflicted coins, ensures sole ranges and refreshes the vault backup when needed.
+  - [ ] `build_bind_signer()` lines 344-360 — sets the device range provider and the freshness gate: no tip means not fresh; first use records the tip as vault sync height; sole whole-tree owners are always fresh; otherwise the replica-freshness window applies.
+  - [ ] `build_bind_signer()` lines 361-370 — floor provider: max of high-water floor and chain-observed leaf floor in the effective ranges; a confirmed spend with no valid leaf index throws (blocks signing).
+  - [ ] `build_bind_signer()` lines 371-372 — admits the signing account into the installation inventory as the last step before the signer is exposed.
+- [ ] `wallet/walletd/src/wallet_rpc_handoff.cpp`
+  - [ ] `preview_result()` — reports only public handoff summary data (network, account, ids, recovery destination address, address counts, per-address cursor floors, counts of bindings, freezes, cached payments, invoices); no secrets or signatures.
+  - [ ] `previewhandoff()` — runs `inspect_handoff_source` under the wallet lock and exclusive seed lease; the source remains active.
+  - [ ] `stagehandoff()` — calls `stage_handoff` (receiver request required) and returns the encrypted snapshot hex and its SHA-256 transfer id; the package grants no authority by itself.
+- [ ] `wallet/walletd/src/wallet_rpc_transfer.cpp`
+  - [ ] `authenticate_transfer()` lines 17-35 — re-authenticates by decrypting seed.enc with the passphrase (cooldown accounting), requires an `'H'` receiver blob on the receiver side (source accepts `'M'`, `'H'`, `'R'`), and returns the seed wiped from the local copy.
+  - [ ] `retirehandoff()` lines 38-79 — requires the passphrase, recomputes the receiver request from the seed and requires equality with the supplied request; if unlocked performs `retire_handoff`, otherwise only `redeliver_retired_handoff` of an already durable retirement; returns blob and authority hex.
+  - [ ] `activatehandoff()` lines 81-116 — receiver-side: authenticates the `'H'` seed and passes the supplied source/destination/transfer/blob/authority to `activate_handoff`, reporting `activated` or `already_active`.
+- [ ] `wallet/walletd/src/wallet_rpc_vault.cpp`
+  - [ ] `detect_cloud_dirs()` — enumerates iCloud / Google Drive / Dropbox / OneDrive folders under `$HOME`, which `vaultsetlocation` treats as pre-approved backup locations.
+  - [ ] `vaultstatus()` — reports binding count, vault-key readiness and the first 4 bytes of SHA-256(vault key) as a fingerprint (a truncated hash of a secret key is exposed).
+  - [ ] `vaultexport()` lines 94-129 — requires unlock and vault key, refuses recovery installations, seals a writer snapshot via `seal_writer_snapshot` (which reserves a new writer sequence) and returns only the encrypted blob hex; no server-side path.
+  - [ ] `vaultimport()` lines 131-201 — requires unlock and vault key, takes only blob hex, merges via `import_vault` (set union, double-sign conflicts reported and frozen, range conflicts freeze branches) and reports whether Tier-1 recovery authority was armed.
+  - [ ] `vaultlocation()` — reports the current vault path and detected cloud directories; callable without unlock.
+  - [ ] `vaultsetlocation()` lines 250-305 — requires unlock; canonicalizes the target; directories other than the datadir, current vault dir or detected cloud dirs require passphrase re-authentication (with cooldown); then `select_vault_directory` writes the replica there.
+- [ ] `wallet/walletd/src/wallet_vault_store.hpp`
+  - [ ] vault store API declarations — `seal_writer_snapshot`, `select_vault_directory`, writer replica naming, `read_own_vault`, `load_own_vault`, `save_range_assignment`.
+- [ ] `wallet/walletd/src/wallet_vault_store.cpp`
+  - [ ] `remember_writer()` — durably persists a strictly higher writer sequence for a writer id in the range-state file before updating memory; never lowers sequences.
+  - [ ] `require_vault_writer()` — recovery installations may not write a signing backup.
+  - [ ] `seal_writer_snapshot()` lines 71-96 — snapshot of bindings, recovery leaves, freezes (plus range-conflict branches) and ranges with writer id, `last+1` sequence and scan checkpoint; reserves the sequence durably (`remember_writer`) before sealing under the vault key and scope.
+  - [ ] `replica_prefix()` / `writer_replica_for()` / `writer_replica()` — name replica files in a shared backup folder by a seed-MAC'd network tag plus SHA-256 of the writer id, separating seeds, networks and installations.
+  - [ ] `read_own_vault()` — absent only on `not_found`; non-regular, unreadable or unauthenticated (wrong key/scope) vaults throw rather than read as empty.
+  - [ ] `merge_and_freeze()` lines 137-156 — runs `Vault::merge` (set union with range-conflict detection), applies resulting branch/owner freezes to the signer and quarantines conflicted coins; on `VaultReplayConflict` still applies freezes and recovery leaves before rethrowing.
+  - [ ] `load_own_vault()` — merges an on-disk vault into the live signer (adopting bindings/payments), persists any grown range set and remembers the writer sequence.
+  - [ ] `refresh_signing_replicas()` — before ordinary spends, refuses recovery installations and re-merges the expected own replica, throwing if it has gone missing.
+  - [ ] `seal_vault_merged()` lines 186-209 — re-reads the target (and, when selecting a new directory, the current) replica, merges it into the live state, unions pending allocations and seals a new writer snapshot; a missing expected replica throws.
+  - [ ] `freeze_on_conflicts()` — logs leaf-range conflicts and adds the branch to the in-memory `frozen_branches` set.
+  - [ ] `vault_is_own_replica()` — identifies an own replica by authenticated writer device id.
+  - [ ] `select_vault_directory()` lines 230-244 — refuses recovery installations, writes a merged snapshot to the new writer replica path atomically, then records the selected directory in the range state.
+  - [ ] `autosave_vault()` lines 246-270 — seals and atomically writes the merged vault; when `required`, failures propagate (blocking the caller), otherwise they are logged as non-fatal; on success in single-device topology it advances the vault freshness checkpoint.
+  - [ ] `import_vault()` lines 272-329 — opens the blob under the vault key and scope, strips whole-tree ranges from the retired handoff predecessor, merges and freezes conflicts, adopts new bindings; recovery installations only store ranges (no authority); ordinary installations save ranges or autosave, freeze conflicting branches, and remember the writer sequence; double-sign conflicts are logged as alarms.
+- [ ] `wallet/walletd/src/wallet_state_files.hpp`
+  - [ ] `CRTD_MAGIC` / `RANGE_LOCATION_MAGIC` / `MarkerSeedFor` — magics for the creation sentinel and range/location record and the seed-derived MAC key provider type.
+- [ ] `wallet/walletd/src/wallet_state_files.cpp`
+  - [ ] `marker_seed_for()` — MAC key provider deriving path seeds from the unlocked KeyManager (markers are authenticated only while unlocked).
+  - [ ] `marker_frame_write()` / `marker_frame_read()` — magic + payload + seed-keyed wallet MAC written with `atomic_write`; reads require MAC verification and matching magic, otherwise nullopt.
+  - [ ] `write_network_marker()` / `read_network_marker()` — version-2 markers that prefix the network byte and reject markers for another network.
+  - [ ] `range_store_path()` / `handoff_stage_path()` — fix `keys/ranges.dat` and `<datadir>/handoff.stage` locations.
+  - [ ] `has_state_file()` — fail-closed existence test: anything except ENOENT from `lstat` (including permission errors) counts as present.
+  - [ ] `range_payload()` / `write_range_state()` — encode network, vault-directory selection and the range records with per-writer sequences into the authenticated `ranges.dat`.
+  - [ ] `durable_ranges_match()` — verifies the on-disk authenticated range state equals the live ranges, sequences and directory.
+  - [ ] `store_ranges()` — persists the current ranges and writer sequences.
+  - [ ] `load_ranges()` lines 173-201 — absent file yields no ranges; unreadable, unauthenticated, wrong-network or malformed records throw (fail closed), otherwise loads directory selection, ranges and writer sequences.
+  - [ ] `seed_fp_path()` / `seed_fp_matches()` — unauthenticated `keys/seed.fp` holding the seed fingerprint and a comparison against the current seed.
+  - [ ] `write_network_marker()` / `read_network_marker()` version byte lines 41-63 — hard-code version '2' into byte 7 of the magic; a marker written with any other version (for example by a newer release) fails the magic comparison exactly like a bad MAC and returns nullopt, so callers cannot tell an unknown-version marker from an unauthenticated or absent one.
+- [ ] `wallet/walletd/src/wallet_log.hpp`
+  - [ ] `wlog()` / `sanitize_for_log()` declarations — the daemon's only logger; header states secrets and the BIP39 seed are never passed to it.
+- [ ] `wallet/walletd/src/wallet_log.cpp`
+  - [ ] `sanitize_for_log()` — replaces control bytes so node-controlled text cannot inject log lines.
+  - [ ] `wlog()` — writes timestamped, level-filtered lines to stderr; any secret included in a message (e.g. exception text) would reach stderr unfiltered.
+- [ ] `wallet/walletd/src/wallet_spend.hpp`
+  - [ ] `SpendKind` / `ChangeTarget` enums — classify a spend as Payment, BridgeLock, Consolidation or OwnerSweep and whether change goes to the wallet or a caller-supplied address. OwnerSweep is the only kind that lets the signer use the end-of-life band.
+  - [ ] `PreparedSpend` class — wraps a signed transaction whose inputs are already frozen and whose vault autosave has finished. It also holds the serialized wire, so `broadcast()` is the only place a signature leaves walletd.
+- [ ] `wallet/walletd/src/wallet_spend.cpp`
+  - [ ] `require_sign_freshness()` lines 21-78 — the gate before any new binding. It refuses when the wallet is recovery-only, provenance is unknown, a restore fence is pending, the node is not network-synced, the node is on the wrong chain, the node tip is below the scanned height, a chain check is pending or has diverged, the wallet scan is behind the node tip, or the node prune height is above the wallet birthday. Every input is a node-reported value.
+  - [ ] `guard_complete_inputs()` lines 80-91 — requires every input to have a confirmed placement slot. For each commitment, the number of inputs must equal the tracker's live count, so twin coins are always spent together.
+  - [ ] `guard_inputs_unused()` lines 93-100 — refuses inputs that are in the in-memory or persisted `used_coins` set or that are reserved by a still-unexpired binding (`coin_bound_in_replay`).
+  - [ ] `PreparedSpend::sign()` lines 102-181 — the main bind-and-sign call site for payments, bridge locks, consolidations and owner sweeps. It runs the quarantine, withheld-risk, mempool-pending and freshness guards, then calls `sign_tx` with a `SigningReservation`.
+  - [ ] `PreparedSpend::sign()` `commit_change` lambda lines 119-129 — checks that the last output pays the current `peek_change()` owner, then commits the change index. If the root is new it persists the watch-only file, so change is discoverable before the binding becomes replayable. For delegated payments this step is deferred into `reservation.prepare_change`.
+  - [ ] `PreparedSpend::sign()` `on_reserved` callback lines 139-145 — runs inside the signer's reservation. It adds the inputs to `used_coins`, records paid outputs and persists `used.dat` before the signature is produced.
+  - [ ] `PreparedSpend::sign()` `AlreadyBoundToOther` handler lines 153-171 — turns a leaf that is already bound to a different digest into a COIN_FROZEN refusal that points to `rebroadcast`. There is no override, and BridgeLock rethrows the raw exception.
+  - [ ] `PreparedSpend::sign()` post-sign vault check lines 173-180 — runs `autosave_vault(w,true,true)` after signing. If the merge froze an input's branch or owner, the transaction is withheld by throwing. Signing happens before the backup write, but the release is held until it completes.
+  - [ ] `PreparedSpend::recovery()` lines 183-195 — Band-3 call site. It checks the tip floor, unused inputs, mempool-pending and output collisions, then calls `signer->sign_recovery_leaf` with a console `RecoveryApproval`. It persists `used_coins` only after signing and does not call `autosave_vault`.
+  - [ ] `PreparedSpend::broadcast()` lines 202-211 — for non-recovery wallets, persists the signed wire to `pending/<txid>.wire` before `chain->broadcast` and then marks the inputs as pending spends. Signed bytes go to disk unencrypted and without a MAC.
+- [ ] `wallet/walletd/src/wallet_payments.hpp`
+  - [ ] `PaymentStatus` / `RecordedRecoveryPayment` structs — status model for bound payments (recorded/pending/dropped/confirming/settled/expired/replaced) with expiry, release height and resendability. Callers use them to decide whether to replay or to release.
+- [ ] `wallet/walletd/src/wallet_payments.cpp`
+  - [ ] `persist_outbound()` / `load_outbound()` lines 34-86 — history.dat (txid, amount, counterparty and the payment opening: owner and salt) is written with a seed-derived keyed MAC via `wallet_mac_append`. On load, a file that fails the MAC is ignored; a malformed record throws.
+  - [ ] `record_paid_outputs()` lines 108-118 — adds the commitments of paid outputs to `paid_invoices` and persists them. It is called inside the reservation callback, so a crash cannot leave a signed payment without its invoice record.
+  - [ ] `recover_paid_from_bindings()` lines 119-136 — rebuilds the in-memory paid-invoice index from all non-change outputs in each binding's replay blob, deduplicated by digest.
+  - [ ] `guard_duplicate_invoice()` lines 137-142 — refuses an invoice commitment that is already in `paid_invoices`, or that the node reports as a live coin. A lying node can only cause a refusal here.
+  - [ ] `guard_output_collisions()` lines 144-152 — refuses an output whose commitment equals a live wallet coin, which would otherwise create twin commitments.
+  - [ ] `classify_payment()` lines 173-232 — classifies a binding from the tracker's view. Digest included means confirming or settled; any input slot spent with no live twin means replaced; all inputs live and tip ≥ expiry means expired, with release at expiry + `EXPIRY_RELEASE_MARGIN_BLOCKS`; otherwise pending, dropped or recorded. It computes `resendable` from the expiry and whether a wire is cached or the inputs are complete.
+  - [ ] `mempool_ids()` lines 234-243 — reads the node mempool txids and returns nullopt on any failure, so callers treat an unavailable mempool as unknown rather than empty.
+  - [ ] `recorded_recovery_payments()` lines 245-269 — lists v1 recovery-leaf bindings that use this network's signing id and a known fork, with their classification. "dropped" is renamed "unobserved" so it does not suggest the payment was released.
+  - [ ] `observe_payment()` lines 271-296 — the payment-ID status query. It syncs a copy of the tracker, requires a known, synced node on the right chain and a tip hash that matches, and returns "recorded" on any doubt. It never releases inputs or persists signing state.
+  - [ ] `outbound_payment_statuses()` lines 298-330 — groups bindings into replay reservations and classifies each one. It forces `resendable=false` when an owner is frozen or conflicted, when the stored network or fork id differs from the prospective domain, or when a recovery wallet does not permit the replay. Without a cached wire it also requires `resolve_replay_inputs`.
+- [ ] `wallet/walletd/src/wallet_payment_plan.hpp`
+  - [ ] `plan_tx()` / `preview_pin_digest()` declarations — unsigned payment construction shared by buildtx and send. The preview pin is the digest the reviewer is shown.
+- [ ] `wallet/walletd/src/wallet_payment_plan.cpp`
+  - [ ] `payment_units()` lines 31-44 — parses amounts and fees as non-negative whole units, rejecting other JSON number forms. This keeps the fee ceiling fixed before binding.
+  - [ ] `required_base_fee()` lines 46-55 — reads the tip base fee from the node and throws BASE_FEE_UNAVAILABLE on failure. The node can inflate the fee only up to `BASE_FEE_MAX` (checked in real_chain_client).
+  - [ ] `resolve_selection()` lines 64-118 — coin-control resolution. It rejects duplicate selectors, unknown, maturing, unconfirmed (< `CONFIRM_DEPTH_D`), quarantined or committed coins, and twins that are not all confirmed. It expands a selector to the whole twin group and enforces `MAX_INPUTS`.
+  - [ ] `plan_tx()` lines 120-200 — builds the payment from the spendable pool, excluding quarantined and pending coins. It enforces FLOOR..A_MAX and the TIGHT_CEILING minimum fee, refuses inputs on a LEAF_RANGE_FROZEN branch, and stamps the signing domain.
+  - [ ] `plan_tx()` salt derivation lines 183-195 — derives change and recipient salts from the first input's address seed and `signer->next_leaf_for(...)` with output indices 1 and 0. The salts are tied to the leaf predicted at plan time, not the leaf actually reserved at signing.
+  - [ ] `plan_tx()` insufficient-funds diagnostics lines 201-256 — counts coins as spent, unconfirmed, maturing, unlocking, settling, in flight or selectable for the log line. It does not change any state.
+  - [ ] `preview_pin_digest()` lines 259-263 — digest of the planned transaction with `expiry_height` forced to 1. `send` compares it with `expected_txid` so a re-plan cannot sign different inputs, change or salts than the user reviewed.
+  - [ ] `coin_selector()` lines 56-61 — builds the coin-control selector: the commitment hex alone, or commitment/height/tx-position/vout when the tracker has seen that commitment more than once, so equal-commitment (twin) coins paid by a third party remain individually addressable.
+- [ ] `wallet/walletd/src/wallet_rpc_payment.cpp`
+  - [ ] `parse_invoice_salt()` lines 33-47 — decodes a canonical 48-byte invoice salt and checks that `specie_commit(amount, recipient, salt)` succeeds.
+  - [ ] `tx_preview()` lines 49-94 — preview output: inputs, outputs, fee, `txidPreview` (the pin digest), expiry and the RECOVERY_RISK warning. Nothing is signed.
+  - [ ] `buildtx` RPC lines 134-186 — ungated preview path. It syncs, checks the invoice for duplicates and calls `plan_tx`, with no binding or freeze.
+  - [ ] `send` RPC credential handling lines 232-253 — a delegated caller only needs the wallet unlocked (others need `require_keys`). The delegated caller must supply a payment ID, may not arm recovery risk, and is refused on a recovery-only signer.
+  - [ ] `send` RPC recipient decode and amount floor lines 240-245 — decodes the recipient with `decode_address(w.net, ...)` (checksum, network HRP, length, canonical limbs) and refuses INVALID_ADDRESS before parsing the amount and refusing amounts below FLOOR; this is the send-side destination validation before any leaf is reserved.
+  - [ ] `send` RPC payment-ID idempotency lines 254-267 — looks up a recorded payment ID before and after `refresh_signing_replicas` and returns the stored txid on a match. It then requires complete request history and a single-device topology before a new ID can reserve a leaf.
+  - [ ] `send` RPC preview pin check lines 271-280 — refuses with TX_PREVIEW_MISMATCH when the re-planned digest differs from the reviewed `expected_txid`.
+  - [ ] `send` RPC sign/broadcast lines 281-329 — calls `PreparedSpend::sign` with the payment request and the delegated limits. A broadcast failure is reported as rejected, but the binding and freeze stay in place; outbound history is recorded only on success.
+  - [ ] `bumpfee` RPC lines 332-352 — always throws METHOD_NOT_FOUND. RBF and CPFP are disabled because a fee bump would re-sign a one-time leaf.
+- [ ] `wallet/walletd/src/wallet_replay.hpp`
+  - [ ] `ReplayReservation` struct — one bound digest grouped with every (change,index) owner path reserved for it, plus a `consistent` flag. `permitted_by` limits a recovery-only signer to replays it permits.
+- [ ] `wallet/walletd/src/wallet_replay.cpp`
+  - [ ] `persist_wire()` / `prune_wire()` / `load_pending_wires()` lines 29-61 — the cache of signed wires in `pending_dir/<txid>.wire`, written with `atomic_write` and stored without a MAC or encryption. On load, any `.wire` file is accepted and keyed by its file name.
+  - [ ] `group_replay_reservations()` lines 63-83 — groups bindings by digest. It marks a group inconsistent if replay blobs or input slots differ across paths, or if one (change,index) owner appears twice.
+  - [ ] `resolve_replay_inputs()` lines 85-119 — maps each recorded input commitment to exactly one tracker coin with the recorded slot. Each input must resolve to an owner path in the reservation, and every reserved owner path must be used, otherwise it returns nullopt.
+  - [ ] `ReplayReservation::permitted_by()` lines 121-129 — for a recovery-only signer, requires consistency, a destination that is not wallet-owned, and `permits_replay` for each owner path.
+  - [ ] `reconstruct_wire()` lines 131-186 — rebuilds the transaction from the stored replay blob (v1 or v2 fields, stored network and fork id, change recomputed from the input sum) and recomputes the digest. It refuses unless the digest equals the bound digest, then gets each signature through `signer->resign(path)`.
+  - [ ] `classify_replay()` lines 188-207 — maps node error strings to Confirmed, Expired, Abandoned, StillPending or Failed. A lying node chooses the string, so it decides whether a cached wire is pruned.
+  - [ ] `settled_spend_txids()` lines 209-222 — finds bound digests whose spend is buried at least `CONFIRM_DEPTH_D` deep, so their wires can be pruned.
+  - [ ] `replay_payments()` lines 228-326 — the rebroadcast engine. It needs an unlocked signer when a recovery or receiver ticket exists, and skips loose wires on a recovery wallet. It reconstructs missing wires from bindings, checks each wire's txid and signature validity under the prospective domain, skips expired or included ones, autosaves the vault before broadcasting, and prunes on Confirmed or Abandoned. It never creates or changes a binding.
+- [ ] `wallet/walletd/src/node_tx.hpp`
+  - [ ] `SigningDomain` / `prospective_signing_domain()` / `stamp_signing_domain()` declarations — the (network_id, fork_id) pair bound into every digest, taken at height tip+1.
+- [ ] `wallet/walletd/src/node_tx.cpp`
+  - [ ] `static_assert` block lines 29-34 — ties the wallet fee-model vbyte constants to the node wire constants.
+  - [ ] `to_node_tx()` lines 46-93 — maps a wallet `Tx` to `specie::tx::SpecieTransaction`. It refuses `expiry_height == 0` (the coinbase sentinel) and a signature count that differs from the input count, and requires canonical Words for owners, salts and the v2 chain_id, dest and nonce. Input index comes from `placement_slot()`.
+  - [ ] `height_where_fork_applies()` lines 101-108 — finds the activation height for a stored fork id in this build's fork schedule. A digest under an unknown fork id is refused.
+  - [ ] `signing_network_id()` / `node_chain_name()` lines 110-132 — map the wallet network to the consensus network id and to the node's chain string. Any network other than mainnet or testnet becomes regtest.
+  - [ ] `prospective_signing_domain()` / `stamp_signing_domain()` lines 135-147 — stamp the network id and the fork id in force at tip+1 onto a transaction before binding.
+  - [ ] `node_digest()` lines 150-171 — the wallet's `w.digest`. It refuses a non-designated network id or an unknown fork id, then computes the node's `specie::tx::Txid` at the fork's activation height. The bound digest is therefore the consensus txid under the stored domain.
+  - [ ] `check_replay_wire()` lines 173-184 — deserializes a cached wire and recomputes its txid and `VerifyTxSignatures` under the prospective domain at `inclusion_height`.
+  - [ ] `node_serialize()` lines 187-190 — canonical wire bytes of a signed transaction, used for broadcast and the pending-wire cache.
+- [ ] `wallet/walletd/src/node_rpc_transport.cpp`
+  - [ ] `RealChainClient::rpc_call()` lines 145-182 — cookie-authenticated (HTTP Basic, cookie re-read on every call) JSON-RPC to the node. It has a total deadline and cooperative abort, and throws on non-200 responses, malformed JSON or RPC errors, so callers fail closed.
+  - [ ] `http_post()` lines 87-121 — libevent POST with a response size cap (`NODE_RESPONSE_MAX_BYTES`), a deadline timer and a 200 ms abort poll.
+  - [ ] Abort/shutdown flags lines 42-47, 125-143 — global atomics used by walletlock and shutdown to break node I/O, so a hung node cannot keep the wallet lock held.
+- [ ] `wallet/walletd/src/real_chain_client.hpp`
+  - [ ] `RealChainClient` class — the live `ChainClient`. Every value it returns (counts, hashes, blocks, mempool, coins, base fee, sync and prune state) comes from the untrusted node.
+  - [ ] `NodeIoAbortScope` — RAII guard that aborts node I/O for handlers that must not wait behind a wedged node.
+  - [ ] `NODE_RESPONSE_MAX_BYTES` line 68 — 128 MiB cap on one node response body, enforced in `http_post`; it sits above the consensus `MAX_PAYLOAD` (about 33.5 MB, about 67 MB hex-encoded in `getblock <hash> 0`), so a legitimate maximal raw block fits while a larger hostile body is cut off.
+  - [ ] parse-and-decide helper declarations lines 69-112 — `block_count_from_height`, `node_network_synced_from_info` (false on any missing or mistyped field), `node_status_from_info`, `parse_tx_obj` (false to skip, throw on malformed), `read_mempool` (throw rather than return a partial view), `base_fee_from_header` and `verify_block_identity`, each documenting a fail-closed contract for adversarial node data.
+- [ ] `wallet/walletd/src/real_chain_client.cpp`
+  - [ ] `parse_amount()` / `parse_leaf_index()` lines 97-109 — range checks on node data. Amounts must be ≤ `A_MAX` and leaf_index < `LEAF_CAPACITY`, otherwise the call throws.
+  - [ ] `parse_tx_obj()` lines 122-156 — parses verbose mempool transactions. It checks each input opening with `specie_commit`. `leaf_index` is optional and is left unset when absent, so callers must treat a missing index as unknown.
+  - [ ] `get_base_fee()` / `base_fee_from_header()` lines 183-200 — requires that the served header hash equals the best-block hash, and that the base fee is ≤ `BASE_FEE_MAX`.
+  - [ ] `node_status_from_info()` / `node_network_synced_from_info()` lines 202-231 — parse IBD, blocks, headers, connections and chain. Any missing or mistyped field means not synced. Sync is judged by `node_sync_ok` with a minimum peer count, using node-reported values.
+  - [ ] `node_prune_height()` lines 261-273 — returns UINT64_MAX on error, which blocks signing, but returns 0 when `pruneheight` is absent. A node can therefore report itself as unpruned just by omitting the field.
+  - [ ] `verify_block_identity()` lines 275-288 — requires the served block's hash and height to equal the requested hash and height.
+  - [ ] `get_block()` lines 290-386 — fetches the verbose block and the raw block. It checks the header hash against the requested hash, the body length and the payload root against the header, and that the txid count matches. Input leaf_index comes from deserializing the XMSS wire signature and stays unset when deserialization fails. Bridge releases pass through `CheckRelease`. There is no proof-of-work or header-chain validation, so the wallet trusts the node's choice of chain.
+  - [ ] `read_mempool()` / `get_mempool()` lines 388-410 — requires an array of unique txids, each resolving to a parsed transaction with the same txid and at least one input. Any failure throws instead of returning a partial view.
+  - [ ] `broadcast()` / `broadcast_disables_fee_check()` lines 412-424 — sends raw bytes with `sendrawtransaction`, disabling the node's fee-rate check only for v2 bridge locks, and requires a txid back.
+  - [ ] `get_coin()` lines 426-432 — node-reported live status of a commitment. It is used only for refusals (duplicate invoice).
+  - [ ] `nib()` / `from_hex_word()` / `from_hex_blockhash()` / `is_hex()` lines 53-95 — fixed-length hex decoders for node-supplied 48-byte words (exactly 96 chars) and 32-byte block hashes (exactly 64 chars), rejecting any non-hex character; `is_hex` accepts any non-empty hex string of any length.
+  - [ ] `need_word()` / `need_blockhash()` lines 111-119 — throw unless the node value is a string that decodes under the fixed-length hex rule; used for txids in served blocks.
+  - [ ] `block_count_from_height()` / `get_block_count()` lines 158-173 — convert the node's `getblockcount` height to a count, refusing negative and INT64_MAX heights so a hostile height cannot wrap.
+  - [ ] `get_best_block_hash()` / `get_block_hash()` lines 175-239 — decode the node's tip and per-height block hashes with the strict 64-char decoder; these feed reorg detection and the chain-check and receipt gates.
+  - [ ] `node_status()` / `node_network_synced()` lines 241-259 — swallow any RPC or parse failure into an empty status or `false` (not synced), so a failing node blocks signing rather than reading as synced.
+  - [ ] `get_block()` raw-body decode lines 312-334 — `TryParseHex` the raw block, require more than `HEADER_SIZE` bytes, deserialize the header, require `GetHash()` to equal the served hash and the CompactSize body length to equal the remaining bytes, then `DeserializeBlockBody` and payload-root equality; a body-less block is accepted only when `payloadRoot` is null.
+  - [ ] `get_block()` input decode lines 339-350 — recomputes each input's commitment from its opening (throwing on failure) and takes `leaf_index` from `specie_xmss::deserialize` of the input signature; a signature that fails to deserialize leaves `leaf_index` unset, which the tracker records as an unindexed spend.
+  - [ ] `get_block()` coinbase and release decode lines 355-383 — rebuilds coinbase outputs with `CoinbaseSalt(height, j)` and the block hash as txid, and above `AGG_LAG` admits releases only if `CheckRelease` passes, recording their net amount, destination, salt and slot as wallet outputs.
+  - [ ] `get_block()` time fields lines 305-308 — reads optional `time` / `mediantime` from the verbose block with `getInt<int64_t>()` and no range check; values come from the node and are not bound to the header bytes.
+  - [ ] `mine_to_owner()` / `wait_for_new_block()` lines 434-480 — regtest mining and new-block wait RPCs that read heights and hashes from node JSON without hex or range validation.
+- [ ] `wallet/walletd/src/wallet_scan.hpp`
+  - [ ] `SYNC_CHUNK_BLOCKS` / `SYNC_WALL_BUDGET` constants and the scan API — bound each incremental sync. The header declares `scan_wallet`, `apply_wallet_scan`, `collect_observed_leaves` and `checkpoint_highwater`.
+- [ ] `wallet/walletd/src/wallet_scan.cpp`
+  - [ ] `collect_observed_leaves()` lines 23-41 — for every allocated root on both branches, merges observed disaster-band leaves into `observed`. It raises the high-water floor to `tracker.observed_leaf_floor(owner, effective_ranges)` unless the signer is recovery-only, so chain-observed spends raise the address floor only within this device's ranges.
+  - [ ] `checkpoint_highwater()` lines 43-49 — stores the high-water record with a per-path seed key (`highwater_store`), then updates memory.
+  - [ ] `require_wallet_tip_floor()` lines 51-60 — throws NODE_REGRESSED when the node tip is below `last_scanned_height`.
+  - [ ] `synced_recovery_tip()` / `require_recovery_node()` lines 63-75 — a restore needs a synced node on the right network and records the tip hash at the start.
+  - [ ] `scan_wallet()` lines 77-102 — runs `km->recover_against(view, maturity, GAP_LIMIT, destination)`. It refuses a recovery destination owned by the wallet and persists the discovery of such an owned address before refusing.
+  - [ ] `apply_wallet_scan()` unfenced-spend refusal lines 106-112 — a restore that sees a spend of an owned address without a valid leaf_index refuses with RESTORE_UNFENCED instead of leaving a cursor at 0.
+  - [ ] `apply_wallet_scan()` Tier-2 safety stride lines 113-143 — on a first vault-less single-device restore with whole-tree ownership, replaces each touched address's fence with `tier2_restore_leaf_fence(base)` so the cursor jumps past leaves that may have signed unbroadcast or expired transactions.
+  - [ ] `apply_wallet_scan()` rescan and tip check lines 144-157 — rescans a copy of the tracker with every root, touched root and fenced root watched. It refuses if the scanned tip hash or the active hash differ from the view tip hash, or if the tip is below the saved checkpoint.
+  - [ ] `apply_wallet_scan()` fence application lines 158-173 — raises the high-water record per fenced address. A recovery-only signer forces the fence to 0. Without whole-tree ownership the fence is recomputed as the maximum of the observed and pending (mempool) leaf floors within the device ranges.
+  - [ ] `apply_wallet_scan()` persistence block lines 174-200 — merges observed recovery leaves into the signer (`adopt_bindings({}, observed)`), checkpoints the high-water record, adopts the recovery result in the key manager and persists the watch-only file. Any failure locks the wallet.
+  - [ ] `apply_wallet_scan()` restore markers lines 200-216 — on a restore, records `recovered_height`, `fence.applied` and clears `provenance_unknown`.
+  - [ ] `sync_logged()` lines 224-268 — incremental sync. It clears confirmed pending spends, arms recovery-pending, reconciles conflicted coins and releases expired freezes. It checks the block at the last scanned height against the stored hash (sets `chain_diverged`; a failed check leaves it pending). It adopts observed leaves, raises and checkpoints the high-water floor, and advances `last_scanned_height` and hash only when not diverged.
+  - [ ] `wallet_network_issue()` / `require_wallet_network()` lines 270-284 — refuses when the node's reported chain string is unknown or differs from the wallet network.
+- [ ] `wallet/walletd/src/wallet_coins.hpp`
+  - [ ] `binding_expired()` / `settled_expiry_height()` / `EXPIRY_RELEASE_MARGIN_BLOCKS` — a binding counts as expired only when `expiry_height ≤ synced_tip − RECOVERY_SETTLE_BLOCKS`.
+- [ ] `wallet/walletd/src/wallet_coins.cpp`
+  - [ ] `RECOVERY_WARNING` lines 27-42 — operator text saying that post-restore safety relies on one node's chain view and that consolidating suspect coins is a bounded race.
+  - [ ] `coin_pre_recovery()` / `coin_settling()` / `coin_vault_cleared()` / `coin_quarantined()` lines 44-62 — a coin at or below `recovered_height` is quarantined until `recovered_height + RECOVERY_SETTLE_BLOCKS`, unless a synced vault shows its address was never used.
+  - [ ] `coin_bound_in_replay()` lines 94-97 — a coin is reserved while any binding with an expiry above `settled_expiry_height(last_scanned_height)` lists it as an input.
+  - [ ] `coin_committed()` lines 99-107 — excludes coins at an owner whose binding conflicts, and coins that are pending, in `used_coins` or bound in a replay.
+  - [ ] `conflicted_owner_coins()` / `reconcile_conflicted_coins()` lines 109-143 — adds every coin at a frozen (double-sign-conflicted) owner to `used_coins` and persists the set.
+  - [ ] `exclude_pending()` lines 145-158 — drops incomplete twin groups and committed coins from a selection pool.
+  - [ ] `unattended_pool()` lines 160-167 — the pool for consolidation, bridge locks and twin sweeps. It excludes quarantined and withheld-risk coins in addition to pending ones.
+  - [ ] `release_expired_freezes()` lines 169-221 — un-freezes a coin from `used_coins` and `pending_spends` only when every binding using it has a non-zero expiry ≤ synced tip − margin, the coin is still live and its owner is not conflicted. It also prunes dead wires. Bindings are never removed, but the synced tip comes from node-served blocks.
+  - [ ] `guard_inputs_not_quarantined()` lines 222-237 — refuses quarantined inputs. When the node tip cannot be measured it refuses any pre-restore coin that is not vault-cleared, and `allow_recovery_risk` cannot override this.
+  - [ ] `guard_withheld_risk()` lines 239-252 — refuses spends of pre-restore coins that are not vault-cleared unless the caller arms `allow_recovery_risk`.
+  - [ ] `guard_inputs_no_pending_spend()` lines 254-281 — for recovered coins, queries the node mempool and refuses with COIN_QUARANTINED, regardless of arming, if a spend of that commitment is visible. An unavailable mempool also refuses.
+  - [ ] `coin_vault_cleared()` lines 54-59 — the only positive evidence that lifts a restore quarantine early: requires the Tier-1 `vault_synced` flag, an unlocked key manager and an owner resolvable by `locate_owner`, then clears the coin if `is_address_used` finds no binding for its address in the merged map.
+  - [ ] `coin_warns_withheld()` / `spends_withheld_risk()` lines 82-90 — a pre-restore coin whose address the synced vault does not clear marks the transaction as carrying withheld-signature risk, which `guard_withheld_risk` refuses unless armed.
+  - [ ] `split_spendable()` / `settle_blocks_left()` lines 50-81 — report how much of the spendable balance is still settling and how many blocks remain until `recovered_height + RECOVERY_SETTLE_BLOCKS`.
+- [ ] `wallet/walletd/src/wallet_commitment_store.cpp`
+  - [ ] `write_set()` / `read_set()` lines 17-58 — strict count-prefixed sets of commitments in a seed-keyed MAC frame (`marker_frame_write`/`read`). A file that cannot be read, has a bad MAC, a wrong count, trailing bytes or duplicates throws. A missing file is treated as empty.
+  - [ ] `persist_used()` / `load_used()` lines 61-76 — the durable `used.dat` input freeze set. Persisting while locked throws.
+  - [ ] `persist_invoices()` / `load_invoices()` lines 77-86 — the durable paid-invoice commitment set.
+- [ ] `wallet/walletd/src/wallet_bridge_plan.hpp`
+  - [ ] `BridgeLockPlan` struct — the unsigned lock transaction, the derived mint commitment and the leaf the nonce was derived for.
+- [ ] `wallet/walletd/src/wallet_bridge_plan.cpp`
+  - [ ] `plan_bridge_lock()` coin selection lines 24-51 — greedily selects from `unattended_pool` by value, keeping twin groups whole and staying within `MAX_INPUTS`, until the sum covers a_lock, fee, security fee and FLOOR.
+  - [ ] `plan_bridge_lock()` nonce and salt derivation lines 54-65 — derives the mandatory bridge nonce with `derive_bridge_nonce(first input's address seed, next_leaf_for(...))` and the own-change salt with `derive_recipient_salt(..., leaf, 0)`. Any caller nonce is discarded, and the leaf is predicted at plan time.
+  - [ ] `plan_bridge_lock()` build lines 66-85 — `build_bridge_lock`, stamps the signing domain, computes the mint commitment with `specie_mint_commitment` and checks output collisions.
+- [ ] `wallet/walletd/src/wallet_rpc_bridge.cpp`
+  - [ ] `bridgelock` RPC parameter validation lines 79-115 — requires canonical 48-byte chain_id and dest Words, `mint_selector` < P and `a_lock` ≥ `MIN_LOCK_AMOUNT_UNITS`. The nonce parameter is ignored.
+  - [ ] `bridgelock` RPC preview and pin lines 116-158 — preview returns the plan without signing. A non-preview call refuses with BRIDGE_PREVIEW_MISMATCH when `expected_mint_commitment` differs. The pin covers only the mint commitment, not the full digest.
+  - [ ] `bridgelock` RPC sign/broadcast lines 159-195 — `PreparedSpend::sign(SpendKind::BridgeLock)`, with `ChangeTarget::Supplied` when `change_to` is given. It has no payment ID, so a retry after a lost reply builds a new lock with fresh coins.
+- [ ] `wallet/walletd/src/wallet_rpc_sweeps.cpp`
+  - [ ] `consolidation_status()` lines 29-45 — plans consolidation over `unattended_pool` without signing.
+  - [ ] `sweep_selected()` lines 47-96 — builds a single-transaction owner sweep with all outputs to `peek_change()`. Salts are derived from the first input's address seed and `next_leaf_for`; if the owner is not located it falls back to random `salts->next()`. Signs with `SpendKind::OwnerSweep`, which allows the end-of-life band.
+  - [ ] `sweep_ready_twins()` lines 98-120 — automatic background sweep of complete, ready twin groups. It is skipped for recovery-only signers, while a backup is pending and without a serializer, and signs at most one sweep per call.
+  - [ ] `consolidate` RPC lines 143-222 — signs and broadcasts each round-0 planned consolidation transaction via `PreparedSpend::sign(Consolidation)`, with the output salt derived from the first input's `next_leaf_for`. Withheld-risk coins are never included.
+  - [ ] `sweepowner` RPC lines 224-280 — one-shot sweep of a reused or planted address. It refuses with OWNER_EXHAUSTED when no leaf remains, selects uncommitted coins through `select_sweep` (confirmation depth, output capacity, `MAX_INPUTS`) and reports coins left stranded.
+- [ ] `wallet/walletd/src/wallet_rpc_receive.cpp`
+  - [ ] `receive_address()` lines 25-50 — refuses on recovery-only signers. Calls `km->active_receive_address` with a callback that rotates only after the current root has an on-chain receipt and the node is synced on the right network, persists the watch-only file when the index advances, and watches the owner. This enforces the receive gap limit and retirement.
+  - [ ] `decode_invoice_salt()` lines 52-61 — requires a 96-hex-character canonical Word salt.
+  - [ ] `getaddress` RPC lines 108-139 — returns the active receiving address and `at_reserve` without changing allocation.
+  - [ ] `getnewaddress` / `rotateaddress` RPCs lines 141-197 — return the active address, or rotate only once a receipt has been seen.
+  - [ ] `createinvoice` RPC lines 199-243 — generates a random server-side salt (`salts->next()`) so invoice commitments are unique.
+  - [ ] `decodeinvoice` RPC lines 245-298 — parses a `specie:` URI, validates the address with `decode_address` for the wallet's network and the salt with `decode_invoice_salt`, but returns the address string as supplied and parses `amount` via `coins_to_units` without further checks; ignores unknown and duplicate query keys (last value wins).
+  - [ ] `allocation_gap()` lines 300-306 — distance between the active receive index and the highest receive index that holds coins, used for gap-limit reporting.
+- [ ] `wallet/walletd/src/wallet_rpc_balances.cpp`
+  - [ ] `getinfo` RPC lines 79-128 — reports lock, sync, chain-check and divergence state, backup-pending, recovery destination, restore tier and node trust status. It has no auth gate beyond dispatch.
+  - [ ] `getbalance` / `listcoins` RPCs lines 160-270 — show which coins the send path will select (settling, in_flight, pre_recovery, vault_cleared) using the same predicates as signing.
+- [ ] `wallet/walletd/src/wallet_rpc_history.cpp`
+  - [ ] `gethistory` RPC lines 24-118 — outbound history with `outbound_payment_statuses`, including `resendable`.
+  - [ ] `getpaymentstatus` RPC lines 119-162 — looks up a payment ID through `signer->find_request` and calls `observe_payment`. It needs complete request history when the ID is not found, and its "unobserved" result does not authorize a new payment.
+  - [ ] `getreceipt` RPC lines 164-230 — exports the stored payment opening (owner, salt, amount) for outbound payments or the coin opening for received coins. These are public data.
+  - [ ] `listpending` RPC lines 232-260 — lists cached signed wires by txid and size.
+  - [ ] `rebroadcast` RPC lines 262-313 — requires a known node on the wallet's chain and a synced tip equal to the node's block count, then runs `replay_payments`.
+- [ ] `wallet/walletd/src/wallet_rpc_mining.cpp`
+  - [ ] `require_regtest()` / `minetowallet` RPC lines 19-89 — regtest-only. Each block mined commits a fresh change address (`commit_change_address`) and persists the watch-only file. No leaves are used.
+- [ ] `wallet/walletd/src/wallet_restore.cpp`
+  - [ ] `local_restore_state()` lines 35-90 — checks whether existing bindings, ranges, high-water, used, invoices, markers, history, keychain and tree files carry valid MACs under the supplied phrase's per-path seeds. It reports verified (same seed), failed (foreign or unreadable) or a read error.
+  - [ ] `restore_from_mnemonic()` ticket guards lines 98-107 — refuses an ordinary restore over a recovery-only or handoff-receiver installation.
+  - [ ] `restore_from_mnemonic()` sealed-seed comparison lines 122-146 — decrypts the existing seed.enc with the passphrase, refuses 'R' (recovery) and 'H' (receiver) blobs, and refuses with RESTORE_STATE_CONFLICT when MAC-verified records and the sealed seed disagree.
+  - [ ] `restore_from_mnemonic()` overwrite and sole-device arming lines 149-179 — an unmatched existing wallet needs `overwrite=true`. Any restore that is not a verified same-seed resume of an installed device needs `sole_device=true` before it claims the whole tree.
+  - [ ] `restore_from_mnemonic()` network reservation and intent lines 180-199 — `reserve_wallet_network` binds the seed to this network for the installation. It writes `recovered.marker.pending` before touching state.
+  - [ ] `restore_from_mnemonic()` local-state wipe lines 200-280 — when `replace_local_state` is set, deletes the handoff stage, ranges, device_id, ticket, keychain, watch-only, bindings.dat, tree files, used, invoices, markers, pending wires, seed.fp and high-water, and resets the tracker. This is the only code that deletes binding and cursor state; it is reached when records do not verify under the phrase.
+  - [ ] `restore_from_mnemonic()` seal and unlock lines 286-319 — seals `'M'+mnemonic` into seed.enc under the passphrase, then unlocks with Reclaim or Open registration. On reclaim it forces provenance unknown, runs `scan_wallet(w,true)` (Tier-2 stride), clears vault.synced and finishes the reclaim.
+  - [ ] `restore_from_mnemonic()` recovered-height marker lines 320-332 — on a non-reclaim, non-resume restore, records `recovered_height` = current tip, or sets `provenance_unknown` when the tip is unavailable.
+- [ ] `wallet/walletd/src/wallet_disaster_restore.hpp`
+  - [ ] `prepare_recovery_wallet()` declaration — entry point that turns a locked installation into a recovery-only (Band-3) wallet pinned to a destination.
+- [ ] `wallet/walletd/src/wallet_disaster_restore.cpp`
+  - [ ] `check_directory()` lines 21-54 — requires a locked wallet with a local installation and local vault storage. It accepts either an existing sealed 'R' blob for the same phrase or a datadir still in creation state with no vault, watch-only, invoices or markers and only a device.ticket in keys.
+  - [ ] `prepare_at_tip()` lines 57-100 — requires a synced, unpruned node on the right network. It runs `recover()` over every probe account with the destination, refuses unindexed spends and a changed tip, calls `prepare_disaster_recovery`, seals `'R'+phrase` into seed.enc, unlocks, refuses a wallet-owned destination and applies the scan.
+  - [ ] `prepare_recovery_wallet()` lines 103-149 — requires the recovery console, gets terminal PIN confirmation of the destination, rechecks the directory after confirmation and retries once on RESTORE_TIP_CHANGED. Any failure locks the wallet.
+- [ ] `wallet/walletd/src/wallet_recovery_native.hpp`
+  - [ ] `native_recovery_signature()` declaration — friend of `ReservedRecoveryLeaf`. It is the only function that turns a committed Band-3 reservation into a signature.
+- [ ] `wallet/walletd/src/wallet_recovery_native.cpp`
+  - [ ] `native_recovery_signature()` lines 12-24 — requires the leaf to be in [DISASTER_LEAF_BEGIN, LEAF_CAPACITY), expands the seed into `sk_seed` and kp (wiped by `ScopeWipe`), and calls `specie_xmss::sign_wire` on the reserved digest. It does not verify the signature itself; verify-before-release depends on the wallet-core caller.
+- [ ] `wallet/walletd/src/wallet_recovery_review.hpp`
+  - [ ] `RecoveryConsole` class — foreground-terminal operator channel, separate from RPC. It has session counters for cancellation, a prompt mutex, and `review`, `confirm_spend` and `confirm_destination` entry points that produce `RecoveryApproval`.
+- [ ] `wallet/walletd/src/wallet_recovery_console.cpp`
+  - [ ] `RecoveryConsole::RecoveryConsole()` / `foreground_terminal()` lines 26-54 — opens /dev/tty and requires it to be the foreground process group's terminal in canonical mode, otherwise throws RECOVERY_CONSOLE_REQUIRED.
+  - [ ] `RecoveryConsole::prompt()` lines 65-142 — displays the quote, flushes queued input and asks the operator to type a fresh 4-byte random code with FIRST, REPEAT, RESUME or PIN. It has a 90 s timeout and session, foreground and hangup checks, so automated RPC callers cannot supply the answer.
+  - [ ] `RecoveryConsole::review()` lines 143-155 — the decision is "first_recovery" or "blind_repeat". FIRST is offered only when the quote shows no prior account recovery.
+  - [ ] `RecoveryConsole::confirm_spend()` lines 157-195 — refuses the Unverified use with RECOVERY_JOURNAL_UNVERIFIED. It prompts FIRST, RESUME or REPEAT with a collision-risk warning and returns `confirmed(signer, approved, tx, digest, tip, request)`, which binds the approval to the transaction, digest, tip and request.
+  - [ ] `RecoveryConsole::confirm_destination()` lines 197-207 — PIN confirmation of the fixed recovery destination on the terminal.
+- [ ] `wallet/walletd/src/wallet_recovery_markers.cpp`
+  - [ ] `restore_tier()` / `has_restore_history_gap()` lines 25-34 — classify the restore as Tier 0, 1 (vault-synced) or 2. They also flag a history gap that blocks new payment IDs.
+  - [ ] `should_arm_lost_freeze()` / `maybe_mark_recovery_pending()` lines 36-106 — when there is no recovered marker, no vault sync, no bindings and no trusted high-water record, but the chain shows spends from wallet roots, they set `provenance_unknown` and write `restore.pending` before sync can replace the missing high-water record.
+  - [ ] `persist_recovered()` / `load_recovered()` lines 61-74, 330-371 — `recovered.marker` holds `recovered_height` in a seed-keyed network marker. A marker that fails the MAC is ignored. A pending sentinel, or a missing marker without a valid `origin.fresh`, sets `provenance_unknown`. A locked wallet reads only a cosmetic, unauthenticated value.
+  - [ ] `trusted_highwater_present()` lines 76-84 — true only when `highwater_load` authenticates under the seed.
+  - [ ] `store_vault_checkpoint()` / `persist_vault_synced()` / `load_vault_synced()` lines 108-119, 373-409 — authenticated `vault.synced` checkpoint height. A file that fails the MAC is ignored (stays Tier 2); a malformed one throws.
+  - [ ] `persist_vault_fresh()` / `load_vault_fresh()` lines 121-146 — authenticated `vault.fresh` height, which can only raise `vault_sync_height`.
+  - [ ] `persist_fence_applied()` / `load_fence_applied()` lines 148-152, 411-427 — authenticated `fence.applied` marker. Without a valid MAC the fence stays pending.
+  - [ ] `backup_pending()` / `clear_backup_pending()` lines 154-168 — authenticated `backup.pending` marker. Auto-sweeps check it.
+  - [ ] `write_marker_under_seed()` lines 178-205 — opens a temporary `KeyManager` with the seed in a scratch directory under the system temp dir, uses it to MAC a creation or backup marker, then removes the directory. Whatever `KeyManager::open` writes lands briefly in /tmp.
+  - [ ] `declare_wallet_creation()` / `declare_backup_pending()` lines 207-239 — refuse when a staged handoff exists, reserve the seed's network for the installation, and record creation and backup intent before the seed is sealed.
+  - [ ] `datadir_has_history_excluding_creation()` / `datadir_has_history()` / `datadir_in_creation_state()` lines 241-287 — detect prior wallet state (markers, high-water, bindings, used, vault, ranges, seed.fp, history, handoff stage, pending wires) so restore and recovery do not treat a used datadir as fresh.
+  - [ ] `persist_origin_fresh()` / `resolve_no_restore_marker()` lines 289-328 — `origin.fresh` attests a fresh wallet bound to `last_scanned_hash`. A missing or mismatched one makes provenance unknown, which blocks signing.
+- [ ] `wallet/walletd/src/wallet_rpc_recovery_preview.cpp`
+  - [ ] `recovery_quote_id()` lines 30-34 — SHA-256 over the quote fields and the known recovery-leaf set. It identifies the exact batch and exclusion set that was reviewed.
+  - [ ] `current_recovery_quote()` preconditions lines 42-70 — require a wallet-owned source and a destination not owned by the wallet (the fixed destination on recovery signers). They require a completed scan with no chain check pending or diverged, an unfrozen source, a synced node on the right network, an unpruned node for recovery signers, the tip floor, and the tracker scanned exactly to the node tip.
+  - [ ] `current_recovery_quote()` Band-3 exclusion collection lines 71-107 — unions tracker-observed recovery leaves, journaled recovery records and mempool spends in the disaster band for every allocated root. It persists new observations with `signer->adopt_bindings({}, observations)` before returning and refuses RESTORE_UNFENCED when any wallet input lacks a valid leaf index.
+  - [ ] `current_recovery_quote()` batch selection lines 108-147 — excludes mempool-contested and unconfirmed coins and incomplete twin groups, selects with `select_sweep` when disaster leaves remain (`!bits.all()`), and rechecks tip identity.
+  - [ ] `current_recovery_quote()` reviewed batch construction lines 192-209 — builds the unsigned recovery transaction: every output pays the fixed destination with random salts, with expiry and signing domain stamped. It refuses when the quote is not placed or the expected ID does not match.
+  - [ ] `previewrecoverysweep` RPC lines 212-277 — quote-only entry point that allocates no leaves.
+- [ ] `wallet/walletd/src/wallet_rpc_recovery_review.cpp`
+  - [ ] `signrecoverysweep` parameter checks lines 36-55 — requires keys, a 64-hex quote ID and a recovery-only signer, decodes source and destination with `decode_address`, requires the source to be a wallet-owned path (`locate_owner`) and the destination to equal the signer's pinned recovery destination (RECOVERY_DESTINATION_MISMATCH), then hashes source, destination and quote ID into the idempotency request.
+  - [ ] `signrecoverysweep` idempotency lines 53-75 — the request is SHA-256(source, destination, quote_id). A recorded request returns its txid only if a recovery binding for this source matches and permits replay; otherwise it fails with RECOVERY_BATCH_CONFLICT.
+  - [ ] `signrecoverysweep` confirm-and-sign lines 76-104 — requires the console. It rebuilds the quoted batch, gets terminal approval outside the wallet lock, checks that the session and signer are unchanged, rechecks the quote, then calls `PreparedSpend::recovery`. A failed broadcast still returns "recorded".
+  - [ ] `signrecoverysweep` failure handling lines 105-118 — if the signer needs reopening, or a recorded request exists after signing started, locks the wallet before further use, so a partial write cannot be signed over again.
+  - [ ] `reviewrecoverysweep` RPC lines 122-165 — terminal review (first or blind repeat) with a quote recheck before and after. It grants no lasting spending authority.
+- [ ] `wallet/walletd/src/wallet_request.hpp`
+  - [ ] Payment-request API declarations — `payment_id_hash`, `payment_request` and `recorded_payment` map a caller payment ID onto durable signer reservations.
+- [ ] `wallet/walletd/src/wallet_request.cpp`
+  - [ ] `require_request_history()` lines 16-21 — refuses a new payment ID when the restore history has a gap, because the ID may already have been used on a previous installation.
+  - [ ] `payment_id_hash()` lines 27-31 — SHA-256 of a 1-128 byte ID string.
+  - [ ] `payment_terms()` lines 33-52 — SHA-256 over recipient, amount, coin selectors, fee, the recovery-risk flag, expected_txid and salt, in canonical form, so one ID is bound to one set of send parameters.
+  - [ ] `recorded_payment()` lines 60-83 — returns the recorded txid for an ID whose terms match (canonical or legacy hash), otherwise refuses with PAYMENT_ID_CONFLICT.
+- [ ] `wallet/walletd/src/wallet_invoice.hpp`
+  - [ ] `decode_invoice_salt()` / `units_to_coins()` declarations — shared helpers for invoice salt parsing used by buildtx, send and decodeinvoice.
+
+## wallet-ui
+
+- [ ] `wallet/ui/src-tauri/src/main.rs`
+  - [ ] `KR_SERVICE` / `KR_USER` constants lines 13-14 — fix the OS-keychain item identity (`cash.specie.wallet` / `seed-passphrase`) under which the remembered unlock passphrase is stored; a single global item, not scoped per data directory, network or installation.
+  - [ ] `biometric_storage_supported()` and the `cfg(target_os)` `kc_store`/`kc_exists`/`kc_delete`/`biometric_release` pairs lines 18-62 — on macOS delegate to the keychain module; on every other OS refuse to store or release the passphrase and report no stored secret, while `kc_delete` still deletes any legacy `keyring` entry.
+  - [ ] `biometric_remember()` command — Tauri command taking the passphrase as a `String` from the webview and storing it via `kc_store`; it does not verify the passphrase against walletd and does not zeroize the `String`.
+  - [ ] `biometric_unlock()` command — reads the passphrase from the keychain on a blocking worker and sends it to walletd as `walletunlock {passphrase}`, so in this path the passphrase does not transit the webview.
+  - [ ] `walletd_rpc()` command — generic proxy exposing every walletd JSON-RPC method (including `exportmnemonic`, `retirehandoff`, `activatehandoff`, `send`) to the webview under the operator cookie, with no method allow-list.
+  - [ ] `endpoint_host()` / `endpoint_is_loopback()` — parse host from `host:port`/`[v6]:port` and accept only exactly `127.0.0.1`, `::1` or `localhost`, so the operator cookie is only ever sent over plain HTTP to loopback.
+  - [ ] `cookie_path_ok()` — accepts any path ending in `.cookie` as the credential file; this is the only restriction on which file the shell reads and sends as Basic-auth credentials.
+  - [ ] `is_secret_method()` — list of methods whose error bodies are redacted from stderr; must be kept in sync by hand with the TypeScript `SECRET_METHODS` set (the Rust test list omits `retirehandoff`/`activatehandoff`).
+  - [ ] `walletd_rpc_blocking()` — re-validates endpoint and cookie path, reads the cookie on every call, splits it at `:` into Basic-auth user/password, POSTs over plain `http://`, and logs method names plus non-secret error bodies to stderr; success results (which can carry a mnemonic) are returned to the webview unlogged.
+  - [ ] `main()` lines 207-236 — takes endpoint and cookie path from the launch environment (`VITE_WALLETD_ENDPOINT`, `VITE_WALLETD_COOKIE`), exits on a non-loopback endpoint or bad cookie path, purges a legacy keyring secret on non-macOS, and registers the six commands.
+- [ ] `wallet/ui/src-tauri/src/keychain.rs`
+  - [ ] `store()` — deletes any existing item, then adds a generic-password item with `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` and a `kSecAccessControlUserPresence` ACL, so reading it needs Touch ID or device passcode and it does not sync off-device.
+  - [ ] `exists()` — queries the item with `kSecUseAuthenticationUISkip` to report presence without a prompt.
+  - [ ] `read()` — `SecItemCopyMatching` with `kSecReturnData`, relying on the OS ACL for the user-presence gate; returns the passphrase as a UTF-8 `String` (not wiped).
+  - [ ] `delete()` — removes the item, treating not-found as success; used by "forget" and by `store()` before re-adding.
+- [ ] `wallet/ui/src-tauri/tauri.conf.json`
+  - [ ] `app.security.csp` — restricts the webview to `'self'` scripts and `ipc:`/`http://ipc.localhost` connections (no direct HTTP to walletd), with Google Fonts allowed for style/font; this is the main barrier keeping injected script from driving `walletd_rpc`.
+  - [ ] `identifier` and `build` block — app identifier `cash.specie.wallet` (matches the keychain service name) and `frontendDist ../dist`; there is no `capabilities/` directory, so no per-window restriction on the custom commands is configured.
+  - [ ] `build.devUrl` / `beforeDevCommand` — in a dev build the privileged webview (which holds the `walletd_rpc` and keychain commands) loads its content from `http://localhost:1420`, a loopback port any local process can bind before the Vite server does.
+  - [ ] `app.windows` — a single unlabeled main window with no per-window or remote-URL settings; together with the absence of a `capabilities/` directory, every app command the shell registers is invokable from whatever content this window loads.
+- [ ] `wallet/ui/src-tauri/Cargo.toml`
+  - [ ] `[target.*.dependencies]` blocks — macOS links `security-framework-sys`/`core-foundation` for the ACL-bound keychain item; other OSes link `keyring` 3 (used only to delete legacy secrets); `reqwest` 0.12 blocking client carries the cookie to walletd.
+- [ ] `wallet/ui/src-tauri/Cargo.lock`
+  - [ ] `tauri` 2.13.0 / `tauri-runtime-wry` 2.13.0 / `wry` 0.58.2 / `tauri-utils` 2.11.0 / `tauri-codegen` 2.8.0 entries — pinned (crates.io, checksummed) runtime that enforces the CSP and command access for the webview holding the operator credential; the only reviewed-version pin for that boundary since `Cargo.toml` asks for `"2"`.
+  - [ ] `keyring` 3.6.3 entry (lines 1822-1832) — non-macOS keychain crate with `dbus-secret-service` 4.2.0 and `windows-sys` backends and `zeroize`, used only to delete legacy remembered passphrases.
+  - [ ] `security-framework-sys` 2.17.0 / `core-foundation` 0.10.1 entries — macOS Security-framework bindings through which the shell creates the presence-gated keychain item holding the remembered passphrase.
+  - [ ] `reqwest` 0.12.28 entry (lines 2662-2702) — HTTP client the shell uses to forward `walletd_rpc` calls with the operator cookie to walletd; a second `reqwest` 0.13.5 is pulled in transitively.
+  - [ ] `specie-wallet` package entry (lines 3214-3226) — the shell's resolved direct dependency set (core-foundation, keyring, reqwest 0.12.28, security-framework-sys, serde, serde_json, tauri, tauri-build); all 469 packages come from the crates.io registry with checksums and none from git.
+- [ ] `wallet/ui/src-tauri/build.rs`
+  - [ ] `main()` — runs `tauri_build::build()`, which generates the embedded context (config, CSP and the default command-access manifest) compiled into the shell; with no `capabilities/` directory nothing restricts command access per window.
+- [ ] `wallet/ui/vite.config.ts`
+  - [ ] `sessionToken` / `rpcGuard()` — when `WALLETD_COOKIE_PATH` is set, mints a random per-run token and rejects `/rpc` requests without the `x-specie-session` header, the CSRF guard for the dev proxy.
+  - [ ] `define` of `import.meta.env.VITE_WALLETD_HTTP_TOKEN` — injects the session token into the client bundle at build/serve time.
+  - [ ] `server.proxy["/rpc"]` — dev-server proxy that reads the walletd cookie file on each request and attaches it as Basic auth, giving any holder of the session token full operator access to walletd; active only under `vite` dev serve with `WALLETD_COOKIE_PATH`.
+  - [ ] `walletdTarget` line 18 — proxy target taken from `WALLETD_TARGET` with no loopback check (unlike the Tauri shell's `endpoint_is_loopback`), so the operator cookie can be forwarded over plain HTTP to any host the environment names.
+  - [ ] `proxyReq` handler lines 60-67 — re-reads the cookie file on every request and silently forwards without an Authorization header if the read fails; `changeOrigin: true` rewrites the Host header to the target.
+  - [ ] `server` block lines 51-53 — dev server on fixed port 1420 with no explicit `host`/`allowedHosts`/`cors` settings, so Host-header (DNS-rebinding) filtering relies on the Vite version's defaults and CSRF protection on the session-token guard alone.
+- [ ] `wallet/ui/src/vite-env.d.ts`
+  - [ ] `ImportMetaEnv` — declares the build-time `VITE_WALLETD_ENDPOINT` and `VITE_WALLETD_COOKIE` variables; Vite inlines `VITE_`-prefixed values into the shipped JavaScript bundle, so a cookie value set at build time would be embedded in webview-readable code.
+- [ ] `wallet/ui/package.json`
+  - [ ] `dependencies` / `devDependencies` — caret ranges (`@tauri-apps/api ^2.0.0`, `vite ^5.4.2`, `@tauri-apps/cli ^2.0.0`) for the IPC client and dev-proxy packages; exact versions are fixed only by `package-lock.json`, so builds that do not use `npm ci` can resolve different versions.
+  - [ ] `scripts` — `dev` runs the Vite dev server (the dev proxy holding the walletd cookie) and `build` runs `tsc && vite build`, which inlines `VITE_*` environment variables into the bundled UI.
+- [ ] `wallet/ui/package-lock.json`
+  - [ ] `node_modules/vite` 5.4.21 and `node_modules/@tauri-apps/api` 2.11.0 entries — pinned dev-server and IPC client versions; the dev proxy's Host-header (DNS-rebinding) default and the webview-to-shell `invoke` path come from these packages.
+- [ ] `wallet/ui/index.html`
+  - [ ] Google Fonts `<link>` elements lines 7-12 — the webview that holds the `walletd_rpc` command loads a stylesheet and fonts from `fonts.googleapis.com` / `fonts.gstatic.com` at startup; the only third-party origin the shell's CSP admits, for style and font only.
+- [ ] `wallet/ui/src/app/wallet.ts`
+  - [ ] `selectBackend()` — picks Tauri first, then HTTP proxy if `VITE_WALLETD_HTTP` was set at build, then the fixture only when `import.meta.env.DEV`, else none; decides whether a production bundle can ever talk to the fake fixture.
+  - [ ] `makeTransport()` — instantiates the chosen transport; HTTP transport receives the build-time session token, Tauri transport receives endpoint/cookie-path strings it does not use.
+- [ ] `wallet/ui/src/app/passphrase.ts`
+  - [ ] `MIN_PASSPHRASE_LENGTH` / `passphraseOk()` — the only client-side policy for the passphrase that seals `seed.enc` (length >= 8), shared by onboarding and restore.
+- [ ] `wallet/ui/src/app/biometric.ts`
+  - [ ] `underTauri()` — enables biometric calls only under Tauri when the build-time `VITE_WALLETD_COOKIE` is non-empty.
+  - [ ] `biometric.remember` — passes the typed passphrase from the webview to the `biometric_remember` Tauri command (not gated by `underTauri()`).
+  - [ ] `biometric.unlock` — invokes `biometric_unlock`, so the keychain passphrase goes shell-to-walletd without entering the webview.
+- [ ] `wallet/ui/src/app/handoffSession.ts`
+  - [ ] `retiredPackage` / `setRetiredHandoffPackage()` — module-level in-memory copy of the retired source's activation package (`blob_hex`, `authority_hex`) kept across the Settings-to-Unlock transition so it can still be delivered after the source locks; lost on window reload.
+- [ ] `wallet/ui/src/app/coinControlSend.ts`
+  - [ ] `FEE_MODEL` / `feeFor()` / `selectionSummary()` — client-side copy of the fee model and sub-floor change check used to pre-validate coin-control sends; must match `fee_model.h` or the UI offers selections the daemon refuses.
+- [ ] `wallet/ui/src/app/consts.ts`
+  - [ ] `COINBASE_MATURITY` / `MAX_INPUTS` / `FRESHNESS_WINDOW_W` — front-end copies of consensus and daemon safety constants (coinbase maturity, fan-in cap, vault freshness window) used by `coinStatus.ts`, `Consolidation.tsx`, `VaultChip.tsx` and `Balance.tsx`; any path that relies on these copies instead of the daemon's checks inherits their drift.
+- [ ] `wallet/ui/src/rpc/client.ts`
+  - [ ] `WalletClient.send()` — sends `send` with optional `coins`, `fee`, `allow_recovery_risk`, `expected_txid` pin and `salt`; carries no caller payment ID, so a UI retry after a lost response is a new send request rather than an idempotent retry.
+  - [ ] `WalletClient.bridgelock()` — validates `mint_selector < p` and encodes `chain_id`; sends `preview` or `expected_mint_commitment` pin for the confirm step.
+  - [ ] `WalletClient.walletunlock()` / `createwallet()` / `importmnemonic()` / `exportmnemonic()` / `generatemnemonic()` — the secret-bearing calls carrying the passphrase and mnemonic in JSON params or results; `importmnemonic` also carries the `overwrite`, `sole_device`, `prepare_handoff` and `recovery_destination` flags.
+  - [ ] `WalletClient.previewhandoff()` / `stagehandoff()` / `retirehandoff()` / `activatehandoff()` — the planned-handoff RPC wrappers; retire and activate carry the passphrase.
+  - [ ] `WalletClient.rebroadcast()` / `listpending()` — byte-identical replay of stored signed transactions.
+  - [ ] `WalletClient.vaultexport()` / `vaultimport()` / `vaultsetlocation()` / `exportwatchonly()` — backup export/import and backup-location calls; `vaultsetlocation` optionally carries the passphrase.
+  - [ ] `WalletClient.previewrecoverysweep()` — unsigned disaster-recovery quote; the client has no recovery-signing method.
+- [ ] `wallet/ui/src/rpc/transport.ts`
+  - [ ] `RpcTransport` interface and `isReal` flag — `isReal` is what App uses to decide real onboarding/unlock versus the DEV fixture.
+- [ ] `wallet/ui/src/rpc/tauriTransport.ts`
+  - [ ] `SECRET_METHODS` / `logSafe()` — redact params and results of passphrase/mnemonic-bearing methods from dev console logging.
+  - [ ] `TauriTransport.call()` — invokes `walletd_rpc`; debug logging only in DEV builds, but `console.error` of the failure message runs in production for every method, including secret-bearing ones.
+- [ ] `wallet/ui/src/rpc/httpTransport.ts`
+  - [ ] `HttpTransport.call()` — POSTs JSON-RPC to the proxy URL with the `x-specie-session` header; used only when `VITE_WALLETD_HTTP` is set at build time.
+- [ ] `wallet/ui/src/rpc/devTransport.ts`
+  - [ ] `DevTransport` — `isReal = false` transport routing all calls to the in-process fixture; statically imported, so the fixture module is in every bundle, but selected only in DEV builds.
+- [ ] `wallet/ui/src/rpc/types.ts`
+  - [ ] `MnemonicResult` / `CreateWalletResult` / `ImportMnemonicResult` — result shapes that return the mnemonic to the webview or carry handoff receiver identity (`destination_id`, `receiver_request`, `status`).
+  - [ ] `RetiredHandoffPackage` / `HandoffPreview` / `HandoffStageResult` / `ActivateHandoffResult` — handoff package fields (`source_id`, `destination_id`, `transfer_id`, `blob_hex`, `authority_hex`) and the preview's `receiver_verified` and address floors.
+  - [ ] `WalletInfo` — `locked`, `needs_setup`, `backup_pending`, `restore_tier`, `recovery_scan_pending`, `vault_synced`, `vault_sync_height` flags that drive unlock/onboarding gating and vault-freshness display.
+  - [ ] `HistoryEntry.resendable` / `PaymentStatus` — status vocabulary (`dropped`, `expired`, `replaced`, ...) used to offer resend.
+- [ ] `wallet/ui/src/fixture/walletd.ts`
+  - [ ] `DEV_MNEMONIC` lines 72-79 — a hard-coded real-wordlist recovery phrase guarded by `import.meta.env.DEV`, so production bundles constant-fold it to `""`; returned by fixture `generatemnemonic`, `createwallet` and `exportmnemonic`.
+  - [ ] `fixtureCall()` `bumpfee` case — the fixture models `bumpfee` as disabled because RBF would disclose a one-time key, mirroring the real contract.
+  - [ ] `fixtureCall()` `retirehandoff` / `activatehandoff` / `importmnemonic` cases — fake handoff and restore responses (fixed `src-dev-device`, random hex) that exercise the UI's `IMPORT_OVERWRITE_NOT_ARMED` / `SECOND_DEVICE_UNCONFIRMED` gates without real checks.
+- [ ] `wallet/ui/src/App.tsx`
+  - [ ] `App()` mode/lock gating lines 416-460 — shows Onboarding (fresh or resume), Unlock when the real daemon reports `locked`, else the shell; a locked report unmounts onboarding so the displayed mnemonic leaves the React tree.
+  - [ ] activity ping effect lines 431-443 — sends `noteactivity` on pointer/key input while unlocked, which extends walletd's idle auto-lock.
+  - [ ] `Shell.lock()` — calls `walletlock` and treats the UI as locked even if the call failed (logging that the daemon may still be unlocked).
+  - [ ] `ONBOARD_KEY` localStorage flag — a dev-only onboarding flag in webview storage; no secret is stored there.
+- [ ] `wallet/ui/src/screens/Unlock.tsx`
+  - [ ] `unlockWithPassphrase()` — sends `walletunlock` with the typed passphrase, then, if the user opted in, stores the same passphrase in the keychain via `biometric.remember` (errors swallowed); clears the field on success only.
+  - [ ] `unlockWithTouchId()` — triggers the shell's keychain-to-walletd unlock.
+  - [ ] `activateHandoff()` — parses a pasted retirement-package JSON, checks the five required fields client-side, and calls `activatehandoff` with the receiver passphrase.
+  - [ ] `redeliverHandoff()` — calls `retirehandoff` on an already-retired source to re-fetch the pinned activation package for the same destination/transfer ID.
+  - [ ] retired-package notice lines 288-302 — displays and offers copy of the full activation package JSON held in `handoffSession`.
+- [ ] `wallet/ui/src/screens/Onboarding.tsx`
+  - [ ] `RealOnboarding.create()` — calls `createwallet` with the new passphrase (length/confirm checked client-side) and holds the returned mnemonic in React state for display.
+  - [ ] `resumepw` step `reopen()` — calls `exportmnemonic` with the passphrase to show the phrase again when `backup_pending` is still set.
+  - [ ] `pickChallenge()` and verify step — chooses 3 word positions with `Math.random()` and requires matching answers before `markbackupdone`, then drops the phrase from state.
+  - [ ] `VaultSetup` — lets the user pick the backup-vault directory via `vaultsetlocation` (no passphrase) or acknowledge staying device-local.
+  - [ ] `DevOnboarding` / `Seed` — fixture-only flow calling `generatemnemonic`; reached only when the backend is not real.
+- [ ] `wallet/ui/src/screens/Restore.tsx`
+  - [ ] `restore()` handoff branch — calls `importmnemonic(..., {prepareHandoff: true})` to create a locked receiver and shows its `destination_id` / `receiver_request`.
+  - [ ] `restore()` standard branch — calls `importmnemonic` with `overwrite`/`sole_device` only after the daemon returned `IMPORT_OVERWRITE_NOT_ARMED` / `SECOND_DEVICE_UNCONFIRMED` and the user ticked the matching box, then runs `rescan(true)`; phrase and passphrases are cleared only on success.
+  - [ ] sole-device and overwrite notices lines 224-252 — the only UI confirmation for Tier-2 sole-device reclaim and for replacing an existing wallet, both single checkboxes.
+  - [ ] mnemonic `textarea` lines 208-216 — `spellCheck={false}` on the phrase input; no `autoComplete`/`autoCorrect` attributes.
+  - [ ] `words` / `wordsOk` / `onPhraseChange()` lines 28-35 — lower-cases the typed phrase (`toLowerCase`, Unicode-aware) and accepts only 12 or 24 whitespace-separated words, while the daemon canonicalizes whitespace, NFKDs and accepts 12/15/18/21/24 words; the UI's normalization differs from walletd's, which matters for same-seed comparison and for passphrase input (not lower-cased).
+- [ ] `wallet/ui/src/screens/Send.tsx`
+  - [ ] `review()` — calls `buildtx` (unsigned preview) with optional coin selection and invoice salt.
+  - [ ] `confirm()` — calls `send` with `expected_txid` set to the reviewed preview txid and `allow_recovery_risk` only when the preview warned and the user acknowledged; on `TX_PREVIEW_MISMATCH` returns to compose; no payment ID is sent.
+  - [ ] invoice salt logic lines 28-32 — keeps the invoice salt only while address and amount still match the decoded invoice.
+- [ ] `wallet/ui/src/screens/History.tsx`
+  - [ ] `resend()` and `canResend` lines 72-93 — offers `rebroadcast(txid)` (byte-identical replay) only for outgoing `resendable` entries that are dropped or pending with unknown mempool state; the only post-signing action in the UI.
+- [ ] `wallet/ui/src/screens/Settings.tsx`
+  - [ ] `reveal()` — calls `exportmnemonic` with the re-entered passphrase and displays the phrase until "Hide".
+  - [ ] recovery-phrase `Copy text={phrase} secret` — copies the mnemonic to the system clipboard with a 45 s best-effort auto-clear.
+  - [ ] `setLocation()` — changes the backup-vault directory via `vaultsetlocation`, with the passphrase for custom folders.
+  - [ ] `exportVault()` / `importVault()` — export the sealed vault blob for display/copy and import a pasted blob (passive merge).
+  - [ ] `rescan()` — runs `rescan`, passing `restore=true` when `recovery_scan_pending` is set.
+  - [ ] `exportBackup()` — watch-only export.
+- [ ] `wallet/ui/src/screens/Bridge.tsx`
+  - [ ] `review()` — calls `bridgelock` with `preview: true` to get the mint commitment, nonce and any `recovery_warning`.
+  - [ ] `confirm()` — re-calls `bridgelock` with `expected_mint_commitment` pinned to the preview (enabled only after the risk ack), returning to compose on `BRIDGE_PREVIEW_MISMATCH`.
+- [ ] `wallet/ui/src/screens/Receive.tsx`
+  - [ ] `newAddress()` / `current` lines 16-30 — shows `rotateaddress` result in preference to `getaddress`; the rotated address is kept in state and not re-checked, and `getaddress` is not polled, so the displayed receive address can go stale after the daemon retires it.
+  - [ ] `make()` — creates an invoice via `createinvoice`, then clears the rotated address and reloads `getaddress` because issuing an invoice can retire the active address.
+- [ ] `wallet/ui/src/screens/Consolidation.tsx`
+  - [ ] `run()` — triggers `consolidate`, which signs consolidation transactions in one click with no preview pin or confirmation step.
+- [ ] `wallet/ui/src/screens/Utxos.tsx`
+  - [ ] `selectable()` — only `spendable` coins can be ticked into the coin-control selection that `Send` passes as `coins[]`; frozen, settling, in-flight and unlocking coins are not selectable.
+- [ ] `wallet/ui/src/components/HandoffPanel.tsx`
+  - [ ] `runPreview()` / `runStage()` — preview the receiver and stage the snapshot; staging is enabled only when the preview reports `receiver_verified`.
+  - [ ] `runRetire()` — calls `retirehandoff` with the passphrase and staged `transfer_id`, stores the package in `handoffSession`, and clears the passphrase field.
+- [ ] `wallet/ui/src/components/RecoverySweepPanel.tsx`
+  - [ ] `runPreview()` — requests an unsigned `previewrecoverysweep` quote; recovery signing is not reachable from the UI and is directed to `specie-wallet-cli signrecoverysweep` / `specie-walletd --recovery-console`.
+- [ ] `wallet/ui/src/components/ui.tsx`
+  - [ ] `Copy()` with `secret` — writes text to the system clipboard and, for secrets, overwrites it with `""` after `clearAfterMs` (45 s) if the component is still mounted.
+- [ ] `wallet/ui/src/components/ErrorBoundary.tsx`
+  - [ ] `ErrorBoundary.componentDidCatch()` lines 20-22 — logs any uncaught render error object and component stack with `console.error` in production builds; an error thrown while a screen holds a passphrase or mnemonic in state could carry it into the webview console.
+  - [ ] `ErrorBoundary.render()` "Reload interface" lines 43-49 — `window.location.reload()` drops all in-memory UI state, including the retired handoff activation package held only in `handoffSession`, so a render crash after `retirehandoff` loses the UI copy (redelivery must then come from `retirehandoff` on the source).
+
+## prover
+
+- [ ] `prover/validity/src/wallet_kdf.rs`
+  - [ ] Wallet domain tags `DOM_WSK` … `DOM_VLT` (lines 17-29) — Rust reference values of the wallet tags; must equal `wots_wallet.hpp` byte for byte (Verus `wallet_kdf` proves their separation on a model of this file).
+  - [ ] `derive_vault_key()` — Rust reference of the vault-key derivation from the BIP39 second half under `DOM_VLT`.
+  - [ ] `encode_replay_blob()` — Rust reference encoding of the replay blob (version byte 1/2, network_id, fork_id, fee_max, expiry, optional lock fields, input commitments, outputs with signed amounts except the float); asserts amounts/fee/a_lock <= A_MAX; the C++ walletd replay codec must match it for exact replay.
+  - [ ] `expand_seed()` / `expand_seed_xmss()` — Rust reference of the address-seed expansion to sk_seed/kp under `DOM_WSK`/`DOM_WKP`.
+  - [ ] `xmss_signer_from_seed()` / `xmss_root_from_seed()` — Rust reference construction of the BDS signer and owner root from an address seed.
+  - [ ] `derive_address_seed()` — Rust reference of BIP39 → address seed with `assert!` guards on account/index < p and change <= 1 (path injectivity).
+  - [ ] `derive_salt()` / `derive_bridge_nonce()` / `derive_recipient_salt()` — Rust references of the deterministic salt and nonce derivations.
+  - [ ] `keypair_from_seed()` / `sign_from_seed()` — Rust stateless bare-WOTS sign from an address seed (reference/oracle only).
+  - [ ] `encode_address()` / `decode_address()` / `convertbits()` — bech32m codec; the decoder enforces single case, checksum, exact 48-byte payload and canonical Word (C++ has no decoder in `wots_wallet.hpp`).
+- [ ] `prover/validity/src/wallet_abi.rs`
+  - [ ] `specie_xmss_keygen()` (Rust) — exported C symbol with a different signature from the C++ shim (takes `sk_seed` and `kp_tree`, not an address seed); same symbol name as the C++ `specie_xmss_keygen`, and the C++ versions are not weak, so any binary linking both `specie_prover` and `specie_signer` has conflicting ABI-incompatible definitions (currently only `node/test` links `specie_prover`).
+  - [ ] `specie_xmss_sign()` (Rust) — signs at the current BDS leaf and advances; takes `out_sig_len` by value (C++ takes a pointer); rebuilds the per-leaf kp in the wire.
+  - [ ] `specie_xmss_cursor()` (Rust) — returns status and writes leaf/remaining through pointers (C++ returns the cursor as int64), another ABI divergence under one symbol name.
+  - [ ] `specie_xmss_skip_to()` (Rust) — forward-only jump refusing leaf <= cursor or >= 2^h.
+  - [ ] `specie_xmss_state_save()` / `specie_xmss_state_load()` (Rust) — serialize/restore BDS state including `sk_seed`; load requires h == XMSS_H.
+  - [ ] `specie_xmss_free()` (Rust) — drops the handle without wiping `sk_seed` (C++ version wipes).
+  - [ ] `specie_xmss_verify()` / `specie_sig_verify()` (Rust) — strict deserialize plus canonical root/msg, then XMSS verify; strong definitions that override the C++ weak `specie_sig_verify` when both are linked.
+- [ ] `prover/validity/src/wots_w24.rs`
+  - [ ] `chain_tweak()` / `chain()` / `compress_pk()` — Rust reference WOTS+ chain and compression (Verus `xmss_wots` target) that the C++ `wots.hpp` claims to be a byte-identical port of.
+  - [ ] `keygen()` / `sign()` / `verify()` — Rust reference stateless WOTS+ keygen/sign/verify.
+- [ ] `prover/validity/src/xmss_w24.rs`
+  - [ ] `wots_sk()` / `wots_kp_for_leaf()` / `wots_leaf_pk()` / `tree_node()` — Rust reference per-leaf derivation and node hashing the C++ `xmss_w24.hpp` must match (Verus `xmss_wots` target).
+  - [ ] `keygen()` / `sign()` / `verify()` — Rust reference tree build, leaf sign and root verify.
+  - [ ] `Bds` (`new`, `sign`, `advance`, `save`, `load`) — Rust reference BDS signer and `SPXB` state format mirrored by the C++ `Bds`.
+  - [ ] `Wallet` (`new`, `reserve_device`, `reserve`, `next_index`, `restore`) — Rust reference leaf-range cursor: split leaf space into per-device ranges, strictly monotonic `next_index`, and `restore` refusing a backup cursor below the observed chain cursor (`IndexRegression`); a reference model of range ownership and restore fencing that the C++ wallet does not use.
+- [ ] `prover/validity/src/digest_w24.rs`
+  - [ ] `struct_word_versioned()` — Rust reference of the digest structure word W0: packs DOM_DIGEST, tx version, input/output counts, 16-bit fee and expiry limbs and the 4-limb signing domain (network/fork) into limbs 0-11; the reference the C++ `node_tx` digest and the Verus xmss_wots suite are compared against.
+  - [ ] `seed()` / `digest_message()` — Version-1 digest seed folds W0 then every input and output commitment with hash_two, and expands it to the 256-bit signed message with one DOM_DIGEST-tagged permutation; placement slots and signatures are not part of the fold.
+  - [ ] `seed_lock()` / `digest_message_v2()` and `seed_register()` / `digest_message_v3()` — Bridge-lock (version 2, binds the lock amount word) and registration (version 3, binds chain id) digest variants with distinct version limbs, so a digest of one version cannot equal one of another.
+  - [ ] `change_word()` — Floating-change fold word over (owner, salt) tagged DOM_LAST_OUTPUT with no amount, defining what the signed digest commits to for change outputs.
+  - [ ] `forge_ignore_caps()` / `set_forge_ignore_caps_for_test()` — Test seam that skips input/output cap checks in `seed`; compiled out unless the `test-fixtures` cargo feature is on, otherwise a constant false.
+  - [ ] `message_digits()` / `digits_from_message()` — Splits the 256-bit message into 128 base-4 digits plus a 5-digit checksum (133 WOTS chains); the checksum stops a single signature from being advanced to a different message, but two signatures under one leaf leak enough chain values to forge.
+- [ ] `prover/validity/src/sig.rs`
+  - [ ] `SigScheme` trait — Abstract signature seam (address/sign/verify/to_bytes/from_bytes) with a `stateful()` flag; `sign` takes a caller-supplied `nonce` that the WOTS scheme ignores, so the trait itself enforces no leaf state.
+  - [ ] `impl SigScheme for WotsScheme` — Bare WOTS+ one-time scheme: signs and verifies the message digits under a single keypair with no leaf index or binding; reports `stateful() == true` but holds no state.
+  - [ ] `wots_deserialize()` — Strict bare-WOTS wire parser: exact length CHAINS*48 + KP*4, every 48-byte limb canonical and every kp limb < P, else None.
+- [ ] `prover/validity/src/xmss_sig.rs`
+  - [ ] `XmssSignature` / wire-size constants — 7192-byte wire layout: WOTS prefix (sigma[133], kp_seed[5]), auth path of H siblings, `leaf_index` u32 LE and tree kp; the leaf index is carried explicitly in every signature.
+  - [ ] `deserialize()` — Strict parser requiring exact length, canonical limbs and `leaf_index < 2^H`, keeping the encoding injective (no index aliasing mod 2^H).
+  - [ ] `verify()` — Consensus verify: rejects wrong auth length or out-of-range leaf, chains sigma to endpoints, compresses to the leaf and folds the auth path under `leaf_index`, accepting only if the result equals the owner root; the Rust reference against which C++ `xmss_verify` parity is judged.
+  - [ ] `sign()` — Stateless sign at any caller-chosen `leaf_index` with caller-supplied auth path (asserts only `leaf_index < 2^H`); it neither tracks nor persists leaf use, so any wallet-side caller would bypass bind-once (the wallet signs via C++ only).
+
+## formal
+
+- [ ] `formal/banded-xmss/BandedXMSS.tla`
+  - [ ] Header comment and `CONSTANTS`/band definitions (`Leaves`, `Bnorm`, `Beol`, `Brec`, `Bmono`, `Beta2`) — fixes a 6-leaf instance with normal {0,1}, end-of-life {2}, recovery {3,4,5}, three installations and two digests; one tree, no addresses, no multiple accounts, no network/fork id, so per-address and per-domain binding questions are outside the model.
+  - [ ] `VARIABLES` / `vars` / `SafetyView` — state is per-installation `mode`, `epoch`, cursor `c`, Band-3 used set `U`, durable binding map `M`, recovery-destination flag `dst`, volatile `pendingLeaf`/`pendingD`, global `emitted` (leaf, digest) set, handoff `channel`, `lastT` retained package, single passive `backup`, `alive`, `prepared`, plus witness flags excluded from the TLC view.
+  - [ ] `TypeOK` — type invariant bounding mode, epoch (0..4), cursor (0..Beta2), U ⊆ Brec, M as leaf→digest-or-nil, pending fields and emitted ⊆ Leaves×Digests.
+  - [ ] `Init` — A starts active at epoch 1 and prepared, B and C inactive at epoch 0 with empty state; no backup, empty channel.
+  - [ ] `SignMonotonicCommit(i, ell, d)` — durable commit step for normal/EOL signing: requires active mode, no pending signature, `ell ∈ Bmono`, `ell >= c[i]` and `M[i][ell] = None`, then sets `c = ell+1`, records `M[ell] = d` and a volatile pending signature; models write-ahead commit separated from emission. No band-purpose distinction between normal and EOL leaves.
+  - [ ] `EmitSig(i)` — releases the pending (leaf, digest) into `emitted`; has no mode/alive guard, so a pending signature may be emitted after retirement steps if pending survived (QuiesceRetire requires no pending, which is the only protection).
+  - [ ] `SignEvac(i, ell, d)` — Band-3 evacuation in `rec_only` mode with `dst` set: any unused `ell ∈ Brec \ U[i]` with empty binding, adds to `U`, binds and emits atomically in one step (no crash point between Band-3 commit and emit is modeled).
+  - [ ] `Replay(i, ell)` — re-emits exactly the bound digest `M[i][ell]` from any non-retired installation; models exact replay never signing an unbound digest.
+  - [ ] `Crash(i)` — drops the volatile pending signature while keeping durable `c`, `M`, `U`; the only modeled crash point (after commit, before emit).
+  - [ ] `RestartIdle(i)` — restart with no pending signature, no durable change; exists only to set the restart witness flag.
+  - [ ] `ExportPassiveBackup(i)` — one-shot snapshot of `U` and `M` (not cursor `c`, not mode/epoch) from a non-inactive installation into the single `backup`.
+  - [ ] `MergeM(dstM, srcM)` — union merge of binding maps preferring the existing destination binding; conflicting digests are silently resolved in favor of the destination (no double-sign alarm or freeze is modeled).
+  - [ ] `ImportPassiveBackup(i)` — inactive installation unions `U` and `M` from the backup without changing mode (unless mutant `passive-promotes`); models passive backups never granting authority.
+  - [ ] `MkT(from, to)` — builds the handoff package: epoch+1, role inherited (`active` or `rec_only`), cursor, U, M and dst; carries no authentication, payment IDs, high-water floors, freezes or delegated charges.
+  - [ ] `HandoffPrepare(i)` — marks an inactive installation as a prepared receiver; no identity/network/account binding modeled.
+  - [ ] `HandoffQuiesceRetire(from, to)` — requires no pending signature and a prepared receiver, atomically retires the source and puts the package on the channel and in `lastT` (retire-before-export; mutant `emit-before-retire` skips the retire).
+  - [ ] `HandoffActivate(i, t)` — prepared inactive receiver accepts a package addressed to it with a newer epoch, takes the role, max of cursors, union of U and M and dst; this is the epoch-monotonic stale-package rule.
+  - [ ] `Redeliver(from)` — re-sends the retained `lastT` package, modeling repeated retirement requests redelivering the same package.
+  - [ ] `DropTransfer(t)` — removes a package from the channel, modeling message loss.
+  - [ ] `DestroyDest(i)` — kills a prepared inactive destination mid-handoff, modeling loss of the receiver (source stays retired; recovery path is via EnterFirstRecovery).
+  - [ ] `RollbackStore(i)` — mutant-only (`store-rollback`) reset of an active installation's cursor and bindings to empty; in the intact spec rollback is not reachable, i.e. the model assumes no rollback (paper assumption A4).
+  - [ ] `NoPriorRec` — encodes the human attestation guard for first recovery: no installation is or has been `rec_only`, all `U` empty and no Band-3 binding anywhere (global knowledge the implementation cannot observe).
+  - [ ] `EnterFirstRecovery(i)` — inactive installation enters `rec_only` with destination set, guarded by `NoPriorRec` (dropped by mutant `no-first-loss-guard`); the original active installation may remain active (offline resurrection).
+  - [ ] `Next` / `Spec` — disjunction of all actions; the transition relation TLC explores.
+  - [ ] `NoLeafReuse` — core safety invariant: any two emitted pairs with the same leaf carry the same digest.
+  - [ ] `SingleActiveNormalWriter` — at most one installation in `active` mode.
+  - [ ] `BandDisjointness` — cursor never exceeds Beta2, every Band-3 binding is in `U`, every emitted leaf lies in a band, every emitted Band-3 pair is bound somewhere, and an active installation never has a pending Band-3 leaf.
+  - [ ] `WriteAheadBarrier` — every emitted pair is durably bound in some installation's `M`.
+  - [ ] `BindingPersistent` — temporal property: a durable binding is never changed or dropped (write-once M).
+  - [ ] `MonotoneEpochNoRollback` — bounds cursor and epoch, inactive installations have cursor 0, active ones epoch ≥ 1; despite its name it does not assert that cursors or epochs never decrease across steps.
+  - [ ] `PassiveBackupNeverPromotes` — active implies epoch ≥ 1 (only Init/Activate set epoch), used as the proxy for "passive import never grants active".
+  - [ ] `WitnessHandoffABC` / `WitnessDescBand3` / `WitnessCrashReplay` / `WitnessResurface` and their `Not*` negations — reachability witnesses for A→B→C handoff, descending Band-3 draw across restart with c=0, crash-then-replay, and A signing after B entered recovery; used as negated invariants to show non-vacuity.
+  - [ ] `StateConstraint` — limits the intact run to ≤ 4 emitted signatures and ≤ 2 in-flight packages, so the exhaustive result is bounded, not unbounded.
+- [ ] `formal/banded-xmss/BandedXMSS.cfg`
+  - [ ] Intact configuration — checks TypeOK, NoLeafReuse, SingleActiveNormalWriter, BandDisjointness, WriteAheadBarrier, MonotoneEpochNoRollback, PassiveBackupNeverPromotes and BindingPersistent with `MUTANT = "none"`, under `StateConstraint` and `VIEW SafetyView`, deadlock checking off.
+- [ ] `formal/banded-xmss/mutant-emit-before-retire.cfg`
+  - [ ] Mutant `emit-before-retire` — expects SingleActiveNormalWriter to fail when the package is sent without retiring the source.
+- [ ] `formal/banded-xmss/mutant-passive-promotes.cfg`
+  - [ ] Mutant `passive-promotes` — expects PassiveBackupNeverPromotes / SingleActiveNormalWriter to fail when a passive import makes the installation active.
+- [ ] `formal/banded-xmss/mutant-no-first-loss-guard.cfg`
+  - [ ] Mutant `no-first-loss-guard` — expects NoLeafReuse to fail when first recovery may be entered without the NoPriorRec attestation.
+- [ ] `formal/banded-xmss/mutant-store-rollback.cfg`
+  - [ ] Mutant `store-rollback` — expects NoLeafReuse to fail when an active signer's durable store is rolled back; shows the intact model's safety depends on the no-rollback assumption.
+- [ ] `formal/banded-xmss/witness-handoff.cfg`
+  - [ ] Witness — checks `NotHandoffABC` expecting a counterexample (chained A→B→C handoff reachable).
+- [ ] `formal/banded-xmss/witness-desc.cfg`
+  - [ ] Witness — checks `NotDescBand3` expecting a counterexample (Band-3 leaf 5 then 3 across a restart with cursor 0).
+- [ ] `formal/banded-xmss/witness-replay.cfg`
+  - [ ] Witness — checks `NotCrashReplay` expecting a counterexample (commit, crash, replay reachable).
+- [ ] `formal/banded-xmss/witness-resurface.cfg`
+  - [ ] Witness — checks `NotResurface` expecting a counterexample (A signs after a recovery installation exists).
+- [ ] `formal/banded-xmss/README.md`
+  - [ ] Scope and correspondence claims — describes the model as covering the paper §§2–5 (not walletd/walletcore code), lists the checked invariants, mutant depths and the recorded intact run (48M distinct states, bounded by the state constraint); makes no claim mapping actions to implementation functions.
+- [ ] `formal/verus/wallet_kdf/wallet_kdf_verus.rs`
+  - [ ] Domain-tag constants `DOM_WSK`..`DOM_VLT` and consensus tags (lines 16-44) — model copies of wallet and consensus domain tags and Bech32m constants that the proofs reason about.
+  - [ ] `lemma_wallet_domain_tags_disjoint_and_canonical()` — proves the 7 wallet tags are < P, pairwise distinct and disjoint from 7 consensus tags.
+  - [ ] `build_hd_path_word()` — model of the HD-path guard (`account < P`, `address_index < P`, `change <= 1`) producing the path word.
+  - [ ] `lemma_hd_path_injective()` — proves distinct valid (account, change, index) paths do not alias modulo P.
+  - [ ] `bech32_polymod()` / `lemma_bip350_checksum_always_verifies()` / `lemma_bip350_canonical_kats()` — Bech32m checksum model, soundness and KATs (address encoding, not secret material).
+  - [ ] `convertbits_8to5_48()` / `convertbits_5to8_77()` / `lemma_quintets_determine_bytes()` — 48-byte↔77-quintet bijection with nonzero-pad rejection.
+  - [ ] `word_from_bytes_checked_12()` — model of canonical Word12 decoding rejecting limbs ≥ P.
+  - [ ] `encode_address()` / `decode_address()` / `lemma_encode_address_injective()` / `exec_address_roundtrip()` — address round-trip and injectivity of (hrp, owner) encoding.
+- [ ] `formal/verus/wallet_kdf/verify.sh`
+  - [ ] Source binding check (python block) — pins the SHA-256 of `prover/validity/src/wallet_kdf.rs` (Rust) and requires anchor strings (tags, HD guards, Bech32m constants); the C++ `wallet/core` / `node/consensus/wots_wallet.hpp` derivation the wallet actually runs is not pinned or checked.
+  - [ ] Verus run and `run_mutant` controls — runs `verus --no-cheating` and six mutants of the model (HD aliasing bound, charset, Bech32m const, pad-bit reject, Word12 canonical check, polymod GEN4); mutants change the model, not production.
+- [ ] `formal/verus/wallet_kdf/README.md`
+  - [ ] Assurance tier statement — declares the suite a "verified model, NOT byte-exact bound" of the Rust `wallet_kdf.rs`, linked to production only by the hash pin and `diff_13_wallet_kdf`; does not cover BIP39, seed KDF, key expansion, salts or vault key derivation in C++.
+- [ ] `formal/verus/xmss_wots/xmss_wots_verus.rs`
+  - [ ] `digits_from_message()` / `lemma_wots_incomparable()` — model of the 133-digit base-4 WOTS+ message+checksum encoding and proof that distinct messages have some digit strictly decreasing (one-signature unforgeability premise for one-time use).
+  - [ ] `lemma_xmss_layout_consts()` — proves the XMSS signature layout constants sum to 7,192 bytes with H = 16.
+  - [ ] `serialize_xmss()` / `deserialize_xmss()` / `xmss_decode_reencode_identity()` — model of the XMSS wire codec with exact length, `leaf_index < 2^16` and canonical-limb checks, proved lossless.
+- [ ] `formal/verus/xmss_wots/verify.sh`
+  - [ ] Source binding check — pins SHA-256 and anchors of Rust `prover/validity/src/{digest_w24,wots_w24,xmss_w24,sig,xmss_sig}.rs`; does not pin the C++ `node/consensus/{wots,xmss_w24}.hpp` the wallet signs with.
+  - [ ] Verus run and six model mutants — checksum formula, fifth checksum digit, leaf-index range check, exact length, and codec mutants of the model.
+- [ ] `formal/verus/xmss_wots/README.md`
+  - [ ] Assurance tier statement — "verified model (NOT byte-exact bound)" of the Rust signature encoding; states the codec is "used by wallet", although the shipped wallet signs through C++ `specie_signer`.
+- [ ] `formal/verus/verify_all.sh`
+  - [ ] `SUITES` array and `run_all()` — runs all 14 suites including `xmss_wots` and `wallet_kdf`, optionally the cargo differential tests (`WITH_DIFF`); no wallet-C++ suite exists.
+- [ ] `formal/cbmc/cbmc_signing_domain.cpp`
+  - [ ] `proof_signing_domain()` — includes unmodified `node/consensus/signing_domain.hpp`, assumes networks in {mainnet, testnet, regtest}, proves `domain_limbs` limbs are 16-bit, reconstruct network and `fork_id_at`, are injective over distinct (network, fork) pairs, and checks test fork-schedule activation at height 1000.
+- [ ] `formal/cbmc/verify.sh`
+  - [ ] SHA-256 pin of `node/consensus/signing_domain.hpp` and `run_proof ... proof_signing_domain` — binds the harness to the shipped header; none of the six negative mutation controls targets signing_domain.
+- [ ] `formal/cbmc/README.md`
+  - [ ] Signing-domain row — claims zero UB, 16-bit lossless `domain_limbs` anti-replay injectivity and fork activation determinism over all networks and heights; says nothing about how the wallet feeds network/fork into its digest.
+- [ ] `wallet/model/vault_state_model.py`
+  - [ ] Constants `K_DEFAULT`, `W_DEFAULT`, `UNIT_LEAVES`, `NORMAL_LEAF_COUNT_REAL`, `W_REAL`, `BRANCHES`, `DEVICES` (lines 19-25) — model tree of K=4 leaves per branch, two branches, three devices; `W`, `UNIT_LEAVES`, real-size constants are declared but unused by any action.
+  - [ ] `Knobs` — six defect switches (`narrow_on_freeze`, `drop_rewrite_record`, `selfclaim_not_persisted`, `cursor_not_persisted`, `passive_copy_promotes`, `freeze_not_persisted`) re-enabling known historical defects for self-test.
+  - [ ] `Folder` — durable per-device state: replica (claims, bindings) blob, `bindings_dat`, `frozen_branches`, `local_ranges`, `recovered`, `exists`, cursor and `backup_moved`.
+  - [ ] `Mem` — in-memory per-device state: unlocked, claims, sticky freezes, bindings, cursor, recovered, passive_copy flag.
+  - [ ] `World` — global state: tip, folders, mems, count of refused second installs, global `signed` set and per-device `last_leaf` for the monotonicity check.
+  - [ ] `overlaps()` / `nested()` / `conflicting()` — range-claim geometry: same-writer overlapping non-identical claims or cross-writer overlaps that are not strictly nested count as conflicts.
+  - [ ] `frozen_branches_of()` — branches frozen = sticky set ∪ branches with any conflicting claim pair.
+  - [ ] `sole_whole_tree()` — ownership guard: device's claims are exactly whole-tree [0,K) on both branches.
+  - [ ] `Model._autosave()` — writes replica, local_ranges and frozen branches from memory to the folder (freezes dropped under knob `freeze_not_persisted`).
+  - [ ] `Model._load_own_vault()` — unions the device's own replica into memory claims/bindings and recomputes sticky freezes; knob `narrow_on_freeze` trims frozen-branch claims.
+  - [ ] `Model._ensure_sole_owner()` — grants whole-tree self-claim only when no claims exist and nothing is frozen, persists it via autosave; raises I_FROZEN_NO_SELF_CLAIM, I_PASSIVE_COPY_NO_SIGN, I_SELFCLAIM_DURABLE under knobs.
+  - [ ] `Model.fresh_install()` — creates the first device; any install when another folder exists is refused and counted as `forbidden_installs` (seed-only restore on a second device is not modeled as a signer).
+  - [ ] `Model.bringup_copy()` — creates a device from another's replica as a recovered passive copy, loads it and runs ensure_sole_owner (which must not promote it).
+  - [ ] `Model.relock_unlock()` — rebuilds memory from durable folder state and checks the I_FREEZE_STICKY invariant across relock.
+  - [ ] `Model.boot()` — cold boot from folder state (cursor reset under knob `cursor_not_persisted`) with the same freeze-stickiness check.
+  - [ ] `Model.pay()` — signing step: refuses if branch 0 frozen or not sole whole-tree owner, flags I_PASSIVE_COPY_NO_SIGN, picks next leaf = max(cursor, highest bound + 1), refuses at exhaustion, checks I_CURSOR_MONOTONIC against `last_leaf`, then binds, persists cursor and bindings and autosaves in the same atomic step (no crash between commit and release, no chain floor, no high-water record).
+  - [ ] `Model.import_blob()` — vaultimport: unions claims and bindings from another device's replica, flags range conflicts, recomputes freezes, persists; knob `drop_rewrite_record` drops conflicting claims (I_CLAIMS_RETAINED). Binding digest conflicts (double-sign alarm) are not modeled—bindings are a plain set.
+  - [ ] `Model.import_rewrite()` — imports a conflicting partial-range rewrite of the device's own whole-tree record, expecting CONFLICT and a durable freeze.
+  - [ ] `Model.set_location()` — vaultsetlocation: marks backup moved and autosaves; records are not lost.
+  - [ ] `Model.actions()` — enabled-action generator: install/copy only for the first non-existing device in order, plus pay/relock/boot/rewrite/setloc/import per live device and tick.
+  - [ ] `Model.step()` — dispatches an action tuple to its handler and returns the outcome class used for trace comparison.
+  - [ ] `explore()` — bounded BFS (default depth 4, 100k states) plus random walks, recording the first trace per violation; invariants are only those checked inline in actions, not global predicates (e.g. no cross-device NoLeafReuse over `signed`).
+  - [ ] `export_traces()` — builds the replay corpus: covering traces from the clean model (excluding exhaustion outcomes) and one knob-violation path per knob replayed through the clean model, with leaf and interval notes for pay steps.
+  - [ ] `main()` / `--selftest` — CLI; selftest asserts each knob alone trips its expected invariant and the clean model has zero violations.
+
+## dependencies
+
+- [ ] `wallet/third_party/utf8proc/utf8proc.c`
+  - [ ] `utf8proc_map()` / `utf8proc_map_custom()` lines 769-800 — Entry point `bip39.cpp` calls with STABLE|DECOMPOSE|COMPAT (NFKD) on the mnemonic and passphrase; decomposes into a malloc'd buffer, re-encodes, then reallocs, so intermediate copies of the secret text are freed or abandoned without wiping.
+  - [ ] `utf8proc_decompose_custom()` — Performs the canonical/compatibility decomposition and reordering that determines the exact bytes fed to PBKDF2-HMAC-SHA512; any deviation from Unicode NFKD changes the BIP39 seed and therefore every derived address.
+- [ ] `node/third_party/libevent/http.c`
+  - [ ] `evhttp_read_firstline()` / `evhttp_parse_response_line()` / `evhttp_parse_http_version()` — parse the status line of node RPC responses received by walletd's libevent HTTP client (`node_rpc_transport.cpp` `http_post()`); input is fully node-controlled.
+  - [ ] `evhttp_read_header()` / `evhttp_parse_headers_impl_()` — header parsing and header-size limits for node responses.
+  - [ ] `evhttp_get_body_length()` / `evhttp_read_body()` / `evhttp_handle_chunked_read()` — content-length and chunked-transfer handling, including the interaction with the `NODE_RESPONSE_MAX_BYTES` cap walletd sets via `evhttp_connection_set_max_body_size()`.
+- [ ] `node/third_party/libevent/VENDOR.txt`
+  - [ ] vendoring record — pins the libevent used for walletd's HTTP listener and node RPC client to release-2.1.13-stable (commit 79ddfb46, tarball sha256 f7e9383b...), pruned of samples and tests and built static with OpenSSL disabled; the provenance record for the HTTP runtime dependency.

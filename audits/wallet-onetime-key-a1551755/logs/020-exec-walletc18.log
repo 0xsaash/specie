@@ -1,0 +1,43 @@
+I ran the one batch the operator specified and then stopped. The auditor's labels A–D matched my dispatch, so I ticked those four items in `security-properties.md` (lines 86, 87, 88 and 90) and nothing else.
+
+These were the first four unticked items at the shallowest depth that still had any. A, B and C are children of "Planned handoff moves signing authority without overlap", and D is a child of "Encrypted vault and backup integrity". All conclusions come from reading the code. Nothing was built or run, because this container has no compilers. The run log names a test for each item that would confirm it.
+
+**What the auditor covered** (run log: `runs/sub-properties/2026-12-20-handoff-completeness-keys-accounts-vault-content.md`)
+- **A (Handoff transfer is complete): holds.** The handoff package includes the following:
+  - bindings, with payment IDs and delegated charges;
+  - a floor for each address, taken as the highest of the high-water floor, the last bound leaf plus one, the saved tree cursor and the leaf seen on chain;
+  - recovery leaves;
+  - freezes;
+  - used coins, paid invoices and cached transactions.
+
+  Retirement checks the package against the source's live state byte for byte. The receiver applies every field except `pending_spends`, which is only kept in memory and is already covered by binding input reservations.
+- **B (Handoff authentication keys are domain-separated): a gap, filed at Info.** The activation authority is kept apart from the backup key. However, its MAC uses the same `SPCHWMAC` key as about 20 other wallet records. Only the 8-byte `SPCHNDAU` prefix tells it apart, not the dedicated transfer key the design paper requires. No code path in the shipped wallet can produce a MAC over a body that starts with `SPCHNDAU`, so there is no attack today. The protection rests on a naming convention that nothing enforces.
+- **C (Handoff covers every account of the seed): holds.** A handoff needs an installation record with known account history and exactly one admitted account, the one being handed off. This is checked when the handoff starts and again at retirement. Older records without account history (`SPCINST1`) are refused.
+- **D (Vault content completeness): holds.** Only two code paths save a vault: the normal snapshot writer and the activation writer. Both fill every field the item lists from live state, and range-conflict freezes are written to disk before the save.
+
+**Deferred or skipped:** none.
+
+**Issue filed in `issues/plausible/`:**
+- `handoff-activation-authority-shares-generic-wallet-mac-key.md` (Info, item B)
+
+**Findings outside the batch** (the auditor judged these not worth filing):
+- The receiver never applies the `pending_spends` field in the handoff package. This does not affect leaf safety.
+- `vaultexport` does not read the vault on disk first, so an export leaves out pending address allocations. The spec treats those as convenience data only.
+- If the tracker ever returned a present but empty set of recovery leaves, the handoff would fail with an error. This only blocks the handoff, and the auditor did not confirm the tracker can return such a set.
+- A recovery-only installation never writes a vault, which is documented behaviour.
+
+**Proposed list additions:** these are recorded in the run log only, as instructed; none were applied.
+- **Security properties:** every MAC'd record type has its own constant prefix, and no record that is MAC'd starts with bytes a caller controls.
+- **Failure modes:**
+  - a new MAC'd record type that reuses a prefix or starts with caller-influenced bytes could be used to forge an activation authority;
+  - a field written into the handoff package that the receiver never applies.
+- **Code locations:** the key derivation in `wallet_mac.cpp`, the `SigningLease` account-admission functions, `delegated_budget.cpp` and `binding_merge.cpp`.
+- **Spec statements:** two lines from `restore-trust-model.md`: a transfer must cover the seed's admitted signing accounts, and a recovery wallet refuses to export a vault snapshot.
+
+Nothing new was missing from the targets, so `missing.md` is unchanged. 144 items are still unticked. The next batch starts at "Pure set-union merge" (line 91).
+
+**Next steps:**
+- **Blind spots:** the prefix-convention gap would be worth bringing up with `/audit-find-blindspots`.
+- **Validation:** once execution is finished, run `/audit-validate wallet-onetime-key`.
+- **Variant sweeps:** run `/audit-variant-sweep` on any finding that validation confirms as Critical or High.
+exit 0

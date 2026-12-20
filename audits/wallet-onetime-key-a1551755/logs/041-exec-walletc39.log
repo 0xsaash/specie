@@ -1,0 +1,35 @@
+I ran one batch as instructed and stopped. The auditor completed all four sub-properties and filed no new issues. All of its conclusions come from reading the code; nothing was built or run.
+
+**Batch:** the first four unticked items at the shallowest level of `security-properties.md`, which the operator's rule fixed. Items A–C sit under "Upgrade and format migration preserve signing state". D sits under "Signer library correctness", so the auditor read it separately.
+
+**Items audited (now ticked):** the descriptions the auditor echoed back match what I sent.
+- **A (Unknown or unsupported versions fail closed):** holds. Every loader for a safety record distinguishes a missing file from one it can't read or whose version it doesn't recognise. In the last two cases it either refuses or moves to a stricter state. None starts over from fresh defaults. `recovered.marker` treats a failed read as absent; that is already filed as `recovered-marker-auth-failure-treated-as-absent`.
+- **B (Migration is lossless and write-ahead):** holds.
+  - The only in-place migration is the installation record moving from `SPCINST1` to `SPCINST2`. It copies the data verbatim and writes the new file safely: temporary file, flush, rename, then flush the directory.
+  - Every other older format is refused rather than migrated.
+- **C (Downgrade fails closed):** holds for every file and record type this release knows about. A newer version, state or role byte, or an appended section, is refused.
+  - **Remaining gap:** files or record types that this release predates. The data directory has no format version, so an older release would simply ignore them.
+  - That gap is already filed as `datadir-has-no-format-epoch-so-downgrade-is-undetected` (Info), so the auditor did not file it again.
+- **D (Signature encodes the reserved leaf):** holds. In `Bds::sign`, the leaf index, one-time key, per-leaf randomiser and authentication path all come from one variable. `sign_at` moves forward only to exactly the reserved leaf. After saving the advanced state, `verify_signed_leaf` re-checks the leaf index and verifies the signature on every path that releases a signature.
+
+**Deferred or skipped:** none.
+
+**Issue files created under `issues/plausible/`:** none.
+
+**Out-of-batch observations** (not filed; the auditor says none of them leads to leaf reuse):
+- If `history.dat` fails its check or has an unknown version, it is ignored and then overwritten. It holds payment history only, and double-payment protection is rebuilt from bindings and `invoices.dat`.
+- If `backup.pending` fails its check or has an unknown version, it reads as "not pending". That turns automatic twin sweeps back on and hides the prompt to finish backing up the recovery phrase. This one is worth checking in a later batch.
+- On the node side, signature verification takes the per-leaf randomiser from the signature instead of recomputing it. That is a consensus design point, not a wallet bug.
+
+**Proposed list additions:** recorded only in the run log, as the operator asked; none applied. They cover:
+- **`security-properties.md`:** record bodies without a version must reject appended sections, and every path that releases a signature must pass a leaf-and-root check after saving state.
+- **`failure-modes.md`:** a best-effort record that fails its check is ignored and then overwritten.
+- **`code-locations.md`:** several functions, including `read_recovery_leaves`, `Bds::save`/`Bds::load`, `backup_pending` and `SPECIE_SIG_LEAF_OFFSET`.
+- **`spec-statements.md`:** the version-handling statements in `wallet/docs/file-formats.md`.
+
+**Missing from targets:** I added one entry to `missing.md`. Earlier and later wallet releases aren't in this archive, so real upgrade, downgrade and migration pairs couldn't be checked against shipped formats.
+
+**Question I would have asked:** the auditor took "fail closed" in A to include markers that quietly switch to a stricter mode rather than refusing outright. It names four markers that behave this way; only `recovered.marker` is permissive, and that is already filed. If the operator wants refusal only, A should be revisited.
+
+The run log is `runs/sub-properties/2026-12-20-format-versioning-and-signature-leaf.md`. Next, the operator can run `/audit-validate wallet-onetime-key`, or `/audit-find-blindspots` to pick up the proposed additions and the `backup.pending` observation.
+exit 0

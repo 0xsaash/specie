@@ -1,0 +1,51 @@
+I dispatched one batch of four sub-properties, as you asked. The auditor fully argued all four, and I ticked exactly those four in `security-properties.md` (lines 141, 147, 148, 151). Everything was settled by reading the code; nothing was compiled or run.
+
+**What the auditor covered** (none deferred or skipped; the labels it reported back match the ones I sent):
+- **A – Address encoding is bound to the active network:** the property's wording is not met, and the auditor filed an Info issue.
+  - If you start walletd without `--chain`, it assumes regtest. Its receive-address RPCs then hand out `rspc1…` addresses without checking which network the node is on.
+  - The fallback that picks the address prefix (`hrp_for`) defaults to the mainnet `spc` for an unknown network value, though no current code reaches it.
+  - No funds can be lost today: decoding is strict, so a mainnet payer's wallet rejects an `rspc1…` address. The daemon also refuses to scan, rotate or sign against a node on another network.
+- **B – Coins the wallet did not create cannot spoil a signed transaction:** the includability part holds. The "address keeps enough leaves to sweep its remaining coins" part fails, but only in ways already filed; the auditor cited those rather than re-filing.
+- **C – Incoming-output volume cannot corrupt coin tracking:** holds. Each coin is tracked as its own entry by slot, and every tracking failure refuses before signing. There is no hard cap on how many coins are tracked; the limit is economic (each coin costs the attacker about 21,000 units, which the victim receives).
+- **D – Mnemonic and passphrase normalization is identical on every path:** holds on every path that writes or compares a phrase. The one gap, that unlock and export don't canonicalize whitespace, is already filed as `sealed-phrase-not-canonicalized-on-unlock-and-export`.
+
+**New issue in `issues/plausible/`:** `address-encoding-network-defaults-to-regtest-when-unset.md` (Info). Two tests would confirm it:
+- A unit test that `encode_address` with an out-of-range network value throws; it currently returns `spc1…`.
+- Run walletd without `--chain` against a mainnet node: `getnewaddress` should return `rspc1…`, while `send` should fail with `NODE_CHAIN_MISMATCH`.
+
+**Existing issues it found again:**
+- `planted-twin-group-over-max-inputs-blocks-sweep-and-evacuation`
+- `third-party-twin-groups-consume-retired-address-end-of-life-reserve`
+- `end-of-life-reserve-fixed-at-1024-leaves-never-checked-against-live-coin-count`
+- `payment-change-lands-in-its-own-end-of-life-reserve-and-blocks-default-sends`
+- `commitment-keyed-input-reservations-freeze-later-equal-commitment-coins`
+- `sealed-phrase-not-canonicalized-on-unlock-and-export`
+
+**New attacker route, not filed:** `payment-change-lands-in-…` is worse than that issue says. It assumes only the already-filed leaf-floor bugs let an attacker trigger it. But retired addresses are visible on chain, so anyone can pay one a coin:
+- A coin larger than the victim's coins makes every default `send` fail with `AddressSweepOnly`.
+- A coin near the 21,000-unit minimum makes `consolidate` abort in the same place on every run.
+- Clearing it with `sweepowner` uses one end-of-life leaf each time, so about 1,024 repeats exhaust that address's reserve.
+
+The auditor recommends that the validation step extend the existing issue rather than file a new one.
+
+**Out-of-batch observations (not filed):**
+- `--passphrase-file` trims trailing spaces from the at-rest passphrase, while RPC, CLI and keychain keep it exact, and that passphrase gets no Unicode normalization. The worst case is a lockout, which `walletunlock` or the mnemonic gets you out of.
+- The spec describes an "optional" BIP39 passphrase, but the wallet only supports an empty one, and the CLI `importmnemonic` help doesn't warn about this.
+- The UI restore screen accepts only 12- or 24-word phrases; the server also accepts 15, 18 and 21.
+
+**Unanchored findings:** none. The auditor reported nothing missing from the targets, so `missing.md` is unchanged.
+
+**Proposed list additions (in the run log only; not applied, as you instructed):**
+- **Sub-properties:**
+  - Receive addresses are returned only when the node's network matches the wallet's.
+  - Coin tracking has a hard resource bound.
+- **Failure modes:**
+  - The coin-selection pool includes coins at retired addresses that are only meant to be spent from the end-of-life reserve.
+  - A daemon's default network lets address-returning RPCs run before any network check.
+- **Code locations:**
+  - `receive_address()` in `wallet_rpc_receive.cpp`.
+  - `parse_net()` in the indexer's `main.cpp`.
+  - The trailing-space trim in `read_passphrase_file()`.
+
+The run log is at `runs/sub-properties/2026-12-20-address-network-foreign-coins-tracking-bip39-normalization.md`. I stopped after this one batch. Next steps are `/audit-validate wallet-onetime-key`, then `/audit-find-blindspots` to turn the proposals above into list additions.
+exit 0

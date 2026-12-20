@@ -1,0 +1,33 @@
+I ran the one batch the operator scoped and stopped there. One sub-property auditor worked on the first four unticked top-level sub-properties. It audited all four, and none showed a way for a leaf to sign two different digests. It filed two issues, one Low and one Info. Everything was settled by reading the code; nothing was built or run.
+
+**Ticked in `security-properties.md`.** The readback descriptions matched the dispatch for all four labels, so I ticked those four lines and nothing else. No child items were ticked.
+- **A** (line 20), bind-once signer: holds. Every production signature goes through one of three paths: the new-binding path `bind_inputs`, the re-sign path `resign`/`regenerate_` (which takes the digest from the stored binding), or the journaled disaster-recovery path `sign_recovery_leaf`.
+- **B** (line 33), write-ahead durability: holds. The order is binding fsync, then tree cursor and high-water fsync, then verify, then the required vault backup, then the `.wire` file, then broadcast. Any failed write blocks further signing until the wallet is unlocked again.
+- **C** (line 43), next-leaf selection: holds. One function, `next_leaf_for`, chooses the leaf and takes the maximum of all the lower bounds. Restore, merge, handoff and unlock only raise those bounds.
+- **D** (line 52), band partition: holds. The boundaries 48128 and 49152 are defined once in `leaf_cursor.h` and match the spec, the paper and the model. The purpose checks are inside the signer library itself.
+
+**Deferred:** none of the four. The auditor said three children were not argued in depth and should not count as covered:
+- "Storage semantics hold where signing state lives" (network and cloud-synced folders) needs its own dispatch.
+- "Recovery journal publication is crash-safe": its interaction with recovery handoff was not checked. It would fit with the disaster-recovery parent (line 55).
+- The "refused on a retired installation" clause of the replay child was argued only partly.
+
+**Skipped:** none.
+
+**Issues filed in `issues/plausible/`:**
+- `signed-wires-persisted-cleartext-before-broadcast.md` (Low): fully signed transactions are written unencrypted to `pending/<txid>.wire` before broadcast, and handoff copies them to the receiving installation. This goes against the "signatures are never stored" child. It only becomes dangerous if a separate bug re-signs that leaf.
+- `signer-library-exposes-stateless-leaf0-and-in-memory-modes.md` (Info): the library that walletd links still exports `specie_sig_sign`, which signs any message at leaf 0 with no state. It also treats an empty store path as a silent mode that saves nothing. No production code calls either today.
+
+**Out-of-batch findings** (nothing was filed for these; they belong to later parents):
+- **Possible stranded funds:** if an ordinary wallet imports a disaster-band record, or sees a confirmed disaster-band spend, the next leaf for that address lands in the disaster band. The address is then permanently refused for ordinary and end-of-life signing. This is for the "No operation strands funds" parent.
+- **Restore wipe:** the restore path's foreign-seed branch (`wallet_restore.cpp:196-212`) deletes `bindings.dat`, the tree files and the high-water. Whether it can mistake a same-seed wallet for a foreign one is for the restore parent.
+- **Re-broadcast while locked:** a locked wallet or a retired handoff source still re-broadcasts saved `.wire` files. This re-sends existing signatures and makes no new ones.
+- **Comments that disagree with the code:** in `leaf_cursor.h` and in `binding.h` on `next_leaf_for`.
+
+**Proposed list additions:** as instructed, these were not applied and are recorded only in the run log. They are two failure modes (a replay cache that keeps signed wires; a re-signer whose only check is a lookup in the bindings map), several code locations (`handoff_replay.cpp`, `wallet_replay.cpp`, `xmss_w24.hpp` `Bds::sign`/`advance`/`skip_to`), and one sub-property under A.
+
+Nothing new was missing from the targets, and there were no unanchored findings. The run log is `runs/sub-properties/2026-12-20-1400.md`.
+
+**Next:** the next batch starts at line 55 (disaster-recovery evacuation). After that, run `/audit-validate wallet-onetime-key`, and for any finding confirmed at Critical or High, `/audit-variant-sweep wallet-onetime-key <issue-file>`.
+
+**Question I would have asked:** the operator note files in the workspace give two different batch rules. `.operator-exec-children.txt` asks for children; this run's notes ask for top-level items. I followed this run's notes.
+exit 0

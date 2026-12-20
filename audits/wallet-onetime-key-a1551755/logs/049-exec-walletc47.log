@@ -1,0 +1,43 @@
+I ran one batch as instructed: one sub-property-auditor on the first four unticked depth-4 items in `security-properties.md`. It audited all four, filed three new issues, all at Info severity, and nothing in the batch was deferred or skipped. Every conclusion comes from reading the code; nothing was built or run here, and the run log names the test that would confirm each one.
+
+**What the auditor covered** (readback labels matched the dispatch, so I ticked lines 136, 138, 139 and 140 and nothing else):
+- **A, late-arriving coins remain spendable:** holds.
+  - Coins that reach a retired address can be swept with `sweepowner`, using the leaves the address keeps in reserve for that.
+  - Coins that reach a seed after a disaster evacuation are found by `rescan` and moved in further recovery batches.
+  - Coins beyond the reserve can only be moved from a separate recovery-only installation, which the spec allows.
+  - Two gaps were filed (see below).
+- **B, change and receive addresses are wallet-owned and discoverable:** holds for how change addresses are derived, that they are committed before signing, and that restore will find them. One gap was filed. Receive addresses still offered after retirement are already covered by the existing `getaddress-and-receive-screen-keep-offering-at-reserve-address` issue.
+- **C, payment destinations are validated before binding:** holds for every Specie address. There is one strict decoder (`address.cpp:decode_address`). All ten production callers pass the active network, and the UI, Tauri shell and CLI have no other decoder. Bridge destinations are raw foreign-chain values, so the item's checksum wording can't apply to them. One gap was filed.
+- **D, receive and change addresses come from seed derivation:** holds. Addresses come from the seed or a seed-authenticated keychain. The unauthenticated `watchonly.dat` never supplies an address given to payers or used for change. The UI's fake test backend only runs in a Vite development build outside Tauri.
+
+**New issues in `issues/plausible/`:**
+- `payment-change-lands-in-its-own-end-of-life-reserve-and-blocks-default-sends.md` (B, A):
+  - The payment that uses an address's last ordinary leaf sends its change back to that same address, which is now sweep-only.
+  - Later default sends keep picking that coin and failing until someone runs `sweepowner`.
+  - The desktop UI doesn't offer `sweepowner` and the docs don't describe it.
+- `recovery-only-installation-presents-evacuated-seed-address-for-receipt.md` (B, A): a recovery-only installation's Receive screen shows the lost seed's address with a QR code and invites payments to it.
+- `bridge-lock-binds-leaf-without-checking-chain-registration.md` (C):
+  - `bridgelock` never checks that the target chain id is registered, although the spec says it should.
+  - A mistyped chain id uses up a signing leaf and freezes the inputs until expiry plus 128 blocks.
+
+The auditor cited eight existing issues instead of filing them again.
+
+**Out-of-batch findings (not filed):**
+- `exportwatchonly` and `persist_watchonly` can record an address that has already reached its reserve. This has the same root cause as the existing `getaddress` issue.
+- The "owner exhausted" errors don't mention the recovery-band route.
+
+**Proposed list additions** (only recorded in the run log, not applied, as the operator instructed):
+- Four sub-properties, including that change never lands in a reserve its own transaction opens, and that the bridge chain id is checked before binding.
+- Four failure modes.
+- Four code locations, including `getaddress` in `wallet_rpc_receive.cpp`, the UI's `wallet.ts` and `devTransport.ts`, and `getbridgeregistration`.
+- Two spec statements.
+
+**Other notes:**
+- Nothing was reported as missing from the targets, so `missing.md` is unchanged.
+- There were no unanchored findings.
+- The auditor recorded some open questions in the run log: whether item C's checksum wording should cover bridge values, how "at or near reserve" should be read in item B, and that `sweepowner` is described only in the RPC help text.
+
+**Next:** 28 items remain unticked. The next batch starts at line 141 ("Address encoding is bound to the active network"). After the remaining batches, run `/audit-validate wallet-onetime-key`; all three new findings are Info, so none needs a variant sweep yet.
+
+The full run log is at `runs/sub-properties/2026-12-20-late-coins-and-address-provenance-validation.md`.
+exit 0

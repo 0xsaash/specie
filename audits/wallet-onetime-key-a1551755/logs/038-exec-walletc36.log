@@ -1,0 +1,36 @@
+I audited one batch of four sub-properties, as you specified. The auditor found two new gaps, both in item D, and filed an issue for each; A, B and C held. Everything was checked by reading the code only: nothing was built or run, because this container has no toolchain.
+
+**Batch:** the first four unticked items at the shallowest level, lines 204–206 and 208 of `security-properties.md`. A–C fall under "Concurrency and process exclusion"; D falls under "Upgrade and format migration". I dispatched one sub-property-auditor. All four readback labels matched the dispatch, so I ticked exactly those four items and nothing else.
+
+| Item | Result |
+|---|---|
+| A: Installation and data-directory locks exclude second processes | Holds on a single host. Only `specie-walletd` opens signing state, and it holds an exclusive `flock` on the data directory for its whole lifetime. The CLI and the desktop shell only send requests to it. The one gap is network filesystems, which is already filed as `datadir-exclusion-and-durability-unchecked-on-network-filesystems`. |
+| B: Locks are held across the whole reservation | Holds. The wallet lock is held through node I/O, backup writes and broadcast. It is released only during three operator-console waits, and each of those re-checks the session, signer and terms afterwards. No callback re-enters the signer. |
+| C: Single in-process owner of each address's durable state | Holds. There is at most one live signer per process. The other short-lived handles either don't write state or only regenerate a signature for a digest that is already bound. |
+| D: Legacy and unscoped records cannot establish authority | Two gaps, both filed. |
+
+**Ambiguity in A:** the auditor read it as "two processes can't open the *same* signing state". By design, two data directories for one seed under one OS account can both be unlocked under a shared lease, with only the primary signing the whole tree. If A was meant as "one unlocked signer per seed per installation", it does not hold. I would have asked which reading is intended.
+
+**Issues filed in `issues/plausible/`:**
+- `unscoped-creation-sentinel-grants-fresh-provenance-on-another-installation.md` (Low). The creation sentinel `SPCCRTD1` is authenticated only under the seed. It is not tied to the installation, the data directory or the network. If someone restores a copy of a data directory taken while the wallet was being created, that copy opens as primary with no rescan, while the original keeps signing. The window lasts until the first unlock writes its history, and stays open indefinitely if that unlock fails. This also means the fix proposed in the existing `sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation` issue doesn't work, because the sentinel travels with the copy.
+- `selected-folder-default-vault-and-legacy-spcvaulf-never-checked.md` (Info). The documented check of a selected backup folder's own `vault.bin` is not implemented: refuse the legacy `SPCVAULF` format, and merge the vault of a matching live writer. The "indeterminate" scope result is never acted on.
+
+Nothing was deferred or skipped.
+
+**Out-of-batch observations (not filed):**
+- `write_marker_under_seed` creates a predictable directory under the shared temp directory, accepts one that already exists, works in it with the master seed, then deletes it. This bears on the "Filesystem namespace integrity" property. Confidentiality looks unaffected, since only public roots and a MAC are written there.
+- `wallet_lock` destroys the key manager before the signer, whose callbacks hold a raw pointer to it. It's safe today but fragile.
+- Handoff activation keeps two recovery-journal objects over one head, and one goes stale. It isn't used afterwards.
+
+**Missing from targets:** one new entry added to `missing.md`. The auditor needs the older-release definitions of `SPCINST1`, `SPCVAULF` and the v1 markers. They are in upstream git history, which this archive doesn't include.
+
+**Proposed list additions:** these are recorded in the run log only and not applied, as you instructed:
+- Two sub-properties: provenance markers bound to the installation that created them, and every executable taking the data-directory lock.
+- Two failure modes: seed-only-authenticated provenance records that travel with a copied directory, and a three-way scope check collapsed to a boolean.
+- Four code locations, including `write_marker_under_seed` and `datadir_in_creation_state`.
+- One spec statement: the `SPCINST1` sentence in `file-formats.md:14`.
+
+**Next:** the next batch starts at line 209, "Unknown or unsupported versions fail closed". Run `/audit-execute wallet-onetime-key` again for it. When the lists are done, run `/audit-validate wallet-onetime-key`; it can also be run now on the issues filed so far.
+
+The run log is at `runs/sub-properties/2026-12-20-process-exclusion-lock-scope-handle-ownership-legacy-records.md`.
+exit 0

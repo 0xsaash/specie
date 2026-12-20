@@ -1,0 +1,32 @@
+I ran one batch: the first four unticked child items in `security-properties.md`. One sub-property-auditor took all four. It completed every item, deferred none and skipped none. Each readback label matched what I dispatched, so I ticked exactly lines 32, 34, 35 and 36. Everything was settled by reading the code; nothing was compiled or run, because the container has no compilers.
+
+**Items audited (all ticked):**
+- **A (Owner-to-path resolution is exact)** holds. An input's owner is matched to its address by an exact 48-byte root comparison, and every stored root is derived from the seed for exactly that address. A missing or out-of-date address list can only make signing refuse, never pick the wrong address.
+- **B (Library-level commit ordering)** holds in `walletcore` and `walletd`. The binding is synced to disk before the signature is computed, and the tree cursor and high-water files are synced before the signature is returned. `walletd` then requires a vault save before it broadcasts.
+  - The auditor read "signer library" as `walletcore`'s signer plus every caller of the C library. Read literally, the low-level `specie_signer` C library writes nothing itself, so B would be false by design. That gap is already filed as the existing Info issue `signer-library-exposes-stateless-leaf0-and-in-memory-modes`, so it was not filed again.
+- **C (Atomic, crash-consistent file replacement)** holds for each file listed. They are all written through `atomic_write`: an exclusively created temp file is synced, renamed over the target, the directory is synced, and every error is raised.
+- **D (Ambiguous or failed commits burn the leaf)** holds. Every failed write happens either before a signature exists, or after the binding is durable and the transaction is held back. A storage-failure flag blocks all signing until a lock and unlock rebuilds the signer from disk. No path retries a leaf with a different message.
+  - The spec says a failed write "MUST leave the inputs bound". When the failure comes before any signature exists, reopening the wallet can free those inputs. The auditor treated this as harmless, since no signature exists to protect.
+
+**Issue filed:** `issues/plausible/ordinary-signer-reopen-trusts-unsynced-rename.md` (Info). If the directory sync fails after a successful rename, reopening the ordinary signer trusts a binding file that may not survive power loss. The recovery-journal, installation-record and handoff code all sync the directory in that case. Today the leaf stays burned anyway, because unlock rewrites the vault and replay saves the vault before broadcasting. If either vault write were removed, a power loss could bring back a leaf whose signature had already gone out. The issue describes a test that would confirm it: use the existing crash hook to fail the directory sync of `bindings.dat`, then lock, unlock, and simulate power loss.
+
+**Out-of-batch findings (in the run log, not filed):**
+- **Overwrite-restore deletes files without a directory sync.** `wallet_restore.cpp:200-282` deletes the old seed's binding, tree, high-water and range files without syncing the directory, before replacing `seed.enc`. The only guard is a `restore.pending` marker, and the auditor did not trace how startup handles it. Two unticked items are the natural place to check this: "Multi-file commit consistency" (line 38) and "Restore and import detect same-seed and wrong-seed state" (line 107).
+- **Receive index rolled back only in memory.** `KeyManager::active_receive_address` resets the receive index in memory when its write fails, but the new keychain file may already be on disk. This changes which receive address is offered, not which leaf signs.
+- **Directories created without syncing the parent.** The data directory and `keys/` are created this way. The auditor judged this harmless in practice: the binding write syncs the data directory before the first signature, and losing the data directory's own entry also loses `seed.enc`, which amounts to device loss.
+
+**Proposed list additions (recorded in the run log only, not applied, as you instructed):**
+- A child under write-ahead durability: "Reopen re-establishes durability before trusting visible state".
+- Two failure modes: "reopen trusts a renamed-but-unsynced file" and "directory creation without syncing the parent".
+- Four code locations:
+  - `backup_needs_refresh` (`wallet_signer_setup.cpp:140-146`)
+  - `KeyManager::locate` (`key_manager.cpp:237-245`)
+  - the `derive_owner` memo (`recovery.cpp:46-60`)
+  - `recorded_payment` (`wallet_request.cpp:60-84`)
+
+Nothing new was reported missing from the targets, so `missing.md` is unchanged.
+
+The full run log is `runs/sub-properties/2026-12-20-owner-path-and-write-ahead-children.md`.
+
+As instructed, I stopped after this one batch. The next batch is the next four unticked items at this level, starting with "Multi-file commit consistency" (line 38). When the remaining items are done, run `/audit-validate wallet-onetime-key`.
+exit 0

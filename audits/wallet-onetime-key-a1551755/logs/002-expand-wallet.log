@@ -1,0 +1,41 @@
+I ran all 3 expansion rounds and then the finalize pass. The lists never stopped growing: each round still added well over 3 items (about 2,057, then 163, then 154), so the loop ended at the round cap.
+
+| List | Start | Round 1 | Round 2 | Round 3 | After finalize |
+|---|---|---|---|---|---|
+| `security-properties.md` | 0 | 137 | 193 | 215 | **213** |
+| `spec-statements.md` | 0 | 290 | 340 | 377 | **366** |
+| `code-locations.md` (files + sub-items) | 0 | 1310 | 1340 | 1422 | **1386** (264 files) |
+| `failure-modes.md` | 6 | 361 | 406 | 454 | **452** |
+
+These counts include 55 grouping parents the organizer added to the property and failure-mode trees, so they are not all new findings. Finalize moved 29 entries to `dropped.md`, each with a reason (11 spec statements, 2 properties, 14 files and 5 other code-location sub-items, 2 failure modes).
+
+**Blindspot pass:** it applied 3 property revisions and 12 list additions; report at `audits/wallet-onetime-key/blindspots/2026-12-20-1250.md`. Review before running `/audit-execute`.
+- **Property wording now covers more:** downgrade to an older release, the passphrases and the keys that seal and authenticate the secrets, other local users or processes on the same machine, and outsiders paying coins to the wallet's addresses. Memory bugs an attacker can trigger with its own inputs are now explicitly in scope.
+- **New list items cover:** clients checking they are talking to the real walletd, older releases refusing newer state, memory-safe parsing (the vendored libevent and JSON reader are now listed), and restore quarantine being lifted only by positive evidence.
+- **Not applied:** its four discussion points, which aren't list items. Among them: the `vault.synced` marker is still read but nothing writes it any more, and a missing freshness record is treated as fresh.
+
+**`missing.md`** now lists four things not in the tree, all left unfetched as instructed:
+- libsodium, which has no pinned version;
+- the `keyring` 3.6.3 and `security-framework-sys` 2.17.0 crates;
+- the UI npm packages (vite 5.4.21, `@tauri-apps/api` 2.11.0);
+- `tauri` 2.13.0 and `tauri-utils` 2.11.0.
+
+**Questions I would have asked (no one was available, so I left these as they are):**
+- **Model-checking runner and model-replay test were dropped** in finalize as test tooling. The scope does include "whether [the formal models] model the code that ships", and that replay test is the only thing connecting the Python vault model to the shipped code. If that matters, restore these entries from `dropped.md`:
+  - the "Checking tooling reports assurance faithfully" sub-property;
+  - the failure modes about the model-checking runner and trace replay;
+  - the code locations `run_tlc.sh`, `walletd_model_replay_test.cpp` and `replay_traces.json`.
+- **All `wallet/indexer/` entries were dropped**, because no wallet code reads from the indexer. Confirm that is how you intend it.
+- **Four failure modes from round 3 have no matching sub-property**, because there was no round 4:
+  - API path arguments letting a caller read or write arbitrary files;
+  - an exception partway through a reservation leaving memory and disk disagreeing;
+  - a pending transaction made to look confirmed by a copy of its commitment;
+  - untrusted text rendered as markup in the privileged webview.
+
+  Add sub-properties for them by hand, or re-run `/audit-expand`.
+- **The spec is silent on some newly in-scope items**, with nothing to quote: downgrade handling, clients checking the walletd endpoint, how restore quarantine is cleared by importing a vault, passphrase policy and the attempt cooldown, and Host/Origin checks on the local API. For these, the code is the only reference.
+
+No list grew suspiciously little. Spec statements and properties grew least in the later rounds, which is expected once the first pass has done the bulk.
+
+The lists are now yours to edit in `audits/wallet-onetime-key/`. Read through each one and hand-edit as needed before running `/audit-execute wallet-onetime-key`. If you want another check for what's missing, run `/audit-find-blindspots`.
+exit 0

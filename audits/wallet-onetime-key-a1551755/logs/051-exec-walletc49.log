@@ -1,0 +1,43 @@
+I ran one batch, as the operator notes asked, and stopped. One sub-property auditor took the first four unticked items at depth 4 of `security-properties.md`. It returned all four labels with descriptions matching the dispatch, so I ticked exactly those four lines (161, 162, 167, 168) and nothing else.
+
+**Items audited** (none deferred, none skipped):
+
+| Label | Item | Verdict | Existing issue with the same root cause |
+|---|---|---|---|
+| A | At-rest KDF parameters have an enforced floor | **Fails** | `test-switches-honored-on-testnet-cleartext-tree-cache-and-weak-kdf` |
+| B | Passphrase policy is enforced uniformly | **Fails** | `daemon-passphrase-policy-weaker-than-ui` |
+| C | Keychain item is device-bound and presence-gated | **Can't be confirmed on macOS** without a macOS host | `macos-keychain-presence-gate-unverified` |
+| D | Passphrase remember is refused where the OS cannot gate it | **Holds in the code** | none; its one remaining gap is C's |
+
+- **A:** `at_rest_open` (`wallet/core/src/at_rest.cpp:135-138`) accepts any stored Argon2id cost down to libsodium's absolute minimum, and nothing re-seals a weak blob. An attacker can't downgrade a blob, because the KDF parameters are authenticated in its header. The real exposure is a blob the wallet itself sealed weakly, for example with the fast-KDF test switch on testnet or regtest. Such a blob stays accepted forever.
+- **B:** every walletd sealing path rejects only an empty passphrase and at most warns below 8 bytes. The CLI checks nothing, and only the React UI enforces 8 characters.
+- **C:** the macOS item requests the this-device-only and user-presence settings, but never selects the data-protection keychain. Whether macOS honours the gate in that case can't be settled from the code. On other platforms nothing is stored, so the claim holds trivially.
+- **D:** on other platforms storing is a hard error with no fallback to a plain keyring or file. On macOS every store failure returns an error with no fallback.
+
+**Issues filed:** none. All three gaps have the same root cause as an existing file in `issues/plausible/`. The auditor left notes for whoever validates `daemon-passphrase-policy-weaker-than-ui`, recorded in the run log:
+- **New detail:** the handoff branch of `importmnemonic` (`wallet_rpc_setup.cpp:282`) doesn't even attach the weak-passphrase warning. A handoff receiver can be sealed under a 1-character passphrase silently.
+- **Correction:** the issue says the boot-time seal path (`main.cpp:403`) seals without checking the passphrase. That path only runs on regtest.
+- **Unit mismatch:** the daemon counts bytes and the UI counts UTF-16 units.
+
+**Out-of-batch observations** (none filed):
+- The at-rest passphrase isn't Unicode-normalized before key derivation, so the same passphrase typed differently on another machine can fail to unlock. This affects availability only.
+- The UI silently swallows a failed "remember passphrase", so the user can believe Touch ID unlock is on when it isn't.
+- An open question I'd have put to the maintainers: if an earlier macOS release stored the passphrase through the `keyring` crate, that old item has no presence gate and is never purged on macOS. The current read path could return it without Touch ID. The archive has no history to show whether such a release existed, so the auditor didn't file it.
+
+**Added to `missing.md`:**
+- Apple's documentation on the data-protection keychain, or a macOS host, to settle C.
+- The exact libsodium Argon2id minimum constants. The system libsodium isn't pinned, so the decoder's lower bound moves with whichever version is installed.
+
+**Proposed list additions:** recorded in the run log only; I applied none, per the operator notes.
+- **`failure-modes.md`:**
+  - One sealing path drops a check its sibling paths apply.
+  - The daemon and front ends count passphrase length in different units.
+  - The accepted KDF range comes from library presets rather than fixed wallet constants.
+  - A keychain read doesn't pin the same backend as the store.
+- **`security-properties.md`:** weak blobs are re-sealed at the production setting on the next unlock, or the operator is warned.
+- **`code-locations.md`:**
+  - The startup purge of old keyring items on non-macOS platforms (`main.rs:219-223`), which only logs on failure.
+  - The handoff branch of `importmnemonic`.
+
+The run log is `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-kdf-floor-passphrase-policy-keychain-gating.md`. The next batch is the next four unticked depth-4 items, starting at line 173 ("RPC responses and errors expose no secrets"). After the list is done, run `/audit-validate wallet-onetime-key`, and for any finding confirmed Critical or High, `/audit-variant-sweep`.
+exit 0

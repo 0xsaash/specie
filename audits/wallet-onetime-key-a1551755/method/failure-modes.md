@@ -1,0 +1,454 @@
+# Failure Modes
+
+- [ ] A fee bump, RBF replacement, re-sign or rebuild after expiry produces a new transaction digest but signs it with a leaf that already signed the earlier version, instead of a fresh leaf or the exact earlier signature.
+  - [ ] A fee-bump, RBF or CPFP entry point that is disabled in one front end (daemon RPC) is still reachable through another (CLI conversion table, UI, fixture-derived code, library API) and re-enters bind-and-sign for inputs already bound.
+  - [ ] Transaction terms (fee ceiling, expiry, salts, outputs, change amount, signing domain) are recomputed between a retry and the original build, so an otherwise identical retry produces a different digest that reaches the signer under the leaf the original reserved.
+  - [ ] Values defined as functions of the signing leaf (deterministic output salts, bridge-lock nonce) are derived from a leaf predicted at plan time rather than the leaf actually reserved, so two plans predicting the same leaf share salts or nonces, or the signed transaction cannot be reproduced from (seed, leaf).
+  - [ ] A reviewed-preview pin covers only part of the digest (for example only the mint commitment, or a digest with expiry forced to a constant), so a re-plan with different signed fields passes the pin and is signed.
+  - [ ] A retry path without an idempotency key (no payment ID on a front end, bridge lock, consolidation, sweep) builds and signs a new transaction after a lost reply instead of returning the recorded one.
+    - [ ] Payment-ID lookup compares terms under a weaker or legacy hash, or omits a term, so a changed request under a recorded ID is treated as a retry of a different transaction or as a new payment.
+    - [ ] Payment-ID lookup fails open when the binding history is incomplete (restored, pruned, handed off) and authorizes a new reservation for an ID that may already have signed.
+  - [ ] Expiry rebuild releases inputs and signs a replacement before the release condition holds (settle window not reached, not every binding covering the input expired, release on mempool absence), producing a competing spend of bound inputs.
+  - [ ] A rebuild after a signing-domain change (network or fork switch) signs the new-domain digest under the leaf bound to the old-domain digest instead of using a fresh leaf.
+- [ ] Rollback of wallet state (restoring an older backup, vault file, filesystem snapshot or VM image) lowers the leaf cursor or loses binding records, so a leaf that already signed is used again.
+  - [ ] An older authentic copy of a single signing file (tree cursor, binding journal, high-water record, range record, vault) is accepted because authentication proves origin, not freshness, and no independently stored source raises the next leaf above it.
+  - [ ] Two or more signing files that are supposed to cross-check each other are rolled back together (they live in one directory, one backup or one snapshot), defeating the max-of-sources next-leaf rule.
+  - [ ] Rollback of one class of authority, coverage or reservation record resurrects authority, verified coverage or reserved inputs that had been withdrawn.
+    - [ ] Rollback of the installation record or device ticket (OS-account restore, home-directory snapshot) resurrects authority that was retired, reclaimed or handed off.
+    - [ ] Rollback of a recovery installation's journal together with its head re-establishes verified coverage that omits later Band-3 reservations, allowing fresh draws as FIRST or RESUME.
+    - [ ] Rollback of per-writer sequence records lets a superseded vault snapshot be accepted as newer, or lets a writer reissue a sequence number already used.
+    - [ ] Rollback of the durable input-reservation, used-coin or pending-spend sets releases inputs whose binding is still live, so a competing spend is built.
+    - [ ] Rollback of applied-fence, recovered-height, origin or provenance markers re-enables signing that a pending restore fence or unknown provenance should block.
+    - [ ] Restoring a backup older than an applied handoff on the source re-opens the source as an active signer alongside the activated receiver.
+  - [ ] An older authentic vault replica placed at the configured backup location satisfies the backup-before-broadcast or freshness check without containing the latest binding.
+  - [ ] Whole-state rollback of an active signer (VM snapshot, full-disk image, cloned OS account) is neither detected nor fenced, and nothing documented or enforced bounds the leaves it can reuse.
+- [ ] A tree secret or seed (`sk_seed`, address seed, BIP39 seed or mnemonic) is written to disk, a log, a temp file or another process in cleartext, or under a key or KDF too weak for at-rest protection.
+  - [ ] Cleartext secret material exists on disk outside the sealed at-rest formats.
+    - [ ] Serialized signer-handle state (which embeds the tree secret) is written to disk unsealed by a cache, debug, test or fallback path, or survives in an unwiped heap buffer.
+    - [ ] Secret material is written to a world-readable or shared location (system temp directory, scratch key-manager directory, cache directory) even briefly, or with permissions inherited from an unset umask.
+    - [ ] Atomic-write temporaries, abandoned partial writes or renamed-over old files containing cleartext secrets are left on disk after a crash or error.
+    - [ ] Crash artifacts (core dumps) and swap are not suppressed for every process that holds secrets (daemon, CLI, desktop shell), or memory locking fails silently.
+    - [ ] Plaintext legacy or development formats of secret-bearing files are loaded (or re-sealed) instead of refused.
+  - [ ] A test or development switch (fast KDF preset, cached key trees, compiled-in demo seed, insecure-seed override) is controlled at runtime by environment or flag rather than compiled out, and is honored on a network or build that holds real value.
+    - [ ] The switch is cleared or refused on one network but not on another network that can hold value (testnet, a renamed or future network), or the network check happens after the switch has already been read.
+    - [ ] A blob sealed under the weak preset while the switch was active remains in place and is accepted after the switch is removed.
+    - [ ] Network selection defaults to a test network, or maps unknown or unsupported chain names to one, when unset, so a deployment holding real value runs with test-network policies (demo seed, fast KDF, cached trees, insecure-seed opt-ins, relaxed peer floors) and signing domain without the operator choosing them.
+  - [ ] At-rest encryption of secret-bearing files is weak or mis-scoped.
+    - [ ] The at-rest decoder accepts KDF parameters supplied by the (attacker-replaceable) blob without a floor, so a substituted or downgraded blob is sealed under minimal work.
+    - [ ] Passphrase policy permits empty or trivially short passphrases (or only warns), and the front ends enforce a different policy from the daemon.
+    - [ ] Authenticated-encryption nonce or key reuse: a long-lived key seals many files with nonces that can repeat (counter reset, deterministic nonce, small nonce space), or the same key seals different file types without distinct associated data.
+    - [ ] Associated data omits the role, path, header or file type, so a sealed blob of one kind (seed file, tree state, journal, vault, handoff package) is accepted as another.
+    - [ ] Secret-bearing file roles (ordinary seed, handoff-receiver seed, recovery seed) are distinguished only by an in-plaintext tag that one unlock or export path does not check.
+- [ ] A mutable or re-writable ownership record (vault granter, handoff, replica or conflict-freeze record) lets two installations of the same wallet hold signing authority over overlapping leaves at the same time.
+  - [ ] Authority records (installation record, device ticket, range claims, retirement record, handoff authority) are authenticated only by a seed-derived key, so any holder of the seed — including a second installation — can mint or rewrite them.
+  - [ ] Installation identity, copy detection or seed-to-network reservation can be reproduced or sidestepped by a copy or second installation.
+    - [ ] Copy detection relies on attributes a copy can reproduce (path, device and inode numbers, username, home directory), so a directory restored or copied to an identical location on another machine or account is recognized as the original.
+    - [ ] Installation state that distinguishes copies lives in a per-OS-account location, so a second OS account, second machine or reinstalled OS opening the same seed has no record and bootstraps fresh authority.
+    - [ ] Seed-to-network reservation is keyed so that a different account, data directory, OS account or home-directory override yields a separate reservation for the same seed.
+  - [ ] Range claims are trimmed, upgraded or self-claimed outside the range-integrity rules.
+    - [ ] Range-claim imports or rewrites silently trim, replace or upgrade intervals instead of raising a range-integrity alarm and freezing the branch.
+    - [ ] A foreign-writer claim or a partial sub-range claim is upgraded to whole-tree authority by a self-claim, reclaim, import or handoff path.
+    - [ ] A self-claim of whole-tree ownership is made when ranges are absent because of loss or unreadability (treated as a fresh wallet) rather than because the wallet is genuinely new.
+  - [ ] Exclusive-authority leases, locks and tickets fail to exclude an older or concurrent process.
+    - [ ] Reclaim or salt rotation does not invalidate every older ticket and lease (backups of the ticket, already-open processes holding a lease), so an old installation keeps signing after reclaim.
+    - [ ] Inter-process signing leases or locks are advisory, per-file-descriptor or not honored on the filesystem in use (network or cloud-synced folders), so two processes both believe they hold exclusive authority.
+    - [ ] A lease loss (failed downgrade or upgrade) is not propagated, and the process continues signing.
+- [ ] Leaf-cursor advance or a signer's leaf claim is held only in memory or written lazily (e.g. at autosave) rather than durably before the signature is released, so a crash loses it and the leaf is reused.
+  - [ ] The signer library's sign call advances the cursor only in memory and leaves persistence to the caller, and some caller releases the signature before (or without) persisting it.
+  - [ ] The persist step is a silent no-op under some configuration (empty store path, in-memory signer, test persist callback, replay helper with a no-op callback) that a production path reaches.
+  - [ ] Durable write omits a barrier: file fsync without parent-directory fsync, fsync return ignored, platform fsync that does not reach stable storage, or rename onto a filesystem (network, FUSE, cloud sync) without atomic-rename guarantees.
+  - [ ] A failed or ambiguous durable write is treated as success or resolved unsafely.
+    - [ ] Write errors are swallowed or downgraded to warnings on a path whose state rules leaves out (cache writes, fingerprint refresh, non-required autosave, high-water checkpoint), and signing proceeds.
+    - [ ] An ambiguous or failed durable write is resolved by retrying the same leaf for a different digest, or by clearing the storage-failure latch without reopening and reloading durable state.
+    - [ ] A storage-failure latch is checked on the ordinary signing path but not on replay, recovery, handoff export or journal snapshot paths.
+  - [ ] A reservation spanning several files is committed out of order or non-atomically.
+    - [ ] Commit ordering inverted across files of one reservation (signature or tree state written before the binding journal, high-water raised after release, used-input set persisted after signing).
+    - [ ] A crash between the writes of a reservation that spans several files (tree cursor, binding journal, high-water, input reservations, payment ID, delegated charge, vault) leaves a combination from which restart computes a lower next leaf or forgets the reservation.
+- [ ] A coin-selection, change or owner-atomicity rule leaves value unspendable or unrecoverable (bricked or stranded funds), e.g. coins under an address whose normal band is exhausted and that no sweep or recovery path can still spend.
+  - [ ] An address is retired or exhausted while it still receives or holds coins.
+    - [ ] The end-of-life reserve is sized as a fixed constant rather than for the live coins (including planted coins) at the address, so the reserve exhausts before all coins are swept.
+    - [ ] An address keeps being offered for receipts (receive address not rotated, invoice reuse, stale address shown by a front end, watch-only or miner payout list not refreshed) after its reserve threshold is reached.
+    - [ ] A chain-observed or imported floor (including a disaster-band observation, or a binding outside the current range) pushes an ordinary cursor past the normal and end-of-life bands, exhausting the address while it still holds coins.
+    - [ ] A cursor fence, safety stride or exhaust operation is applied to the wrong address or with an excessive value, terminally exhausting an address that holds coins.
+    - [ ] A signed transaction that consensus statically rejects (bounds, floor, non-canonical word, fee ceiling below minimum) burns the only remaining leaves of an address.
+    - [ ] Coins that arrive at an address after it is retired, or at a seed after it is evacuated, have no permitted spending path.
+  - [ ] Funds are paid to an address the wallet cannot safely spend from or will not discover.
+    - [ ] Change is sent to an address at or near its reserve or already retired, or to an address that restore will not discover.
+    - [ ] A recovery destination that is derived from the recovered seed (or otherwise not independently controlled) is accepted, so evacuated funds land under keys that are compromised or will be abandoned.
+    - [ ] Receive or change addresses offered to payers come from unauthenticated or weakly authenticated data (watch-only manifest with an unkeyed checksum, cached roots, a fixture or fake backend in a production front end) rather than seed derivation, so funds go to keys the wallet does not hold.
+    - [ ] An address decoder accepts a wrong-network prefix, bad padding, wrong length or non-canonical limbs (or reduces them), so a payment goes to an owner nobody controls.
+    - [ ] An address encoder maps an unknown or unset network to a default prefix, so a receive or change address is shown or recorded for the wrong network.
+    - [ ] Serialized records carrying a network field (watch-only manifest, markers, packages) default that field to a test network when the writer leaves it unset, so a consumer binds or accepts the record for the wrong network.
+  - [ ] Coins or amounts are left uneconomic or invisible to every spend path.
+    - [ ] Coin selection, sweep or consolidation leaves residuals in (0, FLOOR) or coins whose marginal fee exceeds their value at an owner that is about to be exhausted, with no single-output consolidation path.
+    - [ ] Equal-commitment coins at distinct slots are tracked by commitment only, so instances other than the first are never offered to any spend path.
+    - [ ] Coinbase or other coins whose maturity or confirmation threshold is set from a node-supplied or mutable value are never (or prematurely) treated as spendable.
+    - [ ] Bridge-lock amounts are chosen so the lock cannot later be released above the floor, or the change exceeds the per-output ceiling.
+    - [ ] Coin tracking is keyed or de-duplicated by commitment, or by a tuple that a reorg re-ingest or a same-commitment third-party output can match, so distinct coins merge or one coin is counted twice, a coin drops out of view, or a spend references a slot that is not the wallet's.
+  - [ ] A safety hold or interrupted protocol leaves funds with no exit path.
+    - [ ] Coins at an owner frozen by a double-sign alarm, range conflict or quarantine have no release or evacuation path.
+    - [ ] An interrupted handoff, retirement or recovery evacuation (destination destroyed, package lost, journal lost) leaves no installation able to sign or evacuate, with no documented path out.
+  - [ ] Receipt, invoice creation, address allocation, watch-only export or observer queries reserve, advance or burn signing leaves.
+  - [ ] Unsolicited third-party outputs force leaf use or spoil signed transactions.
+    - [ ] Incoming coins trigger automatic signing the holder did not request (auto-sweep, end-of-life sweep, consolidation, sweep on quarantine exit), so an attacker paying dust or many coins to a published address drives leaf consumption.
+    - [ ] Default coin selection includes attacker-supplied coins (dust, uneconomic, immature, colliding-commitment, many small coins), so the transaction exceeds input-count, fee-ceiling or floor bounds and is rejected after binding.
+    - [ ] The number of signatures needed to sweep an address grows with the attacker-supplied coin count (per-transaction input limit), and nothing bounds it against the end-of-life or disaster capacity, or the sweep order spends the attacker's coins before the holder's own.
+    - [ ] A spend, sweep or replay locates a wallet coin by commitment and picks a third-party output with an identical commitment at another slot, so the signed transaction references a slot the wallet cannot spend.
+    - [ ] Confirmation or spent status of a wallet transaction is inferred from the appearance of an output commitment rather than from inclusion of the signed digest or the spending of its inputs, so a third-party output copying a pending commitment makes a pending transaction look confirmed and releases its reservation or hold.
+    - [ ] Coin tracking state grows without bound in third-party outputs (per-owner coin maps, observation sets, pending lists), so many tiny payments exhaust memory or make ingestion fail, stalling chain sync and the floors and observations it feeds.
+- [ ] A signing path bypasses the stateful bind-once gate, so a leaf signs without a durable write-once binding check.
+  - [ ] A stateless, fixed-leaf or arbitrary-leaf signing primitive (sign at leaf 0, sign at caller-chosen leaf, bare-WOTS sign from an address seed) is exported by the production signer library and called, directly or indirectly, by production code.
+  - [ ] Test, mock or duplicate signer implementations are linked into production builds.
+    - [ ] Test-only signing helpers (raw-leaf signers, signers with no-op persistence or always-fresh gates) ship in public headers or linkable libraries and are included by a production translation unit.
+    - [ ] A production binary links a mock or alternative implementation of the signer ABI, digest or chain client (mock ABI, mock digest omitting the signing domain, permissive chain client) in place of the real one.
+    - [ ] Duplicate or weak/strong definitions of the same signer ABI symbol with different semantics or signatures (C++ versus Rust, weak verify overridden by strong verify) are resolved by link order, so the wallet calls a function with a different contract than the one audited.
+    - [ ] A global test-build switch defines test-seam macros for every target, so a production binary built from a test-enabled configuration carries fault-injection or test seams and nothing at build or startup refuses it.
+    - [ ] A crash or error injection hook compiled into the production library can be armed outside tests.
+    - [ ] The same security-relevant source file is compiled into two linked archives (possibly with different definitions or warning settings), so which copy the binary uses depends on archive order.
+    - [ ] Safety checks implemented as assertions vanish in some build configuration (standalone default build type, an NDEBUG override, a target that does not inherit the assertion-enabling option).
+  - [ ] A code path calls the stateful handle's sign directly instead of going through the binder (bypassing binding, band and freshness checks while still advancing a cursor).
+  - [ ] An exact-replay or regenerate helper takes the leaf or digest from its caller rather than from the durable binding, so it acts as an arbitrary-leaf signer for an unbound digest.
+  - [ ] A recovery or native backend signing function signs at a caller-supplied leaf without itself re-checking that a durable reservation for exactly that (leaf, digest) exists.
+  - [ ] The ordinary, end-of-life, recovery, replay, handoff and batch signing paths enforce different subsets of the gate checks (freeze, mode, band, freshness, verify, backup-before-release), so the weakest path is used to sign.
+  - [ ] A generic signature interface accepts a caller-supplied nonce, leaf or state and reports itself as stateful while holding no state.
+- [ ] The bind-once decision itself is wrong: an unbound path is misclassified, or a bound path with a different digest is not refused.
+  - [ ] The binding check and the binding write are not one atomic step under one lock (check-then-act race), so two requests for the same path both see it unbound.
+  - [ ] A refusal (already bound to another digest) can be overridden by a flag, privileged credential, retry mode, import or error handler that converts it into a fresh build at the same leaf.
+  - [ ] A batch reservation that contains one already-bound path partially commits the others, or signs the batch with the existing binding's leaf.
+  - [ ] Binding comparison or encoding makes the bound digest or path differ from the one signed.
+    - [ ] Bound-digest comparison uses a representation different from the one signed (unreduced bytes versus field-reduced Word, digest of wire bytes versus canonical digest), so equality and the signed message disagree.
+    - [ ] Digest, root or path comparison compares only a prefix, the wrong length or a truncated encoding, so distinct digests compare equal (resign emits a signature under a digest other than the one bound) or equal ones compare unequal.
+    - [ ] The binding record codec truncates or reorders the digest or path on write or read, so a reloaded binding names a different (path, digest).
+  - [ ] An operation other than a fresh reservation removes, overwrites or alters existing bindings.
+    - [ ] Bindings are pruned, compacted, migrated or deleted while the leaf could still matter (before burial beyond any reorg horizon, or without retention in the vault).
+    - [ ] An operation other than reserve writes the binding map (import, merge completion, handoff materialization, recovery-leaf adoption) and overwrites or drops an existing record instead of only adding.
+    - [ ] Merge "completion" of a binding (filling in missing slots, payment request or replay fields from another copy) changes fields that affect the digest or replay, or accepts completion from an unauthenticated or less-trusted copy.
+- [ ] The binding key or leaf accounting is partitioned so that one owner tree has more than one independent binding namespace or cursor.
+  - [ ] The binding key omits an axis that distinguishes trees (account, change, index) while the store is shared, so two trees collide, or includes an axis that does not distinguish trees (network, fork id, purpose, wallet file, data directory), so one tree has two namespaces.
+  - [ ] The same seed, and therefore the same owner trees, is opened on two networks, accounts, data directories or wallet files with separate binding stores and cursors.
+  - [ ] Owner-to-path resolution maps an owner to the wrong (change, index) (linear search over partially loaded roots, duplicate roots, stale cache), so the cursor and bindings of one tree are used to sign with another tree's key.
+  - [ ] A signing-path validity check does not bound every component (index or account unchecked), so out-of-range paths alias in storage keys or codecs.
+  - [ ] Bindings recorded for a signing-domain digest are ignored when computing the next leaf or deciding replay under a different domain.
+- [ ] Multiple inputs at one owner in a transaction, or across transactions, produce differing messages under a shared leaf.
+  - [ ] Per-input leaf assignment reuses one leaf for an owner across two distinct transactions built concurrently or in one batch (consolidation rounds, sweep batches, recovery batches).
+  - [ ] A signature computed for one input is duplicated to another input at the same owner after the digest changed, or a signature for one owner is copied to an input at a different owner.
+  - [ ] Inputs at one owner are split across separately signed transactions (twin or planted coins at the same owner) with the same leaf allocated to each.
+- [ ] Next-leaf selection returns a leaf at or below one that may already have signed.
+  - [ ] Next-leaf lower bounds are incomplete or default permissively.
+    - [ ] A code path (startup, unlock, sign, restore, merge, handoff activation, reclaim) computes the next leaf from a subset of the lower bounds (handle cursor, highest bound leaf plus one, range low bound, anti-rollback floor, chain-observed floor).
+    - [ ] A missing lower-bound source (absent floor provider, absent high-water record, empty range list) defaults to zero or to the whole tree instead of failing closed.
+    - [ ] The highest bound leaf is computed only within the current range or band, so bindings recorded outside it (another range, a band boundary, an imported record) are ignored.
+    - [ ] An absent cursor file is treated as a fresh leaf-0 tree while bindings, high-water, vault or chain evidence for that address exist.
+  - [ ] Leaf-index arithmetic, width or return-code errors corrupt a bound when combining or reading it.
+    - [ ] Off-by-one between "next unused leaf" and "last used leaf" semantics in a cursor, floor, fence, high-water value or observed leaf (max versus max plus one, inclusive versus exclusive bounds).
+    - [ ] Empty-set maximum represented as -1 wraps in unsigned arithmetic, or a saturating or clamping operation lowers a value (clamp to band end, min instead of max) when combining bounds.
+    - [ ] Integer truncation or width mismatch of leaf indices or cursors (u16 versus u32 versus i64) in an API, codec or comparison.
+    - [ ] A cursor read that returns an error code (negative value, sentinel) is interpreted as a valid leaf.
+    - [ ] Return-code conventions are misread (an error code treated as success because the caller tests non-zero, or a "valid" result compared loosely).
+  - [ ] The cursor is rewound or replaced by lower state instead of failing closed.
+    - [ ] A request for a leaf behind the handle cursor is satisfied by rewinding the handle, by loading an older state, or by fabricating a binding rather than failing closed.
+    - [ ] Reconciliation replaces a live handle with a freshly loaded state (from disk, cache, handoff package or regenerate path) whose cursor is lower than the live cursor.
+  - [ ] Loaded or cached signer state is accepted without validating it against its address and durable cursor.
+    - [ ] A cached or loaded signer state is accepted without checking that its root, path and seed match the address and that its cursor is not below the durable cursor (cache entries at leaf 0, state for another seed or address).
+    - [ ] Loaded signer state is internally inconsistent (traversal state or auth path not matching the cursor, root not recomputed from the secret) and is accepted, producing signatures under the wrong leaf, path or root.
+    - [ ] Cursor state is not cryptographically bound to its address path, so one address's cursor file can be substituted for another's.
+  - [ ] Signing at or beyond the end of a band or of the tree wraps, clamps to the last leaf, or falls back to an earlier leaf instead of failing.
+  - [ ] A forward skip rejects targets at or below the cursor inconsistently across layers (one layer treats equality as a no-op or ignores lower targets silently while the caller assumes it advanced).
+- [ ] The anti-rollback high-water record fails to hold the floor it is meant to hold.
+  - [ ] The high-water record is raised after, rather than before, a new signature is released, or only at checkpoint or autosave time.
+  - [ ] A disconnect, reorg, rescan, reset, retain-owners operation or reload lowers or discards recorded floors or observed leaf evidence.
+  - [ ] An unreadable, corrupt or unauthenticated high-water record is treated as absent (fresh) rather than as tampering.
+  - [ ] The high-water record is authenticated under a key shared with other files, so a record of a different type or address authenticates as a high-water record.
+  - [ ] Observed floors and applied restore fences are held in memory and not persisted in the authenticated record before signing resumes.
+- [ ] The banded leaf partition is not enforced, so one signing purpose draws a leaf from another purpose's band.
+  - [ ] Band boundaries differ between specification, paper, code constants, formal models and documentation, or are configurable, so two installations (or an installation and a replacement holding only the seed) compute different bands.
+  - [ ] A band-membership check uses the wrong boundary comparison (inclusive versus exclusive, a constant from another band) or is applied to the requested leaf but not to the leaf actually signed after a skip.
+  - [ ] The purpose tag is not checked on some path: ordinary payments reach the end-of-life band, end-of-life sweeps pay somewhere other than the designated sweep target, or ordinary signing reaches the disaster band.
+  - [ ] When a band is exhausted, selection falls through to the next band (normal into end-of-life, end-of-life into disaster) instead of failing.
+  - [ ] A boolean permission parameter that widens what may be signed (allow reserve leaves, allow recovery risk, overwrite local state, sole-device reclaim) defaults to permissive, is passed through from untrusted caller input, or is set by a single front-end checkbox without the operator step the design requires.
+  - [ ] Ordinary-band machinery (forward skip, restore fence, safety stride, chain-observed floor, exhaust) can move an ordinary cursor into the disaster band, and a later ordinary signature is drawn there.
+  - [ ] A band change (resizing reserves) is made without a new derivation domain tag or format version, so replacements compute the old bands.
+- [ ] Disaster-recovery (Band-3) evacuation draws a leaf that a prior installation or an earlier recovery batch may have signed.
+  - [ ] Recovery-only mode is not durably latched (with ordinary and end-of-life signing disabled) before the exclusion scan and the first draw, or the latch can be cleared by restart, import, restore or handoff.
+  - [ ] Cached upper-subtree data used to rebuild the disaster subtree is not folded and checked against the owner root before a disaster leaf is allocated, or a mismatch burns a leaf instead of falling back.
+  - [ ] The exclusion set is incomplete: it omits mempool-observed leaves, imported backup reservations, journaled reservations, observations from earlier scans, or observations on addresses beyond the scanned range.
+    - [ ] A node read failure (mempool, block, leaf index) is treated as "no observation" rather than blocking the draw.
+    - [ ] A later scan that observes nothing clears or replaces earlier observations instead of unioning them.
+    - [ ] Observation evidence is discarded by a tracker reset, owner retention change, reorg disconnect or full rescan.
+  - [ ] Band-3 draws are not uniform, not without replacement, or not recorded correctly in the used-leaf bitmap.
+    - [ ] Draw randomness is weak, biased, predictable or falls back to a deterministic or non-cryptographic source, raising blind-repeat collision probability above the stated bound.
+    - [ ] Draws are made with replacement (the bitmap is not updated, or not updated durably, before the next draw within a batch or across batches).
+    - [ ] Bitmap encoding errors: bit offset off-by-one relative to the band start, wrong byte or bit order, branch or index mixed up, or merge that clears bits.
+  - [ ] Used bit, digest, input slots and replay intent are not committed atomically before signing, or the commit goes through a path that does not fsync.
+  - [ ] Recovery allocation moves the ordinary cursor, or the ordinary cursor's floor computation is raised by recovery-band bindings (and vice versa).
+  - [ ] Recovery exhaustion wraps, retries an observed or reserved leaf, or falls back to another band.
+- [ ] Verified-resumption and blind-repeat classification for recovery is wrong, allowing a fresh draw over unverified history without the required confirmation.
+  - [ ] The recovery journal and its head are published in an order that, after a crash, lets the head select a journal that omits the committed reservation (or lets a mismatch be accepted).
+  - [ ] The coverage fingerprint distinguishing RESUME from blind repeat is computed over an incomplete or reorderable set, so incomplete history hashes equal to complete history.
+  - [ ] A missing or unusable local journal permits fresh draws instead of exact replay only.
+  - [ ] Imported passive journals or backups are allowed to extend verified coverage.
+  - [ ] Unverified-history (blind-repeat) status is held in memory or in a file that is not carried across restart, handoff checks or later batches, so later batches are classed as RESUME.
+  - [ ] Recovery handoff exports coverage before the source durably retires, or the receiver inherits coverage from something other than the exact retirement that pins the package.
+- [ ] Operator authorization for recovery can be obtained or replayed without the human decision it is meant to represent.
+  - [ ] The confirmation channel can be driven by an automated or delegated caller (RPC parameter, pseudo-terminal, piped stdin, inherited terminal) rather than an interactive foreground console.
+  - [ ] An approval is not bound to the exact transaction, digest, tip, exclusion set and request, or is reusable across batches, sessions or signers.
+  - [ ] The wallet lock is released while waiting for confirmation and the quote, signer, session or exclusion set changes before signing without a full recheck.
+  - [ ] FIRST is offered or accepted when prior recovery evidence exists for any account of the seed, or the review use and the signing use are allowed to differ.
+- [ ] Recovery destination pinning fails, so evacuation pays back into the recovered seed or to an unpinned address.
+  - [ ] The ownership probe of the destination covers too few indices, branches or accounts, so a seed-derived destination passes.
+  - [ ] A recovery transaction includes change to the source seed, or an output to an address other than the pinned destination, on some path (signing, replay, handoff).
+  - [ ] The pinned destination can be changed after pinning (per-account, by re-preparation, by handoff package).
+- [ ] Planned handoff leaves two installations with ordinary signing authority, or leaves the receiver able to select a leaf the source used.
+  - [ ] Source-side retirement is premature, incomplete or reversible.
+    - [ ] A staged package (or any pre-retirement artifact) carries enough to activate a receiver, or the source loses authority before retirement commits.
+    - [ ] The source returns or writes the activation package before its retirement is durable, or a failure after the retirement commit started leaves the source unlocked and able to sign.
+    - [ ] Retirement does not first settle in-flight reservations (pending bindings, reservations made concurrently with retirement), so the package omits a leaf the source signed.
+    - [ ] State changes between staging and retirement (a payment, an observed floor, an import) and retirement exports the stale staged state rather than refusing.
+    - [ ] A retired source can still replay, sign, re-register as primary, or reopen via restore-from-mnemonic or reclaim.
+  - [ ] Activation accepts a package or receiver identity it should not.
+    - [ ] Activation accepts a package not bound to this receiver's identity, network, account and a strictly newer epoch, so it can be replayed to a third installation, replayed after activation, or used to roll back the receiver.
+    - [ ] The activation authentication key is not separated from passive-backup or other seed-derived keys, so a backup, staged package or receiver request authenticates as an activation.
+    - [ ] Receiver identity verification relies solely on seed-derived authentication that any seed holder can produce, and nothing enforces the out-of-band operator check of the destination identity.
+    - [ ] Activation trusts the receiver's own chain view to accept a package whose checkpoint is on a different branch, then sets floors from that branch.
+  - [ ] The receiver's activated state is incomplete, non-atomic or duplicable.
+    - [ ] The transfer omits state that rules leaves out: bindings, cursors, high-water floors, chain-observed floors, recovery exclusions, freezes, payment-ID history, delegated charges, used and pending input sets, cached wires.
+    - [ ] Receiver activation writes the signing state non-atomically, so a crash mid-activation leaves a receiver that opens as active with partial state, or as inactive with no way to retry.
+    - [ ] The receiver is not required to be empty, or pre-existing local state is merged in a way that lowers floors or grants authority before activation.
+    - [ ] A receiver directory copied before or after activation duplicates the receiver's authority.
+  - [ ] Handoff covers one account while other admitted accounts of the same seed remain active on the source, or the coverage check is bypassed for installations with unknown account history.
+- [ ] Passive backup import or vault merge removes, weakens or overrides safety records.
+  - [ ] Merge conflict handling drops records or fails to alarm and freeze durably.
+    - [ ] Merge resolves a same-path digest conflict by keeping the incoming record, or keeps the local record without raising the double-sign alarm and freezing the owner.
+    - [ ] A conflict anywhere aborts the whole merge (losing non-conflicting records) or applies part of the merge before throwing.
+    - [ ] Record equality used to detect conflicts ignores a field (replay blob, slots, payment request, delegated charge), or treats records that differ only in that field as conflicting and drops one.
+    - [ ] Freezes, conflict alarms or quarantines are held only in memory, are recomputed from current records (so they vanish when the conflicting record is absent), or are cleared by relock, restart, import, handoff or restore.
+  - [ ] Passive import promotes the importing installation to signing authority, clears an incomplete-history hold, arms recovery authority, or extends verified coverage.
+  - [ ] A single-signer installation loads, scans or merges peer-writer replicas found in a shared folder in a way that grants or advances signing authority.
+  - [ ] Vault scope, sequence or record validation accepts foreign, stale or ambiguous data.
+    - [ ] Vault scope check (seed fingerprint, network, account, writer) is missing, computed over attacker-chosen fields, or treats an indeterminate (legacy, unscoped) result as matching.
+    - [ ] The vault key is shared across accounts and networks of one seed, and container scoping is the only separation, so a missing scope check lets one account's or network's records merge into another.
+    - [ ] Writer sequences are not reserved durably before export, are reset, or are compared in a way that accepts a lower sequence as newer.
+    - [ ] Vault content decoders accept ambiguous records (non-zero leaf on a pending allocation, duplicate paths, invalid ranges, trailing data) and act on them.
+  - [ ] Loss, change or staleness of the backup location weakens the record set or fails to block signing.
+    - [ ] Changing, selecting or losing the backup location discards records, or writes a replica that omits records the previous location held.
+    - [ ] A missing, unreadable or unauthenticated configured vault is treated as empty rather than blocking new signing.
+    - [ ] Vault freshness for new bindings is judged from node-reported tips or treats some topology as always fresh, so a stale replica never blocks signing.
+- [ ] Backup is not updated durably before first broadcast, or a backup failure does not withhold the transaction.
+  - [ ] A failed backup-vault save is non-fatal on some signing path, or only logged.
+  - [ ] A successful local write to a sync-client folder is treated as durable off-device backup.
+  - [ ] A background or automatic signing path (auto-sweep, consolidation, recovery) broadcasts without the required backup write.
+  - [ ] Signed wires persisted for rebroadcast are broadcast by a later path (startup replay, handoff, rebroadcast RPC) without re-checking that the backup containing their binding succeeded.
+  - [ ] A signature produced before the backup write is retained in memory (signature cache, prepared transaction, signed wire) and later released by another path even though the backup write that was supposed to gate it failed.
+  - [ ] The recovery signing path signs and releases without the backup or journal update that the ordinary path performs before broadcast.
+- [ ] A restore path resumes ordinary or end-of-life signing at a leaf that may already have signed.
+  - [ ] Seed-only restore resumes ordinary signing without handoff, disaster evacuation or the gated sole-device reclaim.
+  - [ ] Restore fences cover too few addresses or too small a margin.
+    - [ ] Restore fences only addresses with confirmed spends, omitting touched addresses with zero confirmed spends, pending allocations, or addresses beyond the gap limit that hold bindings.
+    - [ ] The sole-device safety stride is too small, clamped below the chain floor, applied before rather than after the chain floor is known, or skipped on some restore variant.
+    - [ ] Restore of a vault without cursor data sets cursors only from bindings, ignoring the anti-rollback floor and chain observations.
+  - [ ] Restore misclassifies or destroys existing local signing state.
+    - [ ] Same-seed versus foreign-seed classification of existing local state is wrong (inconsistent seed-fingerprint definitions, MAC key derived from a different path or account, unreadable treated as foreign), so restore deletes or replaces binding and cursor state for the same seed.
+    - [ ] An overwrite or replace-local-state path deletes bindings, cursor files, high-water records or freezes without first preserving them in the vault.
+    - [ ] A restore or import of a vault for the same seed into a directory with existing state starts a fresh cursor beside existing bindings because the existing store is not recognized.
+  - [ ] A restore arms sole-device reclaim on a seed that has an active sibling, a foreign or partial claim, or an unfinished handoff, because the evidence lives outside what the restore checks.
+  - [ ] Restore-pending, provenance or fence markers are cleared, ignored or left inconsistent.
+    - [ ] Provenance-unknown, restore-pending or fence-pending state is cleared by a scan from an unverified node view, by a marker that failed authentication being ignored, or by a restart.
+    - [ ] A restore that is interrupted mid-way leaves markers in a state that the next start treats as a completed restore or as a fresh wallet.
+  - [ ] Quarantine of pre-restore coins is bypassable or not followed by monitoring.
+    - [ ] Quarantine of pre-restore coins can be overridden by a caller flag, lapses after a node-controlled cool-down, or is skipped when the node's mempool or tip is unavailable.
+    - [ ] Spending of suspect pre-restore coins after the cool-down is not presented as a bounded race, and no monitoring for a competing spend or key-disclosure alarm occurs during the confirmation window.
+    - [ ] Quarantine, settle holds or restore fences are cleared because an imported, synced or replicated vault records no binding for the address, although an authentic vault older than the last signature, a sync marker restored from an old copy, or a partial vault omits later bindings, so a coin whose key signed after the snapshot is treated as never-signed.
+- [ ] Owner discovery misses an address holding funds or signed leaves, so restore neither fences nor recovers it.
+  - [ ] Allocation is not dense (receive or change index advanced past an untouched index, change committed at index plus one, a preview that allocates), so the gap-limit-1 scan stops before a used address.
+  - [ ] The touched predicate omits bound, pending-allocated or ever-signed addresses, or the owner index answers live-UTXO presence instead of ever-received.
+  - [ ] Discovery covers only one account or one branch, while other accounts or branches of the seed were used.
+  - [ ] A scan that hits a node or rate-limit error stops early and reports the shorter address set as complete.
+- [ ] Chain data from an untrusted node or indexer lowers a floor, releases a bound leaf or input, or authorizes signing.
+  - [ ] Absent, partial or unparseable node data is read as a permissive value instead of as unknown.
+    - [ ] A spend observed without a leaf index, with an out-of-range index or with an unparseable signature is treated as "no spend" or leaf 0 instead of blocking new bindings for that address.
+    - [ ] An unavailable or partial mempool, block or status read is treated as empty or synced rather than as unknown.
+    - [ ] A node-omitted field defaults to a permissive value (absent prune height read as unpruned, absent sync fields read as synced, absent maturity read as default).
+    - [ ] A per-entry skip-on-parse-failure policy in node-response parsing drops a malformed transaction, spend or block entry, so the observation it carried (spent leaf, competing spend) is lost while the response as a whole is treated as complete.
+    - [ ] A response truncated by a size cap, deadline or dropped connection is parsed as complete (partial array, partial block body) rather than failing as unknown.
+    - [ ] An internally inconsistent node response (fewer slots than outputs, mismatched counts, out-of-range index) raises an exception mid-ingestion from a bounds-checked access, leaving tracker state partially applied or the same block failing forever, so chain-derived floors and observations stop advancing.
+  - [ ] Node-controlled tip progress or status decides a release or a classification.
+    - [ ] Node-reported tip height or block progression alone releases freezes, expires bindings, ends cool-downs or clears quarantine, so a node that advances its reported tip releases inputs whose original transaction is still valid.
+    - [ ] Node-chosen error strings or statuses decide classification (expired, abandoned, confirmed, replaced) that releases inputs, prunes cached signed wires or drops replay intent.
+    - [ ] Node-supplied timestamps (block time, median time) that are not bound to verified header bytes or range-checked feed time-based decisions (cool-downs, quarantine exit, delegated rolling windows, expiry, idle lock), or overflow when combined with durations.
+  - [ ] Chain-observed leaf evidence is discarded or applied to the wrong ranges.
+    - [ ] Reorg handling (disconnect, deep-reorg full rescan, tracker reset, owner retention) discards chain-observed leaves, unindexed-spend flags or floors that should persist.
+    - [ ] Chain-observed floors are applied outside the device's own ranges (a peer's spend raises or lowers this device's floor) or not applied within them.
+  - [ ] Node-supplied consensus parameters (coinbase maturity, base fee, network name, fork schedule) are adopted without bounds, so the wallet signs a transaction that is statically or contingently invalid.
+  - [ ] The node connection runs over a channel a network attacker can occupy: unauthenticated or plaintext to a host that is not local, or to a remote host classified as loopback.
+    - [ ] Node transport to a non-loopback host is unauthenticated or plaintext on some path, letting a network attacker supply the chain view.
+    - [ ] Loopback classification of an endpoint string accepts non-loopback forms (hostnames resolving elsewhere, IPv4-mapped IPv6, wildcard addresses, alternate numeric encodings, trailing text), so a remote plaintext node is treated as local.
+  - [ ] Freshness gating of new bindings is missing, defaults to fresh, or can be configured off.
+    - [ ] Freshness gating of new bindings has a path that does not call the gate, a gate that defaults to fresh when no callback or tip is available, or treats replay-only checks as sufficient for new bindings.
+    - [ ] Chain-freshness thresholds (minimum peers, sync lag, freshness window) can be configured to values that disable the check on networks that hold value.
+- [ ] Reorg, eviction and expiry handling releases inputs of a bound transaction under a fresh leaf while the original can still confirm, or re-signs instead of replaying.
+  - [ ] Static-versus-contingent classification of a failed transaction is wrong (a contingent failure classed as statically invalid), so inputs are re-spent while the original can still confirm.
+  - [ ] Expiry release uses the wrong comparison or margin (expiry versus expiry plus settle window, tip versus synced active tip, off-by-one at the boundary).
+  - [ ] An input covered by several bindings is released when only one of them has expired or been invalidated.
+  - [ ] Zero or missing expiry in a binding is treated as already expired rather than reserved forever.
+  - [ ] A practically-dead release is granted on absence from the chain or mempool, or on a conflicting block not yet buried to confirmation depth.
+  - [ ] An unexpired orphaned transaction is rebuilt instead of replayed from its binding and replay blob.
+- [ ] Exact replay reconstructs a different transaction than the one bound, or replays under a different signing domain.
+  - [ ] Replay-blob encoding and decoding are not canonical and strict (accepts trailing bytes, non-canonical limbs, out-of-range amounts or counts, unsupported versions), or the C++ codec disagrees with the reference encoding.
+  - [ ] Reconstruction substitutes the active network or fork id for the stored pair, or broadcasts under a domain where the stored pair does not apply.
+  - [ ] Reconstruction maps recorded inputs to the wrong coin instance (equal commitments at distinct slots, missing slots, two leaves for one owner) and produces a wire that either fails or differs from the bound transaction.
+  - [ ] Cached signed wires are loaded from disk without authentication and keyed by file name, so a planted or swapped wire is broadcast or used to decide replay status.
+  - [ ] Signatures or signed wires are written to durable storage, logs or error output, so an unbroadcast signature survives to be paired with a later different signature on the same leaf.
+- [ ] Transaction construction signs a transaction that consensus statically rejects or that cannot be reproduced, burning a leaf or breaking exact replay.
+  - [ ] A consensus validity condition is not ensured before binding, so the leaf is burned on an unincludable transaction.
+    - [ ] A consensus bound is not checked before binding: input or output counts, per-output ceiling, aggregate capacity, output floor, fee ceiling range, expiry range, lock amount range.
+    - [ ] Construction folds a sub-floor remainder into the fee or otherwise fails exact conservation, or applies an output-floor exemption (single-output consolidation, bridge-lock change) under the wrong conditions.
+    - [ ] Coinbase maturity or confirmation readiness is computed off by one (first spendable height), so a spend signed one block early is rejected and the leaf burned.
+    - [ ] A bridge lock is signed to an unregistered or unrecognized chain id, or with a lock amount whose release would fall below the floor under the terminal release rate.
+    - [ ] Integer overflow or narrowing in construction arithmetic (unchecked sums in conservation checks, counts cast to a narrow type, fee or amount above the per-field ceiling truncated into 16-bit digest limbs).
+    - [ ] A non-canonical Word (owner, salt, chain id, destination, nonce) reaches the digest or signer, causing an abort mid-sign or a consensus rejection after the leaf is bound.
+    - [ ] A bridge lock is built with an all-zero mint commitment, a non-canonical opening or an unchecked return code from the commitment function.
+    - [ ] The signing domain is stamped at plan time and not re-validated at sign time across a fork activation, or an unknown network or fork id silently maps to a default schedule.
+    - [ ] The fee ceiling does not cover base-fee growth and security-fee steps up to expiry, so the transaction becomes contingently invalid and freezes its inputs.
+      - [ ] Wallet fee or vsize constants (wire sizes, reference size, base-fee bounds, adjustment denominator) drift from consensus values, and the drift is caught only by checks that do not run in release builds.
+      - [ ] The security-fee rate is taken for the tip height rather than the worst-case inclusion height up to expiry, from the wrong halving epoch, or over the wrong input sum.
+      - [ ] Fee arithmetic rounds in the unsafe direction, narrows before clamping, or overflows in intermediate products.
+  - [ ] The broadcast wire or the tracking identity diverges from what the signed digest commits to.
+    - [ ] The floating last output is placed or treated as an exact-amount recipient, or an exact payment uses a single-output shape.
+    - [ ] Output or input order on the wire differs from the order folded into the digest.
+    - [ ] Transactions are tracked by wire hash or full-transaction identity rather than by signed digest, so the producer-adjusted floating amount or assigned placement slots make the included transaction look unknown and trigger a rebuild or re-sign under the bound leaf.
+    - [ ] Unplaced relay placeholder fields (slot indices) are emitted as non-zero values or folded into the digest or tracking key.
+  - [ ] Output salts or the bridge-lock nonce are not unique and reproducible from the seed, the signing leaf and the output index.
+    - [ ] Placeholder salts (all-zero or default) are not overwritten before signing, producing duplicate commitments across transactions.
+    - [ ] Salts fall back to random values on some path (owner not located, no deterministic source, consolidation, recovery), so the transaction cannot be reconstructed from the seed under a seed-only restore with a pending orphan.
+    - [ ] Deterministic salts use a recipient-only ordinal instead of the absolute output index, or the legacy leaf-only change-salt primitive, so distinct transactions produce identical salts and commitments.
+    - [ ] The bridge-lock nonce is taken from the caller, drawn at random, or derived without the leaf, so two locks share a nonce.
+    - [ ] Salt or commitment derivation is keyed on the leaf index and output index but not on the owner or the full signing context, so distinct transactions whose first inputs share a leaf index (different addresses, or a rebuilt attempt) produce identical change commitments.
+  - [ ] Inputs are selected or reserved unsafely.
+    - [ ] Inputs that are unconfirmed, below confirmation depth, immature coinbase, unconfirmed floating change, already reserved, or part of an incomplete equal-commitment group are selected (including through coin control).
+    - [ ] Input reservations for a pending request are not visible to concurrent builders, so a second transaction is built over the same inputs.
+- [ ] Verify-before-release is missing or ineffective, so a malformed or wrong-leaf signature is released, or a failure leads to re-signing the leaf.
+  - [ ] A signing path (recovery backend, replay or cached signature, batch duplicate) releases a signature without verifying it.
+  - [ ] Verification checks against a root taken from the signer state itself rather than an independently derived owner, so a corrupted state self-verifies.
+  - [ ] The leaf index embedded in the signature is not compared to the reserved leaf, or is read from the wrong offset or width.
+  - [ ] A verification failure rewinds the cursor, unbinds the leaf, or retries signing under the same leaf with a different message, instead of burning it.
+  - [ ] The wallet's verify entry point does not have consensus parity (a different implementation, a weak symbol overridden, a lenient parse), so verify-before-release accepts what consensus rejects or vice versa.
+- [ ] The signer library signs under a leaf, key or message other than the one reserved.
+  - [ ] The leaf index written into the signature, the leaf whose WOTS+ secret is used, and the leaf the authentication path is computed for are taken from different variables or states.
+  - [ ] Message expansion or checksum computation differs between signer and verifier (digit order, checksum width, reduction of non-canonical input), so distinct digests map to comparable digit vectors or valid signatures fail.
+  - [ ] Per-leaf secret derivation or randomizer derivation lacks separation between leaves or from other uses of the same tree secret.
+  - [ ] Tree construction is nondeterministic (parallel leaf computation, uninitialized memory, platform-dependent arithmetic), so keygen, restore, recovery and handoff produce different roots.
+  - [ ] Traversal state advancement (BDS-style) produces an authentication path for the wrong leaf after skips, loads or exhaustion boundaries.
+  - [ ] Two implementations of the same primitive (C++ headers, limb-array duplicates, Rust reference) disagree, and the wallet's signing path uses the one not covered by vectors or proofs.
+- [ ] Key derivation or domain separation lets two purposes share key material, preimages or a tree.
+  - [ ] BIP39 normalization or canonicalization differs between create, unlock, restore and export paths (whitespace, Unicode form, passphrase normalization), so restore derives a different seed and different addresses.
+    - [ ] A front end validates or normalizes the mnemonic differently from the daemon (case folding, accepted word counts, whitespace, Unicode form), so a valid phrase is refused, a variant is accepted, or same-seed comparison disagrees.
+    - [ ] The BIP39 passphrase is normalized differently (or not at all) on one path, so restore with the correct passphrase silently derives a different seed and an empty wallet.
+    - [ ] Validation accepts a form (extra whitespace, mixed separators) that is not canonicalized before the seed KDF, so one mnemonic yields two seeds depending on how it was typed.
+    - [ ] A documented normalization assumption (normalization is the identity for the supported wordlist) contradicts the implementation, so a change that follows the documentation alters derivation for existing users.
+  - [ ] Two domain tags are equal, collide with a consensus tag, or a tag Word aliases a path or data Word (the address-path Word at a zero path equalling a tag Word).
+  - [ ] A derivation keyed on the master seed with a tag Word is added, aliasing the address-seed derivation.
+  - [ ] Out-of-range derivation path components are not rejected with a returned error.
+    - [ ] Path components are reduced modulo the field prime (or wrapped) instead of rejected, so distinct paths alias to one address seed.
+    - [ ] An out-of-range path aborts the process from inside a library call (instead of returning an error), leaving partially written state.
+  - [ ] Storage, MAC, seal, scope and handoff keys are derived from signing material (an address seed) without a distinct label, or two such keys share a label.
+  - [ ] Seed fingerprints are defined in more than one way and compared across definitions, or a fingerprint reveals seed material (unsalted fast hash of low-entropy input, truncated hash of a secret key exposed).
+  - [ ] Secret bytes are reduced modulo the field prime in a way that loses more entropy than specified, or the reduction differs between implementations.
+  - [ ] The C++ derivation, expansion, salts, nonce, vault key and replay blob encodings drift from the pinned vectors, and drift is caught only by tests that a release build does not run.
+- [ ] Secret key material leaves the wallet process, or persists in memory, outside the specified flows.
+  - [ ] An RPC response, error message, exception text or log line includes a mnemonic, seed, address seed, tree state, passphrase or vault key (including truncated hashes of secret keys).
+  - [ ] A front end logs secret-bearing requests or responses (production console error logging, redaction lists that differ between layers).
+    - [ ] A generic error handler (render error boundary, global exception handler, transport failure logger) logs error objects, component state or request context that can contain a passphrase or mnemonic in production builds.
+  - [ ] Secrets are accepted through command-line arguments, environment variables, URLs or webview-accessible storage on some path, or the list of methods whose secrets must be prompted is incomplete.
+  - [ ] Secret material persists in memory after use or across lock.
+    - [ ] Secret buffers are not wiped: intermediate vectors from state save, decrypted plaintext returned to callers, string reallocations, move constructors that copy, response bodies, third-party normalization buffers, hash implementations' internal state.
+    - [ ] A process-lifetime cache keyed or derived from the seed survives lock.
+    - [ ] Lock does not destroy every holder of secret material (signer handles, cached trees, key manager copies, recovery backends, pending prompts).
+  - [ ] Mnemonic export or display is exposed beyond the intended step or caller.
+    - [ ] A mnemonic export or display path is reachable by a lesser credential, an unlocked-but-unattended session without re-authentication, or a webview script.
+    - [ ] Clipboard, screen or UI state retains the mnemonic beyond the display step.
+  - [ ] An OS-keychain entry holding the passphrase is unscoped (shared across data directories, networks or installations), synchronizable off-device, readable without user presence, or written elsewhere as a fallback.
+    - [ ] Remembering the passphrase falls back to an ungated store, a file or a weaker keychain class when the device-bound, presence-gated store is unavailable or storing with the gate fails, rather than refusing.
+  - [ ] Exported artifacts (watch-only manifest, backup, handoff or recovery package, diagnostics) contain secret material in cleartext.
+  - [ ] Keys derived for storage, sealing, MAC or handoff (at-rest, vault, MAC and handoff keys) are held in long-lived context structures, survive lock, appear in diagnostics or exports, or are passed to other processes, because secret-handling rules are applied to seeds but not to keys derived from them.
+- [ ] Memory-unsafe parsing of adversary-controlled input inside a process that holds secrets or signing state discloses or corrupts that state.
+  - [ ] Node HTTP responses (status line, headers, chunked or oversized bodies) or their JSON, hex, block and transaction payloads are parsed with out-of-bounds reads or writes, unbounded recursion or allocation, or integer overflow in length handling, in the vendored HTTP client, the JSON reader or wallet-side decoders.
+  - [ ] Local HTTP requests are parsed before authentication (request line, headers, body length) with memory-unsafe handling, so an unauthenticated local caller or browser-originated request reaches memory corruption in the daemon.
+  - [ ] Imported vaults, backups, handoff or recovery packages and replay blobs are length-parsed or decompressed before their authentication tag is checked, so attacker-supplied files reach memory-unsafe code paths.
+  - [ ] Length prefixes in node-supplied wire data are decoded with range checks disabled, or variable-length hex payloads are decoded without a length cap, so an attacker-chosen length drives allocation before the consistency check that would reject it.
+  - [ ] An exception or allocation failure raised while parsing untrusted input inside a reservation unwinds without restoring in-memory reservation state, so in-memory and durable leaf state diverge and the next request proceeds from the inconsistent copy.
+  - [ ] A vendored parsing or transport dependency carries known vulnerabilities for its pinned version, or the vendored tree diverges from its recorded upstream hash with nothing verifying it at build time.
+- [ ] The local API grants a credential more than its role allows, or lets an unauthenticated caller reach signing, unlock or key handling.
+  - [ ] Role and method restrictions are incomplete, so a lesser or unauthenticated caller reaches a privileged effect.
+    - [ ] Role method allow-lists are not enforced for every element of a batch, for every transport, or when a default-whitelist setting is off.
+    - [ ] A handler or route is registered outside the authenticated dispatch path.
+    - [ ] Observer methods have side effects on signing state (scans that persist floors or markers, allocation).
+    - [ ] Delegated-payment caps are checked and charged non-atomically with the reservation, not persisted with the binding, reset by restart, cookie rotation or limit change, or bypassed by clock regression or by methods outside the allow-list.
+    - [ ] A delegated or observer credential can extend the idle lock, trigger rebroadcast, choose change destinations, arm risk overrides or reach recovery and handoff confirmations.
+  - [ ] A desktop shell, webview, proxy or network exposure extends the operator credential beyond authenticated local callers.
+    - [ ] A desktop or proxy layer forwards arbitrary methods under the operator credential with no allow-list, so webview script injection, a dev proxy token embedded in a bundle, or a local web page reaches operator-only methods.
+    - [ ] A proxy or shell attaches the operator credential to requests sent to a target taken from configuration or environment without a loopback check, or over plaintext, so the credential is disclosed to another host.
+    - [ ] Operator-configurable network ACLs or bind addresses expose the cookie-authenticated API off loopback over plaintext HTTP, so the credential and secret-bearing responses can be observed on the network.
+    - [ ] Listener bind logic falls back to an address other than loopback (wildcard, all interfaces, IPv6 any) when bind and allow-list options are only partly specified, or the default allow-list admits non-local subnets.
+    - [ ] The privileged webview loads untrusted content or exposes shell commands beyond its intended window and origin.
+      - [ ] The privileged webview that can invoke operator-credential shell commands loads remote content (stylesheets, fonts, scripts) or its content-security policy admits a third-party origin, so a compromised or intercepted origin can inject content that exfiltrates displayed secrets or drives the command bridge.
+      - [ ] Shell commands exposed to the webview have no per-window or per-origin capability restriction, so any content loaded in any window can invoke them.
+      - [ ] A development or debug configuration of the privileged webview loads its content from a loopback dev-server URL that another local process can bind first, and nothing prevents that configuration from reaching a distributed build.
+      - [ ] The content-security policy permits inline script or eval, or untrusted strings (node-supplied data, payment labels, error text, imported file names) are rendered as markup, so injected content executes in the privileged webview.
+    - [ ] Loopback HTTP endpoints are reachable by browser-originated requests (CSRF, DNS rebinding) carrying ambient credentials.
+      - [ ] Host-header or Origin validation relies on framework defaults or an optional configuration value, so a dependency upgrade or a missing setting disables DNS-rebinding protection.
+      - [ ] A CSRF guard (session token header) is enabled only when a configuration value is set, or the token is embedded in a bundle any local page can fetch.
+    - [ ] A client (desktop shell, CLI, development proxy) connects to a fixed loopback TCP port or to a name such as `localhost` without authenticating the server, so another local user or process that binds the port first (daemon not yet started, restarting or crashed), or a resolver that maps the name elsewhere, receives the operator credential, passphrases and mnemonics, or supplies a generated mnemonic, receive address or signing preview of its choosing.
+    - [ ] Build-time environment variables (credential, endpoint) are inlined into the distributable front-end bundle, so a build made with a credential in its environment ships it in webview-readable code.
+  - [ ] Credentials are weakly generated, compared, stored or located.
+    - [ ] Credential comparison is not constant-time, compares a prefix or truncated verifier, or credentials are generated from weak or predictable randomness.
+    - [ ] Cookie files are created with permissions inherited from an unset umask, at a predictable path another user can pre-create, or the credential file path accepted by a client is not restricted.
+      - [ ] A client reads its credential from a path and sends it to an endpoint both taken from the launch environment, so whoever controls the environment redirects the credential.
+  - [ ] Lock state or passphrase-guessing limits do not hold.
+    - [ ] A restarted, idle-locked or locked daemon can still sign (background ticks, pending prepared transactions, auto-sweeps) before the operator unlocks.
+    - [ ] A front end treats a failed lock call as success and shows the wallet as locked while the daemon remains unlocked and reachable.
+    - [ ] The passphrase attempt cooldown is in-memory only or not applied on every passphrase-checking method.
+      - [ ] The cooldown is reset by daemon restart, relock, credential rotation or clock change, so an attacker with API access guesses at the full rate by restarting or waiting out a wall-clock window.
+      - [ ] A method that checks the passphrase (mnemonic export, handoff retire or activate, backup-location change, passphrase change, keychain remember) is missing from the cooldown accounting or uses a separate counter.
+      - [ ] Attempt counting is check-then-increment without a lock, or keyed per connection or credential, so parallel requests bypass the limit.
+  - [ ] Path arguments accepted over the local API (import source, backup location, export target) let a caller make the daemon read or write arbitrary files (device nodes, other wallets' state, credential files) beyond what its role allows.
+  - [ ] A front end keeps its own copy of a daemon rule (fee model, passphrase policy, mnemonic word counts, freshness window, band limits) that diverges, and some path relies on the front-end copy as the enforcing check.
+- [ ] Concurrency lets two reservations interleave so two signatures share a leaf or a cursor write is lost.
+  - [ ] An RPC handler, background tick or callback mutates signing state without holding the wallet-wide lock, or holds a different lock than the signer.
+  - [ ] A lock is released mid-operation (human confirmation, node I/O, nested callback) and the operation resumes on stale state.
+  - [ ] A recursive or reentrant lock lets a callback inside a reservation start a second reservation.
+  - [ ] More than one signer instance, tree handle or key manager operates on the same address's durable state (replay helper building a fresh tree, temporary key managers, handoff staging, CLI tools opening state offline).
+  - [ ] Data-directory or installation locks do not cover every process that writes signing state, or are released on fork, exec or file-descriptor close.
+- [ ] Upgrade or format migration drops or resets safety state.
+  - [ ] A legacy or unscoped record format (older installation records, unscoped vault containers, version-1 markers, development journals) grants provenance, recovery checkpoints or signing authority instead of being refused or treated as non-authoritative.
+  - [ ] An unrecognized newer or older file version is treated as absent, causing fresh defaults (cursor 0, no bindings, no freezes).
+  - [ ] Migration rewrites a file without carrying every field (freezes, payment IDs, delegated charges, recovery bitmaps, slots), or rewrites it before the new copy is durable.
+  - [ ] A version change alters band sizes, derivation, digest layout or replay-blob layout without a new domain tag or version, so old bindings no longer match recomputed digests.
+  - [ ] An older release opened on a data directory, vault or package written by a newer release ignores files or record types it predates (and so does not know to check), because there is no directory-level format epoch or required-feature marker it must understand before signing, so it signs without state that rules leaves out.
+- [ ] On-disk signing state is read from a file that is not authentic, not of the expected kind or scope, or not the file the wallet wrote.
+  - [ ] An authority decision is taken from an unauthenticated peek (file tag byte, file existence, readable identifier file) rather than the authenticated record.
+  - [ ] A failed, unreadable, unrecognized or tampered read is collapsed into the permissive absent result, or into a retryable wrong-passphrase result.
+    - [ ] An authenticated marker or record that fails verification is ignored (treated as absent) where absence is the permissive state, rather than treated as tampering.
+    - [ ] A read helper collapses missing and unreadable (permission error, I/O error, wrong file type) into one result, so a caller that treats missing as fresh or permissive does the same for a file it could not read.
+    - [ ] A record's version is checked only by exact magic comparison, so a newer-version file is classified the same as an unauthenticated or absent one and takes the permissive absent path.
+    - [ ] An API reports wrong passphrase, tamper, truncation, bad header and missing file through one null result, so callers treat tampering or a missing secret file as a wrong passphrase to retry or as a fresh wallet.
+  - [ ] Temporary-file naming, symlink following or pre-existing files at a write target (in the data directory or a shared backup folder) let a write be redirected, a stale file be renamed over a fresh one, or a read be served from a planted file.
+  - [ ] A file is authenticated on one read and parsed or acted on from a separate read (or a different copy), so a file swapped between verification and use is trusted.
+  - [ ] Persisted-record decoders for signing-state, journal, range, high-water, installation and package formats accept trailing data, duplicate entries or out-of-range fields, and the ambiguity resolves permissively (last duplicate wins, out-of-range clamped).
+  - [ ] Signing-state, vault, marker and imported-file reads have no size cap or file-type check before buffering, so a planted FIFO, device node or oversized file at a read path (including a shared backup folder) blocks the reader while it holds the wallet lock, or exhausts memory before authentication.
+- [ ] Formal and bounded models give assurance about a system that differs from the shipped code.
+  - [ ] A model abstracts away implementation behavior or rests on assumptions the code cannot enforce.
+    - [ ] A model merges steps the implementation separates (atomic commit and emit for recovery, atomic pay and autosave), so crash points between them are never explored.
+    - [ ] A model omits dimensions the implementation has (multiple addresses, accounts, networks, fork ids, chain floors, high-water records, payment IDs, delegated charges), so failures along those dimensions are outside the check.
+    - [ ] A model resolves conflicts silently (merge prefers one side) where the implementation must alarm and freeze, or vice versa.
+    - [ ] An invariant named as monotonicity or no-rollback is a state predicate rather than a temporal property, so decreases go unchecked.
+    - [ ] A guard encodes global knowledge the implementation cannot observe (no prior recovery anywhere), so the model's safety rests on an assumption the code cannot enforce.
+    - [ ] Bounded exploration (state constraints, depth limits, small leaf counts) hides failures that need more signatures, packages or leaves.
+  - [ ] Checking tooling or source bindings report assurance that does not apply to the shipped code.
+    - [ ] Proofs and source pins bind a reference implementation in another language rather than the code the wallet runs.
+  - [ ] A design assumption (conformance, honest durability, fixed parameters, no rollback, human attestation) is violated within the audit's scope and the implementation neither enforces it nor degrades safely.
+  - [ ] Code-level contract comments diverge from the specification or from the code that implements them.
+    - [ ] A code-level contract comment or header documentation contradicts the specification (stateless leaf-0 signing described as safe, normalization described as the identity, persistence left to the caller), so code written against the comment violates the spec.
+    - [ ] A code comment states a fail-closed contract (false on any missing field, throw on malformed input, fail closed on unusual forms) that one helper or caller does not implement, and code written against the comment relies on the stronger behavior.
+  - [ ] Cryptographic or platform dependencies, or their security parameters, differ from what was reviewed.
+    - [ ] A cryptographic or platform dependency (KDF, AEAD, MAC, randomness, keychain, IPC runtime) is unpinned or resolved from the build host, so its strength or behavior differs from what was reviewed (weak randomness, changed KDF defaults, vulnerable version).
+    - [ ] Security parameters (KDF cost presets, AEAD or MAC choice, randomness source, keychain options) are taken from library defaults or named presets that change between versions, so at-rest strength or channel protection changes without a wallet code change.

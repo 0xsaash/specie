@@ -1,0 +1,40 @@
+I ran one batch: four sub-properties under "Bind-once signer". The auditor read the code for all four and reported each under its own label. Nothing new was filed in `issues/plausible/`. Everything was settled by reading the code; no build or test ran, because this container has no compilers.
+
+**Ticked in `security-properties.md`** (each readback matched its dispatch label):
+- **A – Replay is safe because the bound digest fixes the signature:** holds.
+  - The only production replay path rebuilds the transaction and refuses unless its digest equals the bound digest.
+  - It then signs the stored digest on a throwaway tree, so the cursor, bitmap and bindings never change.
+  - A retired installation never gets a signer, so it cannot re-sign.
+  - Signing is deterministic in (seed, leaf, digest).
+  - Its three grandchildren were argued inside A but were not labelled, so they stay unticked.
+- **B – Multiple inputs share a leaf only under one digest:** holds. `sign_tx` computes one digest, and `bind_inputs` gives each owner one leaf carrying that digest. Recovery batches and replay behave the same way, and a second transaction always gets the next leaf above every bound one.
+- **C – Signatures are never stored or leaked outside the release path:** this one has a gap, but an earlier run already filed it. Signed transactions are written in cleartext to `pending/<txid>.wire` before broadcast and are copied into the handoff package; that is `signed-wires-persisted-cleartext-before-broadcast.md`. The auditor found no other leak: logs, RPC results, error strings, the vault and the journals are all clean. I ticked C because the item was fully audited; the gap is tracked in that issue.
+- **D – Verify-before-release:** holds. Every fresh, regenerated, cached or recovery signature is checked against the owner root of the coin's address before it is returned. The binding and the advanced cursor are already on disk at that point, so a failed check leaves the leaf used and the inputs frozen.
+
+**Deferred / skipped:** none.
+
+**Issues filed:** none new. The existing C issue file was not modified.
+
+**A further way the C gap shows up, not filed:** after a planned handoff, the old installation keeps its `pending/*.wire` files. With no signer, `replay_payments` takes a branch that reloads and re-sends them (`wallet_replay.cpp:235-239`). So withheld signatures exist on both installations and can still be broadcast from the old one after it has handed over. The auditor suggests adding this to the existing issue during validation rather than filing it separately.
+
+**Out-of-batch finding:** `preview_pin_digest` sets expiry to 1 before hashing, so the payment preview pin doesn't cover expiry. It doesn't change which digest gets bound or signed, so it is only noted in the run log.
+
+**Proposed list additions:** these are recorded in the run log only, not applied, as the operator instructed.
+- **`failure-modes.md`:**
+  - verifying against a root taken from the signer's own state instead of the coin's owner;
+  - a cached signature returned on replay without re-verifying it;
+  - cached signed wires that outlive retirement or handoff and are still re-broadcast.
+- **`security-properties.md`:** under replay-is-safe, "regeneration is byte-identical across signing back ends".
+- **`code-locations.md`:** the no-signer branch of `replay_payments`, and the owner-provider lambda at `wallet_signer_setup.cpp:183-200`.
+
+**Missing from targets:** none.
+
+**What a build environment should run to confirm these by test:**
+- Make `specie_sig_verify` fail once, then check that the binding is kept, the cursor is one past the leaf, re-sending with the same coins returns `COIN_FROZEN`, and the next spend uses the next leaf.
+- Sign one (seed, leaf, digest) through all three signing back ends and compare the bytes.
+- Use a node client whose broadcast throws, then check whether `pending/` is empty.
+
+D's argument depends on two sibling items that are still unticked: "Owner-to-path resolution is exact" (the next item at this depth) and "Verify has consensus parity". The run log is at `runs/sub-properties/2026-12-20-bind-once-emission-edge.md`.
+
+Next steps: continue with `/audit-execute wallet-onetime-key`, then run `/audit-validate wallet-onetime-key`. For any finding confirmed at Critical or High, run `/audit-variant-sweep`; that includes the handoff variant if validation raises the C issue's severity.
+exit 0

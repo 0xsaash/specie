@@ -1,0 +1,25 @@
+I ran one batch: four sub-properties sent to one sub-property-auditor. It reported all four as audited, and I ticked those four items in `security-properties.md` and nothing else. As the operator directed, I stopped after this batch. No code was compiled or run; each risk was settled by reading the code.
+
+**What the auditor covered:** none of the four were deferred or skipped.
+- **A, planted outputs and sweeps (line 130):** Partly holds:
+  - **Holds:** one transaction uses one leaf per owner, the coin tracker keys coins by slot, and every sweep spends only confirmed coins.
+  - **Doesn't hold:** batching, where two earlier issues already cover it, and reservations, which are keyed by commitment rather than slot. That second gap is a new issue.
+- **B, fee ceiling covers growth up to expiry (line 131):** The fee and size arithmetic matches the consensus code. But the base-fee margin covers only one block of worst-case growth, while a transaction can wait up to 2,016 blocks before it expires. That is the existing issue `fee-ceiling-covers-one-block-of-base-fee-growth-for-a-2016-block-expiry`, which the auditor agreed with and did not file again. It also noted that, as worded, B cannot be met with a 2,016-block expiry.
+- **C, broadcast wire matches the signed digest (line 132):** Holds. One conversion function feeds both the digest and the wire, slot fields are not part of the digest, and transactions are tracked by digest.
+- **D, end-of-life reserve (line 135):** The reserve is used only for sweeps. However, the reserve is a fixed 1,024 leaves that is never compared with the number of coins at the address, and the address can still be shown to payers after it reaches the reserve. Both are new issues.
+
+**New issues in `issues/plausible/`:**
+- `end-of-life-reserve-fixed-at-1024-leaves-never-checked-against-live-coin-count.md` (Low, D). At 32 inputs per sweep, 1,024 leaves can move at most about 32,768 coins, so a heavily reused address can be left with coins it cannot spend. If the wallet spec's "fixed R = 1024 RECOMMENDED" counts as meeting its sizing rule, this drops to Info.
+- `getaddress-and-receive-screen-keep-offering-at-reserve-address.md` (Info, D). The `getaddress` RPC keeps returning an address that has reached its reserve, and the desktop Receive screen still shows its text and Copy button.
+- `commitment-keyed-input-reservations-freeze-later-equal-commitment-coins.md` (Info, A). A later coin with the same commitment as a spent one, for example the same invoice paid twice, is refused on every spend path for about 2,144 blocks.
+
+**Existing issues the auditor cited and agreed with:** the fee-ceiling issue above, `third-party-twin-groups-consume-retired-address-end-of-life-reserve`, `planted-twin-group-over-max-inputs-blocks-sweep-and-evacuation` and `address-reserve-checks-use-tree-cursor-not-effective-next-leaf`.
+
+**Findings outside the batch (not filed):**
+- The same-commitment freeze may never lift on a recovery-only installation, if recovery bindings are missing from the list that releases expired freezes. This is unverified; it bears on "Late-arriving coins remain spendable" (line 136), which is still unticked.
+- Recovery batch outputs take salts from `w.salts->next()` instead of deriving them. This bears on the "distinct commitments" item at line 127.
+
+**Proposed list additions:** not applied, per the operator's instructions; they are recorded only in the run log. They are two sub-properties (reservations keyed by slot; every screen that shows a receive address applies the retirement check), three failure modes, three code locations and two spec statements. Nothing new was reported as missing from the targets.
+
+Run log: `runs/sub-properties/2026-12-20-sweeps-fee-ceiling-wire-eol-reserve.md`. The next batch would start at the depth-4 items from line 136, "Late-arriving coins remain spendable", onward. When the audit is done, the next steps are `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep` for any finding confirmed at Critical or High.
+exit 0

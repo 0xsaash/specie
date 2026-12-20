@@ -1,0 +1,45 @@
+I ran one batch of four sub-properties through a single sub-property-auditor, and it audited all four. All four arguments close. It found one gap and filed it at Info. Nothing was built or run, since this container has no compilers or network, so every conclusion comes from reading the code.
+
+**Batch:** the first four unticked items at the shallowest level with any left (4-space indent) in `security-properties.md`. I ticked them after checking that the auditor reported each one under its own label with a matching description:
+
+| Label | Item | Result |
+|---|---|---|
+| A | Replay and re-sign never sign an unbound digest (line 26) | Holds for making signatures again. Every replay path signs only the digest stored in the binding. It never changes the leaf cursor, used-leaf bitmap or bindings. A retired installation can't build a signer at all. One gap, filed below. |
+| B | Bound digest equals the digest actually signed (line 27) | Holds. `sign_tx` computes the digest once, as the consensus `Txid`, after every signed field is set. That value is stored in the binding and is the exact value signed. Replay recomputes the digest and refuses to sign if it differs from the stored one. |
+| C | Deterministic signing makes replay safe (line 28) | Holds. WOTS+/XMSS signing depends only on the seed, the leaf and the digest, with no randomizer, salt or clock. Signing again reveals no new chain values. |
+| D | Storage-failure latch is global and sticky (line 37) | Holds inside `BindOnceSigner`, the wallet's single bind-once signer. Every signing, replay, recovery, handoff-export and journal-export path checks the latch. It clears only after a successful write on a path the latch already gates, or when a new signer instance is created. |
+
+**Caveats on D (no new issue filed):**
+- Two journal writes (in `adopt_bindings` and `freeze_conflicts`) still run while the latch is set, on purpose. They only add state, so they can burn a leaf but never free one. The auditor recorded this as an ambiguity rather than a gap.
+- Whether the state reloaded on reopen is really on disk is already covered by an existing issue, `ordinary-signer-reopen-trusts-unsynced-rename.md`.
+
+**Items deferred:** none. **Items skipped with reason:** none.
+
+**New issue in `issues/plausible/`:**
+- `retired-source-still-rebroadcasts-cached-signed-wires.md` (Info). The `rebroadcast` call works without an unlocked signer. So an installation that has been retired after a handoff still sends its cached signed transactions from `pending/*.wire` to the node. The Banded XMSS paper says replay is refused on a retired installation. No new signature is made, so one-time-key safety is not broken.
+
+**Out-of-batch observations (not filed):**
+- The read-only lookups on the binding map don't check the latch. They read an in-memory copy that holds at least everything on disk, so they can only make the wallet more cautious.
+- `reconstruct_wire` signs every bound reservation again, at about 5 s of tree building each, before it filters by expiry and inclusion. This only costs time.
+
+**Proposed list additions:** per your instructions these are recorded in the run log only, and I did not add them to the lists.
+- `security-properties.md`:
+  - Rebroadcast of cached signed transactions is gated like signing (refused when the installation is retired or the latch is set).
+  - Journal writes while the latch is set only add state and never clear it.
+- `failure-modes.md`:
+  - A replay gate in the signer is bypassed by a rebroadcast path that needs no signer.
+  - The stateful and stateless signing back-ends produce different bytes for the same leaf and digest.
+- `code-locations.md`:
+  - `native_recovery_signature()` in `wallet_recovery_native.cpp`.
+  - `g_wallet_mtx` / `RpcTrace` in `wallet_rpc_context.cpp`.
+  - `expand_seed_to_message()` / `digits_from_message()` in `wots.hpp`.
+
+**Tests that would confirm the static reading (none run here):**
+- Make a signing-state write fail, then call `send`, `rebroadcast`, `stagehandoff`, `exportvault` and `signrecoverysweep`. Each should refuse until the wallet is locked and unlocked again.
+- Sign a fixed seed, leaf and digest with both back-ends and compare the signature bytes.
+- Run the retired-source rebroadcast test described in the issue.
+
+**Missing from targets:** none, so `missing.md` is unchanged.
+
+As instructed, I stopped after this one batch. The run log is at `runs/sub-properties/2026-12-20-replay-digest-determinism-and-storage-latch.md`. Next steps are further `/audit-execute wallet-onetime-key` runs for the remaining children, then `/audit-validate wallet-onetime-key`.
+exit 0

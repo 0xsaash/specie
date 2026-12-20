@@ -1,0 +1,30 @@
+I ran one batch with one sub-property-auditor. It covered both items and found no gap in either, so no issues were filed. All items in `security-properties.md` are now ticked.
+
+**The batch.** Only two unticked items were left, both at the same depth, so the batch had two items rather than four:
+- **A:** Recovery approvals are single-use and revalidated.
+- **B:** Wallet-constructed outputs have distinct commitments.
+
+Both are settled by reading the code only. Nothing was compiled or run, because this container has no build tools.
+
+**Covered (both ticked; the auditor's descriptions matched my labels):**
+- **A:** the argument holds.
+  - An approval can only be created after the operator types a confirmation code on the foreground terminal. It cannot be copied, and it is used up once under the signer lock.
+  - It is tied to the exact digest, chain tip, inputs and outputs.
+  - After the wallet lock is taken again, the daemon rebuilds the whole quote from the node. It refuses to sign unless the quote ID still matches what the operator reviewed. That ID covers the tip, inputs, outputs, fee, recorded payments and the recovery leaves already used by this source (what the item calls the exclusion set).
+  - Locking the wallet cancels the console session, so an approval cannot carry over to another session or signer.
+  - If a second review confirms after the first has signed, its check fails, because the first signature changed the quote ID.
+- **B:** the argument holds.
+  - Salts are derived from the first input's address seed, the leaf and the output's position in the transaction, not from the leaf index alone. Two transactions whose first inputs share a leaf index but sit at different addresses therefore get different salts.
+  - For the same address, the salt uses the leaf actually reserved, and the next-leaf counter only goes up, so it cannot repeat.
+  - Recovery batches use random salts.
+
+Nothing was deferred or skipped, and no "Missing from targets" entries were reported.
+
+**Out-of-batch observations (not filed):**
+- When the wallet pays an invoice, the payee chooses the recipient salt; it is not derived. In principle a payee could make the wallet build an exact copy of one of its own pending change outputs. The auditor rates the impact as low: existing checks cover live coins and repeat payments, and coins with equal commitments are tracked by slot.
+- A's protection against a stale approval reaching a newly created signer depends on an unwritten rule: locking the wallet is the only way the signer is dropped. That is true in today's code but nothing enforces it.
+
+**Proposed list additions (not applied, as instructed):** the run log suggests two failure-mode wordings and four code-location entries. It also notes two ways it interpreted the items: A's "bound to the exact exclusion set" is met by the quote-ID recheck plus a fresh leaf draw under the lock, not by the approval itself; and how it scoped B. These are in `runs/sub-properties/2026-12-20-recovery-approval-and-commitment-distinctness.md`.
+
+**Next:** you could run `/audit-find-blindspots wallet-onetime-key`, which could turn the two observations above into list items. After that, run `/audit-validate wallet-onetime-key` on the 86 issues already in `issues/plausible/` from earlier runs. Run `/audit-variant-sweep` on any that are confirmed at Critical or High.
+exit 0

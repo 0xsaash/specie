@@ -1,0 +1,43 @@
+I audited one batch of four top-level properties, ticked all four, and stopped as instructed. One `sub-property-auditor` ran on the batch. It filed six new issues, one Medium, four Low and one Info. Everything was settled by reading the code: nothing was built or run here, and each issue names the test that would confirm it.
+
+**Ticked in `security-properties.md`** (only these four parent items; the auditor's labels matched the dispatch):
+- **A, Restore, rollback and recovery from lost state:** holds for an honest node and for rolling back any single signing file. Three gaps were filed (below).
+- **B, Chain-data and node trust cannot cause leaf reuse:** holds at the leaf level. One gap was filed: a fabricated block permanently raises an address's leaf floor.
+- **C, Transaction construction, retry and re-broadcast never re-sign a leaf:**
+  - Holds, and no new issue was filed.
+  - `bumpfee` is disabled, and every new transaction gets a leaf above every leaf already bound.
+  - Re-broadcast re-signs only when the rebuilt digest equals the bound one.
+  - A retry with a payment ID returns the recorded payment, and lookup refuses when restore left the history incomplete.
+- **D, No operation strands funds the user controls:** fails in two places (below).
+
+**Deferred:** no parent was deferred. The auditor says these child items were not argued in depth and still need their own dispatches. They stay unticked, as do all other children:
+- Under C: "Consensus bounds enforced before signing" and "Bridge-lock construction follows the write-ahead pipeline". The bridge code was not read.
+- Under D: "Incoming-output volume cannot corrupt coin tracking" (the bounded-resources half), "Receive and change addresses come from seed derivation" (the watch-only manifest) and "Address encoding is bound to the active network".
+
+**Skipped:** none.
+
+**Issues filed in `issues/plausible/`:**
+- `planted-twin-group-over-max-inputs-blocks-sweep-and-evacuation.md` (Medium): anyone can pay 33 identical dust outputs to a published address. The owner sweep and the disaster-recovery quote then fail for every coin at that address, and consolidation fails for the whole wallet. Coins at a retired address, or at one being evacuated after device loss, are stranded.
+- `post-restore-coins-bypass-node-trust-arming.md` (Low): the opt-in gate for risky post-restore spends checks the coin's block height, not where the address's leaf floor came from. After a seed-only restore against a lying node, coins received after the restore are signed with no warning.
+- `in-place-datadir-rollback-undetected-with-default-vault.md` (Low): if the data directory is restored from an older copy or snapshot, and the vault is in its default location inside it, the rollback is not detected. Leaves whose signatures never confirmed can be used again.
+- `node-fabricated-spend-permanently-raises-leaf-floor.md` (Low): a single unverified, unconfirmed block from the node raises an address's floor for good, and the raised floor persists after the block disappears or the node is replaced.
+- `conflict-freezes-block-disaster-evacuation.md` (Low): double-sign and range-conflict freezes also block disaster evacuation, and nothing clears them.
+- `suspect-coin-spend-monitoring-not-implemented.md` (Info): the wallet does not watch for a competing spend of a restored coin, which the spec recommends (a SHOULD).
+
+The auditor cited two existing issues rather than filing duplicates: `handoff-retirement-recorded-only-in-installation-record` and `sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation`.
+
+**Out-of-batch findings (not filed):**
+- The `vault.synced` marker is never written by current code, so the path where the vault clears a quarantine is dead. A leftover file from an older release could still switch it on, lift a quarantine because no binding is found, and skip the restore safety step. This belongs to the "Upgrade and format migration" property.
+- Rolling back the whole data directory also loses payment-ID records without marking the history incomplete. A retry with the same payment ID then becomes a second payment.
+- The auditor also noted four things it judged out of scope:
+  - The reviewed-preview pin does not cover expiry.
+  - The fee ceiling allows only one block of base-fee growth, where the spec asks for growth up to expiry.
+  - The base fee comes from the node with no bound.
+  - `hrp_for` falls back to `"spc"` for an unknown network.
+
+**List additions:** five failure modes, one property child under D, seven code locations and four spec statements are proposed in the run log only. As instructed, none were applied. Nothing new was added to `missing.md`.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-1445.md`
+
+The next unticked top-level property is "Key derivation and domain separation". Next steps are to run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep wallet-onetime-key <issue-file>` for any finding confirmed at High or above. If the planted-twin issue is confirmed, it is worth a sweep at Medium too.
+exit 0

@@ -1,0 +1,46 @@
+I ran one batch on the bind-once signer's children. All four items were audited, and I've ticked them. No new issues were filed. Nothing was built or run here; the auditor read the code only.
+
+**How I picked the batch:** the run note says to take the first four unticked top-level sub-properties, but all 16 are already ticked. I followed the operator's children note in `.operator-exec-children.txt` instead and took the first four unticked depth-1 items, lines 21–24 of `security-properties.md`. If you meant this run to stop with nothing to do, these four ticks need reviewing.
+
+**Items audited** (each readback label matched its dispatch description):
+- **A (Binding-operation cases are enforced unconditionally):** holds.
+  - An unbound path's binding is written to disk before it signs.
+  - A path bound to the same digest only regenerates the same signature from the stored digest.
+  - A path bound to a different digest is refused by two independent checks.
+  - No flag, environment variable or RPC option bypasses this.
+- **B (Binding map is write-once and append-only):** holds for every operation the software performs.
+  - Records are only ever added; imports merge by union; no unbind, prune or migration code exists in production.
+  - `importmnemonic` deletes `bindings.dat` only when no file verifies under the restoring seed and the user passed `overwrite=true`.
+- **C (Binding identity spans every signing context sharing an owner):** holds on one host.
+  - The key `(change, index, leaf)` maps one-to-one onto the actual one-time key, and walletd always uses account 0.
+  - Network and fork id are not part of the key, so one map covers all networks, forks and purposes.
+- **D (All signing paths route through the stateful bind-once gate):** holds for walletd, the CLI, the desktop shell, the relayer and the miner.
+  - Every production signature comes through the gate.
+  - `specie_sig_sign`, `sign_from_seed` and the Rust `specie_xmss_*` exports have no production caller.
+
+**Deferred or skipped:** none.
+
+**Issues:** nothing new under `issues/plausible/`. The gaps it found are already filed:
+- `signer-library-exposes-stateless-leaf0-and-in-memory-modes.md`: it found two more places where the library exposes this signing without the gate, `XmssTree::sign_at` / `KeyManager::tree_for` and `testutil/tx_sign_rawleaf.h`. Neither has a production caller.
+- `vault-merge-aborts-union-on-replay-metadata-mismatch.md`
+- `in-place-datadir-rollback-undetected-with-default-vault.md`
+- `handoff-retirement-recorded-only-in-installation-record.md`
+
+**Out-of-batch findings** (not filed):
+- **Cross-network key reuse:** owners are the same on every network. Running one seed on testnet and mainnet from a second host or OS user creates two separate binding maps over the same keys, so a testnet signature could expose mainnet one-time keys. The only guards are the `sole_device` confirmation and the operator guide's advice to use a separate seed. This is worth checking next to `sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation.md`.
+- **Recovery console:** `signrecoverysweep` releases the wallet lock while waiting for the operator, then checks the signer is unchanged by comparing raw pointers. No leaf is reused, but the confirmation is weakly bound to the signer.
+- **Documentation:** `binding.h` calls binding records "immutable", but the merge rewrites their metadata fields.
+
+**Missing from targets:** I added older Specie wallet releases to `missing.md`. They are needed to check whether an older walletd ignores `bindings.dat` on downgrade.
+
+**Proposed list additions:** not applied, per the operator. They are recorded only in the run log `runs/sub-properties/2026-12-20-1410.md`:
+- four sub-properties, including that cross-network use of one seed stays in one binding map;
+- three failure modes, including address derivation that omits the network;
+- six code locations, including `binding_merge.cpp` and `wallet_recovery_native.cpp`.
+
+The auditor suggested two cheap checks:
+- Run `nm` on `specie-walletd` to confirm nothing calls `specie_sig_sign`.
+- Start two datadirs under one OS user with the same seed on testnet and mainnet, to confirm walletd refuses the second with `SEED_NETWORK_MISMATCH`.
+
+Next, the following unticked children start with line 25, "Replay is safe because the bound digest fixes the signature". After the remaining batches, run `/audit-validate wallet-onetime-key`, and `/audit-find-blindspots` would pick up the cross-network finding.
+exit 0

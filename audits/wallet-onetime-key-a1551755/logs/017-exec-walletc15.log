@@ -1,0 +1,34 @@
+I ran one batch: four children of "Single active ordinary signer per seed" (`security-properties.md` lines 73–76). One sub-property-auditor took them together, and its readback for A–D matched my dispatch, so I ticked exactly those four lines and nothing else. It deferred and skipped nothing. The audit was static reading only, since nothing can be built or tested in this container.
+
+**Items audited (all four ticked)**
+- **A (Foreign or partial range claims never become authority):** the claim holds when unlocking, importing, handing off and claiming a fresh wallet. It fails in one place: a sole-device reclaim only checks for foreign claims in backups from writers the installation already knows about. An active foreign installation writing to the same backup folder is never seen. Filed at Low.
+- **B (Range-overlap and conflict alarms freeze durably):** holds. A conflict freeze is stored in three places (`bindings.dat`, the conflicting records kept in `ranges.dat`, and the vault snapshot), so it survives a restart and a rollback of any one of them. No code path clears a freeze or trims a range. It found one gap: after a handoff, the receiving installation silently drops the previous owner's whole-tree claims from any imported backup, with no limit to backups written before retirement. Filed at Info.
+- **C (Copy protection of signing directories):** holds when the copied directory carries its ticket, device ID or ranges file, and for receivers that are prepared or activated. It also holds when the OS-account installation record is lost, because the directory is then refused. The remaining gap is already filed (`sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation`). The auditor logged a new variant without filing it: if `createwallet` crashes between sealing the seed and unlocking, a copy of that directory starts signing fresh with no rescan, and that issue's proposed fix would not cover this case.
+- **D (Ownership and installation records are immutable or monotone):** holds within a running process. Records only move forward, under a lock, and tickets, ranges and vaults are authenticated with keys derived from the seed. The gap is rolling back the OS-account installation record, which is already filed (`handoff-retirement-recorded-only-in-installation-record`). The auditor added a reclaim variant to its log: rolling the record back after a reclaim makes the replaced directory primary again at its old leaf cursors.
+
+**New issues in `issues/plausible/`**
+- `sole-device-reclaim-ignores-foreign-writer-replicas-in-backup-folder.md` (Low, from A)
+- `handoff-receiver-drops-predecessor-range-claims-without-age-bound.md` (Info, from B)
+
+**Unanchored findings:** none.
+
+**Out-of-batch findings** (relevant to the Tier-2 reclaim item at line 79 and handoff at line 86; not filed as issues)
+- After a reclaim, the new installation signs as the old writer but saves its backups under a new file name. If the old installation is still running, neither reads the other's backups, so range-conflict detection never fires. Leaf reuse would only show up afterwards, as clashing binding digests.
+- The auditor did not confirm whether a handoff source refuses, or carries over, branches frozen by a replay mismatch. The handoff package carries freezes, so this is probably fine.
+
+**Proposed list additions:** recorded in the run log only and not applied, as instructed:
+- **Security properties:** reclaim must inspect every writer's backup in the backup folder; and a handoff receiver may only drop the previous owner's claims from backups written before retirement.
+- **Failure modes:** three new patterns.
+- **Code locations:** `import_vault` in `wallet_vault_store.cpp`, the reclaim predecessor set in `wallet_signer_setup.cpp`, and `SigningLease::admit_account`.
+
+**Missing from targets:** none, so `missing.md` is unchanged.
+
+**Questions the auditor would have asked**
+- The spec treats any overlap between one writer's records as a failure, but the code and the model allow exact duplicates. Is that intended?
+- A foreign claim nested inside the wallet's own range (from legacy enrolment) refuses signing but does not freeze the branch. Is that intended?
+- Is pointing several installations at one shared backup folder across a handoff a supported setup? The severity of the Low finding depends on the answer.
+
+**Next:** this run stopped after one batch, as instructed. Under the same rule, the next batch would be lines 77–79 and 81. Then run `/audit-validate wallet-onetime-key`, and `/audit-variant-sweep wallet-onetime-key <issue-file>` for any finding confirmed at Critical or High.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-single-signer-range-copy-record-children.md`
+exit 0

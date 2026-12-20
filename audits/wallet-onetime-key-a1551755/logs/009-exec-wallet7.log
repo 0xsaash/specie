@@ -1,0 +1,48 @@
+I audited the one batch the operator scoped and stopped. That batch had a single item, because only one top-level sub-property was still unticked. One sub-property auditor ran on it. It confirmed the item as audited and filed two issues, one Low and one Info. Nothing was compiled or run here; every conclusion comes from reading the code. Each issue names the test or fault injection that would confirm it.
+
+**Ticked:** `security-properties.md:227`, "Integrity and provenance of on-disk signing state" (label A). The auditor's readback matched what I sent. I ticked only that parent line; its five children are still unticked. Every top-level sub-property is now ticked.
+
+**What the auditor found:**
+- **What holds:** the files the wallet reads before signing, replaying or releasing are authenticated. That authentication binds each file's type, scope and role, and the wallet refuses to proceed when a check fails. The auditor built the file list from the code, not just from the enumeration list. Covered files include:
+  - the binding journal, tree cursors and high-water records;
+  - the recovery markers, journal and ticket, and the installation record;
+  - the vault and the handoff files;
+  - `seed.enc` and the cached signed transactions.
+
+  All files share one MAC key and one seal key. Telling one file type from another rests on a magic value that every reader checks after verification.
+- **What fails:** the clause "is the file the wallet wrote." walletd never checks that its data directory is private to the wallet user, so the guarantee depends on something the code doesn't enforce.
+- **Not covered by any child:** the property also implies the file is the latest version. None of the five children covers that; it depends on the rollback subtree.
+
+**Issues filed in `issues/plausible/`:**
+- **`walletd-accepts-datadir-owned-by-another-user.md` (Low):**
+  - **The gap:** walletd rejects a symlinked data directory but never checks its owner or permissions, and ignores a failed attempt to make it private (`main.cpp:269-289`). The default `--datadir` is a relative path. The installation directory, by contrast, does get these checks.
+  - **The attack:** another local user who owns the directory can't read the wallet's files, but can rename older authentic copies back over current ones. The MAC proves origin, not recency. If the network withholds a transaction and the wallet restarts, the result is leaf reuse.
+- **`recovered-marker-auth-failure-treated-as-absent.md` (Info):** a `recovered.marker` that fails verification is ignored. If a valid `origin.fresh` is also present, a restored wallet is treated as never restored. Nothing reaches that state today, only because every marker write deletes `origin.fresh`.
+
+**Out-of-batch findings** (recorded in the run log, not filed):
+- An attacker-owned data directory may also expose the operator cookie through how the cookie file is written.
+- A FIFO planted at a state path can stall the daemon, for example at `pending/*.wire`, which has no regular-file check. This is a denial of service only.
+- While the wallet is locked, an unauthenticated check of the ticket's role decides whether replay runs. It can only re-send signatures that already exist.
+
+**Proposed list additions** are recorded in the run log only, not applied, as instructed:
+- a child sub-property requiring the data directory to be private;
+- three failure modes:
+  - a data directory owned by, or writable to, another user;
+  - one key shared across file types with a reader that skips the magic check;
+  - a failed marker falling back to a record that restores the permissive state;
+- six code locations: `DirectoryLock`, `lock_datadir`, `load_recovered`/`resolve_no_restore_marker`, `local_restore_state`, `has_ticket_tag`, `derive_record_key`.
+
+**Missing from targets:** nothing new; libsodium is already in `missing.md`.
+
+**Note on run instructions:** there are two exec notes in the workspace. I followed the one in this run's instructions, "first four unticked top-level sub-properties." `.operator-exec-children.txt` says every top-level item is ticked, which wasn't true until this run. The next run will have to use the children note.
+
+**Next steps:**
+- The 37 child items are still unticked.
+- Run `/audit-validate wallet-onetime-key` on all 21 plausible issues; none have been validated yet.
+- For any finding confirmed at Critical or High, run `/audit-variant-sweep wallet-onetime-key <issue-file>`.
+
+Files are in `/workspace/audits/wallet-onetime-key/`:
+- runs/sub-properties/2026-12-20-integrity-and-provenance.md
+- issues/plausible/walletd-accepts-datadir-owned-by-another-user.md
+- issues/plausible/recovered-marker-auth-failure-treated-as-absent.md
+exit 0

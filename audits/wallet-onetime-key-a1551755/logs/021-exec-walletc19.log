@@ -1,0 +1,27 @@
+I audited one batch: four child sub-properties of "Encrypted vault and backup integrity". They were the first four unticked items at the shallowest level with open items. One sub-property-auditor read the code for all four; nothing was built or run.
+
+**Covered (all four ticked in `security-properties.md`, labels matched the dispatch):**
+- **A, Pure set-union merge:** Holds, apart from one exception already filed as `vault-merge-aborts-union-on-replay-metadata-mismatch.md`. Merging never deletes or overwrites bindings, recovery leaves or freezes. The exception is that a single record with the same digest but different replay data aborts the whole union. The auditor found that this abort also drops the incoming copy's harmless range claims and pending allocations, and skips recording the writer's sequence number. It added that to the existing issue instead of filing a new one.
+- **B, Double-sign alarm:** The freeze and the refusal to sign both hold. The affected address is frozen and saved to disk first, and every signing path refuses it, including replay and recovery. The gap is the alarm: the user is told only when a `vaultimport` fully succeeds. Conflicts found at unlock, before a spend or during autosave only produce a log line, and a failed import never mentions the double-sign. Filed as Info.
+- **C, Freezes are sticky:** Holds. The only code that clears freezes is the restore wipe, which runs only when local state belongs to a different seed. Two edge cases fall under other properties: a freeze whose save fails or is cut off by a crash is lost after restart, and rolling back all local files together can drop freezes.
+- **D, Vault authentication and scope binding:** Holds for seed, network, account and tampering. The writer ID is authenticated, but only the handoff path checks it when loading the wallet's own replica. A ready-made helper for that check, `vault_is_own_replica`, is never called. Because merging is a pure union, the effect is on availability only, not leaf reuse. Filed as Info. The spec only requires the writer to be authenticated, not used as a scope, so "scoped to writer" in the list item is stronger than the spec.
+
+**Deferred or skipped:** none.
+
+**New issues in `issues/plausible/`:**
+- `double-sign-alarm-surfaced-only-on-fully-successful-vaultimport.md` (Info, B)
+- `own-vault-replica-writer-identity-not-checked-on-load.md` (Info, D)
+
+**Out-of-batch findings (not filed):**
+- **Formal models:** the TLA+ model (`MergeM` in `BandedXMSS.tla`) silently keeps the existing binding on a digest conflict, with no alarm or freeze. `vault_state_model.py` treats bindings as a plain set. Neither existing model issue covers this; it should go to the model-fidelity property.
+- **Shared temp directory:** `wallet_recovery_markers.cpp:185-200` creates a scratch key-manager directory in the shared temp directory under a predictable name. It is worth checking against the shared-location failure modes.
+- **Ranges save not retried:** if saving ranges fails while loading the own vault, a later merge does not retry the save. No record is lost, because the vault and the next autosave still carry the ranges.
+
+**Proposed list additions:** recorded in the run log only, as instructed, not applied. They are three sub-properties (own-replica writer check on every path, alarm surfaced when the freeze happens, an unsaved freeze keeps signing blocked), three failure modes, and four code locations.
+
+**`missing.md`:** I added one entry: an older or newer Specie wallet release, needed to check how an older walletd treats today's vault format.
+
+Next comes "Writer checkpoint and sequence monotonicity" and the rest of the 80 unticked items at this level. After that, run `/audit-validate wallet-onetime-key`.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-vault-union-alarm-freeze-scope.md`
+exit 0

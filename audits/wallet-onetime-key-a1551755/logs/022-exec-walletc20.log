@@ -1,0 +1,36 @@
+I ran one batch as instructed and stopped. I dispatched one sub-property-auditor on the first four unticked depth-1 children in `security-properties.md`. It audited all four, and it filed two new issues: one Low, one Info. All of this was static reading. Nothing was built or run, because there is no toolchain in this container.
+
+The auditor's labels and descriptions matched the dispatch, so I ticked exactly those four lines (95, 96, 98, 99) and nothing else.
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Writer checkpoint and sequence monotonicity | **Partly holds.** Each snapshot's writer is authenticated, and the sequence number is saved durably before export. But no code checks the scan checkpoint, and no import or authorization decision reads the sequence. After a sole-device reclaim the sequence restarts at 1 under the old writer id. The rule that recovery authorization needs a newer sequence from another writer holds only because production code never grants that authority. Filed as Info. |
+| B | Backup location management preserves records | **Holds.** Changing the backup folder merges all copies, writes the result atomically, then records the new location. A missing or unwritable vault blocks signing at unlock, before signing and after binding. A failed save burns the leaf and withholds the transaction, but never reuses the leaf. |
+| C | Restore cursor fence | **The fence value is right, but the gate in front of it has a gap.** The fence is the maximum of the local cursor, the high-water record, the highest bound leaf + 1, the highest on-chain or mempool leaf + 1, and the Tier-2 stride, and it only moves forward. The check that it was applied before signing is a `fence.applied` marker tied only to seed and network. A restore that makes the new installation the primary signer keeps an old marker in the directory instead of clearing it. Filed as Low. |
+| D | Seed-only restore never silently resumes ordinary signing | **Holds for `importmnemonic`**, which requires `sole_device=true`, a recovery scan, the stride, the settle window and the risk arming. There are two exceptions: an already-filed sealed-seed bootstrap issue, and the new fence-marker issue from C. |
+
+Nothing was deferred or skipped.
+
+**New issue files in `issues/plausible/`:**
+- `bootstrap-restore-honors-preexisting-fence-applied-marker.md` (Low; affects C and D). Suppose a directory holds an authentic `keys/fence.applied` but no device ticket, device id or ranges file. Restoring it with `importmnemonic sole_device=true` on an installation that has never seen the seed starts as primary signer at the bare chain floor, with no scan and no +1024 stride. It is Low because it needs a partial or pruned backup. The issue includes a regtest scenario that would confirm or rule it out.
+- `vault-writer-checkpoint-unverified-and-sequence-restarts-on-reclaim.md` (Info; affects A).
+
+The auditor pointed to six existing issues instead of filing duplicates, including `own-vault-replica-writer-identity-not-checked-on-load`, `sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation` and `tier2-cool-down-shorter-than-mempool-expiry-and-quarantine-not-held`.
+
+**Out-of-batch findings (noted by the auditor, not filed):**
+- Importing another writer's snapshot permanently adds that writer to the local sequence table. Planned handoff is then refused with `HANDOFF_SOURCE_SHARED`; disaster evacuation still works.
+- After a Tier-2 restore on a new machine, importing the lost device's backup brings in its whole-tree range claims. These conflict with the new installation's claims and freeze both branches. Nothing is reused, but the documented "import any passive backup" step ends in a full signing freeze.
+- An open design question, left in the run log for a design auditor: the paper says a fixed leaf stride is safe only if the signer enforces a matching upper bound, and after a Tier-2 restore the ordinary signer enforces none.
+
+**Proposed list additions** are in the run log only, not applied, as you instructed. They cover:
+- **`security-properties.md`:** binding restore-completion markers to the restore they complete; keeping (writer id, sequence) unique across a reclaim; granting Tier-1 status only on verified writer evidence.
+- **`failure-modes.md`:** three new patterns.
+- **`code-locations.md`:** four locations in the restore, installation, recovery-marker and coin files.
+- **`spec-statements.md`:** two sections of `restore-trust-model.md`.
+
+There were no "Missing from targets" entries, so `missing.md` is unchanged.
+
+The run log is at `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-vault-writer-backup-restore-fence.md`.
+
+Many items are still unticked, so the next `/audit-execute` run would start with the other depth-1 children under restore and rollback. When the audit is done, run `/audit-validate wallet-onetime-key`. Run `/audit-variant-sweep` on any finding that gets confirmed at High or above.
+exit 0

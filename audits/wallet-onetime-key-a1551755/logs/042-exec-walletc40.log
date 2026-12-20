@@ -1,0 +1,36 @@
+I ran one batch: the first four unticked depth-4 items in `security-properties.md`. A single sub-property-auditor audited all four. One Low issue was filed, and the four items are now ticked. This was static reading only: no compiler, cargo or network was available, so nothing was built or tested. Each item in the run log names the test or fault injection that would confirm it.
+
+**Items audited** (readback labels and descriptions matched the dispatch, so each was ticked):
+- **A (Discovery scans never truncate silently):** the argument holds. Every failed read in the discovery scan aborts it before any fence, marker or keychain write: errors, timeouts, rate limits (HTTP 429), malformed data and unlinked blocks all throw. The chain tip is pinned before the scan and checked again after it, and both branches are scanned (walletd only ever uses account 0). No issue filed.
+- **B (Approved previews pin the entire signed message):** this has a gap, filed as `issues/plausible/reviewed-preview-pins-omit-signed-fields.md` (Low).
+  - The payment-preview pin sets expiry to 1 before hashing, so expiry is not pinned.
+  - The bridge-lock pin covers only the mint commitment. The locked amount, change address, inputs, fee ceiling and expiry are signed but not pinned.
+  - No leaf is reused, because every re-plan binds a fresh leaf. What is lost is the guarantee that the signed message is the one the user reviewed.
+- **C (Payment-ID request fingerprint is complete):** the argument holds. The fingerprint covers every `send` term that affects the transaction. A changed request under a recorded ID is refused with `PAYMENT_ID_CONFLICT`, and the signer separately refuses any ID it has already recorded. The old hash format is still accepted, but it only matches a byte-identical retry.
+- **D (Payment-ID lookup fails closed on incomplete history):** the argument holds. Every restore path sets a history-gap flag, so both sending and payment-status lookup refuse an ID they can't find. Handoff requires a source with no gap, and bindings are never pruned. The one remaining weakness is rolling back the whole data directory, which the existing issue `in-place-datadir-rollback-undetected-with-default-vault` already covers.
+
+**Deferred or skipped:** none. **Missing from targets:** none.
+
+**Out-of-batch findings:** nothing new filed. The auditor linked the existing issues `in-place-datadir-rollback-undetected-with-default-vault` and `receive-rotation-gap-hides-address-from-restore-and-reallocation-skips-history-rescan`. It noted four things but did not file them, because they don't break the main property:
+- The history-gap flag never clears. After any restore the wallet permanently refuses new payment IDs, which blocks all delegated payments, and it can never be the source of a planned handoff.
+- Discovery makes about three node calls per block with no retry, so a restore against a rate-limited node can keep failing. It never truncates.
+- A routine `rescan` ignores spends that lack a leaf index and checks the chain tip less strictly than restore does.
+- The bridge screen in the UI may pass the chain id in the wrong format. The auditor did not check this in depth.
+
+**Proposed list additions:** these are recorded only in the run log `runs/sub-properties/2026-12-20-discovery-preview-payment-id.md` and not applied, as instructed:
+- **`security-properties.md`:**
+  - Under B: every preview pin is computed by the same function as the signed digest, or covers more than it.
+  - Under D: the history-gap flag is cleared only by evidence that the local history is complete.
+- **`failure-modes.md`:**
+  - A pin covers derived values but not the parameters the caller supplies again at confirm time.
+  - An old-format fingerprint that leaves out a term is still accepted.
+- **`code-locations.md`:**
+  - `RealChainClient::rpc_call`
+  - `get_block`, `read_mempool` and `verify_block_identity`
+  - `wallet_bridge_plan.cpp:76-82`
+  - `specie_mint_commitment`
+  - `payment_terms`
+- **`spec-statements.md`:** wallet spec line 261, which shows the mint commitment leaves out the locked amount by design.
+
+As the operator instructed, I dispatched no further batches. Next, run `/audit-validate wallet-onetime-key` to triage the plausible issues, including the new one.
+exit 0

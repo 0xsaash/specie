@@ -1,0 +1,59 @@
+I've set up the audit at `audits/wallet-onetime-key/`. There was no audit with that name, and the files are taken as confirmed, as the operator's notes said.
+
+**Ecosystem first.** The operator's notes said `TARGET.md` was "accepted as written", but `context/specie/TARGET.md` didn't exist. So I wrote it, plus `context/specie/research.md`, without fetching anything:
+- **What it describes:** a pre-launch post-quantum proof-of-work chain. Addresses are Banded XMSS trees of 65,536 one-time WOTS+ leaves, split into normal, end-of-life and recovery bands. The wallet signs through the C++ `specie_signer` library (`node/src/ledger/` and `node/consensus/`).
+- **Build and tests:** not attempted, because the container has no compilers. The documented commands are recorded. `wallet/model/vault_state_model.py --selftest` is pure Python and should run without a build.
+- **Research:** skipped (no network), and both files say so.
+- **Not fetched:**
+  - libsodium, which is a system package with no pinned version. The wallet uses it for at-rest XChaCha20-Poly1305, Argon2id and HMAC-SHA512.
+  - The Tauri shell crates: `tauri` 2.13.0, `keyring` 3.6.3, `security-framework-sys` 2.17.0, `rustls` 0.23.48, `ring` 0.17.14.
+  - The prover and relayer crates, and the npm packages.
+- **Version drift:** libsodium is unpinned, and the Tauri lockfile has two `reqwest` versions (0.12.28 and 0.13.5).
+- **Agent instructions:** `AGENTS.md` only, already acknowledged.
+
+**Questions I would have asked:**
+- **Multi-device signing has been retired.** `wallet/model/vault_state_model.py` says "multi-device enrollment and peer-replica merging are retired": one installation owns the whole tree, and devices change hands only through a planned handoff. So the scope names planned handoff, passive replicas and conflict freezes rather than "multi-device leaf ranges". Seed 4 is written to cover any record that lets two installations sign with overlapping leaves.
+- **Test-only switches in the production binary.** `SPECIE_AT_REST_FAST_KDF`, `SPECIE_TEST_TREE_CACHE` and the demo seed are all compiled into the production build. `walletd` ignores the two environment variables only on mainnet, so whether they are acceptable on testnet is worth confirming.
+- **Sweeps and bridge lock are in scope.** I added sweeps to the list of operations, and the provers, relayer and miner are out of scope except as they define what the wallet signs.
+
+### `security-properties.md`
+
+```markdown
+# Security Properties
+
+**Ecosystem**: `specie`
+
+**Property**: **One-time-key safety (no WOTS+/XMSS leaf reuse) and custody-key confidentiality.** For every wallet, no one-time signing key — a WOTS+ chain set, i.e. one leaf of an XMSS address tree (consensus spec `def:wots`, `def:sig`) — ever produces signatures over two different messages, under every sequence of operations that a user, the wallet software, the network, a crash or a second device can produce: send, fee bump / RBF / re-sign / re-broadcast, expiry and rebuild, change, coin control, sweeps, bridge lock, planned handoff between installations, backup, restore from mnemonic or file, recovery after loss of local state, restore of an older backup or snapshot (rollback), a crash or power loss at any point, concurrent processes, and upgrade. Leaf and cursor state that rules a leaf out of future use is durably recorded before any signature made with that leaf leaves the signer. Secret key material (BIP39 mnemonic, BIP39 seed, address seeds, `sk_seed` and other tree secrets, WOTS+ secret keys) never exists in cleartext at rest and never leaves the wallet process except in the ways the wallet specification allows. An address whose key has signed is never offered for reuse in a way that loses funds, and no operation, including recovery, strands funds the user controls.
+
+**Scope**: This audit covers every mechanism in the target's code, specification and formal models that bears on the above invariants, **including but not limited to**: the BIP39 mnemonic, seed and passphrase KDF; key derivation and the (change, index, leaf) path model with its domain separation; Banded XMSS leaf bands (normal, end-of-life, recovery) and their disjointness; the XMSS tree, the per-address leaf cursor and its persistence; the bind-once signer, the signer binding map and replay/withheld-signature records; verify-before-release of signatures; the encrypted vault, its passive replicas and backup locations, single-signer ownership, conflict freezes and planned handoff (stage / retire / activate) between installations; the recovery contract, Band-3 evacuation, the recovery journal and recovery exhaustion; at-rest encryption of the seed and wallet state; backup, restore and disaster restore and their trust model; chain-observed leaf floors, rescans and freshness checks against the node; transaction construction, coin selection, change and floating outputs, and the signing domain (network and fork id); fee bumps, RBF, rebroadcast and idempotent payment retry; expiry and release of reserved coins and leaves; planted outputs and one-shot sweeps; bridge-lock construction and nonces; the gap limit and historical owner discovery; the `specie-walletd` RPC/HTTP surface and its authentication (operator cookie, observer cookie, delegated-payment allowance); the `specie-wallet-cli` and Tauri desktop shell paths to unlock, signing and key handling, including OS-keychain passphrase storage; installation records and locks; the `specie_signer` library (`node/src/ledger/` WOTS+/XMSS keygen, sign and verify, and `node/consensus/` headers) as the wallet uses it; `wallet/indexer/` only as a chain-data source for the wallet; and the formal and bounded state models of these mechanisms (`formal/banded-xmss/`, `wallet/model/`, wallet harnesses under `formal/verus/` and `formal/cbmc/`), including whether they model the code that ships.
+
+The adversary controls the network and every node the wallet talks to (it may lie, withhold, delay, replay or reorder responses and cause reorgs), can induce crashes and power loss at any point, can supply a stale or altered backup or snapshot, can run a second installation of the same wallet, and can call the walletd local API only as far as its authentication allows. It cannot read process memory or break the hash and signature primitives. User mistakes that the wallet is specified to prevent (address reuse, restoring an old backup, importing the same seed on a second device) are in scope.
+
+**Out of scope**:
+- Consensus rules on the node side (audited elsewhere), and the node's signature verification correctness except as it constrains what the wallet must sign.
+- The look and UX of the Tauri/React UI, except where it reaches signing, unlock, or key or passphrase handling.
+- Explorer and indexer internals beyond their role as a source of chain data for the wallet.
+- Provers, relayer, miner and the Lean consensus model, except as they define what the wallet signs.
+- Test, bench, fuzz, and example code is not audited, except test-only code that can reach a production build (mocks, test feature flags, `cfg` gates that aren't strictly test-only, fixtures or parameters production code loads) — including the compiled-in demo seed, the fast at-rest KDF switch (`SPECIE_AT_REST_FAST_KDF`) and the test XMSS tree cache (`SPECIE_TEST_TREE_CACHE`).
+
+## Sub-properties
+
+```
+
+### `failure-modes.md`
+
+```markdown
+# Failure Modes
+
+- [ ] A fee bump, RBF replacement, re-sign or rebuild after expiry produces a new transaction digest but signs it with a leaf that already signed the earlier version, instead of a fresh leaf or the exact earlier signature.
+- [ ] Rollback of wallet state (restoring an older backup, vault file, filesystem snapshot or VM image) lowers the leaf cursor or loses binding records, so a leaf that already signed is used again.
+- [ ] A tree secret or seed (`sk_seed`, address seed, BIP39 seed or mnemonic) is written to disk, a log, a temp file or another process in cleartext, or under a key or KDF too weak for at-rest protection.
+- [ ] A mutable or re-writable ownership record (vault granter, handoff, replica or conflict-freeze record) lets two installations of the same wallet hold signing authority over overlapping leaves at the same time.
+- [ ] Leaf-cursor advance or a signer's leaf claim is held only in memory or written lazily (e.g. at autosave) rather than durably before the signature is released, so a crash loses it and the leaf is reused.
+- [ ] A coin-selection, change or owner-atomicity rule leaves value unspendable or unrecoverable (bricked or stranded funds), e.g. coins under an address whose normal band is exhausted and that no sweep or recovery path can still spend.
+```
+
+`spec-statements.md`, `code-locations.md` and `dropped.md` contain only their headers (plus the one-line note in `dropped.md`). The `issues/`, `runs/` and `poc/` directories are created and empty.
+
+**Next step:** run `/audit-expand wallet-onetime-key`. You can hand-edit any of the list files at any time; that is the main way to steer the audit.
+exit 0

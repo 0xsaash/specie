@@ -1,0 +1,38 @@
+I ran the one batch the operator set and stopped there. A single sub-property-auditor took the first four unticked items at the shallowest unticked depth (4 spaces) in `security-properties.md`. It reported all four as audited, and its labels and descriptions matched the dispatch, so I ticked exactly those four (lines 178, 183, 186, 188). 12 items remain unticked. Everything was static reading only; nothing was built or run, and none of the three new issues has been reproduced.
+
+**Audited and ticked:**
+- **A (Daemon setup inputs carry no secrets in process-visible channels):** holds on testnet and mainnet. walletd refuses `--seed-hex` and `--passphrase` off regtest (`main.cpp:224-230`) and reads no secret from environment variables. `--passphrase-file` is opened without following symlinks and must be a regular file owned by the user with mode 0600 or tighter. Regtest, the default chain, still accepts those flags; the auditor recorded this as an ambiguity, not an issue.
+- **B (Untrusted input is size-bounded before buffering):** gap, filed as Low. Local requests are capped (8 KiB headers, 32 MiB body, nesting depth 512, 16 connections). Three inputs are not:
+  - the headers of node responses;
+  - the parsed JSON a 128 MiB node response can expand into (several GB);
+  - file reads of the backup-folder vault copy and the node cookie.
+
+  Truncated input always fails as unknown, never as complete. The worst outcome found is a crash or memory exhaustion, not leaf reuse.
+- **C (Credential files cannot be pre-created or substituted):** two gaps, one Medium and one Low (see the issues below). Role cookies are written safely: exclusive create, no symlink follow, 0600.
+- **D (Observer credential is strictly read-only):** holds. The five allowed methods cannot sign, unlock, allocate leaves, import or export. Their only persistent writes come from the same sync the daemon already runs on its own every 10 seconds.
+
+**Deferred or skipped:** none.
+
+**Issues filed in `issues/plausible/` (all from sub-property-auditor):**
+- `node-cookie-read-follows-symlinks-and-sends-any-wallet-readable-file-to-the-node.md` (Medium, C): walletd re-reads the node's cookie file on every call, follows symlinks, and sends the whole file to the node. If the node runs under a separate OS account and is compromised, it can point its cookie at walletd's operator cookie, passphrase file or `seed.enc` and receive the contents. With the operator cookie it could sign payments to itself. The documented single-account setup is not affected, so the severity depends on whether separate-account deployments are expected.
+- `operator-cookie-temp-file-follows-planted-symlink-in-precreatable-datadir.md` (Low, C): the operator cookie is written through a temp file that is neither created exclusively nor protected against symlinks. A local user who pre-created the data directory can capture the cookie.
+- `node-response-headers-and-backup-file-reads-buffered-without-size-cap.md` (Low, B).
+
+**Out-of-batch observations (not filed):**
+- The CLI and Tauri shell read walletd's responses without a size cap. This only matters against the loopback port squatter in an existing issue.
+- A local user can hold all 16 walletd connections and block the local API (availability only).
+- walletd's default data directory (`./specie-walletd-data`) differs from the CLI's (`~/.specie-walletd`).
+
+**Proposed list additions:** per the operator, these are recorded only in the run log and were not applied.
+- A new sub-property under C: the node cookie walletd reads must come from a regular, size-bounded file that the node cannot redirect.
+- Two new failure modes: a credential read that follows symlinks and sends the whole file; an HTTP client that caps the body but not the headers or the parsed-JSON size.
+- Four new code locations: `read_file()`/`rpc_call()` in `node_rpc_transport.cpp`, `GenerateAuthCookie()`, `issue_role_cookie()`, `read_file_status()`.
+
+**Missing from targets:** nothing new; `missing.md` is unchanged.
+
+**Questions I would have asked:**
+- Should A be read literally, so that secrets on the command line are forbidden on regtest too? If so, an Info issue is warranted, since a real seed used once on regtest stays visible in `ps` for the daemon's lifetime.
+- Are separate-account node deployments in scope? That decides whether the node-cookie issue stays Medium.
+
+Run log: `runs/sub-properties/2026-12-20-daemon-argv-size-bounds-credential-files-observer.md`. The next batch at this depth starts with the delegated-credential item at line 189. After that, run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep` for any finding confirmed at Critical or High.
+exit 0

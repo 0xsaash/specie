@@ -1,0 +1,49 @@
+I ran one batch as the operator instructed: the first four unticked items at the shallowest level that still had any (depth 2 in `security-properties.md`), sent to one `sub-property-auditor`. It audited all four, so I ticked exactly those four and nothing else. As the operator specified, I then stopped.
+
+**Batch and result** (log: `runs/sub-properties/2026-12-20-walletd-input-parsing-auth-roles-lock.md`):
+- **A (Untrusted-input parsing cannot corrupt or disclose process memory): holds.**
+  - The HTTP and JSON parsers that run before authentication are byte-identical to the vendored Bitcoin Core f0de87f0 copies listed in the repo's provenance manifest. The JSON reader limits nesting to depth 512.
+  - Data from the node is decoded with type-checked, exact-length readers that reject truncated input.
+  - Imported vault, handoff and seed files check only a fixed-size header before authenticated decryption or MAC verification.
+- **B (Operator cookie authentication cannot be bypassed): holds.**
+  - Only one route (`"/"`) exists, and it requires a POST with valid Basic auth before it reads the body.
+  - Credentials are checked with a salted HMAC and a constant-time comparison.
+  - Cookies are 32 random bytes, created owner-only.
+  - walletd reads no config file, so no extra credentials can be injected that way.
+- **C (Lesser credentials are confined to their roles): holds.**
+  - The allow-list is checked for a single request and for every element of a batch before any element runs, and there is only one transport.
+  - Recovery, handoff and unlock confirmations come from the operator's terminal (`/dev/tty`), not over RPC.
+- **D (Lock, unlock and idle-lock state): one gap, filed as a Low issue.** Restart, explicit lock, and the rule that unlock needs the installation record all hold; the idle lock does not.
+
+Nothing was deferred or skipped.
+
+**Issue filed in `issues/plausible/`:**
+- `idle-lock-tick-starved-by-concurrent-rpc-holding-wallet-mutex.md` (Low):
+  - Every 100 ms the idle-lock check tries to take the wallet mutex and skips if it is busy. Nothing that signs checks the idle deadline.
+  - A delegated agent polling `getpaymentstatus` (each call makes several node calls and a sync of up to 20 s), or a node that delays its replies, can keep the mutex held. The wallet then never relocks, and delegated `send` calls keep signing after the operator's idle deadline.
+  - Nothing could be run here (no compilers or network), so the issue includes a regtest recipe to confirm it.
+
+**Out-of-batch findings** (all fall under the children of A, C and D, which were not part of this batch; nothing filed):
+- **Size limits (child of A):** the HTTP client walletd uses to talk to the node caps the response body at 128 MiB but not the headers. The parsed JSON can take about 30 times the body size, and `observe_payment` copies the whole coin tracker on every call.
+- **Passphrase cooldown (child of D):** the cooldown is kept in memory and resets when the daemon restarts. Only someone holding the operator cookie can try passphrases, so this matters only if that cookie leaks.
+- **Observer is read-only (child of C):** `getbalance` and `gethistory` trigger scans that write leaf floors and markers to disk, and `listpending` returns cached signed transactions. Probably harmless, but that child's audit should argue it.
+
+**Missing from targets:** I appended two entries to `missing.md`:
+- libsodium's decrypt and MAC functions, which every check-before-parse step relies on to reject short or forged input safely.
+- Upstream Bitcoin Core at f0de87f0. Only the local files' match with the manifest could be checked, not the manifest against upstream.
+
+**Proposed list additions** (recorded in the run log only; not applied, per the operator):
+- **`security-properties.md`:** "Idle lock engages on schedule regardless of load".
+- **`failure-modes.md`:**
+  - the idle relock being best-effort, so busy requests postpone it;
+  - the HTTP client capping the body but not the headers.
+- **`code-locations.md`:**
+  - `wallet_idle_lock_tick`, `require_unlocked` and `RpcTrace` in `wallet_rpc_context.cpp`
+  - `observe_payment`
+  - `Reader` and `DeserializeBlockBody` in `node/src/tx/transaction.cpp`
+  - `deserialize` in `xmss_w24.hpp`
+  - `LineReader`
+  - `provenance/PROVENANCE-bitcoin-shell.tsv`
+
+**Next:** the next run picks up the children of these four items and the remaining depth-2 items from line 194 onward. After that, run `/audit-validate wallet-onetime-key`, and for any finding confirmed at Critical or High, `/audit-variant-sweep wallet-onetime-key <issue-file>`.
+exit 0

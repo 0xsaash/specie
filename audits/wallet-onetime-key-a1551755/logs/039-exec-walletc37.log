@@ -1,0 +1,33 @@
+I ran one batch as instructed: the first four unticked sub-properties, all at the shallowest depth that still had unticked items. All four are now ticked. The auditor found no new issues. Its conclusions come from reading the code only; nothing was built or run.
+
+**Batch** (one sub-property-auditor; run log `runs/sub-properties/2026-12-20-band3-commit-exhaustion-journal-handoff.md`):
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Band-3 reservation is committed atomically before signing | **Holds.** `sign_recovery_leaf` (`recovery_sign.cpp:195-214`) writes the used bit, digest, input slots, replay intent and request ID together in one sealed journal body. It sets the storage-failure latch, then commits in order: the next journal file, then the authenticated head, then the rename, syncing to disk at each step. Signing only starts after that, and the signature is verified before it is released. |
+| B | Recovery exhaustion fails closed | **Holds.** `sample_recovery_leaf` throws `RECOVERY_BAND_EXHAUSTED` before the latch is set or anything is written. There is no wrap-around, no retry and no fallback to another band. |
+| C | Recovery journal verified-resumption rules | **Holds for leaf safety.** With no head, the wallet can only replay exactly. A store that doesn't match its head is refused, so no signer is built. Incomplete history puts the wallet in the "blind repeat" state, which refuses the first-recovery and resume modes, and that state persists. |
+| D | Recovery handoff between recovery installations | **Holds.** The source durably records that it has retired, pinned to the receiver and the package hash, before it exports anything. The receiver only takes on coverage from that exact package. Sending the same package again after activation does nothing. |
+
+The readback labels and descriptions matched the dispatch. I ticked exactly lines 61, 62, 64 and 65 of `security-properties.md`. Nothing was deferred or skipped.
+
+**Issues created under `issues/plausible/`:** none (there are still 59 files there). The auditor found no unanchored findings, and nothing missing from the targets, so `missing.md` is unchanged.
+
+**Residual risk the auditor chose not to file:** if both the recovery journal head and the data directory are rolled back together (for example, restoring a whole `$HOME` snapshot), the wallet treats its recovery history as complete again and allows resume. That history no longer includes batches signed after the snapshot. This limit is documented in `restore-trust-model.md:428-430`. Once any of those later batches shows up on chain or in the mempool, the wallet drops back to "blind repeat". What remains is about a k/16384 chance of reusing a leaf per draw, where k is the number of batches that were signed but never broadcast. An earlier run made the same call. If you want the console's "verified reservation journal" wording to mention this caveat, it could be filed as an Info issue.
+
+**Out-of-batch finding:** when the head exists but the store is missing or doesn't match, unlock fails outright. The installation then can't even replay a recorded batch exactly, although the spec allows that. This only affects liveness, and the existing issue `retired-source-and-lost-recovery-journal-exit-only-from-another-os-account` already covers it.
+
+**Proposed list additions** (recorded in the run log only; not applied, per your instructions):
+- **`security-properties.md`:** a liveness sibling under C: an unusable recovery journal still permits exact replay of recorded batches.
+- **`failure-modes.md`:**
+  - a coverage fingerprint that leaves out some Band-3 evidence;
+  - a handoff receiver whose committed coverage absorbs its own scan observations.
+- **`code-locations.md`:**
+  - `existing_recovery_head()`
+  - `require_current_stage()`
+  - the recovery branch of `install_retired_handoff()`
+  - `confirm_spend()`
+- **`spec-statements.md`:** `restore-trust-model.md:428-430`.
+
+**Next:** the next batch at this depth starts at line 67: unverified repeat recovery, then first-recovery authorization, then the depth-4 items under the restore and transaction subtrees. After that, run `/audit-validate wallet-onetime-key`.
+exit 0

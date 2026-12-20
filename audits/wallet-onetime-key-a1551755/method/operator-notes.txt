@@ -1,0 +1,6 @@
+Operator notes for this run (from the person running the audit):
+- targets/specie/specie is a git archive of the Specie repository at commit a1551755 (no .git directory), the current public main branch. It is the operator's own code. The repository's `audits/` folder holds earlier AI audits of other areas (state consistency, native and circuit agreement, aggregate soundness) at an older commit; there is no published audit of the wallet and no advisories.
+- This container has no network tools for research: WebFetch and WebSearch are denied. Skip L4 research and say so in TARGET.md and research.md.
+- This container has no compilers and no cargo, cmake or Lean. Skip L5 build and test: record the documented build commands from the repo docs and say the build was not attempted here.
+- Do not fetch external dependencies. Security-critical code vendored or forked inside the repository is already present; list any security-critical external dependency that is not in the tree under Not fetched, with its pinned version from the lockfiles.
+- Do not ask questions; there is no interactive user. Note anything you would have asked in your report.

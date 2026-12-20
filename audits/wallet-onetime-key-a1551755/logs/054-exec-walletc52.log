@@ -1,0 +1,44 @@
+I audited one batch of four items and ticked all four. Three of them hold. The fourth, passphrase rate-limiting, has a gap, and the auditor filed two issues for it. Everything was settled by reading the code; nothing was built or run, since this container has no compilers.
+
+**The batch.** Every item at the top two levels of `security-properties.md` was already ticked, so the batch was the first four unticked items at the next level down. All four sit under "walletd local API authentication and authorization": lines 189, 190, 191 and 193. One sub-property-auditor took them with labels A–D, and its descriptions matched what I sent.
+
+- **A (Delegated payment credential is restricted and capped): holds.** That credential can only call `send` and `getpaymentstatus`, and `send` requires a payment ID. Spending caps are checked and charged under the signer lock and saved with the signature binding. A clock that has gone backwards is refused. The one open problem, polling that keeps the idle lock from firing, was already filed as `idle-lock-tick-starved-by-concurrent-rpc-holding-wallet-mutex.md`.
+- **B (Role allow-lists are enforced uniformly): holds.** The observer and delegated credentials always carry their own allow-lists, so the default-whitelist setting never applies to them. Every element of a batch is checked before any element runs. walletd reads no whitelist settings from the command line or a config file, and serves a single HTTP path.
+- **C (Recovery and handoff confirmations require the operator console): holds.** A recovery approval can only be created on the foreground terminal, using a fresh random code shown there; it is single-use and tied to the reviewed transaction. Handoff retirement requires the passphrase rather than the console, which the auditor read as meeting the item's wording. Neither lesser credential can call any recovery or handoff method.
+- **D (Passphrase guessing is rate-limited): gap.** It is ticked because it was audited; the gap is in the two issues below.
+
+**Issues filed** (in `issues/plausible/`):
+1. `importmnemonic-handoff-reentry-is-uncooled-passphrase-oracle.md` (Low):
+   - **Bypass:** on a handoff receiver that is prepared but not yet activated, calling `importmnemonic` with `prepare_handoff=true` checks the passphrase against the stored seed without touching the guess counter (`wallet_rpc_setup.cpp:173-194`).
+   - **Oracle:** a wrong passphrase and a right one give different error messages, and any valid recovery phrase works, so the attacker doesn't need the wallet's mnemonic.
+   - **Rate:** about 10,000–30,000 guesses a day, against about 288 a day under the cooldown.
+   - **Impact:** once the receiver is activated, the guessed passphrase lets `exportmnemonic` return the mnemonic.
+   - **Why only Low:** it needs a leaked operator cookie and a receiver in the window before activation.
+   - An earlier run had dismissed this path.
+2. `passphrase-cooldown-held-only-in-process-memory.md` (Info): the guess counter isn't saved to disk, so every restart gives three free guesses. The auditor found no way for an API caller to force a restart, so this is a gap against the "durable" wording rather than a working attack.
+
+**To confirm on a regtest build:**
+- Check that a prepared receiver still accepts a second `importmnemonic` call.
+- Then call it with an unrelated phrase and several wrong passphrases: there should be no cooldown message, and the error should change at the right passphrase.
+
+**Noticed outside the batch (not filed):**
+- `walletunlock` counts a corrupt `seed.enc` as a wrong guess, which only affects availability.
+- walletd's `stop` method replies "stopping" but does nothing.
+
+**Proposed list additions:** these are recorded in the run log only, as you instructed, and not applied:
+- **Failure modes:**
+  - an uncounted passphrase check whose errors reveal whether the passphrase was right;
+  - an allow-list checked against a different parse of the request than the one that runs.
+- **Code locations:**
+  - `prepare_receiver`;
+  - the uncounted passphrase check in `restore_from_mnemonic`;
+  - `recovery_approval.h`;
+  - the `stop` handler.
+- **Sub-property (child of D):** every path that opens the sealed seed with a caller's passphrase shares the counter.
+
+Nothing was deferred, skipped, or reported as missing from the targets. No unanchored findings were reported, and I didn't run `/audit-find-blindspots`.
+
+**Next steps:** run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep wallet-onetime-key <issue-file>` for any finding confirmed at Critical or High. If the oracle issue is confirmed, a sweep for other uncounted passphrase checks is the natural follow-up.
+
+Run log: `runs/sub-properties/2026-12-20-delegated-allowlist-recovery-confirm-passphrase-ratelimit.md`
+exit 0

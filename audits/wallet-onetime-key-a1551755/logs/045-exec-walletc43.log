@@ -1,0 +1,46 @@
+I audited one batch of four items, as you asked, then stopped. One sub-property-auditor took the first four unticked items at the shallowest open depth of `security-properties.md`. Three are children of "Formal and bounded models match the shipped code" and one is a child of "Integrity and provenance of on-disk signing state".
+
+The auditor's readback matched the dispatch labels for all four, so I ticked exactly those four (lines 224, 225, 226 and 228). Nothing was deferred or skipped. Everything was settled by reading the code: there are no toolchains here, so neither CBMC nor Verus was run.
+
+**What the auditor found, per item**
+- **A, Machine-checked proofs cover the code the wallet runs:** holds for Verus but not for CBMC.
+  - **Verus:** the suites verify only the Rust code. The design paper says so (`specie-security.tex:634-636`), so the gap is explicit, but one README line wrongly says the wallet uses the Rust codec.
+  - **CBMC:** the signing-domain harness pins a SHA-256 of `signing_domain.hpp` that no longer matches the shipped file, so "9/9 verified" describes an older version. No CI lane runs it. The auditor filed this.
+- **B, Design assumptions hold or degrade safely in scope:**
+  - **Enforced:** honest durability, fixed parameters and human attestation.
+  - **Not enforced:**
+    - **Conformance:** the library still exports a stateless leaf-0 signer.
+    - **No rollback:** rolling back the whole data directory isn't detected.
+
+    Both gaps are already covered by existing issues, so nothing new was filed.
+- **C, Code-level contracts agree with the specification:** four of six contracts checked agree with spec and code. Three header comments diverge:
+  - The `specie_sig_sign` comment "safe for one spend" contradicts the spec. This is already an issue.
+  - `highwater.h` overstates its rollback coverage. Same root cause as the existing rollback issues.
+  - `bip39.h` says NFKD normalization is the identity. That's wrong, but harmless: no production caller passes a BIP39 passphrase.
+- **D, File authentication binds type, scope and role:** 13 of 14 readers of authenticated records check the record's kind and scope. Cached signed wires check themselves: the txid must match the filename and the signatures must verify.
+  - **Exception:** the restore path's `local_restore_state::check_record` accepts any file with a valid MAC, without checking its kind or network.
+  - **Why it matters:** that check lets a restore skip the second-device confirmation.
+  - **Why it's only Info:** exploiting it needs files in the victim's data directory, and a stale genuine snapshot already gets the same result. Filed.
+
+**Issues created in `issues/plausible/`** (both from the sub-property auditor)
+- `cbmc-signing-domain-proof-pinned-to-superseded-header.md` (Info)
+- `restore-local-state-check-accepts-any-mac-valid-record-regardless-of-type.md` (Info). It shares a root cause, one MAC key for every record kind, with the existing `handoff-activation-authority-shares-generic-wallet-mac-key.md`.
+
+**Out-of-batch findings (none filed)**
+- The CBMC pin on `ledger.hpp` is also stale. That's consensus code, and the repository's own earlier audit already records it.
+- Unlock runs Argon2 with cost parameters read from the file before checking its authentication, so a planted file could exhaust memory. This affects availability only.
+- All networks share one default data directory. The authenticated device ticket catches a network mismatch, so it has no effect on leaf use.
+- **Leads for the next sibling items:**
+  - `at_rest_read` returns nothing for both a missing file and a tampered one.
+  - The restore-pending marker is written without authentication.
+  - `installed_device` checks only whether files exist.
+
+  These bear on "Authentication failure is treated as tampering, not absence" and "Authority decisions use authenticated records only".
+
+**Not changed in this run**
+- **Proposed list additions:** following your instruction, they are recorded only in the run log, `runs/sub-properties/2026-12-20-proof-coverage-assumptions-contracts-file-auth.md`, and were not applied.
+- **Missing from targets:** the auditor reported none, so `missing.md` is unchanged.
+- **Unanchored findings:** none.
+
+**Still open:** 44 items remain unticked. The next four at this depth are the other children of the integrity parent: authentication failure treated as tampering, authority decisions using authenticated records only, filesystem namespace integrity, and strict decoders. When the run is complete, run `/audit-validate wallet-onetime-key`.
+exit 0

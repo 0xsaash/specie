@@ -1,0 +1,34 @@
+I ran the one batch the operator asked for. The auditor covered all four items, and I ticked exactly those four in `security-properties.md` (lines 194, 197, 201, 203). Their grandchildren and every other item stay unticked. As instructed, no other batch was dispatched and no list additions were applied. Nothing was built or run; every conclusion comes from reading the code.
+
+**What the auditor covered**
+- **A – Front-end and proxy layers do not widen the operator credential:** holds for the shipped desktop build, but fails as worded in two places, both filed as new issues:
+  - The desktop shell's `walletd_rpc` command forwards any walletd method under the operator cookie. It has no method allow-list and no per-window permission config, so the webview can reach 9 methods the UI never uses, including `sweepowner` and `signrecoverysweep`. There is no working attack today.
+  - The dev proxy's cross-site request guard is only installed for `vite` dev. `vite preview` inherits the same cookie-attaching `/rpc` proxy without it, so a web page could trigger `send` on an unlocked wallet.
+- **B – The local API channel connects only the genuine daemon and local callers:** walletd always listens on `127.0.0.1`, and a browser can't attach the 256-bit cookie credential to a cross-origin request. The "clients authenticate the daemon" part fails, but that was already filed as `clients-send-operator-cookie-and-secrets-to-loopback-port-squatter.md`; no duplicate was filed.
+- **C – The daemon is the enforcing authority for safety rules:** walletd itself enforces the fee floor, dust and amount limits, freshness window, band limits, mnemonic checks and destination checks. Passphrase policy is the exception: walletd only rejects an empty passphrase while the UI requires 8 characters. That was already filed as `daemon-passphrase-policy-weaker-than-ui.md`.
+- **D – Signer lock serializes reservations:** holds with no gap. All 49 RPC handlers and both background tasks share one wallet-wide lock. The signer holds its own lock from leaf selection through signing, and the recovery console paths that release a lock recheck everything after taking it back.
+
+Nothing was deferred or skipped.
+
+**New issue files in `issues/plausible/` (both Info):**
+- `tauri-walletd-rpc-forwards-every-method-without-allowlist-or-capability-acl.md`
+- `vite-preview-inherits-unguarded-operator-cookie-proxy.md`
+
+**Out-of-batch observations (not filed):**
+- `tauri dev` loads `localhost:1420`, a port another local user could take first (dev builds only).
+- The dev proxy's `WALLETD_TARGET` is not restricted to loopback (dev and test only).
+- walletd's 401 response includes a `WWW-Authenticate` header, which invites a browser login prompt.
+- The UI fetches Google Fonts on every launch; that's a privacy leak outside this property.
+- The signer makes node calls while holding both locks. This affects responsiveness, not atomicity.
+
+**Missing from targets:** I added one entry to `missing.md`. The Vite 5.4.21 and Tauri 2.13 CLI sources aren't in the tree. The `vite preview` issue rests on Vite's documentation for how preview inherits the dev proxy, and those sources would confirm it.
+
+**Proposed list additions (recorded in the run log only, not applied):**
+- **Failure modes:**
+  - A front-end server mode (preview, watch, SSR) inherits a credential-attaching proxy without its guard.
+  - A path that releases the lock checks the signer only by its address afterwards, with no counter to catch a lock/unlock in between.
+- **Code locations:** `wallet_rpc_context.cpp`, `binding_sign.cpp` `bind_inputs`, `wallet_recovery_console.cpp` (`cancel`, `require_current`), and `httprpc.cpp` `HTTPReq_JSONRPC`.
+- **Sub-properties:** one addition under A ("every server mode of a credential-attaching proxy applies the same guard") and a possible split under D.
+
+The run log is at `runs/sub-properties/2026-12-20-frontend-channel-authority-signer-lock.md`. The next unticked depth-2 items start at "Installation and data-directory locks exclude second processes." When the audit is ready, run `/audit-validate wallet-onetime-key`.
+exit 0

@@ -1,0 +1,31 @@
+I ran this one batch and then stopped, as the operator notes require. One auditor checked the first four unticked children of "Leaf cursor and next-leaf selection" by reading the code, since there's no compiler here. It reported all four as audited under their own labels, so I ticked those four in `security-properties.md`.
+
+| Label | Item | Result |
+|---|---|---|
+| A | Next-leaf rule takes the maximum of all lower bounds | Holds. Leaf selection takes the maximum of the cursor, the bound leaves, the range low bound and the anti-rollback floor, and nothing lowers it. |
+| B | Next-leaf rule is consistent across code paths and documents | Gap found and filed (Low), described below. |
+| C | Strict cursor monotonicity | Holds. Skipping refuses targets at or below the cursor or past the tree, and replay creates no binding. |
+| D | Anti-rollback high-water floor | Holds. The record is authenticated, raised and written before a signature is returned (and the signature is withheld if the write fails), and never lowered except when a different seed is restored. |
+
+Nothing was deferred or skipped.
+
+**Issue filed:** `issues/plausible/address-reserve-checks-use-tree-cursor-not-effective-next-leaf.md` (Low).
+- **What happens:** a lying node, a second installation of the same seed, or imported bindings can raise an address's real next leaf without moving its tree cursor. Several functions in `key_manager.cpp` that decide which address to use read the tree cursor alone. So the wallet can keep using an address for receipts, change and end-of-life sweeps after its real next leaf has moved into the end-of-life or disaster band.
+- **Impact:** funds sent there can't be spent normally. No one-time key is reused.
+- **To confirm:** a unit test that raises the change address's high-water value to 49,152 and checks that payment planning still picks it as change.
+
+**Out-of-batch findings (the auditor did not file these):**
+- Restore fencing and handoff activation count disaster-band leaves when they compute the highest leaf used. That can push an ordinary address's floor past the normal and end-of-life bands and strand its funds. This matches failure mode line 71 and overlaps the existing issue `node-fabricated-spend-permanently-raises-leaf-floor`.
+- `wallet/core/README.md` says `sign_at` writes the binding record, but in the code `reserve` writes it earlier. The real ordering is safe.
+- The leaf chosen when a payment is planned and the leaf used at signing could differ for salts and bridge-lock nonces. This can't cause leaf reuse, but it wasn't fully traced and deserves its own bridge-lock dispatch.
+- The design README and the Python model list fewer lower bounds than the spec.
+
+**Proposed list additions:** recorded in the run log only, not applied, as instructed:
+- **Security properties:** reserve and rotation decisions use the same effective cursor as leaf selection.
+- **Failure modes:** a durable floor raises an address's next leaf without moving its tree cursor, and code that reads the tree cursor directly acts on the stale value.
+- **Code locations:** `active_receive_address`, `active_receive_at_reserve`, `active_change_index` and `leaves_remaining_at` in `key_manager.cpp`, and lines 44 and 136 of `wallet_rpc_receive.cpp`.
+
+No new entries for `missing.md`.
+
+The run log is `runs/sub-properties/2026-12-20-leaf-cursor-children.md`. Next, run `/audit-validate wallet-onetime-key`; the next `/audit-execute` batch would start at "Fail closed on missing, corrupt or unavailable cursor state". The auditor noted one case that belongs there: a missing tree file causes a fresh tree to be created starting at leaf 0.
+exit 0
