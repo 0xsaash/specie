@@ -76,6 +76,7 @@ pub struct RelayerEngine<R: NodeRpc> {
     config: RelayerConfig,
     rpc: R,
     journal: RelayerJournal,
+    journal_commit_pending: bool,
     backends: BTreeMap<String, Box<dyn ChainProofBackend>>,
     last_tick_clock: Option<(u64, u64)>,
     gc_count: u64,
@@ -87,6 +88,8 @@ impl<R: NodeRpc> RelayerEngine<R> {
             config,
             rpc,
             journal,
+            // A reopened journal can contain a rename whose directory sync failed.
+            journal_commit_pending: true,
             backends: BTreeMap::new(),
             last_tick_clock: None,
             gc_count: 0,
@@ -111,7 +114,14 @@ impl<R: NodeRpc> RelayerEngine<R> {
     }
 
     pub fn journal_mut(&mut self) -> &mut RelayerJournal {
+        self.journal_commit_pending = true;
         &mut self.journal
+    }
+
+    fn commit_journal(&mut self) -> Result<(), String> {
+        let result = self.journal.save_atomic();
+        self.journal_commit_pending = result.is_err();
+        result
     }
 
     pub fn rpc(&self) -> &R {
@@ -124,8 +134,8 @@ impl<R: NodeRpc> RelayerEngine<R> {
 
     pub fn ingest_burn(&mut self, record: &BurnRecord, now_unix: u64) -> Result<bool, String> {
         let changed = self.journal.ingest_burn(record, now_unix);
-        if changed {
-            self.journal.save_atomic()?;
+        if changed || self.journal_commit_pending {
+            self.commit_journal()?;
         }
         Ok(changed)
     }
@@ -393,7 +403,7 @@ impl<R: NodeRpc> RelayerEngine<R> {
                 && all_pass_release_net
             {
                 if journal_dirty {
-                    self.journal.save_atomic()?;
+                    self.commit_journal()?;
                 }
                 let mempool = match self.rpc.get_release_mempool() {
                     Ok(m) => m,
@@ -408,12 +418,15 @@ impl<R: NodeRpc> RelayerEngine<R> {
                 let mut clear_on_perm_reject = false;
                 if !in_pool && due {
                     let raw = cached.raw_bytes()?;
+                    if self.journal_commit_pending {
+                        self.commit_journal()?;
+                    }
                     match self.rpc.send_release_batch(&raw) {
                         Ok(_) => {
                             if let Some(cb) = self.journal.cached_batch_mut(cid_hex) {
                                 cb.last_broadcast_unix = now_unix;
                             }
-                            self.journal.save_atomic()?;
+                            self.commit_journal()?;
                             rebroadcasted = true;
                         }
                         Err(e) if e.is_permanent_batch_reject() => {
@@ -444,14 +457,14 @@ impl<R: NodeRpc> RelayerEngine<R> {
                 journal_dirty = true;
             } else {
                 if journal_dirty {
-                    self.journal.save_atomic()?;
+                    self.commit_journal()?;
                 }
                 return Ok(TickOutcome::Idle);
             }
         }
 
         if journal_dirty {
-            self.journal.save_atomic()?;
+            self.commit_journal()?;
         }
 
         if !elig.registered || !elig.release_height_eligible || unspent.is_empty() {
@@ -550,14 +563,14 @@ impl<R: NodeRpc> RelayerEngine<R> {
                             last_broadcast_unix: 0,
                         },
                     );
-                    self.journal.save_atomic()?;
+                    self.commit_journal()?;
 
                     let broadcast_ok = match self.rpc.send_release_batch(&raw) {
                         Ok(_) => {
                             if let Some(cb) = self.journal.cached_batch_mut(cid_hex) {
                                 cb.last_broadcast_unix = now_unix;
                             }
-                            self.journal.save_atomic()?;
+                            self.commit_journal()?;
                             true
                         }
                         Err(e) if e.is_permanent_batch_reject() => {
@@ -565,7 +578,7 @@ impl<R: NodeRpc> RelayerEngine<R> {
                                 "specie-relayer: newly proved batch {batch_id} permanently rejected on chain {cid_hex} ({e}); clearing cache"
                             );
                             self.journal.clear_cached_batch(cid_hex);
-                            self.journal.save_atomic()?;
+                            self.commit_journal()?;
                             false
                         }
                         Err(e) => {
@@ -609,7 +622,7 @@ impl<R: NodeRpc> RelayerEngine<R> {
                         self.journal.remove_burn(cid_hex, nf_hex);
                         dropped_bad_nfs.push(nf_hex.clone());
                     }
-                    self.journal.save_atomic()?;
+                    self.commit_journal()?;
                     unspent.retain(|item| !offending.contains(&item.nf_hex));
                     if unspent.is_empty() {
                         return Ok(TickOutcome::Idle);

@@ -1,7 +1,7 @@
 //! Crash-safe two-map JSON journal for the Bridge-IN relayer (BRIDGE-IN-RELAYER.md section 8.3).
 //! Stores burns keyed by (chain_id, nf), including source_proof_witness, and at most one
 //! cached_batch per chain. Specie block hashes, heights, cursors, and locators are not persisted.
-//! Commits write a sibling .tmp file, fsync, then rename onto the journal path.
+//! A commit syncs the temp file, renames it onto the journal and syncs its directory on Unix.
 //! ingest_burn inserts, or replaces an unspent uncached record in place, preserving ingested_unix.
 
 use std::collections::BTreeMap;
@@ -112,17 +112,45 @@ pub struct RelayerJournal {
     cached_batch: BTreeMap<String, CachedBatch>,
 }
 
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    use std::io;
+    use std::os::{fd::IntoRawFd, unix::fs::OpenOptionsExt};
+
+    let dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)?;
+    loop {
+        match dir.sync_all() {
+            Ok(()) => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            // Some filesystems reject fsync on a read-only directory descriptor.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::EBADF)) => break,
+            Err(e) => return Err(e),
+        }
+    }
+    // SAFETY: into_raw_fd transfers ownership. Close it once and report any delayed error.
+    if unsafe { libc::close(dir.into_raw_fd()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 impl RelayerJournal {
     pub fn load_or_create(path: impl Into<PathBuf>) -> Result<Self, String> {
         let path = path.into();
-        if !path.exists() {
-            return Ok(Self {
-                path,
-                burns: BTreeMap::new(),
-                cached_batch: BTreeMap::new(),
-            });
-        }
-        let data = fs::read(&path).map_err(|e| format!("read journal {}: {e}", path.display()))?;
+        let data = match fs::read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    path,
+                    burns: BTreeMap::new(),
+                    cached_batch: BTreeMap::new(),
+                });
+            }
+            Err(e) => return Err(format!("read journal {}: {e}", path.display())),
+        };
         let disk: JournalDisk =
             serde_json::from_slice(&data).map_err(|e| format!("parse journal {}: {e}", path.display()))?;
         let mut burns = BTreeMap::new();
@@ -139,14 +167,15 @@ impl RelayerJournal {
         })
     }
 
-    /// Atomically persist the journal via a sibling .tmp file, fsync, and rename.
+    /// Publish the complete journal and commit its directory entry on Unix.
     pub fn save_atomic(&self) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("create journal dir {}: {e}", parent.display()))?;
-            }
-        }
+        let parent = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create journal dir {}: {e}", parent.display()))?;
         let mut disk = JournalDisk::default();
         for ((cid, nf), entry) in &self.burns {
             disk.burns.insert(format!("{cid}:{nf}"), entry.clone());
@@ -167,13 +196,8 @@ impl RelayerJournal {
         }
         fs::rename(&tmp, &self.path)
             .map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), self.path.display()))?;
-        if let Some(parent) = self.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                if let Ok(dir) = File::open(parent) {
-                    let _ = dir.sync_all();
-                }
-            }
-        }
+        #[cfg(unix)]
+        sync_directory(parent).map_err(|e| format!("sync journal dir {}: {e}", parent.display()))?;
         Ok(())
     }
 
