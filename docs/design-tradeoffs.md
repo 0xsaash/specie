@@ -1,6 +1,6 @@
 # Design Trade-offs
 
-Specie is designed as a minimal, post-quantum, proof-of-work reserve chain rather than a general-purpose smart-contract or retail payment network. Several choices that look restrictive against a retail-blockchain checklist are deliberate trade-offs made to keep base-layer security, auditability and decentralization intact over decades.
+Specie is designed as a minimal, STARK-proven proof-of-work reserve chain with consensus-native, permissionless bridges for external spend layers and private digital bearer cash, rather than a general-purpose smart-contract or retail payment network. Several choices that look restrictive against a retail-blockchain checklist are deliberate trade-offs made to keep base-layer security, auditability and decentralization intact over decades.
 
 This document records the main trade-offs, why each was chosen, its residual boundary and where the full analysis lives.
 

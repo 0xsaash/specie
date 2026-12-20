@@ -5,19 +5,21 @@
 [![Whitepaper: PDF](https://img.shields.io/badge/Whitepaper-PDF-2c4a6e.svg)](docs/whitepaper/specie-whitepaper.pdf)
 [![Lean 4: Formal Model](https://img.shields.io/badge/Lean%204-Formal%20Model-4c7a96.svg)](formal/ARCHITECTURE.md)
 ![Cryptography: Post-Quantum](https://img.shields.io/badge/Crypto-Post--Quantum%20(XMSS%2FWOTS%2B)-2c4a6e.svg)
+![Proofs: Recursive STARKs](https://img.shields.io/badge/Proofs-Recursive%20STARKs-2c4a6e.svg)
 ![Stack: C++20 | Rust | Lean 4](https://img.shields.io/badge/Stack-C%2B%2B20%20%7C%20Rust%20%7C%20Lean%204-555555.svg)
 
 [Documentation](#documentation) · [Building](#building) · [Testing](#testing) · [Running a node](#running-a-node) · [Formal verification](#formal-verification) · [Security](#security) · [Contributing](#contributing)
 
-Specie is a post-quantum, proof-of-work reserve chain built with hash-based cryptography, succinct
-recursive validity proofs, a self-funding fee model, Bitcoin-anchored local finality and
-permissionless bridges to external payment systems. Its supply follows a fixed 21-million halving
-schedule with zero premine, no treasury, no administrative keys and no general programming surface.
+Specie is a minimal, STARK-proven proof-of-work reserve chain built with **consensus-native,
+permissionless, segregated bridges** to external payment systems. Rather than forcing retail
+throughput and payment privacy onto a global public ledger—or settling for custodial wrappers and
+federated pegs—Specie keeps Layer 1 simple and auditable so independent *spend layers* can lock
+reserves, redeem burns with cryptographic proofs and deliver **private, censorship-resistant digital
+bearer cash** without custodians or gatekeepers.
 
-Rather than forcing retail throughput and payment privacy onto a global public ledger, Specie keeps
-the reserve layer minimal and auditable while allowing independent payment systems (*spend layers*)
-to register without whitelists, hold segregated locked reserves and redeem burns with cryptographic
-proofs.
+Underneath, Specie pairs a fixed 21-million supply (zero premine, no treasury, no admin keys and no
+general scripting surface) with a self-funding ad-valorem security fee, recursive validity proofs
+with a Lean 4 formal model, Bitcoin-anchored local finality and hash-only post-quantum custody from genesis.
 
 > [!IMPORTANT]
 > **Mainnet has not launched.** Its genesis block in this repository is provisional, and `specied`
@@ -27,13 +29,15 @@ proofs.
 
 ## Design highlights
 
-- **Post-quantum from genesis, with Banded XMSS recovery.** Custody keys are height-16 XMSS addresses
-  built from one-time WOTS+ leaves (65,536 leaves per address), and chain proofs rely solely on
-  hash-based cryptography. Wallets partition each address into disjoint normal (`0–48,127`),
-  end-of-life sweep (`48,128–49,151`) and disaster-recovery (`49,152–65,535`) leaf bands, enabling
-  seed-only evacuation after device loss with no leaf overlap against normal signing. The proof
-  system can be upgraded to higher post-quantum security margins later without changing addresses or
-  consensus rules.
+- **Permissionless, quarantined bridges for digital bearer cash.** Any external spend layer can
+  register without whitelists, accept locks into an isolated reserve pool and redeem batched burn
+  proofs enforced directly by L1 consensus, with no custodian, federation or wrapped token at the bridge.
+  Each layer draws only on its own locked pool: a broken spend layer cannot inflate Specie or touch
+  another layer's funds, enabling off-ledger private digital bearer cash above a sound reserve.
+- **Succinct chain proofs without GPUs or proving farms.** Every block fits a bounded proving
+  class (128, 256 or 512 spends) that a single CPU server proves within the 10-minute block
+  interval (under five minutes per block measured on a 64-core machine), and folds into a single
+  recursive STARK proof from genesis. Full nodes also enforce every rule natively.
 - **21M PoW monetary base, self-funding fees.** Proof-of-work uses a BLAKE3 combiner over a
   292-byte header with a 10-minute ASERT difficulty target, starting at 50 coins per block and
   halving every 210,000 blocks. Base congestion fees are burned; an automatic 0.04%–0.20%
@@ -42,19 +46,22 @@ proofs.
 - **Designed for ossification, no governance.** There is no scripting language or smart-contract VM—only
   three transaction types (spend, lock, register) plus batched bridge releases. New features live on
   external spend layers so base consensus rules can ossify without ongoing protocol governance.
-- **Succinct chain proofs without GPUs or proving farms.** Every block fits a bounded proving
-  class (128, 256 or 512 spends) that a single CPU server proves within the 10-minute block
-  interval (under five minutes per block measured on a 64-core machine), and folds into a single
-  recursive proof from genesis. Full nodes also enforce every rule natively.
-- **Bitcoin-anchored finality.** Validating nodes can enforce a durable local finality floor from
-  compact Bitcoin anchor commitments (6 Bitcoin confirmations and 6 Specie blocks deep) with no
-  federation or governance override.
-- **Permissionless, quarantined bridges.** Any external spend layer can register, accept locks and
-  redeem batched burn proofs. Each layer draws only on its own locked pool; a broken spend layer
-  cannot inflate Specie or touch another layer's funds.
 - **Formally verified in Lean 4.** The deployed block circuit's constraints are extracted directly
   from the Rust prover into Lean 4, with conditional soundness and completeness proofs and
   end-to-end replay checks against mined chains.
+- **Property-driven AI security audits.** Alongside Lean 4 formal verification, the code is
+  audited with [Fourfold](https://github.com/defuse/fourfold) for state consistency,
+  native/circuit agreement and aggregate proof soundness. These are AI static reviews, run without a
+  human in the loop and with no finding confirmed by running it, not external human audits. Every
+  finding, method note and raw audit record is published in [`audits/`](audits/README.md).
+- **Post-quantum from genesis, with Banded XMSS recovery.** Custody keys use hash-only height-16
+  XMSS addresses over one-time WOTS+ leaves (65,536 leaves per address), and chain proofs use no
+  elliptic curves, pairings or trusted setup. Wallets partition each address into disjoint normal
+  (`0–48,127`), end-of-life sweep (`48,128–49,151`) and disaster-recovery (`49,152–65,535`) leaf
+  bands for safe seed-only evacuation after device loss.
+- **Bitcoin-anchored finality.** Validating nodes can enforce a durable local finality floor from
+  compact Bitcoin anchor commitments (6 Bitcoin confirmations and 6 Specie blocks deep) with no
+  federation or governance override.
 
 <p align="center">
   <img src="docs/whitepaper/figures/fig-architecture.svg" alt="Specie reserve chain and isolated spend layers" width="680">
@@ -64,12 +71,12 @@ proofs.
 
 | Property | Specification |
 |---|---|
+| **Bridges** | Permissionless registration, segregated per-layer reserves, up to 32 bridge ops/block |
+| **Proof system** | Plonky3 STARK + recursive fold over KoalaBear / Poseidon2; 128, 256 and 512 spend classes |
 | **Supply & issuance** | ~21M cap, zero premine; 50 coins/block halving every 210,000 blocks; 10-minute ASERT target |
+| **Fees** | Burned base congestion fee + 0.04%–0.20% ad-valorem security fee (2× on bridge releases) |
 | **Proof-of-work** | BLAKE3 combiner over a 292-byte header |
 | **Ownership** | Hash-based Banded XMSS addresses over WOTS+ leaves (height 16: 48,128 normal, 1,024 EOL, 16,384 recovery) |
-| **Proof system** | Plonky3 STARK + recursive fold over KoalaBear / Poseidon2; 128, 256 and 512 spend classes |
-| **Fees** | Burned base congestion fee + 0.04%–0.20% ad-valorem security fee (2× on bridge releases) |
-| **Bridges** | Permissionless registration, segregated per-layer reserves, up to 32 bridge ops/block |
 | **Finality** | Proof-of-work + optional Bitcoin-anchored local finality floor (6 BTC + 6 Specie blocks) |
 
 This repository contains the full node, the wallet, the provers, the Lean development and the
@@ -306,8 +313,12 @@ Do not report security issues in public issues, pull requests or discussions. Re
 privately through GitHub's **Security** tab (**Report a vulnerability**); see
 [SECURITY.md](SECURITY.md) for scope and disclosure policy.
 
-AI security audits, run without a human in the loop and with no finding confirmed by running it, are in
-[audits/](audits/README.md), with every finding and the full audit record.
+### AI security audits
+
+The code is audited with [Fourfold](https://github.com/defuse/fourfold): property-driven AI audits
+by static code reading, run without a human in the loop and with no finding confirmed by running
+it. Full audit records—every security property checked, every finding as written, the audit
+instructions and raw run logs—are published in [audits/](audits/README.md).
 
 ## Contributing
 
