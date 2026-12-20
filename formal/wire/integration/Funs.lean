@@ -32,6 +32,30 @@ namespace specie_prover
 def hash.A_MAX : Result Std.U64 := do let i ← 1#u64 <<< 32#i32
                                       i - 1#u64
 
+/-- [specie_prover::indexed_tree_w24::DEPTH]
+    Source: 'src/indexed_tree_w24.rs', lines 17:0-17:28
+    Visibility: public -/
+@[global_simps, irreducible] def indexed_tree_w24.DEPTH : Std.Usize := 30#usize
+
+/-- [specie_prover::indexed_tree_w24::CAPACITY]
+    Source: 'src/indexed_tree_w24.rs', lines 19:0-19:40
+    Visibility: public -/
+@[global_simps, irreducible]
+def indexed_tree_w24.CAPACITY : Result Std.U64 :=
+  1#u64 <<< indexed_tree_w24.DEPTH
+
+/-- [specie_prover::registry_w24::MAX_BRIDGE_PROOFS]
+    Source: 'src/registry_w24.rs', lines 28:0-28:38
+    Visibility: public -/
+@[global_simps, irreducible]
+def registry_w24.MAX_BRIDGE_PROOFS : Std.U32 := 32#u32
+
+/-- [specie_prover::state_machine::MAX_RELEASE_AMOUNT]
+    Source: 'src/state_machine.rs', lines 20:0-20:50
+    Visibility: public -/
+@[global_simps, irreducible]
+def state_machine.MAX_RELEASE_AMOUNT : Std.U64 := 1000000000#u64
+
 /-- [specie_prover::state_machine::MAXCB]
     Source: 'src/state_machine.rs', lines 541:0-541:27
     Visibility: public -/
@@ -150,7 +174,7 @@ def tx_wire.Cur.word
     ok (r1, self1)
 
 /-- [specie_prover::tx_wire::parse_coinbase_items_rec]:
-    Source: 'src/tx_wire.rs', lines 1200:0-1207:1 -/
+    Source: 'src/tx_wire.rs', lines 1248:0-1255:1 -/
 def tx_wire.parse_coinbase_items_rec
   (c : tx_wire.Cur) (remaining : Std.Usize)
   (v : alloc.vec.Vec (Std.U64 × (Array (p3_monty_31.monty_31.MontyField31
@@ -192,7 +216,7 @@ def tx_wire.parse_coinbase_items_rec
 partial_fixpoint
 
 /-- [specie_prover::tx_wire::sum_coinbase_amounts]:
-    Source: 'src/tx_wire.rs', lines 1211:0-1214:1 -/
+    Source: 'src/tx_wire.rs', lines 1259:0-1262:1 -/
 def tx_wire.sum_coinbase_amounts
   (v : Slice (Std.U64 × (Array (p3_monty_31.monty_31.MontyField31
   p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) (i : Std.Usize)
@@ -211,7 +235,7 @@ def tx_wire.sum_coinbase_amounts
 partial_fixpoint
 
 /-- [specie_prover::tx_wire::parse_txs_rec]:
-    Source: 'src/tx_wire.rs', lines 1218:0-1223:1 -/
+    Source: 'src/tx_wire.rs', lines 1266:0-1271:1 -/
 def tx_wire.parse_txs_rec
   (c : tx_wire.Cur) (remaining : Std.Usize) (v : alloc.vec.Vec tx_wire.WireTx)
   :
@@ -235,16 +259,97 @@ def tx_wire.parse_txs_rec
       ok (o1, c1, v)
 partial_fixpoint
 
-/-- [specie_prover::tx_wire::producer_body_v2_rec]:
-    Source: 'src/tx_wire.rs', lines 1266:0-1297:1
+/-- [specie_prover::tx_wire::parse_releases_gross_rec]:
+    Source: 'src/tx_wire.rs', lines 1275:0-1286:1 -/
+def tx_wire.parse_releases_gross_rec
+  (c : tx_wire.Cur) (remaining : Std.Usize)
+  (v : alloc.vec.Vec tx_wire.WireReleaseGross) :
+  Result ((Option Unit) × tx_wire.Cur × (alloc.vec.Vec
+    tx_wire.WireReleaseGross))
+  := do
+  if remaining = 0#usize
+  then ok (some (), c, v)
+  else
+    let (r, c1) ← tx_wire.Cur.word c
+    let o ← core.result.Result.ok r
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let (r1, c2) ← tx_wire.Cur.u64 c1
+      let o1 ← core.result.Result.ok r1
+      let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        if val1 > state_machine.MAX_RELEASE_AMOUNT
+        then ok (none, c2, v)
+        else
+          let (r2, c3) ← tx_wire.Cur.word c2
+          let o2 ← core.result.Result.ok r2
+          let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let (r3, c4) ← tx_wire.Cur.word c3
+            let o3 ← core.result.Result.ok r3
+            let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val3 =>
+              let (r4, c5) ← tx_wire.Cur.u32 c4
+              let o4 ← core.result.Result.ok r4
+              let cf4 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue val4 =>
+                let i ← lift (UScalar.cast .U64 val4)
+                let i1 ← indexed_tree_w24.CAPACITY
+                if i >= i1
+                then ok (none, c5, v)
+                else
+                  let v1 ←
+                    alloc.vec.Vec.push v
+                      ({
+                         chain_id := val,
+                         gross := val1,
+                         dest := val2,
+                         nf := val3,
+                         idx := val4
+                       } : tx_wire.WireReleaseGross)
+                  let i2 ← remaining - 1#usize
+                  tx_wire.parse_releases_gross_rec c5 i2 v1
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let o5 ←
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    Unit residual
+                ok (o5, c5, v)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o4 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o4, c4, v)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o3 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o3, c3, v)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o2 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            Unit residual
+        ok (o2, c2, v)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let o1 ←
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          Unit residual
+      ok (o1, c1, v)
+partial_fixpoint
+
+/-- [specie_prover::tx_wire::producer_body_batch_prefix_rec]:
+    Source: 'src/tx_wire.rs', lines 1293:0-1303:1
     Visibility: public -/
-def tx_wire.producer_body_v2_rec
+def tx_wire.producer_body_batch_prefix_rec
   (bytes : Slice Std.U8) :
   Result (Option (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
     (p3_monty_31.monty_31.MontyField31
-    p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) × (alloc.vec.Vec
-    Std.U32) × (alloc.vec.Vec tx_wire.WireTx) × (alloc.vec.Vec
-    tx_wire.WireRelease) × (alloc.vec.Vec tx_wire.WireReleaseWitness)))
+    p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))))
   := do
   let (r, c) ← tx_wire.Cur.u64 { b := bytes, i := 0#usize }
   let o ← core.result.Result.ok r
@@ -263,154 +368,187 @@ def tx_wire.producer_body_v2_rec
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue val1 =>
         let n_cb ← lift (UScalar.cast .Usize val1)
-        let (o2, c2, coinbase) ←
-          tx_wire.parse_coinbase_items_rec c1 n_cb (alloc.vec.Vec.new (Std.U64
-            × (Array (p3_monty_31.monty_31.MontyField31
-            p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))
-        let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          let i3 ← lift (UScalar.cast .U128 val)
-          let s := alloc.vec.Vec.deref coinbase
-          let i4 ← tx_wire.sum_coinbase_amounts s 0#usize 0#u128
-          if i3 != i4
+        if n_cb = 0#usize
+        then ok none
+        else
+          if n_cb > state_machine.MAXCB
           then ok none
           else
-            let (r2, c3) ← tx_wire.parse_matured c2
-            let o3 ← core.result.Result.ok r2
-            let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
-            match cf3 with
-            | core.ops.control_flow.ControlFlow.Continue val2 =>
-              let (r3, c4) ← tx_wire.Cur.u32 c3
-              let o4 ← core.result.Result.ok r3
-              let cf4 ←
-                core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
-              match cf4 with
-              | core.ops.control_flow.ControlFlow.Continue val3 =>
-                let n_tx ← lift (UScalar.cast .Usize val3)
-                let (o5, c5, txs) ←
-                  tx_wire.parse_txs_rec c4 n_tx (alloc.vec.Vec.new
-                    tx_wire.WireTx)
-                let cf5 ←
-                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
-                match cf5 with
-                | core.ops.control_flow.ControlFlow.Continue _ =>
-                  let i5 := Slice.len bytes
-                  if c5.i = i5
-                  then
-                    let i6 := Slice.len bytes
-                    if c5.i = i6
-                    then
-                      let i7 :=
-                        alloc.vec.Vec.len (alloc.vec.Vec.new
-                          tx_wire.WireReleaseWitness)
-                      let i8 :=
-                        alloc.vec.Vec.len (alloc.vec.Vec.new
-                          tx_wire.WireRelease)
-                      if i7 != i8
-                      then ok none
+            let (o2, _, coinbase) ←
+              tx_wire.parse_coinbase_items_rec c1 n_cb (alloc.vec.Vec.new
+                (Std.U64 × (Array (p3_monty_31.monty_31.MontyField31
+                p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let i3 ← lift (UScalar.cast .U128 val)
+              let s := alloc.vec.Vec.deref coinbase
+              let i4 ← tx_wire.sum_coinbase_amounts s 0#usize 0#u128
+              if i3 != i4
+              then ok none
+              else ok (some (val, coinbase))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+                (p3_monty_31.monty_31.MontyField31
+                p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))))
+                residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+          (p3_monty_31.monty_31.MontyField31
+          p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+      (p3_monty_31.monty_31.MontyField31
+      p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))) residual
+
+/-- [specie_prover::tx_wire::producer_body_batch_v2_rec]:
+    Source: 'src/tx_wire.rs', lines 1332:0-1356:1
+    Visibility: public -/
+def tx_wire.producer_body_batch_v2_rec
+  (bytes : Slice Std.U8) :
+  Result (Option (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+    (p3_monty_31.monty_31.MontyField31
+    p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec tx_wire.WireTx) × (alloc.vec.Vec
+    tx_wire.WireReleaseGross) × (alloc.vec.Vec tx_wire.WireBatchWitness)))
+  := do
+  let (r, c) ← tx_wire.Cur.u64 { b := bytes, i := 0#usize }
+  let o ← core.result.Result.ok r
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (UScalar.cast .U64 state_machine.MAXCB)
+    let i1 ← hash.A_MAX
+    let i2 ← i * i1
+    if val > i2
+    then ok none
+    else
+      let (r1, c1) ← tx_wire.Cur.u8 c
+      let o1 ← core.result.Result.ok r1
+      let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let n_cb ← lift (UScalar.cast .Usize val1)
+        if n_cb = 0#usize
+        then ok none
+        else
+          if n_cb > state_machine.MAXCB
+          then ok none
+          else
+            let (o2, c2, coinbase) ←
+              tx_wire.parse_coinbase_items_rec c1 n_cb (alloc.vec.Vec.new
+                (Std.U64 × (Array (p3_monty_31.monty_31.MontyField31
+                p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let i3 ← lift (UScalar.cast .U128 val)
+              let s := alloc.vec.Vec.deref coinbase
+              let i4 ← tx_wire.sum_coinbase_amounts s 0#usize 0#u128
+              if i3 != i4
+              then ok none
+              else
+                let (r2, c3) ← tx_wire.parse_matured c2
+                let o3 ← core.result.Result.ok r2
+                let cf3 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue val2 =>
+                  let (r3, c4) ← tx_wire.Cur.u32 c3
+                  let o4 ← core.result.Result.ok r3
+                  let cf4 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                    let n_tx ← lift (UScalar.cast .Usize val3)
+                    let (o5, c5, txs) ←
+                      tx_wire.parse_txs_rec c4 n_tx (alloc.vec.Vec.new
+                        tx_wire.WireTx)
+                    let cf5 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                    match cf5 with
+                    | core.ops.control_flow.ControlFlow.Continue _ =>
+                      let i5 := Slice.len bytes
+                      if c5.i = i5
+                      then
+                        ok (some (val, coinbase, val2, txs, alloc.vec.Vec.new
+                          tx_wire.WireReleaseGross, alloc.vec.Vec.new
+                          tx_wire.WireBatchWitness))
                       else
-                        let i9 := Slice.len bytes
-                        if c5.i != i9
-                        then ok none
-                        else
-                          ok (some (val, coinbase, val2, txs, alloc.vec.Vec.new
-                            tx_wire.WireRelease, alloc.vec.Vec.new
-                            tx_wire.WireReleaseWitness))
-                    else
-                      let (r4, c6) ← tx_wire.parse_release_witnesses c5
-                      let o6 ← core.result.Result.ok r4
-                      let cf6 ←
-                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
-                      match cf6 with
-                      | core.ops.control_flow.ControlFlow.Continue val4 =>
-                        let b ←
-                          alloc.vec.Vec.is_empty alloc.alloc.Global val4
-                        if b
-                        then ok none
-                        else
-                          let i7 := alloc.vec.Vec.len val4
-                          let i8 :=
-                            alloc.vec.Vec.len (alloc.vec.Vec.new
-                              tx_wire.WireRelease)
-                          if i7 != i8
+                        let (r4, c6) ← tx_wire.Cur.u32 c5
+                        let o6 ← core.result.Result.ok r4
+                        let cf6 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o6
+                        match cf6 with
+                        | core.ops.control_flow.ControlFlow.Continue val4 =>
+                          let n_rel ← lift (UScalar.cast .Usize val4)
+                          if n_rel = 0#usize
                           then ok none
                           else
-                            let i9 := Slice.len bytes
-                            if c6.i != i9
+                            let i6 ←
+                              lift (UScalar.cast .Usize
+                                registry_w24.MAX_BRIDGE_PROOFS)
+                            if n_rel > i6
                             then ok none
                             else
-                              ok (some (val, coinbase, val2, txs,
-                                alloc.vec.Vec.new tx_wire.WireRelease, val4))
-                      | core.ops.control_flow.ControlFlow.Break residual =>
-                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                          (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
-                          (p3_monty_31.monty_31.MontyField31
-                          p3_koala_bear.koala_bear.KoalaBearParameters)
-                          12#usize))) × (alloc.vec.Vec Std.U32) ×
-                          (alloc.vec.Vec tx_wire.WireTx) × (alloc.vec.Vec
-                          tx_wire.WireRelease) × (alloc.vec.Vec
-                          tx_wire.WireReleaseWitness)) residual
-                  else
-                    let (r4, c6) ← tx_wire.parse_releases c5
-                    let o6 ← core.result.Result.ok r4
-                    let cf6 ←
-                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
-                    match cf6 with
-                    | core.ops.control_flow.ControlFlow.Continue val4 =>
-                      let b ← alloc.vec.Vec.is_empty alloc.alloc.Global val4
-                      if b
-                      then ok none
-                      else
-                        let i6 := Slice.len bytes
-                        if c6.i = i6
-                        then
-                          let i7 :=
-                            alloc.vec.Vec.len (alloc.vec.Vec.new
-                              tx_wire.WireReleaseWitness)
-                          let i8 := alloc.vec.Vec.len val4
-                          if i7 != i8
-                          then ok none
-                          else
-                            let i9 := Slice.len bytes
-                            if c6.i != i9
-                            then ok none
-                            else
-                              ok (some (val, coinbase, val2, txs, val4,
-                                alloc.vec.Vec.new tx_wire.WireReleaseWitness))
-                        else
-                          let (r5, c7) ← tx_wire.parse_release_witnesses c6
-                          let o7 ← core.result.Result.ok r5
-                          let cf7 ←
-                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                              o7
-                          match cf7 with
-                          | core.ops.control_flow.ControlFlow.Continue val5 =>
-                            let b1 ←
-                              alloc.vec.Vec.is_empty alloc.alloc.Global val5
-                            if b1
-                            then ok none
-                            else
-                              let i7 := alloc.vec.Vec.len val5
-                              let i8 := alloc.vec.Vec.len val4
-                              if i7 != i8
-                              then ok none
-                              else
-                                let i9 := Slice.len bytes
-                                if c7.i != i9
-                                then ok none
-                                else
-                                  ok (some (val, coinbase, val2, txs, val4,
+                              let (o7, c7, releases) ←
+                                tx_wire.parse_releases_gross_rec c6 n_rel
+                                  (alloc.vec.Vec.new tx_wire.WireReleaseGross)
+                              let cf7 ←
+                                core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                  o7
+                              match cf7 with
+                              | core.ops.control_flow.ControlFlow.Continue _ =>
+                                let s1 ←
+                                  core.slice.index.Slice.index
+                                    (core.slice.index.SliceIndexRangeFromUsizeSlice
+                                    Std.U8) bytes { start := c7.i }
+                                let r5 ←
+                                  tx_wire.deserialize_batch_witnesses s1 n_rel
+                                let o8 ← core.result.Result.ok r5
+                                let cf8 ←
+                                  core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                    o8
+                                match cf8 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val5 =>
+                                  ok (some (val, coinbase, val2, txs, releases,
                                     val5))
-                          | core.ops.control_flow.ControlFlow.Break residual =>
-                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                              (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
-                              (p3_monty_31.monty_31.MontyField31
-                              p3_koala_bear.koala_bear.KoalaBearParameters)
-                              12#usize))) × (alloc.vec.Vec Std.U32) ×
-                              (alloc.vec.Vec tx_wire.WireTx) × (alloc.vec.Vec
-                              tx_wire.WireRelease) × (alloc.vec.Vec
-                              tx_wire.WireReleaseWitness)) residual
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                    (Std.U64 × (alloc.vec.Vec (Std.U64 ×
+                                    (Array (p3_monty_31.monty_31.MontyField31
+                                    p3_koala_bear.koala_bear.KoalaBearParameters)
+                                    12#usize))) × (alloc.vec.Vec Std.U32) ×
+                                    (alloc.vec.Vec tx_wire.WireTx) ×
+                                    (alloc.vec.Vec tx_wire.WireReleaseGross) ×
+                                    (alloc.vec.Vec tx_wire.WireBatchWitness))
+                                    residual
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                  (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+                                  (p3_monty_31.monty_31.MontyField31
+                                  p3_koala_bear.koala_bear.KoalaBearParameters)
+                                  12#usize))) × (alloc.vec.Vec Std.U32) ×
+                                  (alloc.vec.Vec tx_wire.WireTx) ×
+                                  (alloc.vec.Vec tx_wire.WireReleaseGross) ×
+                                  (alloc.vec.Vec tx_wire.WireBatchWitness))
+                                  residual
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+                            (p3_monty_31.monty_31.MontyField31
+                            p3_koala_bear.koala_bear.KoalaBearParameters)
+                            12#usize))) × (alloc.vec.Vec Std.U32) ×
+                            (alloc.vec.Vec tx_wire.WireTx) × (alloc.vec.Vec
+                            tx_wire.WireReleaseGross) × (alloc.vec.Vec
+                            tx_wire.WireBatchWitness)) residual
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                         (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
@@ -418,55 +556,48 @@ def tx_wire.producer_body_v2_rec
                         p3_koala_bear.koala_bear.KoalaBearParameters)
                         12#usize))) × (alloc.vec.Vec Std.U32) ×
                         (alloc.vec.Vec tx_wire.WireTx) × (alloc.vec.Vec
-                        tx_wire.WireRelease) × (alloc.vec.Vec
-                        tx_wire.WireReleaseWitness)) residual
+                        tx_wire.WireReleaseGross) × (alloc.vec.Vec
+                        tx_wire.WireBatchWitness)) residual
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
+                      (p3_monty_31.monty_31.MontyField31
+                      p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))
+                      × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+                      tx_wire.WireTx) × (alloc.vec.Vec
+                      tx_wire.WireReleaseGross) × (alloc.vec.Vec
+                      tx_wire.WireBatchWitness)) residual
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                     (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
                     (p3_monty_31.monty_31.MontyField31
                     p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)))
                     × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-                    tx_wire.WireTx) × (alloc.vec.Vec tx_wire.WireRelease) ×
-                    (alloc.vec.Vec tx_wire.WireReleaseWitness)) residual
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                  (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
-                  (p3_monty_31.monty_31.MontyField31
-                  p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) ×
-                  (alloc.vec.Vec Std.U32) × (alloc.vec.Vec tx_wire.WireTx) ×
-                  (alloc.vec.Vec tx_wire.WireRelease) × (alloc.vec.Vec
-                  tx_wire.WireReleaseWitness)) residual
+                    tx_wire.WireTx) × (alloc.vec.Vec tx_wire.WireReleaseGross)
+                    × (alloc.vec.Vec tx_wire.WireBatchWitness)) residual
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                 (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
                 (p3_monty_31.monty_31.MontyField31
                 p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) ×
                 (alloc.vec.Vec Std.U32) × (alloc.vec.Vec tx_wire.WireTx) ×
-                (alloc.vec.Vec tx_wire.WireRelease) × (alloc.vec.Vec
-                tx_wire.WireReleaseWitness)) residual
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-            (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
-            (p3_monty_31.monty_31.MontyField31
-            p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) ×
-            (alloc.vec.Vec Std.U32) × (alloc.vec.Vec tx_wire.WireTx) ×
-            (alloc.vec.Vec tx_wire.WireRelease) × (alloc.vec.Vec
-            tx_wire.WireReleaseWitness)) residual
+                (alloc.vec.Vec tx_wire.WireReleaseGross) × (alloc.vec.Vec
+                tx_wire.WireBatchWitness)) residual
       | core.ops.control_flow.ControlFlow.Break residual =>
         core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
           (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
           (p3_monty_31.monty_31.MontyField31
           p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) ×
           (alloc.vec.Vec Std.U32) × (alloc.vec.Vec tx_wire.WireTx) ×
-          (alloc.vec.Vec tx_wire.WireRelease) × (alloc.vec.Vec
-          tx_wire.WireReleaseWitness)) residual
+          (alloc.vec.Vec tx_wire.WireReleaseGross) × (alloc.vec.Vec
+          tx_wire.WireBatchWitness)) residual
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
       (Std.U64 × (alloc.vec.Vec (Std.U64 × (Array
       (p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize))) ×
       (alloc.vec.Vec Std.U32) × (alloc.vec.Vec tx_wire.WireTx) ×
-      (alloc.vec.Vec tx_wire.WireRelease) × (alloc.vec.Vec
-      tx_wire.WireReleaseWitness)) residual
+      (alloc.vec.Vec tx_wire.WireReleaseGross) × (alloc.vec.Vec
+      tx_wire.WireBatchWitness)) residual
 
 end specie_prover
