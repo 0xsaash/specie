@@ -3,8 +3,9 @@
 AI security audits of Specie. Each folder holds one audit: what was audited, how, every finding as the auditor
 wrote it, and the auditor's full output. The auditor was an AI model, Claude Opus 5.5 (claude-opus-5-5), run without a human in the loop.
 
-All audits below examined Specie integration commit `a41fdb65` (git tree `b2acc58fd395b48dee1ae77ff21b3c1a2844000e`). They are a snapshot of
-that commit; the code has changed since. Only the latest pass of each audit is included.
+All audits below examined Specie integration commit `a41fdb65` (git tree `b2acc58fd395b48dee1ae77ff21b3c1a2844000e`). That commit predates the
+public history, so it is not in this repository. The audits are a snapshot of that commit; the code has
+changed since. Only the latest pass of each audit is included.
 
 | Audit | Dates (UTC) | Properties | Runs | Findings |
 |---|---|---|---|---|
