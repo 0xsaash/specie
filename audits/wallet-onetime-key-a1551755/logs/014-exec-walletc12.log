@@ -1,0 +1,40 @@
+I audited one batch: the first four unticked children of "Leaf cursor and next-leaf selection" in `security-properties.md`. One sub-property auditor read all four and audited each one. I ticked exactly those four (A–D) after checking that its readback labels matched the dispatch. Nothing was deferred or skipped, and nothing was built or run: every conclusion is from reading the code.
+
+**Results:**
+- **A — Fail closed on missing, corrupt or unavailable cursor state: gap, filed at Info.**
+  - Corrupt, unauthenticated or unreadable cursor, high-water and binding files are treated as tampering, and the wallet locks.
+  - Missing files are not. A missing tree cursor file is rebuilt at leaf 0 and saved (`wallet/core/.../key_manager.cpp:62-75`). A missing high-water record (`highwater.cpp:120-122`) reads as having no floors.
+  - Leaf reuse is still prevented, but only because `next_leaf_for` takes the maximum of the cursor, the floor and one past the highest bound leaf. Bindings are never pruned. So the claim fails file by file, not end to end.
+- **B — Cursor state is bound to its address: holds.**
+  - Tree files are encrypted with the seed fingerprint, branch and address index in the authenticated header, plus a keyed check over the whole file.
+  - A file copied from another address, account or seed is refused.
+  - Residual, not filed: the root stored inside a loaded tree state is never compared with the address. Verify-before-release covers this, so a mismatched state cannot sign.
+- **C — Signer handle serialization round-trips exactly: holds, except for one clause.**
+  - Save and load cover the same fields, and malformed or truncated input is rejected.
+  - "Rejects cursor-lowering state" is not enforced at load: an older authentic file loads at its lower cursor. Leaf selection makes up for it.
+  - The remaining exposure is the existing issue `address-reserve-checks-use-tree-cursor-not-effective-next-leaf`, which it cited rather than filing again.
+- **D — Exhaustion fails closed: holds.** Signing past each band end and past the tree end is refused at every layer. Leaf arithmetic is 64-bit, and values are narrowed to 32-bit only after the range check.
+
+**New issue file:** `issues/plausible/absent-tree-cursor-and-highwater-read-as-first-use.md` (Info).
+
+**Out-of-batch findings** (none filed; recorded in the run log):
+- **Disaster-band bindings in an ordinary journal:** `next_leaf_for` would count them and block all ordinary and end-of-life signing at that address. That is a risk of stranding funds, not of leaf reuse. It found no concrete path by which such bindings get there.
+- **`ensure_sole_device_ranges`:** it decides whether an address has signed by checking for a nonzero tree cursor. If the cursor file is missing, the check creates a fresh leaf-0 cursor file and passes. It also ignores the high-water record. This bears on single-signer authority.
+- **Restore with `overwrite=true`:** it can wipe same-seed state that is only corrupted, when nothing verifies and the seed fingerprint file is missing. The operator has to confirm this step.
+
+**Proposed list additions (not applied, per your instruction; recorded in the run log only):**
+- `security-properties.md`: three new sub-properties:
+  - absence is checked against evidence of use;
+  - only "file not found" counts as absent;
+  - a loaded handle's root is checked against the address owner.
+- `failure-modes.md`: two new failure modes:
+  - a check that inspects a cursor creates a leaf-0 tree as a side effect;
+  - the floor provider looks up floors under the loaded state's root rather than the authenticated owner.
+- `code-locations.md`: `wallet_signer_setup.cpp:129-132` and `:361-370`, and `Bds::load`, `advance` and `skip_to` in `xmss_w24.hpp`.
+
+No new "missing from targets" entries.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-leaf-cursor-state-children.md`. It names a confirming test for each claim, for example deleting cursor files in sequence, truncating one by a byte, copying one address's tree file over another's, and probing each band and tree end.
+
+Next unticked items at this depth are the two band-partition children ("Band boundaries are constant and consistent", "Purpose-tag enforcement at signing") and the disaster-recovery children. When the batches are done, run `/audit-validate wallet-onetime-key`.
+exit 0

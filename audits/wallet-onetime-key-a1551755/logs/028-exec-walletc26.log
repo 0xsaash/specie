@@ -1,0 +1,29 @@
+I audited one batch, the first four unticked items in `security-properties.md`. They are children of "No operation strands funds the user controls". The auditor covered all four, deferred none and skipped none, and I ticked exactly those four (lines 143–146). Everything was settled by reading the code; nothing was built or run, since this container has no compilers or network.
+
+**What the auditor covered**
+- **A – Freezes and quarantines have an exit:** the auditor found nine kinds of hold. Seven have a reachable release in code. Two have no exit, and existing issues already cover both:
+  - conflict and range freezes, which also block disaster evacuation (`conflict-freezes-block-disaster-evacuation`);
+  - leaf floors and disaster-band bits taken from unverified node data (`node-fabricated-spend-permanently-raises-leaf-floor`, `node-reported-mempool-band3-leaves-permanently-consume-disaster-band`).
+- **B – Interrupted handoff or recovery leaves a recovery path:** holds at every crash point. Retirement is a single atomic write, activation and reclaim can be safely re-run, and a lost receiver or lost recovery journal still leaves disaster evacuation. That last fallback only works from another OS account or host, which nothing documents (the new issue below).
+- **C – Watch-only and observer flows never consume leaves:** holds. The observer credential can only call read methods, and none of them allocates or signs. Two observer calls (`getbalance`, `gethistory`) do save chain-derived state, but the 10-second background sync already does the same, so observers gain nothing.
+- **D – Unsolicited third-party outputs cannot force leaf use or strand funds:** the claim fails, but every gap is already filed:
+  - the background twin sweep signs for groups of identical coins a stranger pays in, with no operator decision (`third-party-twin-groups-consume-retired-address-end-of-life-reserve`);
+  - a group of more than 32 identical coins blocks sweeps and evacuation at that address (`planted-twin-group-over-max-inputs-blocks-sweep-and-evacuation`).
+
+  The auditor argued D's two children (lines 147–148) as part of D. They were not labeled, so they stay unticked.
+
+**Issue filed under `issues/plausible/`:** one new file, `retired-source-and-lost-recovery-journal-exit-only-from-another-os-account.md` (Info). After a handoff retires the source and the receiver is lost, or a recovery installation loses its journal, that OS account refuses every in-place option. The only way out is a recovery installation under another OS account or host, and neither the docs nor the error messages say so. That gap could lead operators to delete installation records as a workaround, destroying the evidence they hold.
+
+**Out-of-batch findings (noted, not filed)**
+- Someone who keeps paying in identical-coin pairs between `stagehandoff` and `retirehandoff` can keep making the staged handoff package stale. The source can still sign, so this only delays the handoff.
+- The comment in `finish_wallet_reclaim` is wrong about what happens after a crash between the ticket write and the record write. The code itself is fine; reclaim can simply be run again.
+- If a handoff is abandoned after the receiver was prepared, the receiving OS account stays "awaiting handoff" for that seed forever.
+
+**Proposed list additions:** per your instructions, none were applied; they are recorded only in the run log. They cover four sub-properties, three failure modes, one code location (`installation_directory()`, which is per OS user) and two spec passages (`operator-guide.md` lines 66–67, `restore-trust-model.md` lines 410–414).
+
+There are no unanchored findings and nothing new for `missing.md`. Next, run `/audit-validate wallet-onetime-key`.
+
+Files are in `/workspace/audits/wallet-onetime-key/`:
+- `runs/sub-properties/2026-12-20-strand-funds-exit-handoff-watchonly-thirdparty.md`
+- `issues/plausible/retired-source-and-lost-recovery-journal-exit-only-from-another-os-account.md`
+exit 0

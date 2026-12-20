@@ -1,0 +1,30 @@
+I ran one batch: the first four unticked depth-2 sub-properties in `security-properties.md`, given to one sub-property-auditor. It argued all four, found that each holds in the shipped code, and filed one Info-level issue. I ticked those four items and nothing else, and stopped after this batch as instructed. Everything was settled by reading the code; nothing was compiled or run.
+
+**Covered (readback labels matched the dispatch):**
+- **A, line 63 (Recovery coverage is continuous):** holds. Only two code paths can mark the recovery journal as verified: the installation's own non-blind draw, and activation from the exact retired recovery handoff. A missing journal head allows exact replay only, and a data-directory rollback gives `RECOVERY_JOURNAL_UNVERIFIED`.
+- **B, line 66 (Recovery signing requires interactive operator authorization):** holds. A recovery approval can only be created by the `/dev/tty` console, which shows a fresh random code the operator must type back. The signer re-checks the request under its lock after the wait. No RPC parameter carries the decision, and the observer and delegated-payment cookies cannot reach the recovery methods.
+- **C, line 70 (Recovery destination pinning):** holds. Every output must pay the pinned destination on both the signing and replay paths, there is no change output, and dust goes to the fee. Destinations derived from the recovered seed are rejected only within a bounded probe set; the spec scopes the check that way.
+- **D, line 72 (Sole whole-tree ownership records and verification):** holds for the shipped walletd. Ownership is checked at every leaf selection and again before handoff, not only at unlock.
+
+The children of A and B (lines 64–65 and 67–69) were read only as context and stay unticked. Nothing was deferred or skipped.
+
+**Issue filed in `issues/plausible/`:**
+- `unenrolled-bind-once-signer-defaults-to-whole-tree.md` (Info): if no device has been enrolled, `BindOnceSigner::next_leaf_for` picks leaves from the whole tree with no ownership check. walletd is safe today only because of the order it builds the signer in and because it discards the signer on any failure.
+
+**Out-of-batch observations (not filed):**
+- **Possible Info issue for you to decide:** if the recovery journal head and the data directory are rolled back together, the console wrongly says "RESUME continues this installation's verified reservation journal" over history the installation can't see. The auditor left it unfiled because `wallet/docs/restore-trust-model.md:428-430` already documents this case. The other related gap, rolling back only the installation record, was already filed earlier.
+- If the required vault save fails on a brand-new wallet after its ownership record is written, that wallet can never unlock again. It fails closed, so it blocks the user rather than reusing a leaf.
+
+**Proposed list additions:** six, recorded only in the run log and not applied, per your instruction. They cover:
+- the signer refusing when no device is enrolled;
+- the exact-replay exception to B;
+- two failure modes: the permissive default, and answer-back injection into the terminal prompt;
+- two code locations;
+- one spec statement (the documented joint-rollback limit).
+
+**Other:** the auditor found nothing missing from the target tree, so `missing.md` is unchanged.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-recovery-gates-and-sole-ownership.md`
+
+Next, keep running batches (the next is lines 73–76 under "Single active ordinary signer per seed"), then `/audit-validate wallet-onetime-key`.
+exit 0

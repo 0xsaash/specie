@@ -1,0 +1,10 @@
+install/A    -> CREATED          
+pay/A        -> OK               leaf=0 iv=0,4
+install/B    -> CREATED          
+pay/B        -> OK               leaf=0 iv=0,4
+violations reported by the model: none
+World.signed: [(0, 0, 'A@10#0'), (0, 0, 'B@10#0')]
+leaves signed by more than one device: {(0, 0): ['A@10#0', 'B@10#0']}
+
+Full bounded exploration with the per-host guard:
+188 states; invariant violations: none

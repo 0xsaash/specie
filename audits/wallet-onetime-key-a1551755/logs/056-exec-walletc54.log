@@ -1,0 +1,36 @@
+I ran the one batch the operator asked for. It held the two unticked items at the shallowest remaining depth (indent 4) of `security-properties.md`; only two were left there, so the batch was two items. A single sub-property-auditor took both. The two items rest on unrelated mechanisms, so it argued them separately. Both labels came back with descriptions matching what I sent, and I ticked both. Nothing was built or run, because the container has no compilers; both conclusions come from reading the code.
+
+**What the auditor covered**
+- **A (Local API traffic stays local): ticked.**
+  - **walletd listener: holds.** It binds only to 127.0.0.1, and no command-line option, config file or environment variable can change that. The inherited HTTP server is forced to loopback, and connections from outside loopback are dropped.
+  - **CLI: holds.** It connects to a literal 127.0.0.1.
+  - **Tauri shell: gap found.** Its loopback check splits the endpoint string itself, while the actual connection uses the URL parser, and the two disagree. A value like `127.0.0.1:18645@evil.example` passes the check but sends the request in plaintext to `evil.example`, carrying the operator cookie, passphrases and mnemonics. It is filed as Info because only the operator's own launch environment can set this value.
+  - It also cited the existing issue `tauri-shell-walletd-client-honors-system-http-proxy` rather than filing it again.
+- **B (Cryptographic and platform dependencies are pinned to reviewed versions): ticked; the property fails for libsodium.**
+  - libsodium is found through pkg-config with no version requirement and no hash or version check.
+  - The Argon2id cost comes from libsodium's generic presets rather than constants the wallet sets.
+  - The MAC protecting `bindings.dat` and similar files uses the generic `crypto_auth` alias, and the RNG backend is never selected or checked.
+  - The tests compare against the same library macros and have no known-answer vectors for the MAC, KDF or AEAD.
+  - The issue's claim that libsodium's presets changed at version 1.0.15 comes from the auditor's memory and could not be checked here; the issue says so.
+  - The Rust/Tauri crates and npm packages are pinned by lockfile hashes, libevent and utf8proc are vendored, and the AEAD, the Argon2id algorithm id and the BIP39 HMAC are set explicitly. Filed as Info because the adversary does not control the build host.
+- **Deferred or skipped:** none.
+
+**Issues filed in `issues/plausible/`**
+- `tauri-shell-endpoint-loopback-check-bypassed-by-userinfo-form.md` (Info)
+- `libsodium-unpinned-and-wallet-crypto-parameters-taken-from-its-presets.md` (Info)
+
+**Out-of-batch observations (not filed)**
+- The Vite dev proxy forwards the operator cookie to `WALLETD_TARGET` without a loopback check. Only the end-to-end test runners turn it on.
+- `KeyManager::mlock_seed` silently skips `mlock` when `sodium_init` fails.
+- The `@tauri-apps/api` npm package is at 2.11.0 while the `tauri` crate is at 2.13.0.
+
+There were no unanchored findings.
+
+**Proposed list additions:** none applied, per the operator notes; they are recorded only in the run log. They are three failure modes (an endpoint check that parses differently from the connecting layer; crypto tests that only check against the library's own macros; generic library aliases standing in for a documented primitive), the build and dependency files as code locations, and the `wallet_mac.h` design comment as a spec statement.
+
+**Missing from targets:** I appended two entries to `missing.md`: the libsodium source and ChangeLog, and the reqwest 0.12.28 and `url` crate sources.
+
+Two unticked items remain at indent 6 (recovery approval single-use, and distinct output commitments). The run log is `runs/sub-properties/2026-12-20-local-api-stays-local-and-dependency-pinning.md`.
+
+Next, run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep wallet-onetime-key <issue-file>` for any finding it confirms at Critical or High (both new ones are Info). `/audit-find-blindspots` is optional, since there were no unanchored findings.
+exit 0

@@ -1,0 +1,40 @@
+I ran one batch: the four items in `security-properties.md` that the auditor reported as fully audited are now ticked. All four were argued through and none passes cleanly.
+
+**Batch:** the first four unticked items at the shallowest level, all children of "Secret key material never exists in cleartext at rest" (lines 160, 163, 164, 165). One sub-property auditor took them together, and its readback labels matched the dispatch.
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Passphrase-based at-rest encryption is adequate | The seal is sound: Argon2id at the SENSITIVE preset, a fresh random salt and nonce on every seal, and XChaCha20-Poly1305 covering the whole header and the role byte. Both of its own children fail, and both were already filed: `test-switches-honored-on-testnet-cleartext-tree-cache-and-weak-kdf` (the decoder accepts cost down to 1 op / 8 KiB) and `daemon-passphrase-policy-weaker-than-ui` (the daemon only warns below 8 characters). |
+| B | All secret-bearing files are sealed | Holds for walletd on mainnet. Only `seed.enc` and `keys/tree*` hold secret key material, both are sealed and authenticated, and no plaintext or legacy load path exists. The one exception is the testnet tree cache, which is already filed under D. |
+| C | No cleartext secrets in temporary, swap or crash artifacts | Partly holds. Temporary files and partial writes only ever contain sealed bytes. Swap, freed buffers and crash dumps do not hold, so a new issue was filed. |
+| D | Test and demo switches are unreachable in production | Does not hold. The fast KDF and test tree cache are only stripped on mainnet (already filed). The compiled-in demo seed can sign on mainnet through `--i-know-this-is-insecure`, so a new issue was filed. |
+
+Nothing was deferred or skipped. A's two children (lines 161 and 162) were argued as part of A but stay unticked, because they had no labels of their own.
+
+**New issues in `issues/plausible/`** (both Info):
+- `tree-secrets-in-unlocked-unwiped-memory-reach-swap-and-dumps.md`: only the 64-byte master seed is locked in memory. Each address's `sk_seed` and `kp` sit in ordinary heap for the whole unlocked session, and every serialized copy of the tree state is freed without wiping. walletd's core-dump limit does not stop crash handlers that receive dumps through a pipe, and the CLI and desktop shell set no limit at all. The issue file includes a `gcore` test and a crash-handler test that would confirm it.
+- `demo-seed-escape-hatch-reachable-on-mainnet.md`: the override is deliberate and the tests assert it. Every walletd started that way shares the same trees, so leaves get reused across installations and anyone can sweep the funds. Validation may decide it is a design choice.
+
+**Smaller observations** (in the run log, not filed as issues):
+- If Argon2id runs out of memory, the failure is reported as a wrong passphrase.
+- The at-rest passphrase is not Unicode-normalized.
+- A scratch directory under `/tmp` has a predictable name, but it holds no secrets.
+- An unused MAC-key accessor is not wiped from memory.
+
+There were no unanchored findings.
+
+**Proposed list additions** are recorded only in the run log, as instructed, and were not applied:
+- **Sub-properties:** split C into "secret memory is locked and kept out of dumps in walletd, the CLI and the desktop shell" and "temporaries and partial writes hold only sealed bytes". Add "the demo-seed escape hatch is unavailable on mainnet" under D.
+- **Failure modes:** three new patterns: plaintext is wiped after decrypting but not before sealing; the dump limit is ignored by pipe-mode crash handlers; an insecure-override flag defeats a network gate.
+- **Code locations:** four new entries.
+
+**Missing from targets:** I added two entries to `missing.md`. One is the libsodium source, to check the Argon2id preset values and whether unlocking wipes memory. The other is the kernel core-dump code and the apport/ABRT/systemd-coredump sources. The pipe-mode dump claim behind C comes from the auditor's memory of those sources, not from reading them.
+
+**Questions I would have asked:**
+- Should testnet count as holding real value? The answer sets the severity of the existing weak-KDF/tree-cache issue.
+- Is the mainnet demo-seed override intended policy?
+
+The next unticked items at this level start at line 166 (OS-keychain passphrase storage). Run `/audit-validate wallet-onetime-key` when you're ready to triage the plausible issues.
+
+The run log is at `runs/sub-properties/2026-12-20-at-rest-sealing-children.md`.
+exit 0

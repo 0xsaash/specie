@@ -1,0 +1,52 @@
+I ran one batch this time: the first four unticked sub-properties, all at the child level. One sub-property auditor took them together, and it audited all four. I ticked exactly those four. It filed two new issues: one Low that is still unconfirmed, and one Info. Nothing was built or run; there is no toolchain in this container, so every verdict comes from reading the code.
+
+**Items audited (labels matched the dispatch; ticked in `security-properties.md`):**
+- **A (RPC responses and errors expose no secrets):** holds.
+  - Only `createwallet` and `exportmnemonic` return the mnemonic, and both are the specified operator flows.
+  - Errors on the secret paths are fixed text, or wrap library messages that carry no secret.
+  - Logs record method names and counts, never parameters.
+- **B (Exported artifacts carry only public or encrypted data):** holds.
+  - The watch-only manifest contains only public roots.
+  - The vault export, the autosaved backups and the handoff stage file are encrypted with keys derived from the seed.
+  - The one known exception was already filed: `vaultstatus-fingerprint-discloses-vault-aead-key-prefix`.
+- **C (Front-end and proxy layers do not log or retain secret-bearing traffic):** no leak at this commit, but the "share one list" wording is false.
+  - There are three hand-maintained copies of the list of secret-bearing methods, and the development proxy has none.
+  - The Rust test skips two of the entries.
+  - The UI calls `console.error` in production. That is safe only while walletd's error text stays free of secrets.
+- **D (CLI and desktop shell secret handling):** mostly holds, with one gap.
+  - Holds: the CLI refuses secrets on the command line and prompts with echo off; the shell reads only paths and the endpoint from the environment; the UI keeps no secret in webview storage.
+  - Gap: the shell's walletd HTTP client keeps reqwest's default proxy support. So the cookie, passphrase and mnemonic could go in plaintext to a proxy configured in the environment or the system.
+
+**Deferred:** none. **Skipped:** none.
+
+**Issues created in `issues/plausible/`:**
+- `tauri-shell-walletd-client-honors-system-http-proxy.md` (Low, unconfirmed because the reqwest and hyper-util sources aren't in the tree). To confirm: run the shell with `HTTP_PROXY` pointed at a netcat listener, unlock, and see whether the passphrase arrives there.
+- `secret-method-redaction-lists-are-unsynchronized-hand-copies.md` (Info, a fragility finding with no current leak).
+
+**Out-of-batch findings (not filed):**
+- `createwallet` and `importmnemonic` return a `warning` key their result docs don't declare. In a build with `RPC_DOC_CHECK` defined, `createwallet` would fail after sealing the wallet, so the one-time mnemonic would not be shown (`exportmnemonic` can still recover it).
+- The CLI doesn't restore terminal echo if it is interrupted while echo is off.
+
+**Proposed list additions:** these are recorded only in the run log, as the operator instructed; none were applied.
+- Failure modes:
+  - A front end's HTTP client honours proxy settings for loopback walletd traffic.
+  - Front ends log error text, so redaction depends on walletd's error strings staying free of secrets.
+- Sub-properties:
+  - The secret-method lists are derived from, or tested against, walletd's declared secret parameters.
+  - Clients bypass proxy configuration for walletd traffic.
+- Code locations:
+  - The value-echoing hex parsers `ParseHexV`/`ParseHashV` in `rpc/util.cpp`, and the `-rpcdoccheck` default in `rpc/util.h`.
+  - The client construction at `src-tauri/main.rs:176`.
+  - The two tests that check the secret-method lists.
+
+**Missing from targets:** I added two entries to `missing.md`:
+- reqwest 0.12.28 and hyper-util 0.1.22, needed to settle whether loopback traffic goes through the proxy.
+- Vite 5.4.21 and http-proxy, needed to confirm the development proxy never logs request bodies.
+
+**Next:**
+- Sub-property items at this level are still unticked, starting with "Daemon setup inputs carry no secrets in process-visible channels" (line 178). A later `/audit-execute wallet-onetime-key` run will pick them up.
+- Run `/audit-validate wallet-onetime-key` to triage the two new issues.
+- If the proxy issue is confirmed at High or above, run `/audit-variant-sweep` on it.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-secret-egress-rpc-exports-frontend-cli.md`
+exit 0

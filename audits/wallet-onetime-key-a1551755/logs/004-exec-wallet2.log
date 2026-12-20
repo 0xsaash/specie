@@ -1,0 +1,39 @@
+This run audited one batch with one `sub-property-auditor`: the four top-level properties at `security-properties.md:55, 71, 80, 89`. All four hold apart from two Low gaps and one Info deviation, now filed under `issues/plausible/`. The auditor's report labels matched what I sent, so I ticked exactly those four parent lines and no children. Everything was settled by reading the code; there is no compiler here, so nothing was built or run.
+
+**Covered (ticked):**
+- **A – Disaster-recovery evacuation never reuses a leaf:** holds for one recovery installation and for handing recovery over to another installation. This includes the earlier run's deferred question about the recovery journal surviving a crash mid-handoff: if the receiving install crashes at any point, it cannot sign until the same transfer is retried and finishes. The one gap is the rollback case filed under C.
+- **B – Single active ordinary signer per seed:** holds against copied data directories, a receiver ticket opened elsewhere, foreign or partial range claims, a seed opened on a second network, and passive backup imports. One gap, filed below.
+- **C – Planned handoff moves signing authority without overlap:** holds against crashes and against dropped, duplicated, replayed or stale packages, and against a third installation. One gap, filed below.
+- **D – Encrypted vault and backup integrity:** encryption, scoping, union merge, sticky freezes and the double-sign alarm all hold. One spec deviation, filed below.
+
+**Deferred or skipped:** nothing at parent level. The auditor says these children were not argued to depth and should not count as covered:
+- A / the disaster-band subtree cache check (`xmss_tree.cpp`).
+- A / the operator-console recovery approval and its single-use rule (`wallet_recovery_console.cpp`, `wallet_rpc_recovery_review.cpp` not read).
+- B / the Tier-2 reclaim cool-down, the quarantine of coins with unmatched spends, and the "no active siblings" check.
+- D / the second clause of "writer checkpoint and sequence monotonicity" (a newer sequence authorizing recovery), which has no implementation.
+
+**New issues in `issues/plausible/`:**
+- `sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation.md` (Low, B): copying only `seed.enc` into an empty data directory on a new machine, then running `walletunlock` and `rescan restore=true`, makes that machine a full signer. It is never asked for the `sole_device` confirmation that `importmnemonic` requires. Actual leaf reuse is unlikely because of the 1,024-leaf safety jump.
+- `handoff-retirement-recorded-only-in-installation-record.md` (Low, A and C): after a handoff, the source's retired status lives only in its installation record. Restoring an older copy of that one file makes the source a signer again, starting at the same leaves the receiver inherited, so the first payment from a shared address on each side reuses a key. The same rollback lets a retired recovery source and its receiver both draw recovery leaves independently.
+- `vault-merge-aborts-union-on-replay-metadata-mismatch.md` (Info, D): if one imported binding matches a local one in path and digest but differs in replay details, the whole merge is cancelled and all other new bindings are dropped. No leaf-reuse path was found from this.
+
+Each issue names the test that would confirm it, for example copying only `seed.enc` to a fresh directory, then unlocking, rescanning and sending.
+
+**Out-of-batch observations (not filed):**
+- The handoff stage serializes pending spends but never applies them on the receiver. In-flight inputs are still protected by the transferred bindings.
+- The vault's pending allocations field is never written by current code (legacy only).
+- Tier-2 reclaim keeps the old writer ID. If the original is still active, its range records and the reclaimed copy's are identical, so only digest conflicts can reveal the overlap.
+
+**Proposed list additions:** recorded in the run log only, as the operator instructed; none applied. There are three failure modes (single-file rollback of a status bit, unlock bootstrapping a new primary without a confirmation gate, all-or-nothing union merge) and one child under C (retirement survives single-file rollback). There are also four code locations and one spec statement from `restore-trust-model.md`. Nothing was missing from targets, so `missing.md` is unchanged.
+
+**Questions the auditor would have asked:**
+- Should a `seed.enc`-only copy be refused as a copy, or treated as a seed-only restore that needs confirmation?
+- Is it an accepted deviation that the handoff key uses the shared account MAC key with a message prefix instead of the paper's separate KDF domain?
+- How should the "rejected from another writer" wording in D be read against the passive-import design? The auditor read it as "rejected for signing authority", which holds.
+
+The auditor also used my dispatch's stated priors as its checklist instead of going through `failure-modes.md` section by section.
+
+Run log: `runs/sub-properties/2026-12-20-1336.md`.
+
+Per the operator's scope I stopped after this batch. The next unticked top-level item is "Restore, rollback and recovery from lost state" (`security-properties.md:97`). When auditing is done, run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep` on any finding confirmed at Critical or High.
+exit 0

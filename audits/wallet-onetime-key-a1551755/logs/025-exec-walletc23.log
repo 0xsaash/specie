@@ -1,0 +1,41 @@
+I ran one batch, the first four unticked items at the shallowest depth (depth 2) in `security-properties.md`. The sub-property-auditor argued all four as holding and filed no new issues. Everything was settled by reading the code: there is no compiler here, so none of the confirming tests the auditor named were run.
+
+**Ticked (each readback label matched what I dispatched)** — `security-properties.md` lines 112–115, all children of "Chain-data and node trust cannot cause leaf reuse":
+- **A – Orphan replay and practically-dead release.** Holds for leaf safety.
+  - Consensus expiry is the only way a frozen input gets released: the signed expiry plus 128 blocks must be at or below the wallet's synced tip. There is no "practically-dead" release path at all.
+  - Building a new transaction over bound inputs is refused, and replay only regenerates the existing signature for the exact bound digest.
+  - Gap: replay never happens automatically when a transaction is orphaned. The operator has to call `rebroadcast`, although the spec says the wallet MUST replay. The cost is liveness: inputs stay frozen for about 2144 blocks. No leaf is reused.
+- **B – Confirmation gating of spendable coins.** Holds.
+  - Every planner that feeds signing requires 6 confirmations, or the larger of coinbase maturity and 6 for coinbase outputs. The depth is measured against the wallet's own linked scan, not a count the node reports.
+  - The signed digest doesn't cover an input's position in the block, so a reorg that moves a coin can't force a rebuild.
+- **C – Node responses are interpreted restrictively.** Holds.
+  - Failed calls and missing or wrongly typed fields throw or read as unknown, and every caller then refuses.
+  - A partial scan blocks signing, and mempool reads are all-or-nothing.
+  - Node error strings only change status text and whether a cached transaction is pruned. They never release inputs or remove bindings.
+- **D – Consensus parameters are pinned locally.** Holds.
+  - Coinbase maturity comes from the local network flag (128 / 128 / 8, matching the node). Fees, network id and fork schedule are compiled-in constants that match the node.
+  - The only value taken from the node is the base fee. It is capped at `BASE_FEE_MAX` and only used to set the fee ceiling.
+
+**Deferred or skipped:** none.
+
+**New issue files in `issues/plausible/`:** none. The auditor pointed to three existing issues that already cover the remaining node-trust gaps:
+- `node-fabricated-spend-permanently-raises-leaf-floor`
+- `node-reported-mempool-band3-leaves-permanently-consume-disaster-band`
+- `tier2-cool-down-shorter-than-mempool-expiry-and-quarantine-not-held`
+
+**Unanchored findings:** none. **Missing from targets:** none, so nothing was added to `missing.md`.
+
+**Out-of-batch observations (recorded in the run log, not filed):**
+- The fee ceiling covers only one block of base-fee growth (`fee_model.h:89-96`), but expiry is 2016 blocks out, and the spec (`#ws-wr-rbf`) asks for growth up to expiry to be covered. If the base fee keeps rising, the signed transaction can't confirm and its inputs freeze until expiry. This bears on the still-unticked sibling "Signed transaction content is fixed, reproducible and includable".
+- On regtest, `wallet_rpc_balances.cpp:261,305` displays coinbase maturity as 128 while the real gate is 8. Display only.
+- The comment at `consts.h:24` says maturity is "set from the chain at startup", but the value comes from the local network flag.
+- The replay-blob decoder accepts a binding with no inputs. No production path creates one.
+
+**Proposed list additions** (left in the run log under "Items to add", not applied, as instructed): three sub-properties (automatic replay or an operator alert on orphan, exact replay after a reorg moves an input, signed fields depending only on blocks deep enough to pass the confirmation gate), three failure modes, six code locations and two consensus spec passages.
+
+**Questions the auditor raised:**
+1. Should the missing automatic replay be filed as an Info conformance issue?
+2. The auditor treated a lying node's control of the release clock and the confirmation depth as the documented single-node trust limit, since the result is a double-spend race under a fresh leaf, not leaf reuse. Is that the framing you want for the parent property?
+
+Run log: `runs/sub-properties/2026-12-20-chain-data-trust-children.md`. Depth 2 still has 64 unticked items. Next, run `/audit-execute wallet-onetime-key` again to continue, or `/audit-validate wallet-onetime-key` to triage the 39 existing plausible issues.
+exit 0

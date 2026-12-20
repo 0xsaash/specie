@@ -1,0 +1,46 @@
+I audited one batch: the first four unticked sub-properties at the shallowest open depth of `security-properties.md`, all sent to one sub-property-auditor. It audited all four (A–D), its labels matched what I sent, and I ticked exactly those four items. None were deferred or skipped. Nothing was built or run: the container has no toolchain or network, so every conclusion comes from reading the code.
+
+| Label | Sub-property | Result |
+|---|---|---|
+| A | Privileged webview loads only trusted local content | **Two new gaps, both filed.** A release build loads only bundled content and no remote script. But the content policy allows Google Fonts origins, and `index.html` loads a Google stylesheet on every launch (Info). Separately, the only documented way to run the desktop app against walletd is `tauri dev`. That loads the privileged webview from an unauthenticated server on `localhost:1420`, which another local user may be able to take over first. Their page could then call `exportmnemonic` with full operator rights (Low). |
+| B | Shell commands are capability-scoped to their window | **Gap, already filed.** There is no `capabilities/` directory and no command manifest, so all six shell commands are open to any window. Not re-filed. |
+| C | Loopback endpoints resist browser-originated requests | **Holds for walletd and for the Vite dev proxy.** walletd checks credentials before reading the body, sends no cross-origin headers, and uses Basic auth, which browsers never send automatically. **`vite preview` is still open**: it forwards with the operator cookie and no token check (already filed). |
+| D | Clients authenticate the daemon they talk to | **Gap, already filed (Medium).** No client checks that it is talking to the real walletd. The exposure comes down to two cases: a crash leaves a stale cookie while the port is free, or the endpoint is `localhost` and the client tries a free `::1` first. In those cases the passphrase or mnemonic leaks, and a fake daemon can return forged mnemonics or addresses. New detail: the dev proxy has the same `localhost` problem. |
+
+**New issue files in `issues/plausible/`:**
+- `privileged-webview-csp-admits-third-party-font-origins.md` (Info)
+- `documented-desktop-launch-loads-privileged-webview-from-squattable-dev-server.md` (Low)
+
+The auditor also confirmed four earlier issues without re-filing them: `tauri-walletd-rpc-forwards-every-method-without-allowlist-or-capability-acl`, `vite-preview-inherits-unguarded-operator-cookie-proxy`, `clients-send-operator-cookie-and-secrets-to-loopback-port-squatter` and `dev-proxy-session-token-readable-by-any-local-process`.
+
+**Out-of-batch findings:**
+- Every release launch contacts Google, which tells Google and network observers that the host runs the wallet. This is recorded inside the Info issue.
+- `biometric_remember` stores whatever string the webview gives it without checking it against walletd. That is a usability problem, not a leak.
+
+There were no unanchored findings.
+
+**Added to `missing.md`:** sources for Tauri 2.13.0 and tauri-cli, Vite 5.4.21, and reqwest 0.12.28 / hyper-util 0.1.22. These would settle how Tauri treats commands without a manifest, how `tauri dev` and its content policy behave, Vite's default host and cross-origin rules, and which address family is tried first for `localhost`.
+
+**Proposed list additions:** these are recorded in the run log only, as you instructed, and not applied.
+- **`security-properties.md`:**
+  - every documented launch path loads bundled content;
+  - each proxy enforces its guard in every serving mode;
+  - clients connect only to the literal addresses walletd binds.
+- **`failure-modes.md`:**
+  - docs steer operators to a dev launch mode;
+  - a guard that exists only in the dev server is missing in preview;
+  - client and server resolve `localhost` to different address families;
+  - Vite's auto-reload after losing its dev connection reloads from whoever now holds the port.
+- **`code-locations.md`:** `wallet/scripts/demo.sh:193`, `wallet/ui/index.html:7-12` and `BindAndStartListening` in `httpserver.cpp`.
+- **`spec-statements.md`:** the "Running" section of `wallet/ui/README.md`.
+
+**Decisions I would have asked you about:**
+- **Is `tauri dev` in scope?** The auditor treated it as in scope because it is the only documented launch path. If you rule it out, the Low issue drops to Info or becomes invalid.
+- **Should the Google Fonts allowance be an issue at all?** It was filed at Info because the sub-property states "no third-party origin" as a requirement.
+
+**Next steps:**
+- Two unticked items remain at this depth: "Local API traffic stays local" and "Cryptographic and platform dependencies are pinned to reviewed versions". Two deeper items are also open.
+- After that, run `/audit-validate wallet-onetime-key`.
+
+The run log is at `runs/sub-properties/2026-12-20-webview-csp-capabilities-loopback-browser-daemon-auth.md`.
+exit 0

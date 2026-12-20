@@ -1,0 +1,46 @@
+I ran one batch as instructed: one sub-property-auditor on the first four unticked top-level sub-properties in `security-properties.md`. All four readback labels matched what I sent, so I ticked those four parent lines (202, 207, 212, 221) and nothing else. Their children are still unticked. Everything was settled by reading the code; nothing was built or run, since this container has no compilers, TLC, Verus or CBMC.
+
+**What the auditor covered** (run log: `runs/sub-properties/2026-12-20-1422.md`)
+- **A, concurrency and process exclusion:** holds.
+  - A single global wallet mutex serializes every RPC method and both background ticks.
+  - The lock is released only in three places, while waiting for the operator at the terminal, and each place re-checks its state afterwards.
+  - The data-directory lock and the installation signing lease keep out a second process.
+- **B, upgrade and format migration:** holds for every file this release knows about. Loaders refuse an unknown magic number or version instead of treating the file as missing. The one in-place migration (installation record v1 to v2) copies everything across. The gap is that the data directory as a whole has no format version, so an older release cannot tell that a newer one added files (issue filed).
+- **C, signer library correctness:** holds.
+  - The leaf index, the WOTS+ secret key and the embedded leaf index all come from one cursor value.
+  - Before releasing a signature, the wallet checks the embedded leaf and verifies against an independently derived owner. This happens after the cursor is saved, so a mismatch burns the leaf instead of reusing it.
+  - In the walletd build, verification runs the same native function as the node's consensus check.
+- **D, formal models match shipped code:** does not hold as worded.
+  - The CBMC proof covers the real C++ header, but the TLA+ and vault-model claims are weaker than stated (two issues filed).
+  - The Verus proofs cover Rust code, not the C++ the wallet runs; the README already says this, so no issue was filed.
+
+**Deferred** (these children were only partly argued; don't treat them as covered):
+- C / production build composition and pinned dependencies: only walletd's link line was checked.
+- D / design assumptions: storage durability on network or cloud folders has not been argued in any run.
+- D / code-level contracts versus the spec: only spot-checked.
+
+The auditor noted that four parents with about 23 children was at the limit for one run.
+
+**Skipped:** none.
+
+**Issues filed** in `issues/plausible/`, all Info severity:
+- `datadir-has-no-format-epoch-so-downgrade-is-undetected.md`
+- `tla-model-overstates-monotonicity-and-band3-crash-coverage.md`: the invariant the paper calls monotonic only checks value ranges, and Band-3 signing is modelled as one atomic commit-and-emit step, so a crash between the two is never explored.
+- `vault-state-model-never-checks-cross-device-leaf-reuse.md`: the model records every signature, but no invariant reads that record, so leaf reuse is only checked per device.
+
+**Out-of-batch finding:** wallet creation writes a seed-MAC'd keychain into a scratch directory in the shared temp folder, and accepts that directory if it already exists. It holds no secret keys, so it doesn't affect leaf safety, but a custody-focused pass should look at it. The auditor didn't file it.
+
+**Proposed list additions** (left in the run log only, as instructed; I applied none):
+- Two security properties:
+  - under A: reentrant callbacks can't start a nested reservation;
+  - under D: model invariants actually have the form their names claim.
+- Two failure modes:
+  - a model records an event that no invariant reads;
+  - a change to how cursor file paths are derived makes an existing cursor look absent, so the tree restarts at leaf 0.
+- Three code locations: `walletd_model_replay_test.cpp`, `node/src/ledger/sig_scheme.h`, and `prover/validity/src/wallet_abi.rs:234-292`.
+- One spec statement: the paper's model-checking claims at `specie-banded-xmss.tex:529-533` and `:618-623`.
+
+Nothing new for `missing.md`, and there were no unanchored findings.
+
+**Next:** "Integrity and provenance of on-disk signing state" (line 227) is the last unticked top-level item, and the deferred children above are good candidates for their own small dispatches. Run `/audit-validate wallet-onetime-key` to triage the plausible issues, then `/audit-variant-sweep` on any that are confirmed at Critical or High.
+exit 0

@@ -1,0 +1,40 @@
+I audited one batch of four items as the operator specified, and all four are now ticked in `security-properties.md`. These were the first four unticked items at the shallowest level with any left. Each tick matches a label the auditor confirmed in its run log with the same description I dispatched. No other items or parent nodes were touched.
+
+**What the auditor covered**
+
+| Label | Item | Result |
+|---|---|---|
+| A | WOTS+ message expansion and checksum match the verifier | **Holds, no new issue.** The signer, the consensus verifier, the Rust reference and the spec expand digests the same way, take digits in the same order, and use the same 5-digit checksum. Two different digests can never give one digit vector that dominates the other. The one difference (signing reduces a non-canonical digest while verify rejects it) was already filed. |
+| B | Per-leaf secrets and randomizers are separated | **Holds on every path the wallet signs on, no new issue.** Each leaf's chain secrets are derived from that leaf's own index and chain number. The per-leaf randomizer, salts and nonces start from differently tagged inputs, so none shares a hash input with a chain secret. The only exception, the unshipped bare-WOTS helper, was already filed. |
+| C | TLA+ model covers the shipped signer and handoff steps | **Gap, filed at Info.** The model has no action for the shipped "sole device" reclaim, which makes a new installation the active signer without the old one retiring. The design paper itself says that assertion does not limit what the old signer can still sign. The model's other merged steps were checked and are sound abstractions: commit order, handoff activation, stage/retire, and rollback, which the paper excludes as an assumption. |
+| D | Vault state model corresponds to implementation | **Gap, filed at Info, with a proof of concept against the Python model.** The model keeps a second signer out with a global check ("does any device exist anywhere"). walletd only checks a record in the current OS account's home directory, and the model-to-walletd replay test puts every installation in one shared directory, so the cross-host case is never exercised. The PoC (model only, not walletd) swaps in a per-host check: two devices then both sign leaf 0 and the model reports no violation. The model's other guards match walletd. |
+
+Nothing was deferred or skipped.
+
+**New issues in `issues/plausible/`**
+- `tla-model-omits-tier2-sole-device-reclaim-authority-path.md`. Not confirmed by a run, because TLC isn't available here. The auditor's test: add a sole-device reclaim action to the model's spec; it expects the "single active normal writer" invariant to fail at depth 2.
+- `vault-model-second-install-guard-has-no-cross-host-counterpart.md`. PoC in `poc/vault-model-second-install-guard-has-no-cross-host-counterpart/`. To confirm against real walletd code (needs a build): give each simulated installation its own installation directory in `walletd_model_replay_test.cpp`.
+
+No code was built or run (no compilers or TLC). The auditor settled everything by reading the code, apart from running the pure-Python vault model's selftest and the PoC above.
+
+**Out-of-batch findings (not filed)**
+- The consensus verifier `VerifyXmssSig` aborts the process on a non-canonical digest limb instead of rejecting it. It is node-side and unreachable, because the node always supplies its own canonical transaction id.
+- A test-only cache filename includes SHA-256 of the tree seed. This is testnet/regtest only and is already covered by the existing test-switch issue.
+
+**Proposed list additions (recorded in the run log only; not applied, as instructed)**
+- **Security property:** every shipped step that grants signing authority (handoff activation, sole-device reclaim, seed-only bootstrap, disaster recovery) has a model action or an explicit exclusion.
+- **Failure modes:**
+  - A model guard reads global state that the code can only check per host or per OS account.
+  - A model-to-code replay harness shares a resource (such as an installation directory) across simulated devices that are separate in real deployments.
+- **Code locations:** `wallet/walletd/test/walletd_model_replay_test.cpp` and `installation_directory.cpp:installation_directory`.
+- **Spec statements:** the paper's "sole device" sentence (`specie-banded-xmss.tex:260-266`) and the WOTS+ message-expansion rule, if they aren't already separate entries.
+
+The auditor reported nothing missing from the targets, so `missing.md` is unchanged.
+
+**Next**
+- Five unticked children remain at this level: "Machine-checked proofs cover the code the wallet runs", "Design assumptions hold or degrade safely in scope", "Code-level contracts agree with the specification", and the first two "Integrity and provenance of on-disk signing state" items. Re-running `/audit-execute wallet-onetime-key` picks them up.
+- Run `/audit-validate wallet-onetime-key` to triage the two new issues.
+- Consider `/audit-find-blindspots`, which can turn the proposed additions above into list entries.
+
+The full run log is `runs/sub-properties/2026-12-20-wots-expansion-leaf-secrets-and-model-fidelity.md`.
+exit 0

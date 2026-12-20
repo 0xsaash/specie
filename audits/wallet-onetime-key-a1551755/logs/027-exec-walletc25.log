@@ -1,0 +1,31 @@
+I audited one batch of four items, the first four unticked items at the shallowest unticked depth (depth 2) in `security-properties.md`. A single sub-property-auditor covered all four, reading the code only (nothing was compiled or run). It found two new problems, filed as issues. None of the four items' children were audited.
+
+**Covered and ticked** (all four readback labels matched the dispatch; nothing was deferred or skipped):
+- **A** (line 124), "Signed transaction content is fixed, reproducible and includable": holds, except one gap. The signed fee ceiling allows for only one block of base-fee growth, but a transaction stays valid for 2,016 blocks. If fees keep rising, its leaf can be wasted and its inputs frozen for about 2,144 blocks. No leaf is ever signed twice.
+- **B** (line 134), "Retired and exhausted addresses keep a spend path": the path exists. It is `sweepowner`, using the 1,024-leaf end-of-life reserve, and it is CLI-only. But anyone can use up the reserve:
+  - An outsider pays about 1,024 pairs of identical outputs to an address that is in its reserve.
+  - The background twin sweep then signs one pair per leaf every 10 seconds, with no operator action, and empties the reserve in about 3 hours.
+  - Manual sweeps don't help, because they take the planted pairs before the holder's own coins.
+  - The holder's coins at that address are then stranded for good. Busy wallets will hit this, because a change address always enters its reserve holding the wallet's latest change.
+- **C** (line 137), "Funds are paid only to addresses the wallet controls and will find": holds. Every destination goes through one strict decoder tied to the active network, and change always goes to a seed-derived address. The `"spc"` fallback in `hrp_for` can't be reached from current code.
+- **D** (line 142), "Coin-selection and owner-atomicity rules do not orphan coins": holds for value the wallet itself creates. No builder leaves a sub-floor leftover. The remaining gaps were already filed, and the sweep-ordering problem is part of the B issue.
+
+**New issues in `issues/plausible/`:**
+- `third-party-twin-groups-consume-retired-address-end-of-life-reserve.md` (Low)
+- `fee-ceiling-covers-one-block-of-base-fee-growth-for-a-2016-block-expiry.md` (Info)
+
+Neither has been reproduced. Each file names the test that would confirm it. There were no unanchored findings and nothing new for `missing.md`.
+
+**Out-of-batch findings (not filed):**
+- `getaddress` still hands out a receive address that has reached its reserve. It only sets an `at_reserve` flag, and the UI keeps the Copy button. This belongs to the B child "Address retirement keeps an end-of-life reserve".
+- The desktop UI has no owner-sweep action, so a UI-only user can't reach the reserve path at all. This belongs to the B child "Late-arriving coins remain spendable".
+- The spec contradicts itself on reserve sizing: it requires sizing for the live coins at the address, then recommends a fixed 1,024. The code uses the fixed value.
+
+**Proposed list additions:** these are recorded only in the run log (`runs/sub-properties/2026-12-20-signed-content-retired-paths-destinations-coin-selection.md`), as the operator required.
+- Two sub-properties: "Third-party-triggered signing never draws from the end-of-life reserve", and "Expiry does not outlive the signing domain".
+- Three failure modes: sweeps putting planted pairs ahead of value, auto-sweep using one leaf per planted pair, and expiry crossing a fork activation.
+- One code-location entry for `wallet_sync_tick` (`wallet_rpc_context.cpp:84-118`), plus a second entry in `key_manager.cpp` that the auditor's log line cuts off.
+- A cross-reference between two existing spec statements.
+
+**Next:** the next depth-2 batch starts with "Freezes and quarantines have an exit". After that, run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep` on any finding confirmed at Critical or High.
+exit 0

@@ -1,0 +1,87 @@
+# Sub-property Audit Run: keychain scoping, AEAD nonces, passphrase re-seal, emission
+
+**Batch**: security-properties.md, the "Secret key material never exists in cleartext at rest" children (OS-keychain scoping, AEAD nonce uniqueness, passphrase change re-seal) and the "Secret key material never leaves the wallet process except as specified" child "Nothing the wallet emits carries cleartext secrets".
+
+**Items audited:**
+- A (OS-keychain passphrase storage is scoped): gap, 2 issues filed. The keychain item is a single global `cash.specie.wallet`/`seed-passphrase` entry, released to whatever endpoint the shell is launched against and never removed (`remembered-passphrase-keychain-item-is-global-across-wallets`, Low). The macOS presence gate and device binding rest on unverified OS routing, and the existence probe contradicts the gate (`macos-keychain-presence-gate-unverified`, Info). The "refused where the OS cannot gate it" grandchild closes, and so does "not written elsewhere".
+- B (AEAD nonce uniqueness and key use limits): argument closes. The wallet has exactly three AEAD seal primitives (`at_rest_seal`, `Vault::seal`, `wallet_seal`), all XChaCha20-Poly1305 with a 192-bit nonce from `randombytes_buf` on every call. `at_rest_seal` also derives a fresh key per seal from a fresh salt. No deterministic, counter, stored or caller-supplied nonce exists anywhere.
+- C (Passphrase change re-seals completely): argument closes in a narrow form. walletd has no passphrase-change operation (`walletpassphrasechange` is not registered). The only passphrase-sealed artifact is `<datadir>/seed.enc`; everything else is sealed under seed-derived keys that do not depend on the passphrase. The de facto replacement path, same-seed `importmnemonic`, rewrites that single file atomically with the current KDF preset, and the wallet creates no other copy. The stale keychain copy of the old passphrase is filed under A.
+- D (Nothing the wallet emits carries cleartext secrets): argument closes for all three grandchildren. Returns are limited to the specified display flows (`createwallet` and `exportmnemonic` mnemonic). Error strings never echo secrets. walletd logs method names only. Exports are public roots or AEAD blobs. The shell and UI share an identical 9-entry redaction list that covers every walletd secret-bearing method. The Vite proxy does not log. Residual fragilities and the already-filed `vault_key_fp` disclosure are noted below.
+
+**Items deferred:** none.
+
+**Items skipped:** none.
+
+**Sub-leaves identified:**
+- Inside A: `Keychain item identity is scoped to one wallet (network, seed or installation)` — gap (filed).
+- Inside A: `Remembered passphrase is removed or replaced when the wallet's passphrase is replaced or the wallet is replaced, and the user can forget it` — gap (filed in the same issue: no UI path calls `biometric_forget`).
+- Inside A: `Keychain item is device-bound and presence-gated` (existing grandchild) — verification gap (Info filed).
+- Inside A: `Remember refused where the OS cannot gate it` (existing grandchild) — closes.
+- Inside B: `No AEAD key is used with a deterministic or replayable nonce source (including RNG state duplicated by VM snapshot restore)` — closes for code; the VM-snapshot RNG replay is a residual, below.
+- Inside C: `Set of passphrase-sealed artifacts is exactly {seed.enc}` — closes.
+- Inside C: `A passphrase-replacement path exists and is distinct from mnemonic re-entry` — does not exist (observation, not a security gap).
+- Inside D: `Shell and UI redaction lists equal the set of walletd methods with secret params or results` — closes today. It is maintained by hand, with no shared source.
+
+**Context loaded**:
+- Process docs, the property paragraph and the confidentiality subtree (security-properties.md lines 159-179), and TARGET.md.
+- failure-modes.md: "A tree secret or seed ... written to disk" subtree (lines 25-41, esp. nonce/key reuse at 39) and "Secret key material leaves the wallet process" subtree (lines 357-372, esp. keychain at 369-370, front-end logging at 359-360, exports at 371).
+- spec: `specie-wallet-spec.tex` lines 227-229 ("MUST store them encrypted at rest ... MUST NOT display, log or transmit them in cleartext") and 381-383 ("MUST protect all three at rest and in memory and MUST NOT log or export them"); `wallet/docs/file-formats.md`; `wallet/docs/restore-trust-model.md` lines 80-83 (restore via `importmnemonic`).
+- Code: `wallet/ui/src-tauri/src/{main,keychain}.rs`, `Cargo.toml`, `tauri.conf.json`; `wallet/ui/vite.config.ts`, `src/rpc/{tauriTransport,httpTransport,devTransport,transport}.ts`, `src/app/{biometric,handoffSession}.ts`, `src/screens/Unlock.tsx`, `src/components/ErrorBoundary.tsx`; `wallet/core/src/{at_rest,vault,wallet_mac,atomic_file}.cpp`; `wallet/walletd/src/{wallet_rpc,wallet_rpc_setup,wallet_rpc_session,wallet_rpc_vault,wallet_rpc_transfer,wallet_rpc_handoff,wallet_restore,wallet_unlock,wallet_log,wallet_rpc_context,wallet_cli,main,handoff_retirement}.cpp`; `node/src/bitcoin_shell/{httprpc,httpserver}.cpp`, `rpc/request.cpp` (logging only).
+
+**Argument summary**:
+
+*A — keychain scoping.*
+1. Storage location. `biometric_remember` → `kc_store` → `keychain::store` on macOS (`main.rs:23-26`, `keychain.rs:42-68`). On non-macOS `kc_store` returns Err unconditionally (`main.rs:41-45`) and `biometric_release` returns Err (`:60-62`). No file, env or webview storage is written. In the UI, the passphrase lives only in `Unlock.tsx` React state `pw`, cleared after unlock (`setPw("")`). `localStorage` holds only the onboarding flag (`App.tsx:75,112`). Neither the shell `eprintln!` nor the TS logs include it: `walletunlock` is redacted in both. "Not written elsewhere" therefore holds.
+2. Refusal where the OS cannot gate it. `biometric_storage_supported()` is `cfg!(target_os="macos")`. The non-macOS store is a hard Err with no keyring fallback, and at startup the shell purges any legacy `keyring` entry under the same identity (`main.rs:219-223`). On macOS, `store` deletes and then adds; a failed `SecAccessControlCreateWithFlags` or `SecItemAdd` returns Err and the UI swallows it (`Unlock.tsx:215`), so there is no fallback. This closes.
+3. Scoping to the wallet. **Gap.** The identity is the constants `KR_SERVICE`/`KR_USER` (`main.rs:13-14`) and nothing else (`keychain.rs:33-39`). The endpoint is per-launch (`VITE_WALLETD_ENDPOINT`), so any wallet the shell is pointed at gets the same item, through `biometric_has_secret` and `biometric_unlock` (`main.rs:75-101`). `biometric_forget` is never called from the UI, and the passphrase-replacement flows (Restore → `importmnemonic`) do not touch the item. Filed as `remembered-passphrase-keychain-item-is-global-across-wallets`.
+4. Device-bound and presence-gated. The code asks for `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` + `kSecAccessControlUserPresence` but never sets `kSecUseDataProtectionKeychain`. On macOS those attributes are honoured only by the data-protection keychain. `exists()` uses `kSecUseAuthenticationUISkip`, which skips items that require authentication, so a correctly gated item would never be reported present. I could not close this statically. Filed as Info, `macos-keychain-presence-gate-unverified`, with the macOS check that settles it.
+
+*B — AEAD nonces.*
+1. Enumeration: `grep crypto_aead|secretbox|stream|chacha|aes|secretstream` over `wallet/`, `node/src/ledger`, `node/consensus` (excluding tests and third_party) finds exactly three encrypt sites: `at_rest.cpp:102`, `vault.cpp:341`, `wallet_mac.cpp:72`. Seal callers: `at_rest_write` (`main.cpp:403`, `wallet_rpc_setup.cpp:157,200`, `wallet_restore.cpp:287,308`, `wallet_disaster_restore.cpp:91`); `Vault::seal` (`wallet_vault_store.cpp:69`, `handoff_activation.cpp:168`); `wallet_seal` (`key_manager_store.cpp:107`, `binding_store.cpp:414`, `handoff_stage.cpp:155`).
+2. `at_rest_seal`: fresh 16-byte salt → fresh Argon2id key per blob, plus a fresh 24-byte nonce (`at_rest.cpp:73-76`). Nonce reuse under the same key needs a salt and a nonce collision together; this is negligible.
+3. `Vault::seal`: a long-lived key `SHA-256(vault_key)` (`vault.cpp:330`) with a 24-byte `randombytes_buf` nonce per seal (`:333-334`). The nonce is written into the header and authenticated as AAD. `wallet_seal`: a long-lived `SHA-256("SPCTREEK"||seed(0,0,0))` key (`wallet_mac.cpp:27-37,67`) with a 24-byte random nonce per call (`:68-69`).
+4. Key use limits. With a 192-bit random nonce the collision bound is about q²/2^193. The wallet writes far fewer than 2^64 seals per key, so there is no practical limit. XChaCha20-Poly1305 has no per-key byte limit relevant at these sizes.
+5. Re-seal or "preserve undecryptable" paths (`wallet_rpc.hpp:233`) copy old ciphertext bytes verbatim and never re-encrypt with a stored nonce. `sodium_init` runs before each primitive. The argument closes.
+6. Residual, not filed: libsodium's RNG is the system package's. If it is a user-space CSPRNG, a whole-memory VM snapshot of a running walletd restored twice could replay RNG state and so repeat a `Vault::seal`/`wallet_seal` nonce under the same key. This applies only to a live-memory snapshot, a scenario the audit already treats under whole-state rollback. Confirm with libsodium's `randombytes_implementation_name()` on the release build, or a fault-injection test that forks after `sodium_init` and seals twice.
+
+*C — passphrase change.*
+1. No `walletpassphrasechange` in `RegisterWalletRpc` (`wallet_rpc.cpp:11-60`), the CLI, or the UI screens. The name exists only in the shell and TS redaction lists, and in the vendored node CLI conversion table.
+2. Set of passphrase-sealed files: every `at_rest_write` call targets `seed_path`/`w.seed_path` (= `<datadir>/seed.enc`, `main.cpp:310`). `at_rest_read` is used only on the same path (unlock, setup, restore, disaster restore, `vaultsetlocation` re-auth, handoff re-auth). Every other secret-bearing file (tree cursors, `bindings.dat`, handoff stage, vault replicas) is sealed under seed-derived keys, which a passphrase change leaves unaffected. The wallet makes no copy of `seed.enc`: `copy_file` is absent, vault replicas hold only `VaultContent`, and handoff packages are `wallet_seal` blobs.
+3. Replacement path: same-seed `importmnemonic` (`wallet_restore.cpp:286-308`) calls `at_rest_write(w.seed_path, passphrase, payload)`. That goes through `atomic_write`: an O_EXCL 0600 temp, fsync, rename, then a directory fsync (`atomic_file.cpp:66-104`). The rename is atomic, so the old blob is replaced whole. The new blob uses the current write preset (SENSITIVE on mainnet), which also replaces any old weak-preset blob.
+4. Residuals, not filed: (a) the old inode's blocks remain on the raw device until reused; they hold a sealed, not cleartext, blob and need raw-disk access. (b) User-made backups of the data directory keep the old-passphrase `seed.enc`. This is outside wallet control, but it is why a stale keychain passphrase matters (filed under A). (c) A weak-preset blob is not automatically resealed on unlock; the existing issue `test-switches-honored-on-testnet-cleartext-tree-cache-and-weak-kdf` covers that.
+
+*D — emission.*
+1. RPC responses: secret-bearing results are `createwallet` → `mnemonic` (shown once, `wallet_rpc_setup.cpp:164`) and `exportmnemonic` → `mnemonic` after passphrase re-auth and cooldown (`:312-336`), both specified display flows. `generatemnemonic` returns `""`. `exportwatchonly` returns change/index/owner roots (`wallet_rpc_session.cpp:219-225`). `vaultexport` returns a `Vault::seal` blob. `stagehandoff`/`retirehandoff` return the `wallet_seal` stage blob plus a MAC'd public authority body (`handoff_retirement.cpp:14-58`). `previewhandoff` returns counts and IDs.
+2. Errors: every throw and `err=` on the secret paths (`wallet_rpc_setup.cpp`, `wallet_unlock.cpp`, `wallet_rpc_session.cpp`, `wallet_rpc_transfer.cpp`, `bip39.cpp`) is a fixed string. The NFKD failure appends only `utf8proc_errmsg`. A repo-wide grep for throws that concatenate hex, seed, key or phrase values finds only indices and paths.
+3. Logs: `wlog` call sites concatenate method names, paths, heights, addresses and `e.what()` from node or I/O exceptions only. `RpcTrace` logs the method name only (`wallet_rpc_context.cpp:24-32`). The vendored server logs method, user and peer only (`rpc/request.cpp:243-246`) and never params.
+4. Front ends: the Rust `is_secret_method` and TS `SECRET_METHODS` lists are identical (9 entries) and cover all 7 walletd methods with secret params or results. The Rust log omits error bodies for these methods. The TS `console.debug` runs in DEV only and redacts. TS `console.error` logs the error message unconditionally, and those messages are secret-free by step 2. `ErrorBoundary` logs render errors, not RPC payloads. `HttpTransport` and the Vite proxy (`vite.config.ts`) do not log. `handoffSession.ts` holds the retired package in memory only, and that package holds no secret. The CLI prints only error messages and results (`wallet_cli.cpp:420-430`). The argument closes.
+5. Exception: `vaultstatus.vault_key_fp` = `SHA-256(vault_key)[0:4]`, which equals the first 4 bytes of the vault AEAD key. It is already filed as `vaultstatus-fingerprint-discloses-vault-aead-key-prefix` and was not re-filed.
+
+**Issues filed:**
+- `/workspace/audits/wallet-onetime-key/issues/plausible/remembered-passphrase-keychain-item-is-global-across-wallets.md` (Low)
+- `/workspace/audits/wallet-onetime-key/issues/plausible/macos-keychain-presence-gate-unverified.md` (Info)
+
+**Unanchored findings:** none.
+
+**Out-of-batch findings** (seen while arguing; covered elsewhere or outside these items):
+- Cross-wallet keychain release adds to the existing loopback port-squatter issue (`clients-send-operator-cookie-and-secrets-to-loopback-port-squatter`), which already covers `biometric_unlock` sending to the squatter. The new issue cross-references it.
+- `vault_key_fp` disclosure (existing issue, see D.5).
+- The `biometric_remember` Tauri command accepts any string from the webview with no walletd verification. Today the UI calls it only after a successful `walletunlock`. This belongs to the capability-scoping sub-property ("Shell commands are capability-scoped to their window") and was not filed.
+- The `walletpassphrasechange` entries in the redaction lists name a method walletd does not implement (dead code). Not a security issue.
+- Fragility: TS `TauriTransport` logs secret-method error *messages* in production through `console.error`. This is safe only because walletd's secret-path error strings are fixed text. A future error that echoes input, such as "unknown word 'x'", would leak through the webview console and the Rust Err string. Not filed. Hint-quality only.
+
+**Items to add to enumeration lists** (proposals only):
+- **To `security-properties.md`**: under "OS-keychain passphrase storage is scoped": `Remembered passphrase is removed when the wallet's passphrase or wallet is replaced, and the user can forget it`.
+- **To `failure-modes.md`**: `A keychain item requests presence or device-only protection through attributes that the chosen keychain backend ignores (macOS file-based keychain without kSecUseDataProtectionKeychain), or an existence probe skips gated items, so a gate that is absent looks present or one that works looks absent.`
+- **To `failure-modes.md`**: `A remembered or cached credential (keychain passphrase) outlives a passphrase replacement and keeps unlocking old sealed copies, or is replayed against the daemon and burns cooldown attempts.`
+- **To `failure-modes.md`**: `Front-end redaction lists name methods the daemon does not implement or miss ones it does; error messages on secret-bearing methods are logged unredacted on the assumption that they never echo input.`
+- **To `code-locations.md`**: `wallet/ui/src-tauri/src/keychain.rs` (`identity`, `store`, `exists`, `read`, `delete`), if not already present; `wallet/ui/src/app/biometric.ts`; `wallet/ui/src/screens/Unlock.tsx` (`unlockWithPassphrase` remember, `unlockWithTouchId`); `wallet/core/src/wallet_mac.cpp` `wallet_seal` (random nonce, long-lived SPCTREEK key).
+- **To `spec-statements.md`**: wallet spec line 228-229 "A wallet MUST store them encrypted at rest, hold them in locked memory while active, and MUST NOT display, log or transmit them in cleartext." and line 382-383 "a wallet MUST protect all three at rest and in memory and MUST NOT log or export them." (if not already extracted).
+
+**Missing from targets:**
+- libsodium source (system package, not in tree). It is needed to confirm the `randombytes` implementation (system `getrandom` vs user-space CSPRNG) for the B residual.
+- Apple Security framework behaviour, or a macOS host, to settle the routing question in `macos-keychain-presence-gate-unverified`. This is not fetchable here.
+
+**Ambiguities / uncertainties:**
+- C presupposes a passphrase-change operation that does not exist. I read it as "any operation that replaces the at-rest passphrase" (same-seed `importmnemonic`, disaster restore), which closes. If the coordinator intended to require a dedicated operation, that is a design or product gap rather than a confidentiality bug.
+- The macOS keychain routing claim (attributes ignored without `kSecUseDataProtectionKeychain`; `UISkip` skips gated items) comes from Apple documentation as I recall it, without network access to re-check. Hence severity Info.

@@ -1,0 +1,42 @@
+I ran this batch and then stopped, as you instructed. It was the first four unticked items at the shallowest open level of `security-properties.md`, all under "Transaction construction, retry and re-broadcast never re-sign a leaf". One sub-property-auditor took them as labels A–D. Its run log is `runs/sub-properties/2026-12-20-tx-terms-payment-id-replay-reservation.md`.
+
+**Audited and ticked.** The descriptions the auditor echoed back match what I sent, and I ticked only these four lines. Their children are still unticked. All four claims hold on a static reading; nothing was built or run.
+- **A — Transaction terms are fixed before binding.** The signing step computes the digest once. Every leaf is chosen by the wallet at signing time, and a path that is already bound is refused. `bumpfee` always fails, and no other fee-bump route exists. Salts come from the leaf actually reserved, because planning and signing happen under one hold of the global wallet lock. Nothing in the code documents that reliance.
+- **B — Retrying a payment by ID is idempotent.** The payment ID and a hash of its terms are written durably in the same step that reserves the leaf, before any signature exists. A retry returns the recorded transaction before any new planning, and the signer separately refuses a reused ID. The ID survives restart, backup and handoff.
+- **C — Replay reconstruction is exact.** The replay-blob encoder and decoder match the spec byte for byte, including every strict-decoding rejection. Reconstruction uses the stored blob, the recorded input positions and the stored network/fork pair. It refuses unless the result equals the bound digest, and broadcast only goes ahead if the transaction ID matches.
+- **D — Pending inputs stay reserved.** The durable binding is the reservation that counts: an input stays reserved until its expiry is 128 blocks below the synced tip, and forever if no expiry is set. Every coin selector skips reserved coins, a final check runs under the global lock, and only the expiry rule releases anything.
+
+For each item the auditor named a test that would confirm it, for example:
+- injecting a leaf-floor raise between planning and signing (A);
+- crashing right after reservation and retrying with the same payment ID (B);
+- fuzzing the replay-blob decoder, and replaying after a fork switch (C);
+- making the "mark used" write fail during reservation, then retrying the same coins (D).
+
+**Deferred or skipped:** none.
+
+**New issues in `issues/plausible/`:** none.
+
+**Out-of-batch findings:** nothing new. The auditor linked three related problems to existing work:
+- A whole-datadir rollback loses payment-ID records; this is already filed as `in-place-datadir-rollback-undetected-with-default-vault`.
+- Cached signed wires are stored unauthenticated; this is already filed as `signed-wires-persisted-cleartext-before-broadcast`.
+- The check against a reviewed preview ignores expiry, and for bridge locks it only compares the mint commitment. This belongs to A's unticked child "Approved previews pin the entire signed message", which needs its own dispatch.
+
+The auditor also noted two things outside this audit's scope and did not file them:
+- The UI's send, bridge-lock and consolidate actions take no payment ID, so a retry after a lost reply can pay twice. Each payment uses a fresh leaf, so this is a double payment, not leaf reuse.
+- A node that fabricates blocks past a binding's expiry can release its inputs. A re-spend still uses a fresh leaf; this belongs under the chain-data trust parent.
+
+**Proposed list additions:** these are recorded in the run log only; I did not apply them, as instructed.
+- Two sub-properties: "Leaf-derived values use the leaf actually reserved" (under A) and "The durable binding map is the authoritative input reservation" (under D).
+- Two failure modes:
+  - A step inserted between planning and binding moves the leaf away from the one the salts were derived from.
+  - Replay rebuilds a field the digest leaves out from current wallet state.
+- Code locations: `TxidWithDomain()` in `node/src/tx/transaction.cpp` and `require_wallet_tip_floor()` in `wallet/walletd/src/wallet_scan.cpp`.
+- One spec statement: the consensus spec's `def:digest`.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+**Next:**
+- Continue `/audit-execute wallet-onetime-key` for the remaining children, starting with "Signed transaction content is fixed, reproducible and includable" and then the "No operation strands funds" subtree.
+- Run `/audit-find-blindspots` if you want the proposed additions applied.
+- Run `/audit-validate wallet-onetime-key` on the 39 plausible issues.
+exit 0

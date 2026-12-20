@@ -1,0 +1,27 @@
+I ran the one batch the operator asked for: one sub-property auditor took all four items and reported each by its own label. I ticked those four in `security-properties.md` and nothing else; their five children stay unticked for their own dispatches. As in the rest of this container, nothing was built or run, so every verdict comes from reading the code.
+
+**What the auditor found:**
+- **A — OS-keychain passphrase storage is scoped:** two gaps, filed as issues:
+  - `issues/plausible/remembered-passphrase-keychain-item-is-global-across-wallets.md` (Low): the remembered passphrase is one keychain entry under fixed names (`cash.specie.wallet` / `seed-passphrase`), not tied to a data directory, network, seed or installation. The desktop shell sends it to whichever walletd it was launched against. Nothing in the UI ever removes it, so it survives a restore that replaces the passphrase.
+  - `issues/plausible/macos-keychain-presence-gate-unverified.md` (Info): the "this device only" and user-presence settings may be ignored by the older macOS keychain because a required flag isn't set. Separately, the existence check skips items that need authentication, so either the gate is missing or the Touch ID option can never appear. A single test on a Mac would settle it; the auditor relied on recalled Apple documentation, hence Info.
+  - The rest of A holds: on non-macOS, remembering is refused with no fallback store, and the passphrase isn't written anywhere else.
+- **B — AEAD nonce uniqueness:** holds. All three seal routines (`at_rest_seal`, `Vault::seal`, `wallet_seal`) use XChaCha20-Poly1305 with a fresh random 24-byte nonce on every call.
+- **C — Passphrase change re-seals completely:** holds, but only under a narrow reading. walletd has no passphrase-change method at all. Only `seed.enc` is sealed under the passphrase. The one way to replace the passphrase, re-importing the same mnemonic, rewrites that file atomically and leaves no other copy. The auditor read the item as "any operation that replaces the passphrase". If the item was meant to require a dedicated change operation, the item itself needs revisiting; that would be a missing feature, not a leak.
+- **D — Nothing the wallet emits carries cleartext secrets:** holds for RPC responses and errors, exported artifacts, and the front-end and proxy layers. The one known leak, the vault fingerprint exposing part of the vault key, was already filed and wasn't filed again.
+
+Nothing was deferred or skipped.
+
+**Out-of-batch notes (not filed):**
+- `biometric_remember` stores whatever string the webview sends, without checking it against walletd.
+- The redaction lists name `walletpassphrasechange`, a method that doesn't exist.
+- The UI logs error text for secret-bearing methods in production builds. This is safe only because walletd's error text on those paths is fixed.
+- Restoring the same live-memory VM snapshot twice could repeat a nonce if libsodium uses an in-process random generator. This falls under the existing rollback concern.
+
+**List additions:** as instructed, none were applied. The run log records the proposals: one security property (remove the remembered passphrase when the wallet or its passphrase is replaced), three failure-mode patterns, four code locations and two spec passages.
+
+**Missing from targets:** I added two entries to `missing.md`: the libsodium source (which random generator release builds use) and the Apple keychain documentation or a macOS host.
+
+Next, re-run `/audit-execute wallet-onetime-key` for the next batch, then `/audit-validate wallet-onetime-key`.
+
+The run log is `runs/sub-properties/2026-12-20-keychain-nonce-reseal-emission.md`.
+exit 0

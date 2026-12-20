@@ -1,0 +1,40 @@
+I ran one batch: four depth-2 sub-properties, sent to a single sub-property-auditor. It audited all four, the readback labels matched what I sent, and I ticked exactly those four in `security-properties.md`. 128 unticked items remain there.
+
+Nothing was compiled or run, because this container has no compilers or network. Every conclusion comes from reading the code, and the run log names a test or fault injection for each risk that would confirm it.
+
+**Items audited (ticked):**
+- **A (Restore and import detect same-seed and wrong-seed state):** the argument holds.
+  - Every recognition check is tied to the seed derived from the phrase: a keyed MAC per seed and account, the sealed seed, and the vault key plus its scope.
+  - Loaders refuse unreadable or foreign files instead of treating them as empty.
+  - Every import path either runs the check or requires an empty directory: `importmnemonic` (RPC and CLI), disaster restore, handoff preparation, `vaultimport`, `createwallet` and sealing at boot.
+- **B (Chain-observed leaf floors):** the argument holds apart from two gaps that already have issues. The suspected loss of the "unindexed spend" block across a restart does not happen: two tip checks force the chain tracker to rescan up to the node's tip before any signature.
+- **C (Freshness gating of new bindings):** the argument holds.
+  - If no freshness check is installed, or the node's tip can't be read, the signer refuses to sign.
+  - Every path that creates a new binding goes through the gate, and replaying an already-bound transaction needs no check.
+  - "Stale" is judged only from what the node reports, so a lying node can pass off a stale tip as fresh. `restore-trust-model.md` documents this.
+- **D (Reorg, eviction and expiry classification):** the argument holds.
+  - Inputs are released only once the synced tip reaches the signed expiry plus 128 blocks. That rule is the same in walletd, the signer and the recovery signer.
+  - No path unbinds or rebinds a leaf.
+  - A node that advances its reported tip early can only cause a double-spend attempt under a fresh leaf, not leaf reuse.
+
+**Deferred / skipped:** none.
+
+**Issues created in `issues/plausible/`:** none; the folder still holds 39 files. The auditor cited existing issues instead of filing new ones:
+- `node-fabricated-spend-permanently-raises-leaf-floor.md`
+- `receive-rotation-gap-hides-address-from-restore-and-reallocation-skips-history-rescan.md`
+- `sealed-seed-copy-bootstraps-signer-without-sole-device-confirmation.md`
+- `tier2-cool-down-shorter-than-mempool-expiry-and-quarantine-not-held.md`
+- `post-restore-coins-bypass-node-trust-arming.md`
+
+**Out-of-batch finding (not filed):** a node can make the wallet delete its cached copy of a signed transaction by answering a rebroadcast with `tx-structure`. For a payment recorded without input slots, planned handoff is then refused until that payment settles. This blocks handoff, not signing.
+
+**Open points that need a maintainer's reading (in the run log, not filed):**
+- **Second data directory on the same machine:** a `sole_device=true` restore there takes over as primary from a data directory that is stopped but still registered and not retired, without reading that directory's bindings. Only the operator's confirmation and the 1,024-leaf stride guard against reuse. Whether this is a bug depends on whether a stopped primary counts as an "active sibling installation" in the spec.
+- **Restore under a different `--account`:** the same phrase's existing state reads as foreign. If both `seed.enc` and `seed.fp` are missing, `overwrite=true` deletes it, and the warning wrongly says the state belongs to a different phrase. No leaf reuse for the restored account.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+**Proposed list additions:** as the operator instructed, these stay in the run log only and I did not apply them. They cover sub-leaves under A and B, three failure modes, six code locations and two spec passages (wallet spec lines 433–441 and 130).
+
+The run log is `runs/sub-properties/2026-12-20-restore-seed-detect-and-chain-floor-freshness-reorg.md`. I stopped after this batch, as instructed.
+exit 0

@@ -1,0 +1,36 @@
+I ran one batch as instructed and stopped. The batch was the four unticked children of "Key derivation and domain separation" (`security-properties.md:155-158`), the first four unticked items at the shallowest level that still had any. One sub-property-auditor handled them. Nothing was built or run, so every conclusion comes from reading the code.
+
+**Audited and ticked.** All four labels came back with descriptions matching the dispatch, and I ticked only those four lines.
+- **A (Seed fingerprints are consistent and non-revealing):** holds. The code defines four fingerprints, each compared only against itself, and all of them depend only on the BIP39 seed. The only one that reveals seed material is the `vaultstatus` one, which already has its own issue.
+- **B (Implementation matches pinned known-answer vectors):** the shipped C++ reproduces every pinned field, and the checks run the shipped code rather than a reference model. The gap is that the only pinned seed is `0x11` repeated 64 times. Every 32-bit chunk of it is already below the field modulus p, so the mod-p reduction is never exercised and a wrong reduction would pass every vector.
+- **C (Mnemonic entropy is sound):** holds. `createwallet` is the only generator reachable in production, and it draws 128 or 256 bits from libsodium's `randombytes_buf`. That it fails closed when the OS random source is unavailable rests on libsodium aborting, and libsodium is not in the tree, so that step is unverified.
+- **D (Secret-to-field reduction is specified and uniform):** holds today. Every implementation computes the 32-bit little-endian value mod p, and the entropy lost (about 16 bits) matches the spec. No vector or proof pins this, which is the same gap as B.
+
+Nothing was deferred or skipped.
+
+**Issues filed in `issues/plausible/`** (both Info):
+- `wallet-kats-never-exercise-seed-limb-reduction.md` covers B and D. A supporting script that reads the vector file is in `poc/wallet-kats-never-exercise-seed-limb-reduction/`. To confirm it on the real code, change `bip39_half_to_field_word` to `v & 0x7FFFFFFF` in a scratch copy, then run `make -C node/consensus check` and `ctest -R 'wallet_kat|kdf_derive|walletd_vault'`. The issue predicts every test still passes.
+- `seed-fp-security-argument-describes-construction-code-does-not-compute.md` covers A. `docs/security/SECURITY-PROPERTIES.md` reasons about an `h2(...)` construction for `seed.fp`, but the code computes `SHA256("SPCSEEDFP"||bip39)`.
+
+**Out-of-batch observations** (not filed; the auditor judged each outside the adversary model or the property):
+- The recovery owner cache is keyed by `SHA256(bip39)` and survives `wallet_lock`.
+- `bip39_from_entropy` leaves an unwiped copy of the entropy on the stack.
+- Backup replica filenames give a stable per-seed identifier in the cloud backup folder.
+
+**Missing from targets:** I added one entry to `missing.md`: libsodium's `randombytes_sysrandom.c`, needed to check C's fail-closed claim. No other list files were changed.
+
+**Proposed list additions:** these are recorded only in the run log, as the operator instructed.
+- Security properties: the vectors must cover chunks at or above p, and the documented fingerprints must match the code.
+- Failure modes: three patterns:
+  - vectors that only use already-reduced seeds;
+  - a security argument written for a different construction than the code uses;
+  - a test that only round-trips its own decoded value.
+- Code locations: the known-answer checkers, `gen_conformance.rs:926` and Rust `to_monty`.
+- Spec statements: the spec's known-answer table caption (`specie-wallet-spec.tex:281-311`).
+
+**Open questions from the auditor** (no one to ask in this run):
+- The spec sets no minimum mnemonic strength, and both walletd and the UI accept 12 words (128 bits). Is that the intended level for a post-quantum wallet?
+- The signature vectors sign through `XmssTree::sign_at`. The auditor did not trace line by line that the production bind-once signing path produces the same bytes.
+
+The run log is `runs/sub-properties/2026-12-20-seed-fingerprint-vectors-entropy-reduction.md`. Running `/audit-execute wallet-onetime-key` again picks up the next unticked items, starting at line 160. After that, run `/audit-validate wallet-onetime-key`.
+exit 0

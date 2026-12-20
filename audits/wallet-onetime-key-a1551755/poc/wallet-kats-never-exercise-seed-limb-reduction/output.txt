@@ -1,0 +1,5 @@
+pinned bip39 seeds: 2 (distinct: 1)
+  seed 1111111111111111...: limbs>=p: 0/16, limbs>=2p: 0/16
+    variant csub indistinguishable from mod p on this seed: True
+    variant mask indistinguishable from mod p on this seed: True
+random seeds where variant differs from mod p: csub 0.1177, mask 1.0000

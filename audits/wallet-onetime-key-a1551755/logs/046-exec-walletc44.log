@@ -1,0 +1,36 @@
+I audited one batch of four items and ticked all four. No issues were filed. As you instructed, I dispatched no other batch and applied no list additions.
+
+**Batch:** the first four unticked items at the shallowest level that still has unticked items. They sit under "Signed transaction content is fixed, reproducible and includable" in `security-properties.md`. All four went to one sub-property-auditor with labels A–D. The run log is `runs/sub-properties/2026-12-20-signing-domain-salts-nonce-bounds-bridgelock.md`. Everything rests on reading the code; nothing was built or run, because this container has no compilers.
+
+**Items audited (labels and descriptions match what I dispatched, so all four are ticked):**
+- **A (Signing domain is bound into every digest):** holds. The network id and fork id are folded into the digest, and an unknown network or fork id is refused before a leaf is reserved. Replay rebuilds under the stored pair. If the domain changes, the rebuild can only get a fresh leaf.
+- **B (Deterministic output salts and nonces):** holds for every path that can reach signing. The salt and nonce derivations match the spec definitions and use distinct domain tags. Every random-salt fallback either never reaches signing or is covered by the stored replay record.
+- **C (Consensus bounds enforced before signing):** holds. Every listed bound is checked when the transaction is built, then checked again inside signing, both before a leaf is reserved.
+- **D (Bridge-lock construction follows the write-ahead pipeline):** holds. Openings are checked for canonical form, a zero mint commitment is refused, and the version-2 replay record is checked before the leaf is reserved. Bridge locks go through the same write-ahead signing path as ordinary sends.
+
+**Deferred / skipped:** none.
+
+**Still unticked:** B's child, "Wallet-constructed outputs have distinct commitments", was kept out of this dispatch as the rules require.
+
+**Ambiguity you may want to settle:** item B says caller-supplied nonces are "refused", but the code silently ignores a supplied nonce, and the RPC help says so. The auditor counted that as meeting the spec's "MUST NOT be accepted". If "refused" should mean returning an error, this is an Info-level wording gap with no effect on leaf safety.
+
+**Out-of-batch observations (not filed; the auditor says none causes leaf reuse):**
+- The wallet never checks that a bridge chain id is registered before signing, which the spec says it SHOULD. A mistyped id costs one leaf and freezes the inputs until expiry plus the settle window. A third party cannot register the mistyped id to capture the lock.
+- Disaster-recovery evacuation batches use random output salts (`wallet_rpc_recovery_preview.cpp:207`) instead of the deterministic derivation. This breaks a spec SHOULD; the stored replay record still keeps the batch reproducible.
+- Two points that are safe only under today's conditions:
+  - **Plan-to-bind leaf:** the signer never checks that the leaf it reserves is the one the salts and nonce were derived from. Nothing changes signer state in between today.
+  - **Expiry across a fork:** expiry is never shortened ahead of a scheduled fork activation. That is harmless while every fork schedule is `{{0,0}}`.
+
+**Proposed list additions (in the run log only, not applied):**
+- Two sub-properties: "Leaf-derived values use the leaf actually reserved" and "Expiry does not outlive the signing domain".
+- Two failure modes: the wallet's copies of the consensus bounds are tied to the consensus values only by tests, and a caller-supplied bridge nonce is silently dropped rather than refused.
+- Three code locations: `wallet_rpc_recovery_preview.cpp:197-208`, `RegParamsChainId` in `transaction.cpp`, and `consts.h:17-22`.
+- One spec statement: consensus `rule:bridgeregister`.
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+**Next:**
+- The next batch at this level is "Planted outputs and sweeps", "Fee ceiling and expiry keep the transaction includable until expiry" and "Broadcast wire is consistent with the signed digest". "Recovery approvals are single-use and revalidated" and the deeper items are also still open.
+- There are 66 open issues in `issues/plausible/`, all from earlier runs. Run `/audit-validate wallet-onetime-key` to triage them, then `/audit-variant-sweep wallet-onetime-key <issue-file>` for each one confirmed at Critical or High.
+- `/audit-find-blindspots` can turn the out-of-batch observations above into proposed list additions.
+exit 0

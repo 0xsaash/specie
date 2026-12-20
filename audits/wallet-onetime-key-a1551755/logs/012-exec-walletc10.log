@@ -1,0 +1,37 @@
+I ran one batch of four sub-properties under "Write-ahead durability (commit before release)". The auditor finished all four, and I ticked exactly those four in `security-properties.md`. One Low-severity issue was filed. Nothing was compiled or run: this container has no compilers and no network, so every conclusion comes from reading the code.
+
+**Results:**
+- **A (Multi-file commit consistency):** holds. `bindings.dat` is written first, in one atomic write, and holds everything a restart needs: the binding, payment ID, delegated charge, recovery bitmap and freezes. The next leaf is the maximum of the highest bound leaf + 1, the tree cursor and the high-water floor. So a crash between any two of the reservation's file writes cannot offer a leaf that has already signed.
+- **B (Backup vault updated before first broadcast):** holds for every ordinary release path. Send, bridge lock, sweepowner, consolidate and the background sweep all go through `PreparedSpend::sign`, which saves the backup vault durably before anything is broadcast. If that save fails, the transaction is held back. Rebroadcast saves the vault before each send.
+  - The auditor read B's child item ("every release path honors the backup gate") as part of B. It was not labeled on its own, so it stays unticked.
+- **C (Recovery journal publication is crash-safe):** holds. Writes happen in a fixed order under a lock: the candidate file, then the head, then promotion, then a directory sync. On restart, any mismatch refuses with `RECOVERY_JOURNAL_UNVERIFIED`.
+- **D (Storage semantics hold where signing state lives):** the argument does not close. On local disks it holds, but nothing refuses network, FUSE or cloud-synced folders.
+
+**Issue filed:** `issues/plausible/datadir-exclusion-and-durability-unchecked-on-network-filesystems.md` (Low)
+- The lock that stops two ordinary signers using one data directory is `flock` on the directory. On Linux NFS/CIFS that lock only applies within one host.
+- On a shared NFS home, two hosts could both open as the primary signer. Both signatures reach the network only if their backup-vault writes overlap, because that read-merge-write has no lock. The result would be one leaf signing two different messages.
+- The scenario needs the NFS device number to be the same on both hosts. If it differs, the second host refuses to sign, which is a denial of service rather than leaf reuse.
+
+**Existing issues the auditor connected to these items** (not filed again):
+- `ordinary-signer-reopen-trusts-unsynced-rename` (relates to A)
+- `in-place-datadir-rollback-undetected-with-default-vault` (relates to D)
+- `signed-wires-persisted-cleartext-before-broadcast` (relates to B)
+
+**Out-of-batch finding, not filed:** recovery installations never write a backup vault. The spec's write-ahead rule has no recovery exception in its wording, but the operator guide documents the consequence, so the auditor treated it as intended. A spec-statements (design) pass should settle which is right.
+
+**Missing from targets:** I added one entry to `missing.md`: the Linux kernel NFS/CIFS client sources. The claim that a directory `flock` is host-local rests on the auditor's knowledge of the kernel, not on code in the tree.
+
+**Proposed list additions:** recorded in the run log only, as instructed; none were applied.
+- Two sub-properties: cross-host exclusion of ordinary signers, and serialized vault read-merge-write.
+- Three failure modes: the host-local `flock`, path/device/inode copy detection coinciding across hosts, and two writers racing one vault replica.
+- Five code locations: `lock_datadir`, the installation directory and placement code, the vault merge/autosave, and `bind_inputs`.
+- One spec statement: the vault's list of safety-critical contents.
+
+**Run log:** `runs/sub-properties/2026-12-20-write-ahead-durability-siblings.md`
+
+Things I would have asked an interactive user:
+- Is the missing backup vault on recovery installations intended? The operator guide implies it is.
+- Is a datadir on a network filesystem a supported deployment?
+
+As the operator asked, I stopped after this one batch. There are 116 unticked items left at this depth. Next, run `/audit-validate wallet-onetime-key`. Because the auditor recorded unanchored observations, `/audit-find-blindspots` could also be worth a run.
+exit 0

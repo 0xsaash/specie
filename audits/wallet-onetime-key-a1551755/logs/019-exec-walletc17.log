@@ -1,0 +1,35 @@
+I audited four items this run, all children of "Planned handoff moves signing authority without overlap" (`security-properties.md:82–85`). Each holds, no new issues were filed, and all four are now ticked. Nothing was built or run here: every verdict comes from reading the code, and the run log names the test that would confirm or rule out each risk.
+
+**Batch:** the first four unticked items at the shallowest depth with any left, sent to one sub-property-auditor. Its labels matched what I sent.
+
+| Label | Item | Verdict |
+|---|---|---|
+| A | Staged package carries no authority | Holds. A staged package alone can't activate anything: activation also needs a separate authority code. That code is only produced once the source's installation record says it has retired to this exact receiver and transfer ID. Staging never changes the record, so the source keeps signing. |
+| B | Retire-before-export | Holds, apart from one gap already filed (below). The retirement write and its directory are synced before the package is returned, and any failure after retirement starts locks the wallet. A repeated retire request returns the same package without re-enabling the source. A crash on either side of the record write is safe. |
+| C | Activation verifies and applies the package atomically | Holds. "Newer epoch" isn't stored anywhere. Instead the receiver's record moves one way only (prepared, then installing, then activated) and is pinned to one source and transfer ID, so it can accept exactly one activation. The receiver can only sign once every state file is written. |
+| D | Handoff epochs are monotonic and stale packages are inert | Holds. A repeated package returns `already_active` without rewriting anything. A package from another source, for another receiver, or arriving after the receiver has itself handed off is rejected. A receiver whose directory is reset can't be prepared again or sign. |
+
+**Deferred / skipped:** none.
+
+**Issues filed under `issues/plausible/`:** none. Both remaining risks are already covered by existing issues:
+- `handoff-retirement-recorded-only-in-installation-record`: restoring an older copy of the source's installation record re-enables a retired source. Restoring the receiver's record to a copy from the brief "installing" step would let a package be applied again. Cursors still can't go down, but payment history, the used-coin set and the backup writer sequence get overwritten.
+- `tla-model-overstates-monotonicity-and-band3-crash-coverage`: the code doesn't use the paper's epoch counter, as described under C.
+
+**Out-of-batch findings (noted by the auditor, not filed):**
+- Restoring a different seed with `overwrite=true` into a retired source's directory deletes `handoff.stage` (`wallet_restore.cpp:202`). The package is then lost for good, so the handoff can never finish. Funds can still be evacuated.
+- `pending_spends` is carried in the package but never applied on the receiver. This doesn't affect which leaves can be used.
+- Cloning a prepared receiver's whole OS account or VM lets one package activate both copies. This is a documented limitation (`restore-trust-model.md:33-35`).
+- The next sibling item, "Handoff authentication keys are domain-separated", deserves careful attention when it gets its own dispatch. The authority code, the receiver request and the marker files share one MAC key per account, kept apart only by an 8-byte prefix. For account 0 the installation record and device ticket use it too. The paper asks for a separate transfer key.
+
+**Proposed list additions:** recorded in the run log only, not applied, as the operator instructed:
+- Failure mode: retrying an interrupted activation overwrites payment history, used coins or the writer sequence instead of merging them.
+- Failure mode: a file needed to redeliver the package after retirement (the stage file) can be deleted by a path that doesn't check the retirement record.
+- Code locations: `wallet_rpc_transfer.cpp` (`authenticate_transfer`, `retirehandoff`, `activatehandoff`) and `atomic_file.cpp` (`atomic_write`, `sync_directory`).
+- The existing code-locations entry for `retire_handoff` has stale line numbers: it is at lines 61–84, not 348–371. I left the entry unchanged since the lists are append-only.
+
+**Missing from targets:** nothing, so `missing.md` is unchanged. There were no unanchored findings.
+
+I ran exactly one batch and stopped, as instructed. The next unticked depth-1 item is "Handoff transfer is complete" (line 86). When the audit is finished, run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep` on any finding confirmed at Critical or High.
+
+The run log is at `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-handoff-stage-retire-activate-epoch.md`.
+exit 0

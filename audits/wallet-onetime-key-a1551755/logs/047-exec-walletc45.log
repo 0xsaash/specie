@@ -1,0 +1,37 @@
+I ran one sub-property-auditor on the batch the operator rule selects. That is the four unticked children of "Integrity and provenance of on-disk signing state" in `security-properties.md`, at lines 229–232. The auditor reported all four as audited under labels A–D, and each description matched what I dispatched, so I ticked exactly those four items and nothing else. It deferred and skipped nothing. 36 unticked items remain in `security-properties.md`, all one or more levels deeper. Nothing was compiled or run: the container has no build tools or network, so every finding comes from reading the code, and each one names the test that would confirm it.
+
+**What the auditor concluded for each item:**
+- **A (Authentication failure is treated as tampering, not absence):** holds, except for `recovered.marker`. A marker that fails its check is treated as absent, which is already filed as `recovered-marker-auth-failure-treated-as-absent`. The auditor found a variant with the same root cause: a marker that can't be read at all (a symlink, or permission denied) is also treated as absent. It cited the existing issue rather than filing again.
+- **B (Authority decisions use authenticated records only):** holds. Every check made without authentication either only refuses, or picks which authenticated check runs, or is backed by an authenticated or provenance check before any signature. The two cases where this matters are already filed: first-device bootstrap when the ticket, `device_id` and `ranges.dat` are absent, and the "same wallet, resume" restore decision.
+- **C (Filesystem namespace integrity):** has gaps. Refusing symlinks, creating temporary files exclusively with owner-only permissions, and not depending on the umask all hold. Two things fail:
+  - Nothing checks who owns the data directory or what its permissions are. This is already filed as `walletd-accepts-datadir-owned-by-another-user`.
+  - Temporary file names are predictable, and an existing scratch directory in the system temp folder gets reused. This is a new issue.
+- **D (Persisted-record decoders are strict and canonical):** mostly holds; 14 decoders were checked. Two settle unclear input the permissive way:
+  - The height in `recovered.marker` is parsed with `std::stoll`, which accepts negative values, and a negative value skips the provenance checks.
+  - The handoff stage file's map and set decoding silently keeps the first entry when a key appears twice.
+
+  No shipped writer produces either input, so this is a verification gap rather than a live bug.
+
+**New issues in `issues/plausible/`:**
+- `predictable-atomic-write-temporaries-and-nonexclusive-scratch-dir.md` (Info): temporary names are the target path plus the process ID plus a counter. Another local user who can write to a shared backup folder can create those names in advance. Every required backup write then fails, which blocks sends, rebroadcasts and some unlocks. This is denial of service only: everything fails closed and no key is reused.
+- `lenient-decoders-recovered-marker-height-and-stage-maps.md` (Info): the two lenient decoders from item D.
+
+**Things it noticed outside this batch (not filed):**
+- The CLI and node-cookie readers use `std::ifstream`, which follows symlinks, and they don't check the file's owner or permissions. This belongs to the credential-files item, which is still unticked.
+- If a ticket's role byte is damaged, a locked replay can get past the ticket-role refusal. It can only re-broadcast signatures that already exist.
+- It flagged some issues as outside this audit's property:
+  - An unauthenticated `backup.pending` reads as "no backup pending", which allows unattended twin sweeps.
+  - A `history.dat` that fails its check is ignored.
+  - The `createwallet` RPC skips the `datadir_has_history` check that the boot path runs; the next unlock then fails closed.
+  - `datadir_has_history_excluding_creation` uses `exists()`, which follows symlinks.
+
+**Proposed list additions (left out of the lists, as the operator instructed):** the full wording is in the run log. In short:
+- **`security-properties.md`:** three new sub-properties: unpredictable temporaries, directories verified as owner-only, and decoders that are strict even inside authenticated content.
+- **`failure-modes.md`:** four new patterns.
+- **`code-locations.md`:** about eight functions, including `atomic_write`, `load_recovered` and the `serialize.h` map/set decoding.
+- **`spec-statements.md`:** nothing. No spec document states a filesystem rule, so item C rests on the audit's threat model alone.
+
+There was nothing new for `missing.md`; libsodium is already listed there.
+
+The run log is `runs/sub-properties/2026-12-20-integrity-provenance-children-auth-namespace-decoders.md`. As the operator instructed, I stopped after this one batch. Next steps are to run `/audit-validate wallet-onetime-key` and to keep running `/audit-execute` on the remaining children. It may also be worth running `/audit-find-blindspots` to apply the proposed additions.
+exit 0

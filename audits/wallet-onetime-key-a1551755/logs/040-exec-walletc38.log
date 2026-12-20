@@ -1,0 +1,26 @@
+I audited one batch of four sub-properties and ticked all four. The auditor filed no new issues: both gaps it found match issues already in `issues/plausible/`. Everything was settled by reading the code; nothing was built or run, since this container has no compilers.
+
+**Batch:** the first four unticked items at the shallowest open depth of `security-properties.md`.
+
+| Label | Item | Result |
+|---|---|---|
+| A (line 67) | Unverified repeat recovery requires operator confirmation | **Holds.** A draw over history the installation hasn't verified is classed as a blind repeat. The operator then has to type `REPEAT` plus a one-time code on the foreground terminal. The "unverified" status is kept durably and a later handoff refuses it. The one residual is restoring the journal and the wallet store from the same old snapshot, which the operator docs already list as a hazard. |
+| B (line 68) | First recovery of a seed requires operator authorization | **Holds.** Only the terminal console can create an approval, and the observer and delegated credentials can't call the recovery methods. Each approval is tied to the transaction digest, the chain tip, the inputs and the fixed destination. Its child, line 69 ("approvals are single-use and revalidated"), was argued and also closes, but it had no label of its own, so it stays unticked. |
+| C (line 103) | Suspect-coin spends are monitored | **Gap, already filed** as `suspect-coin-spend-monitoring-not-implemented.md`. Nothing watches for a competing spend and there is no key-disclosure alarm. The auditor adds two points in its log:<br>• The wallet's only passive signal, the payment status "replaced", is explained in the UI as harmless.<br>• That issue's scenario should say "send" rather than "consolidate", because consolidation can't be used on coins from before a restore. |
+| D (line 104) | Quarantine is lifted only by evidence that covers every possible prior signature | **Holds today, but only because the bad path can't currently be reached.** `coin_vault_cleared` would lift quarantine when an address has no binding in the vault, which is exactly what this property forbids. It only runs if an authentic `vault.synced` marker exists, and no production code writes one. Already filed as point 4 of `vault-writer-checkpoint-unverified-and-sequence-restarts-on-reclaim.md`. Weaknesses in the settle rule itself are in `tier2-cool-down-shorter-than-mempool-expiry-and-quarantine-not-held.md`. |
+
+Nothing was deferred or skipped, and the auditor reported no unanchored findings.
+
+**Out-of-batch finding (hint only, not filed):** the check that an approval belongs to the right signer compares raw pointers. A signer rebuilt at the same memory address without the wallet locking in between could accept a stale approval. The auditor found no impact.
+
+**Missing from targets:** I added one entry to `missing.md`: the walletd release history. Without it we can't tell whether any shipped build wrote `vault.synced`, which decides whether D's bad path is reachable after an upgrade or downgrade. Separately, the auditor notes that re-importing the same seed doesn't delete an existing marker (`wallet_restore.cpp:279-282`).
+
+**Proposed list additions:** these are recorded in the run log only and were not applied, as instructed. They cover 4 properties, 3 failure modes, 6 code locations and 1 spec statement, including:
+- the settle hold is measured on the wallet's own verified chain tip;
+- a competing spend is never shown as harmless;
+- a marker written by another release survives a same-seed re-import.
+
+**Next:** 64 items remain unticked, including line 69, which needs its own dispatch. After that, run `/audit-validate wallet-onetime-key`. For any finding confirmed at Critical or High, run `/audit-variant-sweep wallet-onetime-key <issue-file>`.
+
+Run log: `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-recovery-auth-and-quarantine-children.md`
+exit 0

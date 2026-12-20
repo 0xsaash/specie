@@ -1,0 +1,41 @@
+I ran one batch as instructed and then stopped: the first four unticked depth-1 sub-properties in `security-properties.md`. One sub-property auditor audited all four, deferred none and skipped none. I ticked exactly those four lines (176, 179, 180, 181) after checking that each readback description matched what I dispatched. The two children of A (lines 177–178) stay unticked because they had no labels of their own. Everything was settled by reading the code; nothing was built or run here.
+
+**What the auditor covered**
+- **A — Secrets enter only through prompts, sealed files or the authenticated channel:** holds on mainnet and testnet.
+  - walletd refuses `--seed-hex` and `--passphrase` on any network other than regtest.
+  - No wallet component reads a secret from an environment variable.
+  - The CLI's list of secret methods matches the seven walletd methods that take a secret, and it refuses those secrets as command-line arguments.
+  - The Tauri shell and UI pass secrets only over IPC or in the RPC body.
+  - Two minor points it noted but did not file: regtest still accepts secrets on the command line, and `--passphrase-file` keeps the passphrase in a cleartext file.
+- **B — Unlocking, sealing and authentication keys get secret-grade handling:** partly holds.
+  - None of these keys is logged, returned or exported, apart from an existing issue (`vaultstatus-fingerprint-discloses-vault-aead-key-prefix`).
+  - The key derived from the passphrase and the vault key are wiped.
+  - The at-rest passphrase itself stays in memory after use (two issues below).
+- **C — Secrets cleared from memory after use:** partly holds.
+  - Locking clears everything `wallet_lock` owns.
+  - Copies made outside those owners are never wiped: the mnemonic and its entropy in the BIP39 helpers, HTTP/JSON request and reply buffers, local strings in `createwallet` and `exportmnemonic`, and the `--await-setup` passphrase.
+- **D — Mnemonic export is narrowly gated:** holds on the daemon side. Only the operator credential can call `exportmnemonic`, and it re-checks the passphrase each time under the failed-attempt cooldown. It fails in the UI: the phrase can stay in the clipboard, and stays on screen with no timeout.
+
+**Issues filed in `issues/plausible/`**
+- `await-setup-boot-keeps-passphrase-file-secret-resident.md` (Info): with `--await-setup` on an empty datadir, the passphrase read from the file is never used or wiped, so it stays in memory for the daemon's whole life.
+- `mnemonic-entropy-and-passphrase-copies-survive-unlock-export-and-lock.md` (Info): unwiped copies of the mnemonic, its entropy and the passphrase remain in freed memory after lock. This extends the existing tree-secrets-in-memory issue to different material.
+- `recovery-phrase-clipboard-clear-runs-outside-user-gesture.md` (Low): the clipboard clear runs from a timer or visibility handler, which WebKit and WebView2 normally refuse. The error is silently discarded, so the phrase can stay in the clipboard. The unit tests use a mocked clipboard and would not catch this.
+
+**Out-of-batch findings** (both concern the front-end logging item at line 175; nothing was filed for them)
+- `TauriTransport` logs the error message of failed secret-method calls in production builds. It is safe today only because walletd's errors for those methods contain no secret.
+- The front ends do not share one list of secret methods: the Rust and TypeScript lists include `generatemnemonic` and the nonexistent `walletpassphrasechange`, which the CLI list does not. The difference is harmless.
+
+**Missing from targets** (added to `missing.md`)
+- WebKit and WebView2 clipboard rules for the pinned Tauri 2.13 / wry runtime.
+- wry / WebView2 autofill defaults.
+
+**Proposed list additions** (recorded in the run log only; not applied this run, as instructed)
+- Two sub-properties: boot-time secrets are wiped on every startup path, and clipboard clearing works where the platform allows it and its failure is surfaced.
+- Three failure modes.
+- Five code locations, including the BIP39 decode helpers, the UI's `Copy` component and `Settings.tsx` reveal state, the HTTP server body buffer, and `wallet_boot_secrets.cpp`.
+- One spec statement from `restore-trust-model.md:274-277`.
+
+The auditor reported no unanchored findings. The run log is `runs/sub-properties/2026-12-20-secret-entry-keys-wipe-mnemonic-export.md`.
+
+Next steps: the next `/audit-execute` batch begins at line 182 (untrusted-input parsing) and line 185 (operator cookie authentication). Run `/audit-validate wallet-onetime-key` when you're ready to triage, and `/audit-variant-sweep` on any finding confirmed at Critical or High.
+exit 0

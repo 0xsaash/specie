@@ -1,0 +1,51 @@
+I audited one batch: the first four unticked top-level sub-properties. All four came back audited with matching readback labels. I ticked those four parent items and nothing else, and then stopped as you asked. Nothing was built or run here, so every result comes from reading the code. Each issue file names the test or fault injection that would confirm it. The run log is `runs/sub-properties/2026-12-20-1359.md`.
+
+## Items audited (now ticked)
+- **A (Key derivation and domain separation):** holds, with one gap. Every derivation matches the spec formulas and domain tags. Path components out of range are rejected rather than wrapped. Storage and MAC keys are kept separate from the signing derivation. The gap is that the vault "fingerprint" walletd reports is the first 4 bytes of the vault encryption key itself.
+- **B (No cleartext secrets at rest):** holds for the real sealing paths on mainnet: the seed file, tree files, vault and handoff package. There are two gaps:
+  - The test switches are blocked only on mainnet. On testnet the test tree cache writes cleartext tree secrets, and a seed file sealed under the fast test KDF setting is still accepted later.
+  - The daemon only warns about short passphrases, while the UI requires 8 characters.
+- **C (Secrets leave the process only as specified):** holds for RPC responses, errors, logs, exports and command-line or environment inputs. The gap is that the desktop shell and CLI send secrets to whatever process holds the walletd port. **This verdict is conditional:** it depends on the child "Untrusted-input parsing cannot corrupt or disclose process memory", which the auditor deferred.
+- **D (walletd API authentication and authorization):** holds. The listener is loopback-only, cookies are random and compared in constant time, and role allow-lists apply to every element of a batch. The gaps are that clients never check they are talking to the real daemon, and the dev proxy's session token is readable by any local process.
+
+## Deferred (still unticked)
+- C's child "Untrusted-input parsing cannot corrupt or disclose process memory" and its size-bound child. The auditor suggests a dedicated pass over the vendored HTTP server and client, the JSON library (UniValue), the node response decoders and the vault/handoff decoders.
+- D's child "Delegated payment credential is restricted and capped". Only the method restriction was checked. Cap atomicity, persistence and clock-regression handling were not traced; the suggested focus is `PreparedSpend::sign` and `delegated_budget.cpp`.
+- The OS-keychain children were not argued. Whether the macOS presence gate holds can't be judged without the `security-framework` and `tauri` crate sources, which are not in the tree.
+
+## Children argued but not ticked
+The auditor argued four children under their own descriptions. They had no readback labels in this dispatch, so I left them unticked:
+- "Role allow-lists are enforced uniformly" (holds)
+- "AEAD nonce uniqueness and key use limits" (holds)
+- "Storage, MAC and transfer keys are separated from signing keys" (holds apart from the fingerprint gap)
+- "Test and demo switches are unreachable in production" (gap filed)
+
+A future dispatch with labels can tick them.
+
+## Issues filed in `issues/plausible/`
+| Issue | Severity |
+|---|---|
+| `clients-send-operator-cookie-and-secrets-to-loopback-port-squatter.md` | Medium |
+| `vaultstatus-fingerprint-discloses-vault-aead-key-prefix.md` | Low |
+| `test-switches-honored-on-testnet-cleartext-tree-cache-and-weak-kdf.md` | Low |
+| `dev-proxy-session-token-readable-by-any-local-process.md` | Info |
+| `daemon-passphrase-policy-weaker-than-ui.md` | Info |
+
+The Medium issue: if an unclean exit leaves the cookie file behind, another local user who binds `127.0.0.1:18645` first stops walletd from starting. The shell and CLI then hand that process the operator cookie, the passphrase on every unlock, and the recovery phrase on restore. If the endpoint is set to `localhost`, the shell typically connects to `[::1]`, which walletd never binds, so no crash is needed at all.
+
+## Out-of-batch findings (recorded in the run log, not filed)
+- walletd ignores a failed `chmod` on its data directory and never checks who owns it. The default data directory is relative to the working directory, so starting walletd from a shared directory can leave another user owning the wallet's state.
+- The observer credential's `getbalance` and `gethistory` trigger scans that write leaf floors and markers. They only raise floors, but this bears on "Observer credential is strictly read-only".
+- The remembered passphrase is stored under one fixed keychain entry, not per data directory or network.
+
+## Other notes
+- **Proposed list additions:** recorded in the run log and not applied, as you instructed. They are 3 sub-properties, 3 failure modes, and code locations in `rpc/request.cpp`, `httpserver.cpp`, `passphrase.ts`, `Settings.tsx` and `recovery.cpp`.
+- **Missing from targets:** nothing new; the crate and libsodium sources the auditor needed are already in `missing.md`.
+- **Unanchored findings:** none. **Skipped items:** none.
+- **Questions I would have asked:**
+  - Does testnet count as holding real value? That decides the severity of the test-switch issue.
+  - Should children argued without a label get a separate labelled dispatch?
+  - `docs/security/SECURITY-PROPERTIES.md` defines the seed fingerprint with a different hash than the code and `file-formats.md` use. Nothing in code compares the two, so this is a documentation conflict that needs a decision.
+
+**Next steps:** five top-level sub-properties are still unticked (concurrency, upgrade and migration, signer library, formal models, on-disk provenance). After that, run `/audit-validate wallet-onetime-key`, then `/audit-variant-sweep` for any finding confirmed at Critical or High.
+exit 0

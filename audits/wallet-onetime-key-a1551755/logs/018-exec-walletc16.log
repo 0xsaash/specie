@@ -1,0 +1,42 @@
+I ran the one batch the operator scoped and stopped. A single `sub-property-auditor` reported all four items audited, with matching labels, so I ticked those four in `security-properties.md`. It filed one new issue, at Info severity. Everything was static reading; nothing was built or run.
+
+**Batch:** the first four unticked items at depth 2.
+- **A, B and C** are the remaining children of "Single active ordinary signer per seed".
+- **D** is the first child of "Planned handoff moves signing authority without overlap".
+
+That mixes two mechanisms (ownership versus handoff), which the batching guidance would normally split. I followed the operator's batch rule, and the auditor gave each item full depth and deferred nothing.
+
+**Items audited (ticked):**
+- **A (Passive backups never grant or transfer signing authority):** the argument holds. Every way a backup or replica is loaded merges records by pure set union and never touches the installation record, ticket, primary flag, writer ID or restore holds. Adding records can only take signing authority away, never grant it.
+- **B (Seed bound to one network per installation):** the argument holds. There is one record per seed for each OS account. All seven paths that create or replace signing state check that record's network under the directory lock before writing. The ticket also carries the network, so a copied directory is refused. A second OS account or a second machine is not covered; the docs state this as a limitation.
+- **C (Tier-2 sole-device reclaim is gated):** the argument holds for the sibling, claim, confirmation, synced-scan and safety-stride gates and for their order. It does not hold for the cool-down and quarantine, which became the new issue.
+- **D (Receiver preparation and identity binding):** the argument holds. Preparing a receiver puts the record into the awaiting-handoff state before its ticket is written, which blocks every way of opening the seed as a signer. Before staging, the source checks the receiver's request as a seed-derived MAC over network, account and destination ID.
+
+**Deferred or skipped:** none.
+
+**New issue:** `issues/plausible/tier2-cool-down-shorter-than-mempool-expiry-and-quarantine-not-held.md`, at Info.
+- The reclaim cool-down is 128 blocks. The spec requires at least the mempool-expiry window: 336 h, about 2016 blocks, which is also the wallet's own signed expiry.
+- A coin with a visible pending spend stays blocked only while that spend is in the node's mempool at the moment of signing. The spec requires the hold to last until the spend confirms or the cool-down passes.
+- It is Info because the 1024-leaf safety stride stands in the way of actual leaf reuse.
+- The auditor flags one ambiguity: if "mempool-expiry" in the spec only meant the reorg horizon, this becomes a documentation fix.
+
+Six existing issues on these paths were cited rather than filed again.
+
+**Out-of-batch and unanchored findings:** nothing new.
+- `persist_vault_synced` and `store_vault_checkpoint` are dead code, so a `vault.synced` file can only come from an older release. That belongs to the unbatched item "Legacy and unscoped records cannot establish authority".
+- The auditor also noted, without filing, that reclaim supersedes a primary registered at another path but not running, rather than treating it as an active sibling. The operator guide describes this behaviour.
+
+**Proposed list additions:** recorded only in the run log and not applied, per the operator's instruction:
+- two new security-property children: one under C for cool-down and quarantine sizing, one under D for a prepared receiver blocking every signer open;
+- two failure modes: a time-based hold sized only to the reorg horizon, and a quarantine checked only at signing time;
+- code locations in `consts.h`, `wallet_coins.cpp`, `handoff_request.cpp` and `mempool.hpp`;
+- spec statements for Tier-2 clauses (ii) and (iii) and expiry case (c).
+
+**Missing from targets:** nothing new, so `missing.md` is unchanged.
+
+Run log: `runs/sub-properties/2026-12-20-single-signer-tail-and-handoff-receiver.md`
+
+**Next:** the next unticked depth-2 items are the remaining handoff children, starting with "Staged package carries no authority".
+- Run `/audit-validate wallet-onetime-key` to triage the plausible issues, which now number 31.
+- If you want the proposed list additions surfaced for confirmation, run `/audit-find-blindspots`.
+exit 0

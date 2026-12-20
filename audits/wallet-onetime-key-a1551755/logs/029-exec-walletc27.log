@@ -1,0 +1,26 @@
+I ran one batch as instructed: a single sub-property-auditor on the first four unticked children under "Key derivation and domain separation". All four came back audited and I ticked them; nothing was deferred or skipped. Nothing was built or run here, so these are static-reading conclusions only.
+
+**Ticked in `security-properties.md`** (the auditor's labels matched what I dispatched):
+- **A. BIP39 mnemonic, passphrase and seed derivation:** the argument holds on every create, unlock, restore, handoff-receiver, disaster and export path. The wordlist, validation and seed derivation follow BIP39, and every path cleans up the phrase before deriving. One gap, filed at Info: the read side doesn't enforce that cleaned-up form. Its grandchild, "Mnemonic and passphrase normalization is identical on every path", was covered inside A but wasn't labelled on its own, so it stays unticked.
+- **B. Address-seed path derivation is injective:** holds. `derive_address_seed` (`wots_wallet.hpp:92-109`) rejects out-of-range path components with an abort that is always on, and never wraps them. No issue.
+- **C. Per-address key expansion is domain-separated:** holds for every derivation the spec defines. All 31 tag values, in C++ and Rust, are distinct and below p. One gap, filed at Info, in a helper production never calls.
+- **D. Storage, MAC and transfer keys are separated from signing keys:** file-encryption keys, MAC keys, seed fingerprints and the vault scope tag hold. Handoff keys are not separated from the general file keys. Two issues filed in earlier runs already cover this, so nothing was refiled: `handoff-activation-authority-shares-generic-wallet-mac-key` and `vaultstatus-fingerprint-discloses-vault-aead-key-prefix`.
+
+**New issues in `issues/plausible/`** (both Info):
+- `sealed-phrase-not-canonicalized-on-unlock-and-export.md`: `seed_from_blob` (`wallet/walletd/src/wallet_unlock.cpp:42-60`) derives the seed from the stored phrase exactly as stored, odd spacing included, and `exportmnemonic` hands it back unchanged. Every current writer cleans the phrase first, so this only matters if an older or future version sealed one with odd spacing. Then the wallet would fund a seed that restoring the exported words can't reproduce.
+- `bare-wots-expand-seed-aliases-xmss-leaf-chain-secrets.md`: the bare-WOTS helper `expand_seed` (in `wots_wallet.hpp` and Rust `wallet_kdf.rs`) produces the same chain-0 secrets as XMSS leaves 0–132. Only Rust unit tests call it, and the signer library has no bare signing function.
+
+**Noticed outside the batch, not filed:**
+- The legacy `--seed-hex` path passes `account` where an address index is expected (`main.cpp:441,455`). It is harmless while account is 0.
+- Bridge nonces and recipient salts are derived from the leaf the wallet predicts it will use (`wallet_bridge_plan.cpp:57-66`, `wallet_payment_plan.cpp:185`). The auditor did not check that the leaf actually signed always matches; that belongs with the existing "salts/nonce from predicted leaf" failure mode.
+- The UI accepts only 12- or 24-word phrases, so it refuses valid 15-, 18- and 21-word phrases the daemon accepts. It never derives a different seed.
+- The Verus tag-disjointness lemma compares the wallet tags against only 7 consensus tags and leaves out DOM_CHAIN, DOM_PK and DOM_TREE. The auditor's full manual check found no actual collision.
+
+**Open question I would have asked:** walletd has no way to supply a BIP39 passphrase, so every derivation uses an empty one. A phrase created with a passphrase in another wallet would restore here to a different, empty seed. The auditor judged A on the empty-passphrase case; whether dropping passphrase support is intended still needs to be confirmed.
+
+**Proposed list additions:** written in the run log only and not applied, as instructed. They are two sub-properties (sealed-phrase readers enforce the canonical form; no helper derivation reuses tree secrets outside the specified layout) and three failure-mode patterns. They also cover four code locations (`seed_from_blob`, `prover/validity/src/wallet_kdf.rs`, the Verus tag lemma, the phrase normalization in `Restore.tsx`) and one spec statement (the per-leaf secret layout, lines 210-225 of the wallet spec).
+
+The auditor reported nothing new for `missing.md`. I dispatched no further batches. Next steps are the same as before: `/audit-execute wallet-onetime-key` for the next batch, then `/audit-validate wallet-onetime-key`.
+
+The run log is at `audits/wallet-onetime-key/runs/sub-properties/2026-12-20-key-derivation-bip39-path-expansion-storage-keys.md`.
+exit 0

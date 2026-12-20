@@ -1,0 +1,31 @@
+I ran the one batch the operator allowed and stopped there. The `sub-property-auditor` took the first four unticked children of "Restore, rollback and recovery from lost state" and argued all four through. In the run log, each of A–D matched the description I gave it, so I ticked exactly those four lines in `security-properties.md`. The children of C and D got no labels and stay unticked. Nothing could be built or run in this container, so every verdict comes from reading the code, and none of the new issues has a reproduction yet; each issue names the test that would confirm it.
+
+**Results:**
+- **A, rollback resistance of single signing files (ticked):** Each leaf is recorded in at least three places before its signature leaves the signer: the binding journal, the tree file and `keys/highwater`. A fourth record, the vault, is written before broadcast. The next-leaf rule takes the maximum across all of them, so restoring an older copy of any one file doesn't lower it. The recovery journal and its head reference each other by hash, so rolling back either one alone stops signing. Rolling back `keys/ranges.dat` alone can't lower the next leaf either. The exception is the installation record:
+  - The handoff case is already filed.
+  - **New:** after a sole-device reclaim, the old installation is retired only by a salt change in that record. Restoring an older copy of it makes the old data directory the active signer again, and it can reuse leaves the new one signed that haven't confirmed yet.
+- **B, whole-state rollback (ticked, partly holds):** Copying the data directory or restoring it into a new one is detected and forces a reclaim. Rolling back in place with the default vault is neither detected nor documented; that is already filed.
+  - **New:** that existing issue says an external backup folder protects the user. But the folder choice is stored only in `keys/ranges.dat`, so rolling back the directory also rolls back which vault gets read.
+- **C, quarantine of restored coins (ticked, holds as built):** All signing paths go through the same guards. Planned handoff is refused after a restore, and the "bounded race" warning text is present. The remaining gaps were already filed: the cool-down length, the arming gate keyed on coin height, and the missing monitoring for competing spends.
+- **D, owner discovery (ticked):** The scan itself holds. It covers full history from genesis, any read error stops it rather than truncating, and the gap limit matches the spec vectors.
+  - **New:** address rotation accepts a one-block receipt reported by the node. If that receipt is reorged out or faked, a seed restore stops before the next address. When the restored wallet later allocates that address, it skips the history rescan and signs from leaf 0 again — a leaf that already signed, which discloses the key.
+
+**New issues in `issues/plausible/` (all Low):**
+- `reclaim-ticket-retirement-recorded-only-in-installation-record.md`
+- `vault-folder-selection-rolls-back-with-datadir.md`
+- `receive-rotation-gap-hides-address-from-restore-and-reallocation-skips-history-rescan.md`
+
+**Out-of-batch findings (noted in the run log, not filed):**
+- After a daemon restart, signing can be allowed before the in-memory chain tracker has rescanned, because the freshness check uses the saved scan height. Floors are still held by `keys/highwater`. This belongs to "Freshness gating of new bindings", which is unticked.
+- Signing never re-reads the installation record; it is only re-checked on handoff paths. A running daemon keeps signing after its record changes. This belongs to "Single active ordinary signer per seed".
+- Possible weakness, not filed: a leaf signed by another device and seen in a block later reorged out is kept only in `keys/highwater`. Rolling back that one file loses it. The 1024-leaf safety stride bounds this.
+
+**Proposed list additions:** the auditor proposed 3 sub-properties, 5 failure modes and 4 code locations. Per the operator, I recorded them only in the run log and changed no list file; they need applying in a later run.
+
+No items were deferred or skipped, and nothing new was missing from the targets. The run log is `runs/sub-properties/2026-12-20-restore-rollback-quarantine-discovery-children.md`.
+
+**Next steps:**
+- The next batch would be the unticked children starting at line 107 ("Restore and import detect same-seed and wrong-seed state").
+- Run `/audit-find-blindspots` to bring in the proposed additions.
+- Run `/audit-validate wallet-onetime-key` to triage the plausible issues. For any confirmed at Critical or High, run `/audit-variant-sweep` on it.
+exit 0

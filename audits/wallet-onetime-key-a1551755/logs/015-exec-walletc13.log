@@ -1,0 +1,24 @@
+I ran one batch: the first four unticked depth-1 children in `security-properties.md`, sent to a single sub-property-auditor. It audited all four, deferred none and skipped none. It filed two issues, neither of which leads to a leaf signing twice. Nothing was built or run, because this container has no compilers; each issue file names the test that would confirm it.
+
+**Ticked (lines 53, 54, 56 and 57 only)**
+- **A, Band boundaries are constant and consistent:** holds. The band limits are defined once in `wallet/core/include/specie/wallet/leaf_cursor.h:27-33`. The spec, paper, docs and both models agree with them, and nothing at runtime can change them. The rule that "any change needs a new derivation domain tag" has no code guard. It is noted in the run log, not filed.
+- **B, Purpose-tag enforcement at signing:** holds. The band check runs on the leaf that is actually signed, and a later check confirms the signature carries that same leaf. End-of-life leaves are only used for owner sweeps. The ordinary signer can reach the disaster band only by re-emitting a signature already recorded in an imported binding. That is safe only if signing is deterministic, and that sub-property is not yet ticked.
+- **C, Recovery-only mode is latched before evacuation:** holds only in part. The mode is latched before any disaster-band leaf is drawn, and ordinary and end-of-life signing are disabled. But `prepare_at_tip` scans the chain and mempool before it writes the recovery-only record, so the "before scanning" wording is not met. This is safe today and was filed as Info.
+- **D, Band-3 leaf allocation excludes every possibly-used leaf:** holds against leaf reuse. The gap is that leaf indices reported by the node are recorded permanently without being checked against a signature. A lying node can fill the disaster band and block evacuation; this fails safe but strands funds, so it was filed as Low. Its three children were argued as part of D but were not ticked, since they had no labels of their own.
+
+**Issues filed under `issues/plausible/`**
+- `node-reported-mempool-band3-leaves-permanently-consume-disaster-band.md` (Low). It is close to the existing `node-fabricated-spend-permanently-raises-leaf-floor.md`, but covers a different code path and harm.
+- `recovery-scan-runs-before-recovery-only-latch.md` (Info).
+
+**Findings outside the batch** (in the run log, not filed)
+- Once an address's observed floor is within the last 16 end-of-life leaves, the restore fence gives no safety margin.
+- `sweep_ready_twins` automatically spends end-of-life leaves when someone pays duplicate-commitment coins to the address.
+- The recovery-only lock covers one OS account only. The same seed can still be restored as an ordinary wallet under another account or host.
+
+**Proposed list additions** (recorded in the run log only; none applied, as instructed)
+- **`security-properties.md`:** "Band-3 exclusion observations are authenticated before durable adoption"; "Signed leaf equals band-checked leaf".
+- **`failure-modes.md`:** protocol constants duplicated with no compile-time link; poisoning of grow-only safety sets (used-leaf bitmaps, floors) by unauthenticated node data.
+- **`code-locations.md`:** `parse_tx_obj`/`read_mempool`, `current_recovery_quote`, `prepare_at_tip`.
+
+Nothing new went into `missing.md`. The run log is `runs/sub-properties/2026-12-20-band-partition-and-band3-children.md`. Next: continue this command with the next four depth-1 items, run `/audit-find-blindspots` to pick up the out-of-batch findings, and run `/audit-validate wallet-onetime-key` on the plausible issues.
+exit 0

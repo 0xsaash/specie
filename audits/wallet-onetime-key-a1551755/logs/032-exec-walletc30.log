@@ -1,0 +1,37 @@
+The auditor checked all four items in the batch and found no new problem, so no issues were filed. I ticked those four items in `security-properties.md` (lines 40, 58, 59, 60), after confirming its labels and descriptions matched what I sent. Per your notes, this run covered one batch and then stopped. Everything comes from reading the code; nothing was built or run.
+
+**Items audited (all four ticked):**
+- **A – Every release path honors the backup gate:** holds. A signed transaction reaches the node in only two ways: the normal send or the rebroadcast path. The normal send exists only after the backup vault saves successfully (`wallet_spend.cpp:173`). An unlocked wallet saves the vault again before each rebroadcast (`wallet_replay.cpp:294-295`). A locked wallet rebroadcasts only transaction files written after a successful save. Recovery installations aren't allowed a vault, so their gate is the recovery journal commit before signing.
+- **B – Disaster-band subtree cache is verified before use:** holds only because the code has no such cache. Disaster-band (Band-3) signing always rebuilds the whole tree from the seed and checks the signature against the address root. The test-only tree cache can't be reached from recovery signing. If a cache is ever added, this item needs re-checking.
+- **C – Band-3 exclusion set is complete:** holds. The set of used leaves includes:
+  - the journal's reservations;
+  - leaves from vault and handoff imports;
+  - leaves seen in a full chain scan and in a fresh mempool read.
+
+  Any failed node read stops signing. The one weakness is already filed (`node-reported-mempool-band3-leaves-permanently-consume-disaster-band`): the node can make the band run out, but can't cause a leaf to be reused.
+- **D – Band-3 allocation is uniform, without replacement and isolated from the ordinary cursor:** holds. Leaves are drawn with libsodium's unbiased `randombytes_uniform`. The used bit is committed before signing, and recovery signing never touches the ordinary cursor or the leaf floor.
+
+**Deferred or skipped:** none.
+
+**Issues created under `issues/plausible/`:** none.
+
+**Out-of-batch findings (not filed, each tied to an existing issue):**
+- On an ordinary installation, a Band-3 leaf seen on chain raises that address's leaf floor, which uses up the address if the original signer comes back. That's a lockout, not a reuse. The version where the node fabricates a spend is already filed (`node-fabricated-spend-permanently-raises-leaf-floor`).
+- With `SPECIE_TEST_TREE_CACHE` set, the wallet trusts a cached tree's root without recomputing it. This is covered by `test-switches-honored-on-testnet-cleartext-tree-cache-and-weak-kdf`.
+- Locked-wallet rebroadcast doesn't re-check the backup before sending. It's safe today only because every path that writes those transaction files runs after a successful backup. This relates to `retired-source-still-rebroadcasts-cached-signed-wires`.
+
+**Question for you to decide:** the spec requires every signature to be backed up before broadcast, but recovery installations aren't allowed a vault. The auditor treated the rule as not applying to them. As a result, if a recovery device dies mid-evacuation, the next recovery runs blind over what it signed. It's worth deciding whether the spec intended recovery to have an off-device backup.
+
+**Proposed list additions (recorded in the run log only, not applied, as instructed):**
+- Two failure modes:
+  - a locked rebroadcast that depends on where the transaction files are written;
+  - a Band-3 leaf raising an ordinary installation's leaf floor.
+- Five code locations: `wallet_recovery_native.cpp`, `wallet_rpc_recovery_preview.cpp`, `wallet_rpc_recovery_review.cpp`, `real_chain_client.cpp::read_mempool` and `xmss_w24.hpp::sign_wire`.
+- One child under A: "Locked-wallet replay releases only wires persisted after a successful backup".
+
+The auditor also suggests noting on spec statement `#bx-band3-subtree-cache-verify` that no cache is implemented.
+
+**Missing from targets:** nothing new. The auditor relied on libsodium's documented behaviour for `randombytes_uniform`; libsodium is already listed in `missing.md`.
+
+The run log is `runs/sub-properties/2026-12-20-backup-gate-and-band3-allocator.md`. The next batch at this level starts at "Band-3 reservation is committed atomically before signing" (line 61). After that, run `/audit-validate wallet-onetime-key`.
+exit 0
