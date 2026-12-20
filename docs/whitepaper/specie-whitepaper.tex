@@ -49,7 +49,7 @@
 
 \hypersetup{
   pdftitle={Specie: Sound Money for Private, Censorship-Resistant Bearer Cash},
-  pdfsubject={Architecture, monetary policy, post-quantum cryptography, permissionless bridges and spend-layer integration for Specie},
+  pdfsubject={Architecture, permissionless bridges, digital bearer cash, recursive STARK proofs, monetary policy and post-quantum custody for Specie},
   pdfauthor={The Specie Developers},
   bookmarksnumbered=true
 }
@@ -64,13 +64,14 @@ Bitcoin created sound, issuer-free money, yet fast, private,
 censorship-resistant digital cash remains unrealized. Trying to combine
 a long-term store of value and everyday payments on one global ledger
 forces permanent compromises on privacy, throughput and
-decentralization. Specie separates those roles: a minimal, post-quantum
-proof-of-work reserve at the base, paired with permissionless,
-segregated bridges to external \emph{spend layers}. With a fixed
-21-million supply, zero premine, self-funding security fees and succinct
-chain proofs, Specie provides the neutral, auditable base above which
-off-ledger bearer cash, verified against a blind uniqueness oracle, can
-finally deliver fast, private digital cash without custodial control.
+decentralization. Specie separates those roles: a minimal
+proof-of-work reserve at the base, paired with consensus-native,
+permissionless, segregated bridges to external \emph{spend layers}. With
+a fixed 21-million supply, zero premine, self-funding security fees,
+succinct chain proofs and hash-only post-quantum custody from genesis,
+Specie provides the neutral, auditable base above which off-ledger
+bearer cash, verified against a blind uniqueness oracle, can finally
+deliver fast, private digital cash without custodial control.
 \end{abstract}
 
 \medskip
@@ -88,10 +89,16 @@ finally deliver fast, private digital cash without custodial control.
   \item \textbf{Two-layer digital cash:} Specie is a minimal, auditable
     proof-of-work reserve at Layer~1, built so independent spend layers
     deliver private, high-throughput circulation at Layer~2.
-  \item \textbf{Post-quantum from genesis:} Custody, signatures and
-    chain proofs use hash-based cryptography only (no elliptic curves,
-    pairings or trusted setup), paired with \textbf{Banded XMSS} for
-    safe seed-phrase evacuation after device loss.
+  \item \textbf{Permissionless, quarantined bridges:} Any spend layer
+    can register without whitelists, hold a segregated reserve pool and
+    redeem batched burn proofs enforced by L1 consensus---removing
+    custodians, federations and wrapped tokens. A broken spend layer can
+    lose only its own pool and cannot inflate Specie or affect any other
+    layer.
+  \item \textbf{Succinct chain proofs:} The entire chain from genesis
+    compresses into a single compact recursive STARK proof, computable
+    on a single CPU server alongside full-node verification and optional
+    Bitcoin-timestamped checkpoints.
   \item \textbf{Fixed 21M supply, self-funding PoW:} Bitcoin's halving
     curve with zero premine, no central control and a supply-bounded
     UTXO set. Base congestion fees are burned; an automatic
@@ -102,14 +109,10 @@ finally deliver fast, private digital cash without custodial control.
     or smart contracts---only spends, locks, registrations and batched
     releases---so the deployed STARK circuit constraints are extracted
     into Lean~4 and proved against the ledger specification.
-  \item \textbf{Succinct chain proofs:} The entire chain from genesis
-    compresses into a single compact recursive proof, computable on a
-    single CPU server alongside full-node verification and optional
-    Bitcoin-timestamped checkpoints.
-  \item \textbf{Permissionless, quarantined bridges:} Any spend layer
-    can register without whitelists, hold a segregated reserve pool and
-    redeem batched burn proofs. A broken spend layer can lose only its
-    own pool and cannot inflate Specie or affect any other layer.
+  \item \textbf{Post-quantum from genesis:} Custody, signatures and
+    chain proofs use hash-based cryptography only (no elliptic curves,
+    pairings or trusted setup), paired with \textbf{Banded XMSS} for
+    safe seed-phrase evacuation after device loss.
   \end{itemize}
   \vspace{6pt}
   \end{minipage}
@@ -164,8 +167,8 @@ supply auditability at the expense of locality, privacy and
 throughput. The two halves of money---a slow, public, auditable
 reserve and a fast, private medium of exchange---make conflicting
 engineering demands. This paper presents a two-layer architecture that
-separates them cleanly: Specie implements a minimal, post-quantum,
-succinctly provable proof-of-work reserve chain at Layer~1, with
+separates them cleanly: Specie implements a minimal, succinctly provable
+proof-of-work reserve chain at Layer~1, with consensus-native,
 permissionless, cryptographically isolated bridges that unlock
 off-ledger bearer digital cash and other independent spend layers at
 Layer~2.
@@ -181,12 +184,19 @@ breaking its existing assumptions or waiting on contentious protocol
 changes. Specie addresses five of them from genesis:
 
 \begin{enumerate}
-\item \textbf{Post-quantum custody from genesis.} Bitcoin relies on
-  elliptic-curve signatures throughout its UTXO set, leaving any future
-  migration facing exposed public keys and dormant coins. Specie
-  launches with zero elliptic curves, zero pairings and zero trusted
-  setup: custody uses hash-based Poseidon2 commitments and XMSS
-  one-time signatures from day one.
+\item \textbf{Permissionless, segregated two-way bridges.} On Bitcoin,
+  two-way pegs rely on federated multisigs, custodians or complex
+  fraud-proof games. Specie enforces bridge registration, reserve
+  accounting and batched burn-proof verification natively in consensus,
+  with strict per-layer reserve isolation---making non-custodial
+  off-ledger bearer cash possible without trusting a mint or federation.
+
+\item \textbf{A self-auditing state machine.} Retrofitting validity
+  proofs onto Bitcoin from outside~\cite{zerosync} produces an observer
+  artifact that consensus neither bounds nor verifies. Specie designs
+  its entire state machine and block capacity around recursive STARK
+  proving so a single short proof attests that the chain obeyed
+  consensus rules from genesis.
 
 \item \textbf{A sustainable post-subsidy proof-of-work budget.} Under
   a fixed supply cap, block subsidies decay toward zero, while
@@ -196,19 +206,6 @@ changes. Specie addresses five of them from genesis:
   security fee paid to miners in proportion to settled reserve value
   (detailed in \S\ref{sec:monetary} and~\cite{monetary}).
 
-\item \textbf{A self-auditing state machine.} Retrofitting validity
-  proofs onto Bitcoin from outside~\cite{zerosync} produces an observer
-  artifact that consensus neither bounds nor verifies. Specie designs
-  its entire state machine and block capacity around recursive STARK
-  proving so a single short proof attests that the chain obeyed
-  consensus rules from genesis.
-
-\item \textbf{Permissionless, segregated two-way bridges.} On Bitcoin,
-  two-way pegs rely on federated multisigs, custodians or complex
-  fraud-proof games. Specie enforces bridge registration, reserve
-  accounting and batched burn-proof verification natively in consensus,
-  with strict per-layer reserve isolation.
-
 \item \textbf{Protocol simplicity and ossification.} Smart-contract
   chains require permanent governance to maintain virtual machines and
   gas schedules, and even Bitcoin faces recurring soft-fork pressure.
@@ -216,6 +213,13 @@ changes. Specie addresses five of them from genesis:
   chain---only spends, locks, registrations and batched releases---so
   the base rules can ossify while new payment systems and privacy
   protocols evolve freely on external spend layers.
+
+\item \textbf{Post-quantum custody from genesis.} Bitcoin relies on
+  elliptic-curve signatures throughout its UTXO set, leaving any future
+  migration facing exposed public keys and dormant coins. Specie
+  launches with zero elliptic curves, zero pairings and zero trusted
+  setup: custody uses hash-based Poseidon2 commitments and XMSS
+  one-time signatures from day one.
 \end{enumerate}
 
 Launching a new proof-of-work chain also introduces a cold-start period
