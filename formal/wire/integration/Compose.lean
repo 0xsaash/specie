@@ -1,4 +1,5 @@
 import Aeneas
+import Specie.Block.BodyWireDecode
 import FullV2W.Canon
 import FullV2W.Decoder
 import FullV2W.Invert
@@ -19,15 +20,15 @@ open Aeneas Aeneas.Std Result
 open specie_prover
 
 /-- The component tuple the tail yields. -/
-abbrev TailTuple := (List Std.U32) × (List tx_wire.WireTx) × (List tx_wire.WireRelease)
-  × (List tx_wire.WireReleaseWitness)
+abbrev TailTuple := (List Std.U32) × (List tx_wire.WireTx) × (List tx_wire.WireReleaseGross)
+  × (List tx_wire.WireBatchWitness)
 
 /-- The translated decoder accepts `b` and returns these components. -/
 def Accepts (b : Slice Std.U8) (e : Std.U64) (cb : alloc.vec.Vec CbPair)
     (m : alloc.vec.Vec Std.U32) (tx : alloc.vec.Vec tx_wire.WireTx)
-    (r : alloc.vec.Vec tx_wire.WireRelease)
-    (w : alloc.vec.Vec tx_wire.WireReleaseWitness) : Prop :=
-  (tx_wire.producer_body_v2_rec b).match = .ok (some (e, cb, m, tx, r, w))
+    (r : alloc.vec.Vec tx_wire.WireReleaseGross)
+    (w : alloc.vec.Vec tx_wire.WireBatchWitness) : Prop :=
+  (tx_wire.producer_body_batch_v2_rec b).match = .ok (some (e, cb, m, tx, r, w))
 
 /-- Where the coinbase leaves the cursor: 8 emission bytes, 1 count byte, 56 per item. -/
 abbrev tailStart (cb : alloc.vec.Vec CbPair) : Nat := 9 + 56 * cb.val.length
@@ -71,6 +72,7 @@ def AcceptedShape (wordOfBytes : List Std.U8 → Std.Array (p3_monty_31.monty_31
   e.val = leNatU8 (b.val.take 8)
   ∧ e.val ≤ 8589934590 -- MAXCB * A_MAX = 2 * 4294967295
   ∧ (∃ nb, b.val.drop 8 = nb :: b.val.drop 9 ∧ cb.val.length = nb.val)
+  ∧ (1 ≤ cb.val.length ∧ cb.val.length ≤ Specie.Block.BodyWireDecode.MAXCB)
   ∧ decodeCoinbaseLocal wordOfBytes 4294967295 cb.val.length (b.val.drop 9)
       = some (cb.val.map (fun q => (q.1.val, q.2)), b.val.drop (tailStart cb))
   ∧ e.val = (cb.val.map (fun q => q.1.val)).sum

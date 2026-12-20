@@ -21,8 +21,8 @@ open specie_prover
 theorem attestation {Sig : Type}
     (fieldToInt : p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters → Int)
-    (mkTx : tx_wire.WireTx → Tx Sig) (mkRel : tx_wire.WireRelease → Release)
-    (mkWit : tx_wire.WireReleaseWitness → WireWitness)
+    (mkTx : tx_wire.WireTx → Tx Sig) (mkRel : tx_wire.WireReleaseGross → Release)
+    (mkWit : tx_wire.WireBatchWitness → WireWitness)
     (wordOf : Std.Array Std.U8 48#usize → Std.Array (p3_monty_31.monty_31.MontyField31
       p3_koala_bear.koala_bear.KoalaBearParameters) 12#usize)
     (wordOfBytes : List Std.U8 → Std.Array (p3_monty_31.monty_31.MontyField31

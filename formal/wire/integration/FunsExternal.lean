@@ -91,17 +91,11 @@ axiom tx_wire.parse_matured
   tx_wire.Cur → Result ((core.result.Result (alloc.vec.Vec Std.U32)
     tx_wire.TxError) × tx_wire.Cur)
 
-/-- [specie_prover::tx_wire::parse_releases]:
-    Source: 'src/tx_wire.rs', lines 681:0-699:1 -/
-axiom tx_wire.parse_releases
+/-- [specie_prover::tx_wire::deserialize_batch_witnesses]:
+    Source: 'src/tx_wire.rs', lines 528:0-568:1
+    Visibility: public -/
+axiom tx_wire.deserialize_batch_witnesses
   :
-  tx_wire.Cur → Result ((core.result.Result (alloc.vec.Vec
-    tx_wire.WireRelease) tx_wire.TxError) × tx_wire.Cur)
-
-/-- [specie_prover::tx_wire::parse_release_witnesses]:
-    Source: 'src/tx_wire.rs', lines 726:0-742:1 -/
-axiom tx_wire.parse_release_witnesses
-  :
-  tx_wire.Cur → Result ((core.result.Result (alloc.vec.Vec
-    tx_wire.WireReleaseWitness) tx_wire.TxError) × tx_wire.Cur)
+  Slice Std.U8 → Std.Usize → Result (core.result.Result (alloc.vec.Vec
+    tx_wire.WireBatchWitness) tx_wire.TxError)
 
