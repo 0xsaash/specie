@@ -87,10 +87,41 @@ fn parameter_digest24(c: &Consts24) -> String {
     header::hex(&sha256(&bytes))
 }
 
+/// A minimum-sized lock against a registry with one registered chain and its sentinel.
+fn bridge_lock_kats(c: &Consts24) -> String {
+    use specie_prover::registry_w24::{word_of, Registry, RegistryError};
+    use specie_prover::state_machine::MIN_LOCK_AMOUNT;
+
+    let mut registry = Registry::seeded();
+    let mut chain = ZERO12;
+    chain[11] = F::new(73);
+    let anchor = word_of(42);
+    let index = registry.register(&chain, &anchor).unwrap();
+    let before = registry.root(c);
+    assert_eq!(registry.credit(&ZERO12, MIN_LOCK_AMOUNT), Err(RegistryError::NotRegistered));
+    let after_rejection = registry.root(c);
+    assert_eq!(after_rejection, before);
+    registry.credit(&chain, MIN_LOCK_AMOUNT).unwrap();
+
+    let limbs = |word: Word12| word.map(|x| x.as_canonical_u32());
+    let kat = serde_json::json!({
+        "spec_version": SPEC_VERSION,
+        "amount": MIN_LOCK_AMOUNT,
+        "anchor_genesis": limbs(anchor),
+        "pre_root": word_hex12(&before),
+        "reserved": { "chain_id": limbs(ZERO12), "reject": "BridgeLockUnregisteredChain",
+                      "post_root": word_hex12(&after_rejection) },
+        "registered": { "chain_id": limbs(chain), "slot": index,
+                        "post_root": word_hex12(&registry.root(c)) },
+    });
+    serde_json::to_string_pretty(&kat).unwrap() + "\n"
+}
+
 fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "../../conformance".into()));
     fs::create_dir_all(&out).unwrap();
     let c24 = Consts24::frozen();
+    fs::write(out.join("bridge_lock_kats.json"), bridge_lock_kats(&c24)).unwrap();
     let rg24 = specie_prover::indexed_tree_w24::IndexedTree::new(c24.clone()).root();
     let qg24 = specie_prover::ring_w24::q_genesis(&c24);
     let brg24 = specie_prover::hash::bridge_root_12(

@@ -131,10 +131,10 @@ theorem bridge_of_evidence {t : Trace} {segs h n : Nat} {E : Word → Specie.Mac
     obtain ⟨j0, jd, Sh, _⟩ := Specie.Machines.TxToState.lock_delete_to_state C.block C.h3 (Specie.Machines.RailsLift.rp_of_M C.block) (AuthModP.perm_rprev C.block) (Specie.Machines.OpDigestLift.odsat_of_M C.block) (AuthModP.perm_op C.block) (Specie.Machines.PlacementLift.placement_of_M C.block) (Specie.Machines.RailsLift.txidx_of_M C.block) (Specie.Block.BlockComposition.perm_blk C) (Specie.Machines.SigLift.sig_of_M C.block (Specie.Machines.SigLift.sigfacts_of_M C.block C.batchLayout C.authLayout)) (Specie.Machines.SigLift.msd_of_M C.block (Specie.Machines.SigLift.sigfacts_of_M C.block C.batchLayout C.authLayout)) (Specie.Machines.SigLift.ap_of_M C.block (Specie.Machines.SigLift.sigfacts_of_M C.block C.batchLayout C.authLayout)) C.batchLayout C.authLayout (Specie.Block.BlockComposition.perm_rsd C K.toStructAssumptions) (Specie.Block.BlockComposition.perm_msd C K.toStructAssumptions) (Specie.Block.BlockComposition.perm_ap C K.toStructAssumptions) K.no_sig_fold_collision K.no_lock_fold_collision js hjs hj1 hl
     obtain ⟨hx0, _, _⟩ := hsh j0 jd Sh
     rcases lock_block_bridge_derived Q H SigVerify sigAt headerId decode PoWValid ringPop RingStep ringRoot (BridgeStepM Q H) (bridgeRootM Q H) (ReleaseAcceptedM Q H BV)
-        ctx st hdr body ctx.bridge C K N hmint k tx htx a o mc hk Sh hjs hx0 hshape A m W ctx.bridge I.wf R with ⟨e, hreg, heq, _, hbal, hstep, hroot⟩ | hmc | hbf | hz | hcol
+        ctx st hdr body ctx.bridge C K N hmint k tx htx a o mc hk Sh hjs hx0 hshape A m W ctx.bridge I.wf I.sentinel R with ⟨e, hreg, heq, _, hslot, hbal, hstep, hroot⟩ | hmc | hbf | hz | hcol
     · refine ⟨_, ⟨?_, hstep, hroot⟩, ?_⟩
       · intro r hr; rw [hshape.1] at hr; simp at hr
-      · apply bridgeInv_lock Q H ctx.bridge I
+      · apply bridgeInv_lock Q H ctx.bridge I _ _ hslot
         intro e' he'; rw [hreg] at he'; simp at he'; subst he'
         rw [← hbal]; exact ⟨R.ln_canon.2.2.1, R.ln_canon.2.2.2.1⟩
     · exact absurd hmc hnc.1
@@ -150,7 +150,10 @@ theorem bridge_of_evidence {t : Trace} {segs h n : Nat} {E : Word → Specie.Mac
       rw [hrl] at hstep hacc
       refine ⟨afterRelease R, ⟨?_, by rw [hrel]; exact hstep, hroot⟩, ?_⟩
       · intro r hr; rw [hrel] at hr; simp at hr; subst hr; exact hacc
-      · apply bridgeInv_release Q H ctx.bridge I _ R.gross ?_ R.S.j R.S.low R.S.l _ hlow hj hfresh habs R.S.gap hnc.2.2.2.2.2.2.2.2.2
+      · have hi := slot_ne_zero_of_chain_ne_zero I.sentinel hreg (by
+          rw [← heq, R.chain_debited, ← R.cf_chain]
+          exact hnc.2.1)
+        apply bridgeInv_release Q H ctx.bridge I _ R.gross hi ?_ R.S.j R.S.low R.S.l _ hlow hj hfresh habs R.S.gap hnc.2.2.2.2.2.2.2.2.2
         intro e' he'; rw [hreg] at he'; simp at he'; subst he'
         rw [← hbal]; exact ⟨R.U.ln_canon.2.2.1, R.U.ln_canon.2.2.2.1⟩
     · exact absurd h hnc.1

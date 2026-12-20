@@ -85,8 +85,13 @@ def lexLtFrom (x y : Word) : Nat → Prop
 def wordLt (x y : Word) : Prop := lexLtFrom x y 12
 def isInf (x : Word) : Prop := x = ZERO
 
-def indexOf (r : RegistryM) (cid : Word) (i : Nat) : Prop := ∃ e, r i = some e ∧ e.chainId = cid
+/-- Chain lookup considers only the slots allocated to registered chains. -/
+def indexOf (r : RegistryM) (cid : Word) (i : Nat) : Prop :=
+  ∃ e, r i = some e ∧ e.chainId = cid ∧ i ≠ 0
 def Registered (r : RegistryM) (cid : Word) : Prop := ∃ i, indexOf r cid i
+/-- A new registry key must be absent from every occupied slot, including the sentinel. -/
+def KeyAbsent (r : RegistryM) (cid : Word) : Prop := ∀ i e, r i = some e → e.chainId ≠ cid
+
 def updateBalance (r : RegistryM) (i : Nat) (f : Int → Int) : RegistryM :=
   fun k => if k = i then (r i).map (fun e => { e with balance := f e.balance }) else r k
 /-- Lock: the chain is registered and its reserve grows by the locked amount; nothing else changes. -/
@@ -97,11 +102,11 @@ def LowLeaf (r : RegistryM) (cid : Word) (low : Nat) (e : Entry) : Prop :=
   r low = some e ∧ wordLt e.chainId cid ∧ (isInf e.nextValue ∨ wordLt cid e.nextValue)
 /-- Register: splice a new zero-balance entry at the next free index, after its low leaf. -/
 def RegisterStep (r : RegistryM) (cid anchor : Word) (r' : RegistryM) : Prop :=
-  ¬ Registered r cid ∧ ∃ j low e, FreshIndex r j ∧ j < 2 ^ 30 ∧ LowLeaf r cid low e ∧
+  KeyAbsent r cid ∧ ∃ j low e, FreshIndex r j ∧ j < 2 ^ 30 ∧ LowLeaf r cid low e ∧
     r' = fun k => if k = j then some ⟨cid, anchor, 0, 0, e.nextIndex, e.nextValue⟩
       else if k = low then some { e with nextIndex := j, nextValue := cid } else r k
 def RegisterStepP (r : RegistryM) (ps : Nat → Option RegParams) (cid : Word) (p : RegParams) (r' : RegistryM) (ps' : Nat → Option RegParams) : Prop :=
-  ¬ Registered r cid ∧ ∃ j low e, FreshIndex r j ∧ j < 2 ^ 30 ∧ LowLeaf r cid low e ∧
+  KeyAbsent r cid ∧ ∃ j low e, FreshIndex r j ∧ j < 2 ^ 30 ∧ LowLeaf r cid low e ∧
     r' = (fun k => if k = j then some ⟨cid, p.anchorGenesis, 0, 0, e.nextIndex, e.nextValue⟩
       else if k = low then some { e with nextIndex := j, nextValue := cid } else r k)
     ∧ ps' = fun k => if k = j then some p else ps k
@@ -169,8 +174,21 @@ def ChainIdFoldCollision (Q : Params) (H : Prim) (p p' : RegParams) : Prop := ch
 /-- Every registered entry carries the parameters it was registered with and their static anchor. -/
 def AnchorInv (Q : Params) (H : Prim) (r : RegistryM) (ps : Nat → Option RegParams) : Prop :=
   ∀ i e, r i = some e → i ≠ 0 → ∃ p : RegParams, ps i = some p ∧ chainIdFold Q H p = e.chainId ∧ e.anchor = p.anchorGenesis
-/-- Slot 0 holds the sentinel entry, whose key ZERO is never a real chain id. -/
-def SentinelInv (r : RegistryM) : Prop := ∃ e, r 0 = some e ∧ e.chainId = ZERO
+/-- Registration can repoint the sentinel, whose key and reserve stay zero. -/
+def SentinelInv (r : RegistryM) : Prop := ∃ e, r 0 = some e ∧ e.chainId = ZERO ∧ e.balance = 0
+
+theorem slot_ne_zero_of_chain_ne_zero {r : RegistryM} {i : Nat} {e : Entry}
+    (hs : SentinelInv r) (he : r i = some e) (hc : e.chainId ≠ ZERO) : i ≠ 0 := by
+  rintro rfl
+  obtain ⟨s, h0, hz, _⟩ := hs
+  rw [h0] at he
+  cases he
+  exact hc hz
+
+theorem LockStep.sentinel_unchanged {r r' : RegistryM} {cid : Word} {a : Int}
+    (h : LockStep r cid a r') : r' 0 = r 0 := by
+  obtain ⟨i, ⟨_, _, _, hi⟩, rfl⟩ := h
+  simp [updateBalance, Ne.symm hi]
 
 -- spec: rule:bridgein
 /-- A release is accepted: registered chain, covered, fresh nullifier, matching verified burn. -/

@@ -223,7 +223,7 @@ def outputs():
         'conformance/mainnet/fold_vk.bin':'depth-7 chain-aggregate verifier data; network bindings as recorded in the verifier profile',
         'conformance/regtest/fold_vk.bin':'depth-3 chain-aggregate verifier data; network bindings as recorded in the verifier profile',
     }
-    vectors = ['tx','registry','payload','producer_body','parse_boundary','placement','difficulty','execution','nullifier','bridge_release','coinbase','history_accumulator','fee_model']
+    vectors = ['tx','registry','payload','producer_body','parse_boundary','placement','difficulty','execution','nullifier','bridge_lock','bridge_release','coinbase','history_accumulator','fee_model']
     for name in vectors:
         roles['conformance/'+name+'_kats.json']='conformance cases only; not network genesis or verifier designation'
     records=[]

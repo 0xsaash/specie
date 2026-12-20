@@ -21,6 +21,31 @@ fn registry_kats_match_reference() {
     );
 }
 
+#[test]
+fn bridge_lock_kats_match_reference() {
+    use specie_prover::poseidon2_w24::{hexw, F, ZERO12};
+    use specie_prover::registry_w24::{Registry, RegistryError};
+    use specie_prover::state_machine::MIN_LOCK_AMOUNT;
+
+    let kat: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../conformance/bridge_lock_kats.json"
+    )).unwrap();
+    let word = |v: &serde_json::Value| serde_json::from_value::<[u32; 12]>(v.clone()).unwrap().map(F::new);
+    let cid = word(&kat["registered"]["chain_id"]);
+    let reserved = word(&kat["reserved"]["chain_id"]);
+    let amount = kat["amount"].as_u64().unwrap();
+    let c = Consts24::frozen();
+    let mut r = Registry::seeded();
+    assert_eq!(reserved, ZERO12);
+    assert_eq!(amount, MIN_LOCK_AMOUNT);
+    assert_eq!(r.register(&cid, &word(&kat["anchor_genesis"])).unwrap(), kat["registered"]["slot"].as_u64().unwrap());
+    assert_eq!(hexw(&r.root(&c)), kat["pre_root"].as_str().unwrap());
+    assert_eq!(r.credit(&reserved, amount), Err(RegistryError::NotRegistered));
+    assert_eq!(hexw(&r.root(&c)), kat["reserved"]["post_root"].as_str().unwrap());
+    r.credit(&cid, amount).unwrap();
+    assert_eq!(hexw(&r.root(&c)), kat["registered"]["post_root"].as_str().unwrap());
+}
+
 fn export_spec_version() -> String {
     let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/VERSION");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();

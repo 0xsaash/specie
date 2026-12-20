@@ -559,7 +559,8 @@ denotes $+\infty$. Zero is reserved for the sentinel and MUST NOT be inserted as
 The key is not a slot index.\par
 \noindent At genesis, slot~$0$ holds the tree-specific hashed sentinel with key zero and successor
 $(0,0)$; all other slots are $\EMPTY$. The next index $i_{\rm next}$ is initially $1$.
-Each tree admits at most $\mathrm{CAPACITY}-1$ real entries.\par
+Each tree admits at most $\mathrm{CAPACITY}-1$ real entries. Registry lookups for a registered
+chain consider only occupied slots with index greater than zero. The sentinel reserve remains zero.\par
 \noindent Insertion of key $v$ requires a predecessor with key $u<v$ and either successor value
 $v_{\rm next}=0$ or $v<v_{\rm next}$. An insertion is invalid if its key already exists
 or $i_{\rm next}\ge\mathrm{CAPACITY}$. The new leaf occupies $i_{\rm next}$ and inherits the predecessor's
@@ -768,7 +769,9 @@ It has at least one input and exactly one ordinary floating output
 the lock itself creates no coin in $S$. Minting on the destination spend layer is outside Specie consensus.
 Validation MUST enforce:
 \begin{enumerate}[nosep,leftmargin=1.6em,label=(\roman*)]
-\item $\mathit{chain\_id}$ is registered (\texttt{BridgeLockUnregisteredChain}).
+\item $\mathit{chain\_id}$ matches a registered entry in a nonzero slot
+(Def.~\ref{def:bridgeimt}). A zero or unknown chain ID is rejected with
+\texttt{BridgeLockUnregisteredChain}.
 
 Its reserve increases by exactly $a_{\mathrm{lock}}$, subject to Def.~\ref{def:registry};
 all other entries and its non-balance fields are unchanged.
@@ -2324,9 +2327,9 @@ Table~\ref{tab:consts} lists the consensus values. Network-specific parameters a
 by the network definition.
 
 \paragraph{Normative artifact bundle.}
-% SPEC_ARTIFACT_BUNDLE_SHA256: 30e7c5818afc6c8b2bb7ee8ad1ca7efed34fb4b15c423e20449a133cbf8dc19d
+% SPEC_ARTIFACT_BUNDLE_SHA256: 19ed5eab317c27e2c114d45e14aaeb654d11c2103909270f75ed3c2311ad352a
 Bundle version $5$ has manifest SHA-256
-\begin{center}\small\texttt{30e7c5818afc6c8b2bb7ee8ad1ca7efed34fb4b15c423e20449a133cbf8dc19d}\end{center}
+\begin{center}\small\texttt{19ed5eab317c27e2c114d45e14aaeb654d11c2103909270f75ed3c2311ad352a}\end{center}
 and is enumerated in \path{docs/spec/spec-artifacts.json}, which records the
 specification, rules and export versions and the exact SHA-256 and byte length of each
 file. The listed files and stated scopes are normative; unlisted files are not.
@@ -2450,7 +2453,7 @@ A conforming implementation MUST reproduce the cases in the normative artifact b
 Topic & Vector file \\
 \midrule
 Transaction encodings and digests & \path{tx_kats.json} \\
-Registry & \path{registry_kats.json} \\
+Registry and bridge locks & \path{registry_kats.json}, \path{bridge_lock_kats.json} \\
 Registration envelopes & \path{registration_kats.json} \\
 Payload commitments & \path{payload_kats.json} \\
 Nullifier set & \path{nullifier_kats.json} \\

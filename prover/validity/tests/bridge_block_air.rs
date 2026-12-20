@@ -484,14 +484,23 @@ fn bridge_block_air_full_k32_m4_partitioned() {
 
 #[test]
 fn active_lock_requires_a_nonzero_chain_id() {
+    let kat: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../conformance/bridge_lock_kats.json"
+    )).unwrap();
+    let word_from = |v: &serde_json::Value| serde_json::from_value::<[u32; 12]>(v.clone()).unwrap().map(F::new);
+    let zero = word_from(&kat["reserved"]["chain_id"]);
+    let cid = word_from(&kat["registered"]["chain_id"]);
+    let amount = kat["amount"].as_u64().unwrap();
+    assert_eq!(zero, ZERO12);
+    assert_eq!(amount, MIN_LOCK_AMOUNT);
     let c = Consts24::frozen();
     let mut reg = Registry::seeded();
-    // A nonzero limb in the last position is sufficient.
-    let mut cid = ZERO12;
-    cid[11] = F::new(73);
-    reg.register(&cid, &word(42)).unwrap();
+    reg.register(&cid, &word_from(&kat["anchor_genesis"])).unwrap();
     let reg_in = reg.root(&c);
-    let lock = step_lock(&c, &mut reg, 0, &cid, MIN_LOCK_AMOUNT, 1, word(11), word(12));
+    let root_hex = specie_prover::poseidon2_w24::hexw;
+    assert_eq!(root_hex(&reg_in), kat["pre_root"].as_str().unwrap());
+    let lock = step_lock(&c, &mut reg, 0, &cid, amount, 1, word(11), word(12));
+    assert_eq!(root_hex(&reg.root(&c)), kat["registered"]["post_root"].as_str().unwrap());
     let witness = |op| BridgeBlockWitness { height: 0,
         reg_in, null_in: Nullifier::seeded().root(&c), bd_in: ZERO12,
         ops: vec![BridgeOpWitness::Lock(op)],
@@ -508,8 +517,8 @@ fn active_lock_requires_a_nonzero_chain_id() {
         "a missing inverse on an active lock must be constraint-rejected");
 
     let mut zero_lock = lock;
-    zero_lock.entry_old.chain_id = ZERO12;
-    zero_lock.entry_new.chain_id = ZERO12;
+    zero_lock.entry_old.chain_id = zero;
+    zero_lock.entry_new.chain_id = zero;
     let (trace, pis) = build_trace_and_pis(&c, &witness(zero_lock));
     let public = pis.to_vec();
     assert!(std::panic::catch_unwind(|| p3_uni_stark::check_constraints(&air, &trace, &public)).is_err());

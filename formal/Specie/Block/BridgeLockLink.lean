@@ -97,6 +97,8 @@ structure LockRegWelds (Q : Params) (H : Prim) (P : Word → Word → Word) (A :
   null_in_carried : nullIn = nullifierRootM H bridge.null
   null_unchanged : nullOut = nullIn
   credited : lo.entry.chainId = A.creditedChain
+  /-- The active row in BridgeBlock24Air constrains the chain and inverse column dot product. -/
+  chain_inverse : ∃ inv : Word, (∑ i, A.creditedChain i * inv i) % (Specie.Poseidon2.p : Int) = 1
   same_chain : ln.entry.chainId = lo.entry.chainId
   same_anchor : ln.entry.anchor = lo.entry.anchor
   same_mono : ln.entry.mono = lo.entry.mono
@@ -227,8 +229,8 @@ theorem lock_block_bridge_derived {t : Trace} {segs h n : Nat} {E : Word → Spe
     {j0 jd js : Nat} (Sh : Specie.Machines.TxParse.Shape t h j0 jd js) (hjs : (js + 1) * h ≤ segs * h) (hx0 : t.main (j0 * h) 4373 = k + 1)
     (hshape : body.releases = [] ∧ ∀ k' tx', body.txs[k']? = some tx' → k' ≠ k → tx'.kind = .spend)
     (A : Specie.Machines.BridgeLockAgg.LockAgg) (m : Trace) (W : Specie.Machines.BridgeLockAgg.LockAggWelds A m P t)
-    (bridge : BridgeM) (hwf : WF bridge.reg) (R : LockRegWelds Q H P A bridge hdr t) :
-    (∃ e, bridge.reg (Specie.Machines.Merkle.idx R.bits 30) = some e ∧ R.lo.entry = e ∧ e.chainId = o.chainId ∧ R.ln.entry.balance = e.balance + a
+    (bridge : BridgeM) (hwf : WF bridge.reg) (hs : SentinelInv bridge.reg) (R : LockRegWelds Q H P A bridge hdr t) :
+    (∃ e, bridge.reg (Specie.Machines.Merkle.idx R.bits 30) = some e ∧ R.lo.entry = e ∧ e.chainId = o.chainId ∧ Specie.Machines.Merkle.idx R.bits 30 ≠ 0 ∧ R.ln.entry.balance = e.balance + a
         ∧ BridgeStepM Q H bridge body.txs body.releases ⟨updateBalance bridge.reg (Specie.Machines.Merkle.idx R.bits 30) (· + a), bridge.null, bridge.params, bridgeDigestM H body.txs body.releases⟩
         ∧ hdr.bridgeRoot = bridgeRootM Q H ⟨updateBalance bridge.reg (Specie.Machines.Merkle.idx R.bits 30) (· + a), bridge.null, bridge.params, bridgeDigestM H body.txs body.releases⟩)
     ∨ MintCollision Q H o (Specie.Machines.BridgeLockAgg.creditedOpening m) ∨ BridgeFoldCollision t H (js * h + 1) A a mc
@@ -246,8 +248,14 @@ theorem lock_block_bridge_derived {t : Trace} {segs h n : Nat} {E : Word → Spe
         digest_single_lock C.block (Specie.Machines.RailsLift.txidx_of_M C.block) C.h3 (Specie.Machines.OpDigestLift.odsat_of_M C.block) (Specie.Machines.BdLift.bd_of_M C.block) (AuthModP.perm_bd C.block) (AuthModP.perm_op C.block) H K.same_hash body hlink
           K.no_leaf_collision K.no_lock_right_collision k tx htx a o mc hk (N.tx_nonempty k tx htx).1 Sh hjs hx0 hU hshape
       rw [aggAmount_of A a haw, hdig] at hroot
-      have hi : indexOf bridge.reg o.chainId (Specie.Machines.Merkle.idx R.bits 30) := ⟨e, hreg, by rw [hcid, hchain]⟩
-      refine ⟨e, hreg, heq, by rw [hcid, hchain], by rw [R.credit, aggAmount_of A a haw, heq], ?_, hroot⟩
+      have hslot := slot_ne_zero_of_chain_ne_zero hs hreg (by
+        intro hz
+        obtain ⟨inv, hinv⟩ := R.chain_inverse
+        rw [← hcid, hz] at hinv
+        simp [ZERO] at hinv)
+      have hi : indexOf bridge.reg o.chainId (Specie.Machines.Merkle.idx R.bits 30) :=
+        ⟨e, hreg, hcid.trans hchain, hslot⟩
+      refine ⟨e, hreg, heq, hcid.trans hchain, hslot, by rw [R.credit, aggAmount_of A a haw, heq], ?_, hroot⟩
       rw [hshape.1]
       exact bridgeStep_single_lock Q H bridge body.txs k tx htx a o mc hk hshape.2 _ hi
     · right; right; right; left; exact hz

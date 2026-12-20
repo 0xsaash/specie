@@ -186,7 +186,7 @@ theorem release_accepted (Q : Params) (H : Prim) (BV : Word → BurnPI → Prop)
       by_cases hi0 : Specie.Machines.Merkle.idx R.U.bits 30 = 0
       ·
         right; left
-        obtain ⟨e0, h0, hc⟩ := hsent
+        obtain ⟨e0, h0, hc, _⟩ := hsent
         rw [hi0, h0] at hreg; simp at hreg; subst hreg
         rw [R.cf_chain, ← hchain, hc]
       · obtain ⟨p0, hp0, hfold, hanch⟩ := hinv _ e hreg hi0

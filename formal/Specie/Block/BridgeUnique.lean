@@ -83,10 +83,9 @@ theorem registryUnique_register (r r' : RegistryM) (cid anchor : Word)
   rcases key a u hau with ⟨haj, hu⟩ | ⟨y, hry, hy⟩
   · rcases key b v hbv with ⟨hbj, -⟩ | ⟨z, hrz, hz⟩
     · rw [haj, hbj]
-    ·
-      exact absurd ⟨b, z, hrz, by rw [hz, ← hcid, hu]⟩ hnr
+    · exact (hnr b z hrz (by rw [hz, ← hcid, hu])).elim
   · rcases key b v hbv with ⟨hbj, hv⟩ | ⟨z, hrz, hz⟩
-    · exact absurd ⟨a, y, hry, by rw [hy, hcid, hv]⟩ hnr
+    · exact (hnr a y hry (by rw [hy, hcid, hv])).elim
     · exact U a b y z hry hrz (by rw [hy, hz, hcid])
 
 /-- The params-carrying register splice used by `TxStep` also preserves uniqueness. -/

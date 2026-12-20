@@ -1,0 +1,55 @@
+{
+  "amount": 21084,
+  "anchor_genesis": [
+    42,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "pre_root": "37cefe6f153495a719392def038c817c3fc8fc6638e0ec4a108e7fd41e326af9392592113354e5b6027d70752e1de01e",
+  "registered": {
+    "chain_id": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      73
+    ],
+    "post_root": "1f9073e672e0cf451b6967e57d6f43c56cac46714fdfd44e72ec8ab52f01570d6534f83677daca1f437771f47b454676",
+    "slot": 1
+  },
+  "reserved": {
+    "chain_id": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "post_root": "37cefe6f153495a719392def038c817c3fc8fc6638e0ec4a108e7fd41e326af9392592113354e5b6027d70752e1de01e",
+    "reject": "BridgeLockUnregisteredChain"
+  },
+  "spec_version": "1.7"
+}

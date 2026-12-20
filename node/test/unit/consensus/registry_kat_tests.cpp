@@ -43,13 +43,13 @@ W12 WordFromHex(const std::string& s) {
   return w;
 }
 
-UniValue LoadKat() {
-  std::ifstream f("conformance/registry_kats.json");
-  BOOST_REQUIRE_MESSAGE(f.good(), "cannot open conformance/registry_kats.json");
+UniValue LoadKat(const char* path = "conformance/registry_kats.json") {
+  std::ifstream f(path);
+  BOOST_REQUIRE_MESSAGE(f.good(), "cannot open " << path);
   std::stringstream ss;
   ss << f.rdbuf();
   UniValue j;
-  BOOST_REQUIRE_MESSAGE(j.read(ss.str()), "cannot parse registry_kats.json");
+  BOOST_REQUIRE_MESSAGE(j.read(ss.str()), "cannot parse " << path);
   return j;
 }
 
@@ -256,6 +256,30 @@ BOOST_AUTO_TEST_CASE(chain_id_derivation_matches) {
   specie::ledger::WordFromBytes(cid.data(), cid_limbs.data());
   BOOST_CHECK_MESSAGE(HexW(cid_limbs) == d["chain_id"].get_str(),
                       "specie::tx::RegParamsChainId == chain_id_derivation.chain_id (got=" << HexW(cid_limbs) << ")");
+}
+
+BOOST_AUTO_TEST_CASE(bridge_lock_matches_registered_and_reserved_cases) {
+  const UniValue kat = LoadKat("conformance/bridge_lock_kats.json");
+  const auto word = [](const UniValue& limbs) {
+    W12 result{};
+    BOOST_REQUIRE_EQUAL(limbs.size(), result.size());
+    for (size_t i = 0; i < result.size(); ++i)
+      result[i] = limbs[i].getInt<uint32_t>();
+    return result;
+  };
+  RegistryTree r;
+  const auto registered = word(kat["registered"]["chain_id"]);
+  const auto reserved = word(kat["reserved"]["chain_id"]);
+  const uint64_t amount = kat["amount"].getInt<uint64_t>();
+  BOOST_REQUIRE_EQUAL(r.register_chain(registered, word(kat["anchor_genesis"])),
+                      kat["registered"]["slot"].getInt<uint64_t>());
+  BOOST_REQUIRE_EQUAL(HexW(r.root()), kat["pre_root"].get_str());
+  BOOST_REQUIRE(reserved == W12ZERO);
+  BOOST_CHECK_EQUAL(kat["reserved"]["reject"].get_str(), "BridgeLockUnregisteredChain");
+  BOOST_REQUIRE(r.credit(reserved, amount) == RegistryTree::Err::NotRegistered);
+  BOOST_CHECK_EQUAL(HexW(r.root()), kat["reserved"]["post_root"].get_str());
+  BOOST_REQUIRE(r.credit(registered, amount) == RegistryTree::Err::Ok);
+  BOOST_CHECK_EQUAL(HexW(r.root()), kat["registered"]["post_root"].get_str());
 }
 
 BOOST_AUTO_TEST_CASE(sentinel_zero_chain_id_is_not_registered) {
