@@ -372,7 +372,7 @@ target_link_libraries(
                             specie_anchor specie_signer specie_miner_core)
 target_compile_options(specie_unit_tests PRIVATE -UNDEBUG -w)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_options(specie_unit_tests PRIVATE "LINKER:--wrap=fsync")
+  target_link_options(specie_unit_tests PRIVATE "LINKER:--wrap=fsync" "LINKER:--wrap=write")
 endif()
 add_test(
   NAME specie_unit_tests

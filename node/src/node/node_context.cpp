@@ -655,7 +655,11 @@ bool NodeContext::Startup() {
       return false;
     g->nTx = 1;
     g->m_chain_tx_count = 1;
-    m_state->Checkpoint();
+    if (m_state->Checkpoint() != specie::ledger::CoinStateStatus::OK) {
+      LOG_ERROR("Refusing startup: failed to checkpoint the genesis coin state in {}. Check storage and restart.",
+                m_state_dir);
+      return false;
+    }
     const auto entry = EncodeDiskIndex(*g);
     specie::storage::TipPointer tip;
     tip.height = 0;
